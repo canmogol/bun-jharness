@@ -1,0 +1,398 @@
+[
+ {
+  "call": "api.readFile('src/App.java')",
+  "bun": "ok class App {\n  int x = 41;\n}\n",
+  "jharness": "ok class App {\n  int x = 41;\n}\n",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/App.java', {fromLine: 2, lines: 1})",
+  "bun": "ok   int x = 41;\n",
+  "jharness": "ok   int x = 41;\n",
+  "same": true
+ },
+ {
+  "call": "api.readFile({path: 'src/App.java', fromLine: 3})",
+  "bun": "ok }\n",
+  "jharness": "ok }\n",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/App.java', {fromLine: 99})",
+  "bun": "ok ",
+  "jharness": "ok ",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/b/Übung.txt', {offset: 1, length: 3})",
+  "bun": "ok  ",
+  "jharness": "ok  ",
+  "same": true
+ },
+ {
+  "call": "api.readFile('nope.txt')",
+  "bun": "err no such file: nope.txt",
+  "jharness": "err no such file: nope.txt",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src')",
+  "bun": "err src is a folder",
+  "jharness": "err src is a folder",
+  "same": true
+ },
+ {
+  "call": "api.readFile('')",
+  "bun": "err path is empty",
+  "jharness": "err path is empty",
+  "same": true
+ },
+ {
+  "call": "api.readFile()",
+  "bun": "err path is empty",
+  "jharness": "err path is empty",
+  "same": true
+ },
+ {
+  "call": "api.readFile('../x')",
+  "bun": "err ../x is outside the workspace",
+  "jharness": "err ../x is outside the workspace",
+  "same": true
+ },
+ {
+  "call": "api.readFile('/etc/passwd')",
+  "bun": "err /etc/passwd is outside the workspace and every mount; if the task needs that folder, api.requestMount({path, reason}) asks the user to mount it read-only",
+  "jharness": "err /etc/passwd is outside the workspace and every mount; if the task needs that folder, api.requestMount({path, reason}) asks the user to mount it read-only",
+  "same": true
+ },
+ {
+  "call": "api.readFile('.env')",
+  "bun": "err .env is on the deny list (secrets, keys and .git internals are off limits)",
+  "jharness": "err .env is on the deny list (secrets, keys and .git internals are off limits)",
+  "same": true
+ },
+ {
+  "call": "api.readFile('a\\0b')",
+  "bun": "err path contains a NUL character",
+  "jharness": "err path contains a NUL character",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/App.java', {line: 1})",
+  "bun": "err readFile doesn't take \"line\" (it takes fromLine, length, lines, offset)",
+  "jharness": "err readFile doesn't take \"line\" (it takes fromLine, length, lines, offset)",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/App.java', {fromLine: 1, offset: 1})",
+  "bun": "err readFile takes {fromLine, lines} or {offset, length}, not both",
+  "jharness": "err readFile takes {fromLine, lines} or {offset, length}, not both",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/App.java', {fromLine: 0})",
+  "bun": "err \"fromLine\" must be a whole number from 1 up",
+  "jharness": "err \"fromLine\" must be a whole number from 1 up",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('n/e/w.txt', 'x')",
+  "bun": "ok {\"path\":\"n/e/w.txt\",\"bytes\":1}",
+  "jharness": "ok {\"path\":\"n/e/w.txt\",\"bytes\":1}",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('n/e/w.txt', 'xy')",
+  "bun": "ok {\"path\":\"n/e/w.txt\",\"bytes\":2}",
+  "jharness": "ok {\"path\":\"n/e/w.txt\",\"bytes\":2}",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('src', 'x')",
+  "bun": "err src is a folder",
+  "jharness": "err src is a folder",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('x.txt')",
+  "bun": "err content is missing",
+  "jharness": "err content is missing",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('.jharness/settings.json', '{}')",
+  "bun": "err .jharness/settings.json is JHarness project configuration, which the agent can't change",
+  "jharness": "err .jharness/settings.json is JHarness project configuration, which the agent can't change",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('.git/config', 'x')",
+  "bun": "err .git/config is on the deny list (secrets, keys and .git internals are off limits)",
+  "jharness": "err .git/config is on the deny list (secrets, keys and .git internals are off limits)",
+  "same": true
+ },
+ {
+  "call": "api.writeFile({path: 'o.txt', content: 'é'})",
+  "bun": "ok {\"path\":\"o.txt\",\"bytes\":2}",
+  "jharness": "ok {\"path\":\"o.txt\",\"bytes\":2}",
+  "same": true
+ },
+ {
+  "call": "api.writeFile({path: 'o.txt', content: 'x', mode: 1})",
+  "bun": "err unknown field \"mode\"; expected path, content",
+  "jharness": "err unknown field \"mode\"; expected path, content",
+  "same": true
+ },
+ {
+  "call": "api.writeFile('num.txt', 5)",
+  "bun": "ok {\"path\":\"num.txt\",\"bytes\":1}",
+  "jharness": "ok {\"path\":\"num.txt\",\"bytes\":1}",
+  "same": true
+ },
+ {
+  "call": "api.editFile('src/c.js', 'needle', 'pin')",
+  "bun": "err oldText occurs 2 times in src/c.js; include more context so it occurs once",
+  "jharness": "err oldText occurs 2 times in src/c.js; include more context so it occurs once",
+  "same": true
+ },
+ {
+  "call": "api.editFile('src/c.js', 'absent', 'x')",
+  "bun": "err oldText was not found in src/c.js",
+  "jharness": "err oldText was not found in src/c.js",
+  "same": true
+ },
+ {
+  "call": "api.editFile('src/c.js', '', 'x')",
+  "bun": "err editFile needs a non-empty oldText and a newText",
+  "jharness": "err editFile needs a non-empty oldText and a newText",
+  "same": true
+ },
+ {
+  "call": "api.editFile('src/c.js', 'let needle', 'let pin')",
+  "bun": "ok {\"path\":\"src/c.js\",\"replacements\":1}",
+  "jharness": "ok {\"path\":\"src/c.js\",\"replacements\":1}",
+  "same": true
+ },
+ {
+  "call": "api.editFile('missing.js', 'a', 'b')",
+  "bun": "err no such file: missing.js",
+  "jharness": "err no such file: missing.js",
+  "same": true
+ },
+ {
+  "call": "api.editFile({path: 'src/c.js', oldText: 'NEEDLE', newText: '$1 \\\\\\\\1'})",
+  "bun": "ok {\"path\":\"src/c.js\",\"replacements\":1}",
+  "jharness": "ok {\"path\":\"src/c.js\",\"replacements\":1}",
+  "same": true
+ },
+ {
+  "call": "api.readFile('src/c.js')",
+  "bun": "ok let pin = 1; // $1 \\1\nneedle++;\n",
+  "jharness": "ok let pin = 1; // $1 \\1\nneedle++;\n",
+  "same": true
+ },
+ {
+  "call": "api.listFiles()",
+  "bun": "ok {\"files\":[\"README.md\",\"a.txt\",\"build.min.js\",\"n/e/w.txt\",\"node_modules/p/i.js\",\"num.txt\",\"o.txt\",\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"README.md\",\"a.txt\",\"build.min.js\",\"n/e/w.txt\",\"node_modules/p/i.js\",\"num.txt\",\"o.txt\",\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({path: 'src'})",
+  "bun": "ok {\"files\":[\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: '*.js'})",
+  "bun": "ok {\"files\":[\"build.min.js\",\"node_modules/p/i.js\",\"src/c.js\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"build.min.js\",\"node_modules/p/i.js\",\"src/c.js\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: 'src/**'})",
+  "bun": "ok {\"files\":[\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"src/App.java\",\"src/b/Übung.txt\",\"src/c.js\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: 'src/*.java'})",
+  "bun": "ok {\"files\":[\"src/App.java\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"src/App.java\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: '**/*.txt'})",
+  "bun": "ok {\"files\":[\"a.txt\",\"n/e/w.txt\",\"num.txt\",\"o.txt\",\"src/b/Übung.txt\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"a.txt\",\"n/e/w.txt\",\"num.txt\",\"o.txt\",\"src/b/Übung.txt\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: '!*.js'})",
+  "bun": "ok {\"files\":[\"README.md\",\"a.txt\",\"n/e/w.txt\",\"num.txt\",\"o.txt\",\"src/App.java\",\"src/b/Übung.txt\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"README.md\",\"a.txt\",\"n/e/w.txt\",\"num.txt\",\"o.txt\",\"src/App.java\",\"src/b/Übung.txt\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({max: 2})",
+  "bun": "ok {\"files\":[\"README.md\",\"a.txt\"],\"truncated\":true}",
+  "jharness": "ok {\"files\":[\"README.md\",\"a.txt\"],\"truncated\":true}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({max: 0})",
+  "bun": "err \"max\" must be 1 to 5000",
+  "jharness": "err \"max\" must be 1 to 5000",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({path: 'nope'})",
+  "bun": "err nope is not a folder",
+  "jharness": "err nope is not a folder",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({path: 'README.md'})",
+  "bun": "err README.md is not a folder",
+  "jharness": "err README.md is not a folder",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: '*.{js,md}'})",
+  "bun": "ok {\"files\":[\"README.md\",\"build.min.js\",\"node_modules/p/i.js\",\"src/c.js\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"README.md\",\"build.min.js\",\"node_modules/p/i.js\",\"src/c.js\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles({glob: '[A-R]*'})",
+  "bun": "ok {\"files\":[\"README.md\",\"src/App.java\"],\"truncated\":false}",
+  "jharness": "ok {\"files\":[\"README.md\",\"src/App.java\"],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.listFiles('src')",
+  "bun": "err the query is not a JSON object",
+  "jharness": "err invalid JSON: Unrecognized token 'src': was expecting (JSON String, Number, Array, Object or token 'null', 'true' or 'false')",
+  "same": false
+ },
+ {
+  "call": "api.grep({pattern: 'needle'})",
+  "bun": "ok {\"matches\":[{\"path\":\"build.min.js\",\"line\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"},{\"path\":\"node_modules/p/i.js\",\"line\":1,\"text\":\"needle\"},{\"path\":\"src/c.js\",\"line\":2,\"text\":\"needle++;\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"build.min.js\",\"line\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"},{\"path\":\"node_modules/p/i.js\",\"line\":1,\"text\":\"needle\"},{\"path\":\"src/c.js\",\"line\":2,\"text\":\"needle++;\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: 'needle', ignoreCase: true, path: 'src'})",
+  "bun": "ok {\"matches\":[{\"path\":\"src/c.js\",\"line\":2,\"text\":\"needle++;\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"src/c.js\",\"line\":2,\"text\":\"needle++;\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: 'needle', glob: '*.js', max: 1})",
+  "bun": "ok {\"matches\":[{\"path\":\"build.min.js\",\"line\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"}],\"truncated\":true}",
+  "jharness": "ok {\"matches\":[{\"path\":\"build.min.js\",\"line\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"}],\"truncated\":true}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: 'x|drei', path: 'src'})",
+  "bun": "ok {\"matches\":[{\"path\":\"src/App.java\",\"line\":2,\"text\":\"  int x = 41;\"},{\"path\":\"src/b/Übung.txt\",\"line\":3,\"text\":\"drei\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"src/App.java\",\"line\":2,\"text\":\"  int x = 41;\"},{\"path\":\"src/b/Übung.txt\",\"line\":3,\"text\":\"drei\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: '('})",
+  "bun": "err bad pattern: Invalid regular expression: missing )",
+  "jharness": "err rg failed: rg: regex parse error:\n    (?:()\n    ^\nerror: unclosed group",
+  "same": false
+ },
+ {
+  "call": "api.grep({})",
+  "bun": "err grep needs a \"pattern\"",
+  "jharness": "err grep needs a \"pattern\"",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: 'Hi', path: 'README.md'})",
+  "bun": "ok {\"matches\":[{\"path\":\"README.md\",\"line\":1,\"text\":\"# Hi\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"README.md\",\"line\":1,\"text\":\"# Hi\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: '^# '})",
+  "bun": "ok {\"matches\":[{\"path\":\"README.md\",\"line\":1,\"text\":\"# Hi\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"README.md\",\"line\":1,\"text\":\"# Hi\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: '\\\\\\\\d+'})",
+  "bun": "ok {\"matches\":[{\"path\":\"num.txt\",\"line\":1,\"text\":\"5\"},{\"path\":\"src/App.java\",\"line\":2,\"text\":\"  int x = 41;\"},{\"path\":\"src/c.js\",\"line\":1,\"text\":\"let pin = 1; // $1 \\\\1\"}],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[{\"path\":\"num.txt\",\"line\":1,\"text\":\"5\"},{\"path\":\"src/App.java\",\"line\":2,\"text\":\"  int x = 41;\"},{\"path\":\"src/c.js\",\"line\":1,\"text\":\"let pin = 1; // $1 \\\\1\"}],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: 'zzz'})",
+  "bun": "ok {\"matches\":[],\"truncated\":false}",
+  "jharness": "ok {\"matches\":[],\"truncated\":false}",
+  "same": true
+ },
+ {
+  "call": "api.grep({pattern: '(?<=x)y'})",
+  "bun": "ok {\"matches\":[{\"path\":\"n/e/w.txt\",\"line\":1,\"text\":\"xy\"}],\"truncated\":false}",
+  "jharness": "err rg failed: rg: regex parse error:\n    (?:(?<=x)y)\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.",
+  "same": false
+ },
+ {
+  "call": "api.deleteFile('n/e/w.txt')",
+  "bun": "ok {\"path\":\"n/e/w.txt\",\"bytes\":2}",
+  "jharness": "ok {\"path\":\"n/e/w.txt\",\"bytes\":2}",
+  "same": true
+ },
+ {
+  "call": "api.deleteFile('n/e/w.txt')",
+  "bun": "err no such file: n/e/w.txt",
+  "jharness": "err no such file: n/e/w.txt",
+  "same": true
+ },
+ {
+  "call": "api.deleteFile('src')",
+  "bun": "err src is a folder; use api.deleteFolder",
+  "jharness": "err src is a folder; use api.deleteFolder",
+  "same": true
+ },
+ {
+  "call": "api.deleteFile('.')",
+  "bun": "err . is the workspace itself, which the agent can't delete",
+  "jharness": "err . is the workspace itself, which the agent can't delete",
+  "same": true
+ },
+ {
+  "call": "api.stat('README.md').replace(/\"modified\":\"[^\"]*\"/, 'M')",
+  "bun": "ok {\"path\":\"README.md\",\"exists\":true,\"type\":\"file\",\"bytes\":5,M}",
+  "jharness": "ok {\"path\":\"README.md\",\"exists\":true,\"type\":\"file\",\"bytes\":5,M}",
+  "same": true
+ },
+ {
+  "call": "api.stat('src').replace(/\"modified\":\"[^\"]*\"/, 'M')",
+  "bun": "ok {\"path\":\"src\",\"exists\":true,\"type\":\"folder\",M}",
+  "jharness": "ok {\"path\":\"src\",\"exists\":true,\"type\":\"folder\",M}",
+  "same": true
+ },
+ {
+  "call": "api.stat('nope')",
+  "bun": "ok {\"path\":\"nope\",\"exists\":false,\"type\":null}",
+  "jharness": "ok {\"path\":\"nope\",\"exists\":false,\"type\":null}",
+  "same": true
+ },
+ {
+  "call": "api.stat('../x')",
+  "bun": "err ../x is outside the workspace",
+  "jharness": "err ../x is outside the workspace",
+  "same": true
+ },
+ {
+  "call": "api.stat({path: 'README.md', x: 1})",
+  "bun": "err unknown field \"x\"; expected path",
+  "jharness": "err unknown field \"x\"; expected path",
+  "same": true
+ }
+]
