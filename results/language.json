@@ -1,0 +1,533 @@
+{
+ "blocks": 104,
+ "examples": 1,
+ "unparsed": [],
+ "lines": [
+  {
+   "case": "a property of undefined",
+   "bun": [
+    3,
+    "TypeError: undefined is not an object (evaluating 'b.x.y')"
+   ],
+   "jharness": [
+    3,
+    "TypeError: Cannot read property 'y' of undefined"
+   ],
+   "same line": true
+  },
+  {
+   "case": "an undefined name",
+   "bun": [
+    3,
+    "ReferenceError: nope is not defined"
+   ],
+   "jharness": [
+    3,
+    "ReferenceError: nope is not defined"
+   ],
+   "same line": true
+  },
+  {
+   "case": "a syntax error",
+   "bun": [
+    2,
+    "SyntaxError: Unexpected token ';'"
+   ],
+   "jharness": [
+    2,
+    "SyntaxError: agent.js:2:10 Expected an operand but found ;\nconst b = ;\n          ^\n"
+   ],
+   "same line": true
+  },
+  {
+   "case": "an unclosed brace",
+   "bun": [
+    4,
+    "SyntaxError: Unexpected end of script"
+   ],
+   "jharness": [
+    4,
+    "SyntaxError: agent.js:4:0 Expected } but found eof\n\n^\n"
+   ],
+   "same line": true
+  },
+  {
+   "case": "inside a callback",
+   "bun": [
+    2,
+    "TypeError: undefined is not an object (evaluating 'x.a.b')"
+   ],
+   "jharness": [
+    2,
+    "TypeError: Cannot read property 'b' of undefined"
+   ],
+   "same line": true
+  },
+  {
+   "case": "an api error",
+   "bun": [
+    3,
+    "Error: no such file: missing.txt"
+   ],
+   "jharness": [
+    3,
+    "Error: no such file: missing.txt"
+   ],
+   "same line": true
+  },
+  {
+   "case": "a thrown Error",
+   "bun": [
+    2,
+    "Error: stop"
+   ],
+   "jharness": [
+    2,
+    "Error: stop"
+   ],
+   "same line": true
+  },
+  {
+   "case": "a thrown string",
+   "bun": [
+    0,
+    "plain"
+   ],
+   "jharness": [
+    0,
+    "plain"
+   ],
+   "same line": true
+  },
+  {
+   "case": "JSON.parse of bad text",
+   "bun": [
+    2,
+    "SyntaxError: JSON Parse error: Expected '}'"
+   ],
+   "jharness": [
+    2,
+    "SyntaxError: Unexpected token b in JSON at position 1"
+   ],
+   "same line": true
+  },
+  {
+   "case": "const assigned twice",
+   "bun": [
+    3,
+    "TypeError: Attempted to assign to readonly property."
+   ],
+   "jharness": [
+    3,
+    "TypeError: Assignment to constant \"a\""
+   ],
+   "same line": true
+  },
+  {
+   "case": "a call over two lines",
+   "bun": [
+    4,
+    "TypeError: undefined is not an object (evaluating 'o\n  .missing\n  .call')"
+   ],
+   "jharness": [
+    2,
+    "TypeError: Cannot read property 'call' of undefined"
+   ],
+   "same line": false
+  },
+  {
+   "case": "a bad regular expression",
+   "bun": [
+    2,
+    "SyntaxError: Invalid regular expression: missing )"
+   ],
+   "jharness": [
+    2,
+    "SyntaxError: Unterminated group"
+   ],
+   "same line": true
+  },
+  {
+   "case": "a duplicate let",
+   "bun": [
+    3,
+    "SyntaxError: Cannot declare a let variable twice: 'a'."
+   ],
+   "jharness": [
+    3,
+    "SyntaxError: agent.js:3:4 Variable \"a\" has already been declared\nlet a = 3;\n    ^\n"
+   ],
+   "same line": true
+  }
+ ],
+ "features": [
+  {
+   "feature": "optional chaining, ??, ??=",
+   "bun": "1",
+   "jharness": "1",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "regex lookbehind, named groups, d and v flags",
+   "bun": "3,742true",
+   "jharness": "3,742true",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Object.groupBy",
+   "bun": "{\"odd\":[1,3],\"even\":[2]}",
+   "jharness": "{\"odd\":[1,3],\"even\":[2]}",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Array toSorted, findLast, at",
+   "bun": "4",
+   "jharness": "4",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Set methods",
+   "bun": "[1,2,3]",
+   "jharness": "[1,2,3]",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "iterator helpers",
+   "bun": "[2,4,6]",
+   "jharness": "[2,4,6]",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "class fields, private, static blocks",
+   "bun": "3",
+   "jharness": "3",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "generators, destructuring, spread",
+   "bun": "[1,[2]]",
+   "jharness": "[1,[2]]",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "BigInt",
+   "bun": "18446744073709551616",
+   "jharness": "18446744073709551616",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "tagged templates, String.raw",
+   "bun": "a\\n1",
+   "jharness": "a\\n1",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "labelled break",
+   "bun": "1",
+   "jharness": "1",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "replaceAll, matchAll, padStart",
+   "bun": "..a+b",
+   "jharness": "..a+b",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "structuredClone",
+   "bun": "ReferenceError: structuredClone is not defined",
+   "jharness": "ReferenceError: structuredClone is not defined",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Intl.NumberFormat",
+   "bun": "1,234,567.891",
+   "jharness": "1,234,567.891",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "toLocaleString of a number",
+   "bun": "1,234,567.891",
+   "jharness": "1,234,567.891",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "toLocaleString('en-US', options)",
+   "bun": "26%",
+   "jharness": "26%",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "toLocaleDateString",
+   "bun": "1/1/1970",
+   "jharness": "1/1/1970",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "localeCompare",
+   "bun": "aäbC",
+   "jharness": "aäbC",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "normalize",
+   "bun": "1",
+   "jharness": "1",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Date parsing",
+   "bun": "2026-12-24T10:00:00.000Z1798106400000",
+   "jharness": "2026-12-24T10:00:00.000Z1798106400000",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "top-level await",
+   "bun": "SyntaxError: Unexpected number '1'",
+   "jharness": "SyntaxError: agent.js:1:0 await is only valid in async functions and the top level bodies of modules\nawait 1\n^\n",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "top-level return",
+   "bun": "SyntaxError: Return statements are only valid inside functions.",
+   "jharness": "SyntaxError: agent.js:1:0 Invalid return statement\nreturn 1\n^\n",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "console.log of an object",
+   "bun": "1",
+   "jharness": "1",
+   "same": true,
+   "bunOutput": "{\"a\":[1]} [1,\"x\"] null undefined {}\n",
+   "jhOutput": null
+  },
+  {
+   "feature": "Error.cause",
+   "bun": "b",
+   "jharness": "b",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "sort is stable, numeric",
+   "bun": "1,10,91,9,10",
+   "jharness": "1,10,91,9,10",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Array.fromAsync",
+   "bun": "function",
+   "jharness": "undefined",
+   "same": false,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "RegExp.escape",
+   "bun": "function",
+   "jharness": "function",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Math.sumPrecise",
+   "bun": "function",
+   "jharness": "undefined",
+   "same": false,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Uint8Array.fromBase64",
+   "bun": "function",
+   "jharness": "undefined",
+   "same": false,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "Temporal",
+   "bun": "undefined",
+   "jharness": "undefined",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "async function, awaited",
+   "bun": "not yet",
+   "jharness": "not yet",
+   "same": true,
+   "bunOutput": "done\n",
+   "jhOutput": null
+  },
+  {
+   "feature": "a built-in's name, declared again",
+   "bun": "5",
+   "jharness": "5",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a slow pattern that does match",
+   "bun": "-1",
+   "jharness": "Maximum CPU time limit of 30s exceeded.",
+   "same": false,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a slow pattern, plain",
+   "bun": "40",
+   "jharness": "40",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "sloppy this, arguments.callee",
+   "bun": "function",
+   "jharness": "function",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "with, octal",
+   "bun": "9",
+   "jharness": "9",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "undeclared variable",
+   "bun": "8",
+   "jharness": "8",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "var on globalThis",
+   "bun": "3",
+   "jharness": "3",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "completion value of if",
+   "bun": "5",
+   "jharness": "5",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "print",
+   "bun": "2",
+   "jharness": "2",
+   "same": true,
+   "bunOutput": "x\n",
+   "jhOutput": null
+  },
+  {
+   "feature": "a promise as the result",
+   "bun": "{}",
+   "jharness": "{}",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a function as the result",
+   "bun": null,
+   "jharness": null,
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a symbol as the result",
+   "bun": null,
+   "jharness": null,
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "NaN, null, -0",
+   "bun": "[null,null,0]",
+   "jharness": "[null,null,0]",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a Date as the result",
+   "bun": "\"1970-01-01T00:00:00.000Z\"",
+   "jharness": "1970-01-01T00:00:00.000Z",
+   "same": false,
+   "bunOutput": "",
+   "jhOutput": null
+  },
+  {
+   "feature": "a Map as the result",
+   "bun": "{}",
+   "jharness": "{}",
+   "same": true,
+   "bunOutput": "",
+   "jhOutput": null
+  }
+ ]
+}

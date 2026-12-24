@@ -47,16 +47,22 @@ interface Realm {
 }
 interface Box { context: vm.Context; realm: Realm; options: (filename: string) => vm.RunningScriptOptions }
 
+/** What the realm calls out to: the host over the descriptors, or for a measurement a function in this same process. */
+let wall = {
+  call: (text: string): string => {
+    send(Kind.Call, text);
+    return receive(Kind.Answer);
+  },
+  out: (text: string): void => send(Kind.Output, text),
+};
+
 function fresh(without: Set<string>): Box {
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY as unknown as object);
   let realm: Realm | undefined;
   // Without this, import() rejects with an error of the worker's own realm, whose constructor leads to all of Bun.
   const options = (filename: string) => ({ filename, importModuleDynamically: () => { throw realm?.noImport(); } }) as vm.RunningScriptOptions;
   const make = vm.runInContext(realmText, context, options("jharness-realm.js")) as (...a: unknown[]) => Realm;
-  const raw = (call: string): string => {
-    send(Kind.Call, wellFormed(call));
-    return receive(Kind.Answer);
-  };
+  const raw = (call: string): string => wall.call(wellFormed(call));
   realm = make(raw, print, shimText.trim(), fnText.trim());
   const bind = realm.names.filter((k) => !without.has(k) && /^[A-Za-z_$][\w$]*$/.test(k));
   const set = vm.runInContext(`let {${bind.join(",")}} = {}; (v) => { ({${bind.join(",")}} = v); }`, context, options("jharness-realm.js")) as (v: unknown) => void;
@@ -67,7 +73,7 @@ function fresh(without: Set<string>): Box {
 let room = 0;
 function print(s: string): void {
   const n = Buffer.byteLength(s);
-  send(Kind.Output, wellFormed(n > room ? s.slice(0, room + 1) : s)); // one byte too many tells the host to stop this run
+  wall.out(wellFormed(n > room ? s.slice(0, room + 1) : s)); // one byte too many tells the host to stop this run
   room -= n;
 }
 
@@ -115,6 +121,12 @@ function owned(code: string): Done {
   } catch (e) {
     return { ok: false, value: null, error: String(e), line: 0 };
   }
+}
+
+/** For measurements only: the same context and wrapper inside the host's own process, with no wall at all. */
+export function runHere(job: Job, call: (text: string) => string): Done {
+  wall = { call, out: () => {} };
+  return run(job);
 }
 
 export function worker(options: string): never {
