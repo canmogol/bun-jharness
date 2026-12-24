@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 . ./env.sh
 T=$(ls third_party/jharness/evals/tasks | grep -v -E 'mcp-exchange-rate|subagents-' | paste -sd,)
 rm -rf work/logs-bun work/logs-jh
-python3 third_party/jharness/scripts/eval.py "$PWD/bin/bun-jharness" --replay --tasks "$T" --out results/eval-bun.json --logs-all --logs work/logs-bun | grep -v ' ran ' || true
+python3 third_party/jharness/scripts/eval.py "$PWD/bin/bun-jharness" --replay --tasks "$T" --out results/eval-bun.json --logs-all --logs work/logs-bun | grep -v ' ran '
 python3 third_party/jharness/scripts/eval.py "$PWD/bin/aot/bun-jharness" --replay --tasks "$T" --out results/eval-bun-aot.json | tail -1
 python3 third_party/jharness/scripts/eval.py "$PWD/tools/jharness/jharness" --replay --tasks "$T" --out results/eval-jharness.json --logs-all --logs work/logs-jh | tail -1
 python3 scripts/compare-logs.py > results/compare-logs.txt; tail -1 results/compare-logs.txt
