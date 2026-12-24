@@ -117,7 +117,6 @@ class Worker {
   #have: Uint8Array[] = [];
   #size = 0;
   pid = 0;
-  exit: { code: number | null; signal: string | null } | null = null;
   idleMB = 0;
   readonly ready: Promise<void>;
 
@@ -139,7 +138,7 @@ class Worker {
       for (const [k, v] of Object.entries(jsc)) argv.push("--setenv", k, v);
       argv.push("--", "/engine", ...prog.slice(1));
       if (o.cgroup !== "none") {
-        argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0", "-p", "TasksMax=64", "--", ...argv];
+        argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0", "-p", "TasksMax=64", "-p", "OOMPolicy=continue", "--", ...argv];
       }
     }
     // systemd-run needs the user's bus; the worker itself gets nothing of this environment.
@@ -147,7 +146,6 @@ class Worker {
     if (!o.bare) for (const k of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[k]) env[k] = process.env[k]!;
     this.proc = Bun.spawn(argv, {
       stdio: stdio as ["pipe", "pipe", "ignore"], env, cwd: "/",
-      onExit: (_p, code, signal) => { this.exit = { code, signal: signal === null ? null : String(signal) }; },
     });
     if (filter >= 0) closeSync(filter);
     this.#in = this.proc.stdin;
@@ -194,10 +192,11 @@ class Worker {
     return { kind, text };
   }
 
-  send(kind: Kind, text: string): void {
+  /** Resolves when the worker has taken it, so that one that never reads can't fill the host's memory. */
+  async send(kind: Kind, text: string): Promise<void> {
     try {
       this.#in.write(frame(kind, text));
-      void Promise.resolve(this.#in.flush()).catch(() => {});
+      await this.#in.flush();
     } catch { /* it has just died; the reader says so */ }
   }
 
@@ -216,6 +215,12 @@ class Worker {
       const f = readFileSync(`/proc/${this.pid}/statm`, "utf8").split(" ");
       return { all: (Number(f[1]) * 4096) / MB, own: ((Number(f[1]) - Number(f[2])) * 4096) / MB };
     } catch { return { all: 0, own: 0 }; }
+  }
+
+  /** How the process ended, or "" while it runs. bubblewrap reports the worker's signal N as code 128 + N. */
+  get ended(): string {
+    if (this.proc.signalCode) return String(this.proc.signalCode);
+    return this.proc.exitCode === null ? "" : this.proc.exitCode === 137 ? "SIGKILL" : "code " + this.proc.exitCode;
   }
 
   kill(): void {
@@ -283,7 +288,7 @@ export class Engine {
       for (let i = 0; i < 2 && !w && !why; i++) {
         const x = this.#next ?? new Worker(l, this.#o);
         this.#next = null;
-        if ((await Promise.race([x.ready.then(() => true, () => false), halted.then(() => true)])) && !x.exit) w = x;
+        if ((await Promise.race([x.ready.then(() => true, () => false), halted.then(() => true)])) && !x.ended) w = x;
         else x.kill();
       }
       if (!w && !why) throw new Error("the engine's process did not start");
@@ -302,18 +307,18 @@ export class Engine {
           timer = setTimeout(watch, Math.max(1, Math.min(10, l.wallMs - wall, (l.cpuMs - r.cpuMs) / 2)));
         };
         timer = setTimeout(watch, 2);
-        box.send(Kind.Job, JSON.stringify({ code: code.toWellFormed(), parseOnly, outputLimit: l.output, functions: this.#o.functions ?? [], owned: this.#o.owned ?? false } satisfies Job));
+        await Promise.race([halted, box.send(Kind.Job, JSON.stringify({ code: code.toWellFormed(), parseOnly, outputLimit: l.output, functions: this.#o.functions ?? [], owned: this.#o.owned ?? false } satisfies Job))]);
         while (!why) {
           const f = await Promise.race([box.read(), halted]);
           if (!f) break;
           if (f.kind === Kind.Output) {
             printed += Buffer.byteLength(f.text);
             if (printed > l.output) halt("output");
-            else output.push(f.text);
+            else if (f.text) output.push(f.text);
           } else if (f.kind === Kind.Call) {
             const [method, ...args] = readCall(f.text);
             const a = await Promise.race([answer(host, method, args, clock, abort.signal), halted]);
-            if (a !== null) box.send(Kind.Answer, a);
+            if (a !== null) await Promise.race([halted, box.send(Kind.Answer, a)]);
           } else if (f.kind === Kind.Done) {
             done = readDone(f.text);
             break;
@@ -337,8 +342,8 @@ export class Engine {
     } else if (!r.error && w) {
       await Promise.race([w.proc.exited, Bun.sleep(500)]);
       // Nobody but the kernel's memory limit kills the worker with SIGKILL when the host didn't.
-      if (w.exit?.code === 137 || w.exit?.signal === "SIGKILL") limit(r, "engine.MaxIsolateMemory", `Maximum engine memory of ${l.memory} bytes exceeded.`);
-      else r.error = `the engine's process ended (${w.exit ? (w.exit.signal ?? "code " + w.exit.code) : "no answer"})`;
+      if (w.ended === "SIGKILL") limit(r, "engine.MaxIsolateMemory", `Maximum engine memory of ${l.memory} bytes exceeded.`);
+      else r.error = `the engine's process ended (${w.ended || "no answer"})`;
     }
     // Nothing of a run reaches the next one: the process goes, unless it is kept for a measurement.
     if (w && this.#o.reuse && done && !why) this.#next = w;

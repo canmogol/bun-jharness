@@ -9,6 +9,9 @@
   // What JHarness's engine doesn't offer. ShadowRealm matters most: in Bun a new realm has all of Bun in it.
   for (const k of ['ShadowRealm', 'WebAssembly', 'SharedArrayBuffer', 'Atomics', 'Temporal', 'performance', 'Loader', '$vm']) delete G[k];
 
+  // A stack hook would be handed functions of the worker's own realm.
+  defineProperty(Err, 'prepareStackTrace', {value: undefined, writable: false, configurable: false});
+
   // Date is as coarse as JHarness's: whole seconds.
   const D = Date, now = D.now, coarse = () => floor(now() / 1000) * 1000;
   const Coarse = new Proxy(D, {
@@ -72,5 +75,5 @@
       return [typeof e === 'object' && e !== null ? show(e) : Str(e), '', 0];
     } catch { return ['an error that has no text', '', 0]; }
   };
-  return {names, values, text, describe, define};
+  return {names, values, text, describe, define, noImport: () => new TypeError('there is no import() here')};
 })

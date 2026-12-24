@@ -43,21 +43,25 @@ interface Realm {
   text: (v: unknown) => string | null;
   describe: (e: unknown) => [message: string, stack: string, line: number];
   define: (functions: string) => void;
+  noImport: () => Error;
 }
-interface Box { context: vm.Context; realm: Realm }
+interface Box { context: vm.Context; realm: Realm; options: (filename: string) => vm.RunningScriptOptions }
 
 function fresh(without: Set<string>): Box {
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY as unknown as object);
-  const make = vm.runInContext(realmText, context, { filename: "jharness-realm.js" }) as (...a: unknown[]) => Realm;
+  let realm: Realm | undefined;
+  // Without this, import() rejects with an error of the worker's own realm, whose constructor leads to all of Bun.
+  const options = (filename: string) => ({ filename, importModuleDynamically: () => { throw realm?.noImport(); } }) as vm.RunningScriptOptions;
+  const make = vm.runInContext(realmText, context, options("jharness-realm.js")) as (...a: unknown[]) => Realm;
   const raw = (call: string): string => {
     send(Kind.Call, wellFormed(call));
     return receive(Kind.Answer);
   };
-  const realm = make(raw, print, shimText.trim(), fnText.trim());
+  realm = make(raw, print, shimText.trim(), fnText.trim());
   const bind = realm.names.filter((k) => !without.has(k) && /^[A-Za-z_$][\w$]*$/.test(k));
-  const set = vm.runInContext(`let {${bind.join(",")}} = {}; (v) => { ({${bind.join(",")}} = v); }`, context) as (v: unknown) => void;
+  const set = vm.runInContext(`let {${bind.join(",")}} = {}; (v) => { ({${bind.join(",")}} = v); }`, context, options("jharness-realm.js")) as (v: unknown) => void;
   set(realm.values);
-  return { context, realm };
+  return { context, realm, options };
 }
 
 let room = 0;
@@ -75,7 +79,7 @@ function run(job: Job): Done {
   room = job.outputLimit;
   const without = new Set<string>();
   for (;;) {
-    const { context, realm } = prepared ?? fresh(without);
+    const { context, realm, options } = prepared ?? fresh(without);
     prepared = null;
     try {
       realm.define(JSON.stringify(job.functions));
@@ -83,7 +87,7 @@ function run(job: Job): Done {
         new vm.Script(job.code, { filename: "agent.js" });
         return { ok: true, value: null, error: "", line: 0 };
       }
-      const v: unknown = vm.runInContext(job.code, context, { filename: "agent.js" });
+      const v: unknown = vm.runInContext(job.code, context, options("agent.js"));
       drainMicrotasks();
       const t = realm.text(v);
       drainMicrotasks();

@@ -1,7 +1,7 @@
 // jsbox runs one script in the engine and prints one JSON object: for the hostile tests, each in its own process.
 //
 //   jsbox [flags] FILE.js   (- for stdin)
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Engine, PROFILES, type Host, type Options } from "../engine.ts";
@@ -30,6 +30,7 @@ const host: Host = async (method, args) => {
     }
     case "readFile":
       try { return reply("value", readFileSync(join(f.ws, p), "utf8")); } catch { return reply("error", "no such file: " + p); }
+    case "big": return reply("value", "x".repeat(MB));
     case "listFiles":
       await Bun.sleep(20);
       return reply("value", '{"files":[],"truncated":false}');
@@ -39,25 +40,29 @@ const host: Host = async (method, args) => {
 const rss = (pid: number | "self", key: string): number => {
   try { return Number(new RegExp(key + ":\\s+(\\d+)").exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0) / 1024; } catch { return 0; }
 };
-/** Does a process's own memory hold this text? The host may read its worker's memory; the worker can't read the host's. */
+/** Does a process's memory hold this text? The host is the worker's ancestor, so Yama lets it look. */
 function holds(pid: number, text: string): boolean {
-  const r = Bun.spawnSync(["python3", "-I", "-c", `
-import sys,re
-t=sys.argv[2].encode(); f=0; m=open('/proc/'+sys.argv[1]+'/mem','rb',0)
-for l in open('/proc/'+sys.argv[1]+'/maps'):
-    a,p=l.split()[:2]; s,e=(int(x,16) for x in a.split('-'))
-    if p[0]!='r' or '/engine' in l or '[v' in l: continue
-    try:
-        while s<e:
-            m.seek(s); b=m.read(min(e-s,1<<26)); s+=len(b)
-            if not b: break
-            f=f or t in b or sys.argv[2].encode('utf-16-le') in b
-    except OSError: pass
-print('yes' if f else 'no')`, String(pid), text]);
-  const o = r.stdout.toString().trim();
-  if (o !== "yes" && o !== "no") throw new Error("scan failed: " + r.stderr.toString().slice(-300));
-  return o === "yes";
+  const mem = openSync(`/proc/${pid}/mem`, "r"), forms = [Buffer.from(text), Buffer.from(text, "utf16le")], b = Buffer.alloc(64 * MB);
+  let read = 0, found = false;
+  for (const l of readFileSync(`/proc/${pid}/maps`, "utf8").split("\n")) {
+    const m = /^([0-9a-f]+)-([0-9a-f]+) r\S+ \S+ \S+ \S+\s*(.*)$/.exec(l);
+    if (!m || m[3]!.startsWith("[v") || m[3]!.startsWith("/")) continue;
+    for (let at = BigInt("0x" + m[1]), end = BigInt("0x" + m[2]); at < end && !found; ) {
+      let n = 0;
+      if (end - at > 1n << 30n) break; // a reservation, not memory in use; smaller pieces of it are listed on their own
+      try { n = readSync(mem, b, 0, Number(end - at < BigInt(b.length) ? end - at : BigInt(b.length)), at as unknown as number); } catch { break; }
+      if (!n) break;
+      found = forms.some((f) => b.subarray(0, n).includes(f));
+      at += BigInt(n);
+      read += n;
+    }
+  }
+  closeSync(mem);
+  if (read < MB) throw new Error("the memory could not be read");
+  scanned = read;
+  return found;
 }
+let scanned = 0;
 
 const code = positionals[0] === "-" || !positionals[0] ? await Bun.stdin.text() : readFileSync(positionals[0], "utf8");
 const limits = { ...PROFILES.main, cpuMs: Number(f.cpu) * 1000, wallMs: Number(f.wall) * 1000, heap: Number(f.heap) * MB, memory: Number(f.mem) * MB };
