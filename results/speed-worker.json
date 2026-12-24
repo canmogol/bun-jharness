@@ -1,0 +1,65 @@
+{
+ "mode": "speed",
+ "bun": "1.5.0",
+ "load": 4.24,
+ "cpu": "Intel Core Processor (Haswell, no TSX)",
+ "engine": "worker",
+ "cases": {
+  "input-text": {
+   "first": 5.1,
+   "median": 1.47,
+   "worst": 4.51,
+   "runs": 20,
+   "value": "5000030"
+  },
+  "json-parse": {
+   "first": 57.65,
+   "median": 55.5,
+   "worst": 92.19,
+   "runs": 20,
+   "value": "44643 5044660"
+  },
+  "json-stringify": {
+   "first": 24.69,
+   "median": 26.98,
+   "worst": 46.7,
+   "runs": 20,
+   "value": "5004891"
+  },
+  "loop": {
+   "first": 2261.66,
+   "median": 2239.21,
+   "worst": 2262.58,
+   "runs": 20,
+   "value": "981709856"
+  },
+  "records": {
+   "first": 72.51,
+   "median": 72.23,
+   "worst": 90.15,
+   "runs": 20,
+   "value": "4984"
+  },
+  "regex": {
+   "first": 50.72,
+   "median": 56.6,
+   "worst": 73.42,
+   "runs": 20,
+   "value": "214287 5000030 0"
+  },
+  "split": {
+   "first": 40.5,
+   "median": 42,
+   "worst": 52.79,
+   "runs": 20,
+   "value": "{\"200\":71429,\"undefined\":1}"
+  },
+  "stat-1000": {
+   "first": 126.41,
+   "median": 91.93,
+   "worst": 127.09,
+   "runs": 20,
+   "value": "1000"
+  }
+ }
+}

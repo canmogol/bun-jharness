@@ -1,0 +1,58 @@
+{
+ "input-text": {
+  "first": 6,
+  "median": 4.0,
+  "worst": 13,
+  "runs": 20,
+  "errors": []
+ },
+ "json-parse": {
+  "first": 633,
+  "median": 586.0,
+  "worst": 655,
+  "runs": 20,
+  "errors": []
+ },
+ "json-stringify": {
+  "first": 323,
+  "median": 199.0,
+  "worst": 313,
+  "runs": 20,
+  "errors": []
+ },
+ "loop": {
+  "first": 2099,
+  "median": 1918.0,
+  "worst": 1941,
+  "runs": 20,
+  "errors": []
+ },
+ "records": {
+  "first": 732,
+  "median": 241.5,
+  "worst": 485,
+  "runs": 20,
+  "errors": []
+ },
+ "regex": {
+  "first": 638,
+  "median": 141.5,
+  "worst": 336,
+  "runs": 20,
+  "errors": []
+ },
+ "split": {
+  "first": 217,
+  "median": 70.5,
+  "worst": 180,
+  "runs": 20,
+  "errors": []
+ },
+ "stat-1000": {
+  "first": 213,
+  "median": 136.0,
+  "worst": 189,
+  "runs": 20,
+  "errors": []
+ }
+}

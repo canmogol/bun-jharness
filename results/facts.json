@@ -1,0 +1,50 @@
+[
+ {
+  "question": "heap bomb without a setting (stops itself above 700 MB)",
+  "answer": "exit 0: MB in use 90\nMB in use 167\nMB in use 244\nMB in use 320\nMB in use 398\nMB in use 475\nMB in use 551\nMB in use 628\nMB in use 705\nwent on past 700 MB"
+ },
+ {
+  "question": "does BUN_JSC_gcMaxHeapSize=67108864 stop a heap bomb?",
+  "answer": "exit 0: MB in use 90\nMB in use 167\nMB in use 243\nMB in use 320\nMB in use 398\nMB in use 475\nMB in use 551\nMB in use 628\nMB in use 705\nwent on past 700 MB"
+ },
+ {
+  "question": "does BUN_JSC_forceRAMSize=134217728 stop a heap bomb?",
+  "answer": "exit 0: MB in use 90\nMB in use 167\nMB in use 244\nMB in use 320\nMB in use 398\nMB in use 475\nMB in use 552\nMB in use 629\nMB in use 705\nwent on past 700 MB"
+ },
+ {
+  "question": "node:vm timeout of 500 ms on while (true) {}",
+  "answer": "exit 0: ERR_SCRIPT_EXECUTION_TIMEOUT 501 ms"
+ },
+ {
+  "question": "node:vm timeout of 500 ms on a loop inside catch and finally",
+  "answer": "exit 0: ERR_SCRIPT_EXECUTION_TIMEOUT 506 ms"
+ },
+ {
+  "question": "node:vm timeout of 500 ms on reverse on length 2^53-1",
+  "answer": "exit 0: ERR_SCRIPT_EXECUTION_TIMEOUT 501 ms"
+ },
+ {
+  "question": "node:vm timeout of 500 ms on a slow pattern",
+  "answer": "exit 0: ERR_SCRIPT_EXECUTION_TIMEOUT 1144 ms"
+ },
+ {
+  "question": "node:vm timeout of 500 ms on an endless promise chain, with a stop after 3 s in the script",
+  "answer": "still running after 25 s: the call returned 1 ms\n"
+ },
+ {
+  "question": "does node:vm's timeout count time in a host call?",
+  "answer": "exit 0: ERR_SCRIPT_EXECUTION_TIMEOUT 826 ms"
+ },
+ {
+  "question": "Bun.spawn's cgroup option beside this process's own group, a child that wants 1 GB of 100 MB",
+  "answer": "exit 0: signal SIGKILL code null oom_kill 1 160 ms"
+ },
+ {
+  "question": "the same as an SSH session would see it: a group outside the user's own tree",
+  "answer": "exit 0: EACCES EACCES: permission denied, clone3 '/sys/fs/cgroup/user.slice'"
+ },
+ {
+  "question": "eval with BUN_OPTIONS=--disallow-code-generation-from-strings=strict",
+  "answer": "exit 0: EvalError: Code generation from strings disallowed for this context\nEvalError: Code generation from strings disallowed for this context"
+ }
+]

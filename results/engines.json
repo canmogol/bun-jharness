@@ -1,0 +1,54 @@
+{
+ "mode": "engines",
+ "bun": "1.5.0",
+ "load": 2.5,
+ "cpu": "Intel Core Processor (Haswell, no TSX)",
+ "create": {
+  "first": 38.86,
+  "median": 38.37,
+  "worst": 44.81,
+  "runs": 20
+ },
+ "firstRun": {
+  "first": 3.17,
+  "median": 2.35,
+  "worst": 4.04,
+  "runs": 20
+ },
+ "fresh process, spare ready": {
+  "first": 4.97,
+  "median": 3.18,
+  "worst": 7.74,
+  "runs": 20
+ },
+ "fresh process, no spare": {
+  "first": 35.99,
+  "median": 40.49,
+  "worst": 46.25,
+  "runs": 20
+ },
+ "fresh context, same process": {
+  "first": 1.44,
+  "median": 0.94,
+  "worst": 2.64,
+  "runs": 20
+ },
+ "create without a cgroup": {
+  "first": 26.33,
+  "median": 21.15,
+  "worst": 25.95,
+  "runs": 20
+ },
+ "create without any lock": {
+  "first": 14.96,
+  "median": 15.16,
+  "worst": 21.3,
+  "runs": 20
+ },
+ "node:vm in the host": {
+  "first": 4.07,
+  "median": 0.97,
+  "worst": 2.73,
+  "runs": 20
+ }
+}
