@@ -111,3 +111,11 @@ dist
 
 # TernJS port file
 .tern-port
+
+# the spike's tools, builds and scratch files
+tools/
+bin/
+work/
+__pycache__/
+*.node
+.cache/

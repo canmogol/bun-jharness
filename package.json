@@ -1,0 +1,7 @@
+{
+  "name": "bun-jharness",
+  "version": "0.0.4-bun-spike",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "@types/bun": "1.5.0" }
+}

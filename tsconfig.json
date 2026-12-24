@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "lib": ["ESNext"], "target": "ESNext", "module": "Preserve", "moduleResolution": "bundler", "moduleDetection": "force",
+    "types": ["bun"], "strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "noFallthroughCasesInSwitch": true,
+    "allowImportingTsExtensions": true, "verbatimModuleSyntax": true, "skipLibCheck": true, "noEmit": true
+  },
+  "include": ["src", "probes", "bench/*.ts"]
+}
