@@ -65,6 +65,8 @@ export interface Options {
   owned?: boolean;
   env?: Record<string, string>;
   functions?: Job["functions"];
+  /** For tests, which run in Bun itself: the engine's program. */
+  program?: string;
 }
 
 /** The worker's program: beside this one, or this one itself with a flag. */
@@ -126,7 +128,7 @@ class Worker {
       BUN_JSC_forceRAMSize: String(2 * l.heap), BUN_JSC_useWasm: "0", BUN_JSC_useShadowRealm: "0",
       BUN_JSC_numberOfGCMarkers: "2", ...o.env,
     };
-    const prog = program();
+    const prog = o.program ? [realpathSync(o.program)] : program();
     let argv: string[];
     const stdio: ["pipe", "pipe", "ignore", ...number[]] = ["pipe", "pipe", "ignore"];
     let filter = -1;

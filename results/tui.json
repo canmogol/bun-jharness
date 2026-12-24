@@ -1,0 +1,82 @@
+[
+ {
+  "check": "starts",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "streams after Enter",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "typed text shows while output streams",
+  "ok": true,
+  "note": "ms to show, tmux included: [7, 6, 5, 6]; stream went from line 5 to 7"
+ },
+ {
+  "check": "the stream didn't stop meanwhile",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "resize to 60 columns",
+  "ok": true,
+  "note": "5 ms; prompt text kept"
+ },
+ {
+  "check": "resize to 110 columns",
+  "ok": true,
+  "note": "253 ms"
+ },
+ {
+  "check": "still streaming after resizes",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "a pasted text of 51 lines goes into the prompt whole",
+  "ok": true,
+  "note": "its line breaks sent nothing"
+ },
+ {
+  "check": "Esc stops the stream",
+  "ok": true,
+  "note": "40 ms"
+ },
+ {
+  "check": "nothing streams after it",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "the prompt was sent whole",
+  "ok": true,
+  "note": "529 of 529 characters"
+ },
+ {
+  "check": "every streamed line is in the scrollback once and in order",
+  "ok": true,
+  "note": "23 lines"
+ },
+ {
+  "check": "Ctrl+C stops, then quits",
+  "ok": true,
+  "note": ""
+ },
+ {
+  "check": "a key shows within 100 ms: nothing else running",
+  "ok": true,
+  "note": "ms {\"median\": 0.4, \"p95\": 1.4, \"worst\": 2.7, \"lost\": 0}"
+ },
+ {
+  "check": "a key shows within 100 ms: 5 MB of JSON parsed every 50 ms in the same thread",
+  "ok": true,
+  "note": "ms {\"median\": 0.9, \"p95\": 18.1, \"worst\": 26.8, \"lost\": 0}"
+ },
+ {
+  "check": "a key shows within 100 ms: the same in another thread",
+  "ok": true,
+  "note": "ms {\"median\": 0.3, \"p95\": 2.0, \"worst\": 3.1, \"lost\": 0}"
+ }
+]

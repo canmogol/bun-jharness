@@ -13,5 +13,7 @@ bun build --compile --bytecode $SAFE --outfile bin/jharness-engine src/worker/ma
 bun build --compile $SAFE --outfile bin/jsbox src/cli/jsbox.ts > /dev/null
 bun build --compile $SAFE --outfile bin/bench src/cli/bench.ts src/quickjs-thread.ts > /dev/null
 bun build --compile --bytecode $SAFE $STRICT --outfile bin/bun-jharness src/cli/bun-jharness.ts > /dev/null
+bun build --compile $SAFE --outfile bin/tui src/cli/tui.ts > /dev/null
 mkdir -p bin/aot && ln -sf ../jharness-engine bin/aot/jharness-engine
 bun compile $SAFE $STRICT --outfile bin/aot/bun-jharness src/cli/bun-jharness.ts > /dev/null
+bun build --compile $SAFE --outfile bin/bridge probes/bridge.ts > /dev/null # for the sandbox probe
