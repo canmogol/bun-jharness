@@ -112,7 +112,7 @@ export class HostSockets {
   covered(emptied: readonly string[], boundBack: readonly string[], allowed: readonly string[], shown: readonly string[] = EVERYWHERE, socket = isSocket): string[] {
     const allow = allowed.map(resolved);
     const seen = (d: string): boolean => visible(d, emptied, boundBack, shown) || underAny(d, boundBack) || boundBack.some(b => P.startsWith(b, d));
-    const out = this.#candidates(socket, seen).filter(r => !allow.includes(r) && socket(r) && visible(r, emptied, boundBack, shown));
+    const out = this.#candidates(socket, seen, p => visible(p, emptied, boundBack, shown)).filter(r => !allow.includes(r) && socket(r) && visible(r, emptied, boundBack, shown));
     if (out.length > MAX_COVERED)
       throw new OperationException(`more than ${MAX_COVERED} Unix sockets of other programs are in reach of the sandbox (${out.length});`
         + " JHarness runs nothing rather than leave some connectable");
@@ -124,7 +124,7 @@ export class HostSockets {
    * and rename it into place (ssh's control sockets do), and the kernel keeps showing the name it was bound with; and a socket
    * bound by a relative path next to another isn't placed by the listing either. Only the folder is read, not what lies below it.
    */
-  #candidates(socket: (p: string) => boolean, seen: (dir: string) => boolean): string[] {
+  #candidates(socket: (p: string) => boolean, seen: (dir: string) => boolean, inReach: (p: string) => boolean): string[] {
     const out = this.bound.map(resolved);
     // Where it really is: a socket renamed away is gone from the path it was bound through, which may be a link.
     const folders = new Set(sorted(out.flatMap(r => P.parent(r) ?? [])).map(resolved));
@@ -137,8 +137,14 @@ export class HostSockets {
           if (e.isFile() || e.isDirectory() || e.isSymbolicLink()) continue;
           const f = P.resolve(dir, e.name);
           if (socket(f)) out.push(resolved(f));
+          // Bun gives a name that isn't UTF-8 as another one, so nothing could be bound over it.
+          else if (e.name.includes("\ufffd") && inReach(f)) throw new OperationException(`the socket ${f} is in reach of the sandbox and its`
+            + " name isn't valid Unicode, so the OS sandbox can't cover it and nothing runs. Remove it, or rename it");
         }
-      } catch { /* a folder this user can't list holds nothing it can reach by name either, unless it knows the name */ }
+      } catch (e) {
+        if (e instanceof OperationException) throw e;
+        // A folder this user can't list holds nothing it can reach by name either, unless it knows the name.
+      }
     }
     return sorted(out);
   }

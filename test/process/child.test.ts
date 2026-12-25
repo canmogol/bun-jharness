@@ -94,7 +94,7 @@ describe("DescriptorSpawnTest", () => {
     expect([p.alive, p.exitCode]).toEqual([false, 137]);
     await p.killTree(false);
     expect(await read(p.stdout)).toBe(""); // the sleep is gone too, or it would hold the pipe
-    await until("the sleep's end", () => { try { return !process.kill(sleep!, 0); } catch { return true; } });
+    await until("the sleep's end", () => { try { return !process.kill(sleep!.pid, 0); } catch { return true; } });
   });
 
   // What the child wrote is kept once it ended, and a grandchild holding the pipe doesn't hold the reader.

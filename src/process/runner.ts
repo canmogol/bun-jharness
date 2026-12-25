@@ -101,7 +101,7 @@ export class Child {
     // Alive means not reaped, so its number is still its own.
     const tree = this.alive ? descendants(this.pid) : [];
     afterLook();
-    for (const pid of tree) try { process.kill(pid, "SIGKILL"); } catch { /* it ended meanwhile */ }
+    for (const p of tree) try { if (stillRuns(p)) process.kill(p.pid, "SIGKILL"); } catch { /* it ended meanwhile */ }
     this.#p.kill("SIGKILL");
     await within(this.ended, GRACE);
   }
@@ -130,24 +130,32 @@ export class Stdin {
   }
 }
 
+/** A process, by its number and when it started: a number is another's once its process ended. */
+export interface Running { readonly pid: number; readonly start: string }
+
+/** What Linux says of a process: PID (NAME) STATE PPID ...; the name may hold spaces and brackets. Null when it is gone. */
+function stat(pid: number | string): { parent: number; start: string } | null {
+  try {
+    const s = readFileSync(`/proc/${pid}/stat`, "latin1"), f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+    return { parent: Number(f[1]), start: f[19]! };
+  } catch { return null; }
+}
+/** The same of every process, or of one, on macOS. */
+const ps = (...which: string[]): (Running & { parent: number })[] =>
+  Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], { env: {}, stderr: "ignore" }).stdout.toString().split("\n").flatMap(l => {
+    const [pid, parent, ...start] = l.split(" ").filter(Boolean);
+    return parent === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), start: start.join(" ") }];
+  });
+/** Whether it is the process it was. */
+export const stillRuns = (p: Running): boolean => p.start === (process.platform === "linux" ? stat(p.pid) : ps("-p", String(p.pid))[0])?.start;
+
 /** Every process that `pid` started, and theirs, from one look at the system's list. */
-export function descendants(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  const add = (child: number, parent: number): void => void (children.get(parent)?.push(child) ?? children.set(parent, [child]));
-  if (process.platform === "linux") {
-    for (const name of readdirSync("/proc")) {
-      if (!/^\d+$/.test(name)) continue;
-      // PID (NAME) STATE PPID; the name may hold spaces and brackets.
-      try { const s = readFileSync(`/proc/${name}/stat`, "latin1"); add(Number(name), Number(s.slice(s.lastIndexOf(")") + 4).split(" ", 1)[0])); }
-      catch { /* it ended */ }
-    }
-  } else {
-    const { stdout } = Bun.spawnSync(["/bin/ps", "-axo", "pid=,ppid="], { env: {}, stderr: "ignore" });
-    for (const m of stdout.toString().matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)) add(Number(m[1]), Number(m[2]));
-  }
-  const out: number[] = [...children.get(pid) ?? []];
-  for (const p of out) out.push(...children.get(p) ?? []);
-  return out;
+export function descendants(pid: number): Running[] {
+  const all = process.platform === "linux"
+    ? readdirSync("/proc").filter(n => /^\d+$/.test(n)).flatMap(n => { const s = stat(n); return s === null ? [] : [{ pid: Number(n), ...s }]; }) : ps("-ax");
+  const children = Map.groupBy(all, p => p.parent), out = [...children.get(pid) ?? []];
+  for (const p of out) out.push(...children.get(p.pid) ?? []);
+  return out.map(({ pid, start }) => ({ pid, start }));
 }
 
 /** Reads a pipe to its end. */
@@ -640,7 +648,9 @@ export class Live {
   #said = "";
   #closed: Promise<void> | null = null;
   readonly stdin: Stdin;
+  /** Read it to its end before `close`, which ends it. */
   readonly stdout: ReadableStream<Uint8Array>;
+  readonly #closeOut: () => Promise<void>;
 
   /**
    * @param wrapped whether the process is the bubblewrap that runs the program
@@ -652,7 +662,8 @@ export class Live {
     this.#wrapped = wrapped;
     this.#on = { hides: () => false, failed: () => {}, ended: () => {}, ...on };
     this.stdin = c.stdin!;
-    this.stdout = owned(c.stdout);
+    const out = owned(c.stdout);
+    [this.stdout, this.#closeOut] = [out.stream, out.close];
     // The last 4 KB, cut only after secrets were replaced.
     this.#err = readingText(c.stderr!, new StreamRedactor(secrets), s => { this.#said = lastOf(this.#said + s, 4096); });
   }
@@ -689,34 +700,39 @@ export class Live {
       this.#on.failed(this.#said);
     }
     await this.stdin.end();
+    await this.#closeOut(); // whoever stopped reading left it open
     if (!await within(this.#err.done, 200)) this.#err.stop();
     this.#on.ended({
       executable: this.#name, exitCode: c.exitCode, durationMs: Math.floor(performance.now() - this.#t0), timedOut: false, output: "", outputTruncated: false,
     });
   }
 }
-/** What comes out of a pipe, which is closed at its end or when nobody wants the rest. */
-function owned(fd: number): ReadableStream<Uint8Array> {
+/** What comes out of a pipe, which is closed at its end, when nobody wants the rest, or by `close`: then the stream ends. */
+function owned(fd: number): { stream: ReadableStream<Uint8Array>; close(): Promise<void> } {
   const r = Bun.file(fd).stream().getReader();
-  let open = true;
-  const close = (): void => { if (open) closeSync(fd); open = false; };
-  return new ReadableStream({
-    async pull(to) {
+  let open = true, to!: ReadableStreamDefaultController<Uint8Array>;
+  const close = async (): Promise<void> => {
+    if (!open) return;
+    open = false;
+    await r.cancel().catch(() => {}); // Bun lets go of it before its number may be another's
+    closeSync(fd);
+    try { to.close(); } catch { /* cancelled, or failed */ }
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) { to = c; },
+    async pull() {
       try {
         const { done, value } = await r.read();
-        if (!done) return to.enqueue(value);
-        close();
-        to.close();
+        if (done) await close();
+        else if (open) to.enqueue(value);
       } catch (e) {
-        close();
         to.error(e);
+        await close();
       }
     },
-    async cancel() {
-      await r.cancel();
-      close();
-    },
+    cancel: close,
   });
+  return { stream, close };
 }
 
 /**

@@ -25,11 +25,12 @@ export const MAX_HEAD = 16 * 1024;
 const FAILED = 125, NOT_STARTED = 127;
 
 /**
- * How this program starts itself as the bridge: the built program with FLAG, or Bun with this file. (In a program built with
+ * How this program starts itself as the bridge: the built program with FLAG, or Bun with this file, which
+ * then reads neither .env nor bunfig.toml of the folder it runs in. (In a program built with
  * bytecode, import.meta still names the source.)
  */
 export const selfBridgeCommand = (): string[] =>
-  Bun.main.startsWith("/$bunfs/") ? [process.execPath, FLAG] : [process.execPath, "--no-env-file", import.meta.path];
+  Bun.main.startsWith("/$bunfs/") ? [process.execPath, FLAG] : [process.execPath, "--no-env-file", "--config=/dev/null", import.meta.path];
 
 /** Copies both ways until both sides are done; an error on one ends both. */
 export function join(a: Socket, b: Socket): void {

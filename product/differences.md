@@ -13,7 +13,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `engine.IsolateMemoryProtection` setting | Used | Accepted, no effect | D-301 |
 | File names that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
 | Tool files: `env` | Any name but the listed ones | Names that start with `BUN_`, in any case, are refused too | On Linux the proxy bridge that starts the tool is a Bun program and would obey them; `BUN_BE_BUN` makes it another program |
-| Deny-listed files whose name isn't UTF-8 | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, nothing runs until they are renamed | No rule can name them |
+| Names that aren't UTF-8 in the workspace: deny-listed files | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, or where a deny-listed link leads, nothing runs until they are renamed | No rule can name them |
+| Names that aren't UTF-8: another program's socket in a process's reach | A process can connect to it | Nothing runs until it is renamed or gone | The same |
 | A process's arguments that aren't valid Unicode | Passed on, changed | Refused | The program would get another text than the one checked |
 | Start-up notice about binding by descriptor | Also for glibc before 2.34, and says so | Only for bubblewrap before 0.8 | Bun hands descriptors on without glibc's help |
 | Messages that quote the system (`cannot start …`, `cannot list …`) | The JDK's words for the reason | Bun's, such as `EACCES: permission denied` | Another runtime |

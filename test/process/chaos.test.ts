@@ -4,7 +4,7 @@ import type { Event } from "../../src/events/bus.ts";
 import type { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable } from "../../src/process/executables.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import { Child, descendants, FULL_OUTPUT_CHARS, type ProcessResult, type ProcessRunner } from "../../src/process/runner.ts";
+import { Child, descendants, FULL_OUTPUT_CHARS, stillRuns, type ProcessResult, type ProcessRunner } from "../../src/process/runner.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
 import { box, failure, LINUX, policyOf, processesWith, runner, sandbox, until, type Box } from "../support/sandbox.ts";
 
@@ -45,7 +45,7 @@ describe("ProcessChaosTest", () => {
   // kill found it running.
   test("theTimeoutKillsEveryShapeOfTree", async () => {
     const shapes = { tree: "(touch STARTED; sleep 2; touch LATE) & wait", grandchild: "(sh -c 'touch STARTED; sleep 2; touch LATE') & wait",
-      detached: "(touch STARTED; sleep 2; touch LATE) & sleep 30", "own-session": "setsid sh -c 'touch STARTED; sleep 2; touch LATE' & sleep 30",
+      detached: "(touch STARTED; sleep 2; touch LATE) & sleep 30", "own-session": "/usr/bin/python3 -I -c 'import os; os.setsid(); os.system(\"touch STARTED; sleep 2; touch LATE\")' & sleep 30",
       "ignores-term": "trap '' TERM INT HUP; touch STARTED; echo ready; sleep 2; touch LATE" };
     const t0 = performance.now(), at = (shape: string, what: string): string => `${b.ws}/${shape}.${what}`;
     const runs = await Promise.all(Object.entries(shapes).map(([k, body]) =>
@@ -208,6 +208,33 @@ describe("the port's own", () => {
     h.kill("SIGKILL");
     await h.exited;
     await until("their end", async () => (await processesWith(b.ws)).length === 0, 5000);
+  });
+
+  test.if(LINUX)("a live process closed with output nobody read keeps nothing open", async () => {
+    const pipes = (): string[] => readdirSync("/proc/self/fd").flatMap(fd => { try { return readlinkSync("/proc/self/fd/" + fd); } catch { return []; } }).filter(l => l.startsWith("pipe:"));
+    const before = new Set(pipes());
+    for (const body of ["head -c 300000 /dev/zero; sleep 9", "echo x; exit 3", "exec yes"]) {
+      const l = await r.start(fixture(body), [], b.ws);
+      await Bun.sleep(150);
+      await l.close();
+      expect(pipes().filter(p => !before.has(p)), body).toEqual([]);
+      await new Response(l.stdout).arrayBuffer(); // it ends
+    }
+    const reader = await r.start(fixture("exec cat"), [], b.ws), pending = reader.stdout.getReader().read();
+    await reader.close();
+    expect((await pending).done).toBeTrue();
+    expect(pipes().filter(p => !before.has(p))).toEqual([]);
+  });
+
+  test("a kill spares a process that got the number of one that ended", async () => {
+    const p = new Child(["/bin/bash", "-c", "sleep 30 & sleep 30"], { cwd: "/", env: {}, merge: true });
+    await until("its children", () => descendants(p.pid).length > 0);
+    const [first] = descendants(p.pid);
+    expect(stillRuns(first!)).toBeTrue();
+    // One look earlier, the number was another's.
+    expect(stillRuns({ ...first!, start: first!.start + "0" })).toBeFalse();
+    await p.killTree(false);
+    await until("their end", () => !stillRuns(first!));
   });
 
   // The same child again and again, some timed out, some cancelled by a kill: no descriptor, process or file of theirs is left.

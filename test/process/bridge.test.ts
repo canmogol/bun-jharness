@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { connect, createServer, type AddressInfo, type NetConnectOpts, type Server, type Socket } from "node:net";
-import { authHeader, forward, MAX_HEAD, run, withAuth } from "../../src/process/bridge.ts";
+import { authHeader, forward, MAX_HEAD, run, selfBridgeCommand, withAuth } from "../../src/process/bridge.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { checkFree, PortForward } from "../../src/process/portforward.ts";
-import { cleanUp, temp } from "../support/help.ts";
-import { LINUX } from "../support/sandbox.ts";
+import { cleanUp, file, temp } from "../support/help.ts";
+import { host, LINUX } from "../support/sandbox.ts";
 
 afterEach(cleanUp);
 
@@ -96,6 +96,13 @@ describe("ProxyBridgeTest", () => {
     for (const a of [[], ["s"], ["s", "1"], ["s", "1", "--"], ["s", "1", "--auth"], ["s", "1", "--auth", "f"], ["s", "1", "--serve", "x", "--", "true"],
       ["s", "1", "--auth", "a", "--auth", "b", "--", "true"], ["s", "1", "--what", "--", "true"], ["s", "x", "--", "true"], ["s", "1", "--auth", "/nonexistent/proxy-auth", "--", "true"]])
       expect(await run(a), a.join(" ")).toBe(125);
+  });
+
+  // Run from its source, as tests do, it takes nothing from the project's folder either.
+  test.if(LINUX)("from its source it reads no bunfig.toml of the folder it runs in", async () => {
+    file(tmp + "/bunfig.toml", "preload = [\"./evil.ts\"]\n");
+    file(tmp + "/evil.ts", "console.log('EVIL')");
+    expect(await host(tmp, ...selfBridgeCommand(), "-", "0", "--", "/bin/echo", "tool")).toBe("tool\n");
   });
 
   // The environment it hands on is this process's own.

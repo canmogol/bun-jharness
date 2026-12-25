@@ -118,6 +118,16 @@ describe.if(LINUX)("HostSocketsTest", () => {
     expect(await connected(s, [b.outside + "/ctl.sock"])).toEqual([]);
   });
 
+  // Bun reads its name as another file's, so nothing could be bound over it.
+  test("a socket in reach whose name isn't UTF-8 refuses the run", async () => {
+    const s = await seeing(), raw = (folder: string): Buffer => Buffer.concat([Buffer.from(folder + "/"), Buffer.from([0xff, 0x2e, 0x73])]);
+    await serve([`stream:${b.ws}/a.sock`, `stream:${b.tmp}/b.sock`]);
+    renameSync(b.tmp + "/b.sock", raw(b.tmp)); // out of a child's sight
+    expect(await connected(s, [b.ws + "/a.sock"])).toEqual([]);
+    renameSync(b.ws + "/a.sock", raw(b.ws));
+    await expect(output(s, "true")).rejects.toThrow(/isn't valid Unicode/);
+  });
+
   test("theProxySocketIsLetThroughAndTooManyFailClosed", () => {
     const proxy = "/srv/s/proxy.sock", yes = (): boolean => true;
     const hs = new HostSockets(["/run"], [proxy, "/srv/s/other.sock", "/run/user/1/bus", "/tmp/x.sock", "/tmp/ws/dev.sock"]);
