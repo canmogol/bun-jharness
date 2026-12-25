@@ -129,7 +129,7 @@ times(8000, () => {
   const text = mutate(g.of([...AUTHORITIES, "a:443", "[::1]:443", "::1:443", "example.com:65535", "example.com:00443", "[a:b]:1", "a\nb:1"]), [":", "[", "]", "0", "9"]);
   ask({ kind: "hostport", text, port: -1 }, () => { const h = Proxy.hostPort(text); return h ? `HostPort[host=${h.host}, port=${h.port}]` : "null"; });
   const n = mutate(g.of(["0", "5", " 12\t", "000123456789012", "123456789012345", "-1", "+1", "1 2", ""]), [" ", "\t", "0", "x", "\v", "٣"], 2);
-  ask({ kind: "length", text: n }, () => String(contentLength(n)));
+  ask({ kind: "length", text: n }, () => String(BigInt(contentLength(n))));
   const r = mutate(g.of(["GET", "CONNECT", "POSTPOSTPOSTPOSTPOSTPOST", "", "get"]) + " " + url() + g.of([" HTTP/1.1", "", " x y"]), [" ", "@", "\x01", "\t", "\u2003", "\x7f"]);
   ask({ kind: "summary", text: r }, () => `${Proxy.requestSummary(r)} ${Proxy.summaryHost(r)}`);
   const head = mutate(["GET / HTTP/1.1", ...some(["A: b", "A:b", "a : b", " folded", "\tfolded", "nocolon", ": x", "Proxy-Authorization: x", "proxy-authorization: y", "X: \t v \t", "X-é: 1", "X: é\x01", "", "a(b: c", "x:"], 0, 4)].join("\r\n"), ["\r", "\n", "\r\n", ":", " ", "\0"], 1).replace(/(\r\n)+$/, "").replace(/\r\n\r\n[^]*/, "") || "x";

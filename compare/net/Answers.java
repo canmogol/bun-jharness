@@ -112,7 +112,8 @@ public final class Answers {
                 yield b + Files.readString(f);
             }
             case "hostport" -> "" + EgressProxy.HostPort.parse(text, q.get("port").asInt());
-            case "length" -> "" + EgressProxy.contentLength(text);
+            // As a double, which is exact up to 9 PB.
+            case "length" -> "" + (long) (double) EgressProxy.contentLength(text);
             case "summary" -> EgressProxy.requestSummary(text) + " " + EgressProxy.summaryHost(text);
             case "head" -> {
                 EgressProxy.Head h;

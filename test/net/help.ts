@@ -22,7 +22,7 @@ export const resolve: NonNullable<Options["resolve"]> = async host => {
 };
 export const always = (answer: Answer): Prompter => async () => ({ answer });
 
-export interface Started { readonly proxy: EgressProxy; readonly events: Event[]; readonly tmp: string; readonly project: string; types(): string[]; of(type: string): Event[] }
+export interface Started { readonly proxy: EgressProxy; readonly bus: EventBus; readonly events: Event[]; readonly tmp: string; readonly project: string; types(): string[]; of(type: string): Event[] }
 /** A proxy with the user's rules as given, whose project is `tmp`/ws. */
 export async function start(general: string, { trusted = true, prompter = null, turn = 1, ...more }: { trusted?: boolean; prompter?: Prompter | null; turn?: number } & Partial<Options> = {}): Promise<Started> {
   const tmp = temp(), g = file(join(tmp, "home/.jharness/network.rules"), general), project = join(tmp, "ws/.jharness/network.rules");
@@ -32,7 +32,7 @@ export async function start(general: string, { trusted = true, prompter = null, 
     rules: () => ({ general: load(g), project: load(project), trusted }), prompter, bus, origin: () => main(turn), projectRules: project, resolve, ...more,
   });
   later(() => proxy.close());
-  return { proxy, events, tmp, project, types: () => events.map(e => e.type).filter(t => t.startsWith("network.")), of: type => events.filter(e => e.type === type) };
+  return { proxy, bus, events, tmp, project, types: () => events.map(e => e.type).filter(t => t.startsWith("network.")), of: type => events.filter(e => e.type === type) };
 }
 export const auth = (c: Credentials): string => `Proxy-Authorization: ${basic(c)}\r\n`;
 
