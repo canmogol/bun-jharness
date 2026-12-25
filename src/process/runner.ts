@@ -303,7 +303,7 @@ const ENV_NAMES: ReadonlySet<string> = new Set([
   "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
 ]);
 /** How git gets the proxy without argv (spec 017). */
-const GIT_CONFIG_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_[0-9]{1,3}$/;
+const GIT_CONFIG_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_[0-9]{1,2}$/;
 
 export function checkArgs(args: readonly string[]): void {
   if (args.length > MAX_ARGS) throw new RangeError(`too many arguments: ${args.length} (at most ${MAX_ARGS})`);
