@@ -15,8 +15,8 @@ export const glob = (g: string, ignoreCase = false): RegExp => pattern(source(g)
 /** The regular expression of a glob, without its ends. */
 export function source(g: string): string {
   const cs = [...g];
-  const fail = (what: string, at: number): never => { throw new GlobError(what, g, cs.slice(0, at).join("").length); };
-  let out = "", inGroup = false, i = 0;
+  const fail = (what: string, at: number): never => { throw new GlobError(what, g, at < cs.length ? cs.slice(0, at + 1).join("").length - 1 : g.length); };
+  let out = "", inGroup = false, i = 0, unclosed = -1;
   while (i < cs.length) {
     const c = cs[i++]!;
     switch (c) {
@@ -41,11 +41,13 @@ export function source(g: string): string {
           const end = cs[i++];
           if (end === undefined || end === "]") { set += literal("-"); closed = end === "]"; break; }
           if (end.codePointAt(0)! < start!.codePointAt(0)!) fail("Invalid range", i - 3);
+          // The JDK leaves both as they are in its regular expression, where the class then doesn't end.
+          if (end === "[" || end === "\\") unclosed = i - 1;
           set += "-" + literal(end);
           start = null;
         }
         if (!closed) fail("Missing ']", i - 1);
-        if (set === "") fail("Empty class", i - 1);
+        if (set === "") unclosed = i - 1;
         // Not as the JDK's intersection with [^/]: Bun 1.5.0 takes milliseconds to compile one.
         out += not ? `[^\\/${set}]` : `(?!\\/)[${set}]`;
         break;
@@ -69,5 +71,6 @@ export function source(g: string): string {
     }
   }
   if (inGroup) fail("Missing '}", i - 1);
+  if (unclosed >= 0) fail("Unclosed character class", unclosed);
   return out;
 }

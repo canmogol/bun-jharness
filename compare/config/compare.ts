@@ -32,8 +32,8 @@ const times = (n: number, f: (i: number) => void): void => { for (let i = 0; i <
 function shape(v: object): Record<string, unknown> {
   const o = { ...v } as Record<string, unknown>;
   if ("settle" in o) { o["maxWait"] = o["wait"]; delete o["wait"]; }
-  if ("tokenSecret" in o) return { args: [], env: {}, secretEnv: {}, writable: [], ...o };
-  if ("secretEnv" in o) return { tokenSecret: null, ...o };
+  if ("timeout" in o && "tokenSecret" in o) return { args: [], env: {}, secretEnv: {}, writable: [], ...o };
+  if ("timeout" in o && "secretEnv" in o) return { tokenSecret: null, ...o };
   if ("languageServers" in o && "checks" in o) return { ...o, mcp: { servers: o["mcp"] }, languageServers: { servers: o["languageServers"] } };
   return o;
 }

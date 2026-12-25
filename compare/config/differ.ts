@@ -5,8 +5,10 @@ import { join } from "node:path";
 const same = (a: string): string => a
   // Java's words for bytes that aren't UTF-8, and how many of them.
   .replace(/Input length = \d/g, "it isn't valid UTF-8")
+  // A glob whose class doesn't end: the original shows what Java says of the regular expression it made of it.
+  .replace(/(is not a glob: )(Unclosed character class near index|[A-Z][^]* near index \d+\\a\^)[^]*$/, "$1its class doesn't end")
   // The original lists a profile's settings in another order in each run.
-  .replace(/^(no: .*models\..*is not a known setting \(known: )([a-zA-Z, ]+)\)$/, (_, start: string, list: string) => `${start}${list.split(", ").sort().join(", ")})`);
+  .replace(/^(no: [^]*models\.[^]*is not a known setting \(known: )([a-zA-Z, ]+)\)$/, (_, start: string, list: string) => `${start}${list.split(", ").sort().join(", ")})`);
 const lines = async (name: string): Promise<string[]> => (await Bun.file(join(process.argv[2]!, name)).text()).split("\n").slice(0, -1);
 const [what, java, own] = [await lines("what"), (await lines("java")).map(same), (await lines("bun")).map(same)];
 if (own.length === 0 || java.length !== own.length || what.length !== own.length) throw new Error(`${java.length} answers from Java, ${own.length} from Bun, ${what.length} questions`);

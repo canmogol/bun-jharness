@@ -48,7 +48,7 @@ public final class Answers {
             case CheckSettings.Check c ->
                 "{\"label\":" + show(c.label()) + ",\"paths\":" + show(c.paths()) + ",\"request\":" + show(c.requestJson())
                         + ",\"tool\":" + show(c.tool()) + "}";
-            case JsonNode n -> show(new ObjectMapper().convertValue(n, Object.class));
+            case JsonNode n -> show(new ObjectMapper().readValue(Json.write(n), Object.class));
             case ModelProfiles m -> {
                 Map<String, Object> own = new LinkedHashMap<>();
                 m.all().keySet().forEach(k -> own.put(k, m.instructions(k)));

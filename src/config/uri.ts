@@ -43,7 +43,7 @@ export function parse(s: string): Uri | null {
   const [, scheme = null, authority, path = "", query, fragment] = /^(?:([^/?#:]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/s.exec(s)!;
   const none = { scheme, userInfo: null, host: null, port: -1, path };
   if (scheme !== null && !/^[a-z][a-z0-9+.-]*$/i.test(scheme) || !URIC.test(query ?? "") || !URIC.test(fragment ?? "")) return null;
-  if (scheme !== null && authority === undefined && !path.startsWith("/")) return path + (query ?? "") !== "" && URIC.test(path) ? { ...none, path: "" } : null;
+  if (scheme !== null && authority === undefined && !path.startsWith("/")) return (path !== "" || query !== undefined) && URIC.test(path) ? { ...none, path: "" } : null;
   if (!PATH.test(path) || authority === "" && path === "" && query === undefined && fragment === undefined) return null;
   if (!authority) return none;
   // An escape that isn't one is refused, but for what follows a bracket.
