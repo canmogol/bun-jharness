@@ -87,11 +87,9 @@ describe("a hostile language server", () => {
     await until("it", () => s.freshFor([a]).size === 1);
     expect(s.freshFor([a]).get(a)).toHaveLength(10_000);
     expect(s.freshFor([a]).get(a)![0]!.message).toBe("long ".repeat(20).trim() + " …");
-    const { longest } = await longestWait(async () => {
-      for (let i = 0; i < 12_000; i++) say(published(join(ws, `f${i}.fake`), 1));
-      await until("the last", () => s.othersSince(0, new Set()).has(join(ws, "f11999.fake")));
-    });
-    expect(longest).toBeLessThan(400); // most of it is the test's own
+    for (let i = 0; i < 12_000; i++) say(published(join(ws, `f${i}.fake`), 1));
+    const last = new Set([join(ws, "f11999.fake")]), { longest } = await longestWait(() => until("the last", () => s.freshFor(last).size === 1));
+    expect(longest).toBeLessThan(80);
     const kept = s.othersSince(0, new Set());
     expect(kept.size).toBeWithin(5000, 10_001);
     expect([kept.has(a), kept.has(join(ws, "f0.fake"))]).toEqual([true, false]);

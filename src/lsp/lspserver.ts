@@ -77,6 +77,8 @@ export class LspServer {
   readonly #reader: (file: string) => Promise<string | null>;
   readonly #docs = new Map<string, Doc>();
   readonly #published = new Map<string, Published>();
+  /** How many diagnostics those are. */
+  #kept = 0;
   /** Files to sync once the server is ready. */
   readonly #queued = new Set<string>();
   /** Files on their way to the server, and how often: what it published before says nothing of them. */
@@ -248,7 +250,7 @@ export class LspServer {
     if (text === null) {
       if (!d) return;
       this.#docs.delete(f);
-      this.#published.delete(f);
+      this.#forget(f);
       return c.notify("textDocument/didClose", { textDocument: { uri: d.uri } });
     }
     if (d) {
@@ -258,7 +260,7 @@ export class LspServer {
       const doc: Doc = { uri: uri(f), version: 1, syncedAt: performance.now(), text, kept: false };
       this.#docs.set(f, doc);
       // A reopened file starts from version 1 again: what the server published before doesn't count.
-      this.#published.delete(f);
+      this.#forget(f);
       await c.notify("textDocument/didOpen", { textDocument: { uri: doc.uri, languageId: this.#languageId(f), version: 1, text } });
     }
     await c.notify("textDocument/didSave", { textDocument: { uri: this.#docs.get(f)?.uri ?? uri(f) } });
@@ -421,6 +423,7 @@ export class LspServer {
     // for fresh diagnostics until the deadline.
     if (version !== null && kept && kept.version !== null && version < kept.version) return;
     this.#publishedAt = performance.now();
+    this.#kept += list.length - (kept?.diagnostics.length ?? 0);
     this.#published.set(f, { diagnostics: list, at: this.#publishedAt, version, raw: open && Array.isArray(given) ? first : [] });
     this.#publishedAny = true;
     this.#forgetOldest();
@@ -428,13 +431,13 @@ export class LspServer {
   }
   /** A server may publish for any number of files: when there are too many, the oldest half of those that aren't open is forgotten. */
   #forgetOldest(): void {
-    let all = 0;
-    if (this.#published.size <= MAX_FILES) {
-      for (const p of this.#published.values()) all += p.diagnostics.length;
-      if (all <= MAX_KEPT) return;
-    }
+    if (this.#published.size <= MAX_FILES && this.#kept <= MAX_KEPT) return;
     const closed = [...this.#published].filter(([f]) => !this.#docs.has(f)).sort(([, a], [, b]) => a.at - b.at);
-    for (const [f] of closed.slice(0, closed.length / 2)) this.#published.delete(f);
+    for (const [f] of closed.slice(0, closed.length / 2)) this.#forget(f);
+  }
+  #forget(f: string): void {
+    this.#kept -= this.#published.get(f)?.diagnostics.length ?? 0;
+    this.#published.delete(f);
   }
   /** Whether the file's last publication came after its last sync and isn't for an older version. */
   #fresh(f: string): boolean {
