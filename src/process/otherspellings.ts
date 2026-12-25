@@ -8,7 +8,8 @@ import * as P from "../events/paths.ts";
 import * as Spelling from "../security/spelling.ts";
 
 const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const utf8 = (b: Uint8Array): string | null => { try { return strict.decode(b); } catch { return null; } };
+/** Text, or null when it isn't valid UTF-8. */
+export const utf8 = (b: Uint8Array): string | null => { try { return strict.decode(b); } catch { return null; } };
 
 /** A path of git's: as text, and the key of each of its names (Spelling.key), null for one that isn't UTF-8. */
 export class Name {
@@ -139,8 +140,9 @@ export class OtherSpellings {
    * The first entry below `top` that is on the disk and whose place is one with an added name's; a .jharness before the others.
    * Null for none.
    */
-  lost(top: string, same: (a: string, b: string) => boolean = samePlace): Lost | null {
+  *lost(top: string, same: (a: string, b: string) => boolean = samePlace): Generator<void, Lost | null> {
     for (const project of [true, false]) for (const r of this.#atRisk.values()) {
+      yield;
       if (r.project !== project || r.taken.length === 0 || !stands(top, r.name.shown)) continue;
       const t = r.taken.find(({ place, by }) => {
         try { return same(P.resolve(top, place), P.resolve(top, by)); }

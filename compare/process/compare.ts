@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDirectory } from "../../src/events/files.ts";
+import { atOnce } from "../../src/events/slices.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { DenyList } from "../../src/security/denylist.ts";
 import { withAuth, authHeader, MAX_HEAD } from "../../src/process/bridge.ts";
@@ -180,7 +181,7 @@ for (let i = 0; i < 4000 * k; i++) {
 for (let i = 0; i < 2000 * k; i++) {
   const s = text(["a", "b", "c", "\n", "\n", "\r", "\u2028", "x".repeat(4096), "y"], 10), q = { kind: "lines", text: s, looks: g.below(4), cutStart: chance(2), cutEnd: chance(2) };
   const c = new NameChecks(n => n.includes("a"), Infinity, q.looks);
-  ask(`lines ${JSON.stringify(q).slice(0, 300)}`, q, c.lines(s, q.cutStart, q.cutEnd, l => !c.fits(l) || c.hides(l) ? null : `<${l}>`));
+  ask(`lines ${JSON.stringify(q).slice(0, 300)}`, q, atOnce(c.lines(s, q.cutStart, q.cutEnd, l => !c.fits(l) || c.hides(l) ? null : `<${l}>`)));
 }
 const spelled = tops[0]! + "/spelled";
 for (const f of ["a/b/c", "A/x", "b", "é/a", "a/.jharness/s", "ss/x"]) make(() => { mkdirSync(dirname(join(spelled, f)), { recursive: true }); writeFileSync(join(spelled, f), "x"); });
@@ -192,7 +193,7 @@ for (let i = 0; i < 6000 * k; i++) {
   q.entries.forEach(a => o.entry(b(a)));
   q.changed.forEach(a => o.changed(b(a)));
   q.added.forEach(a => o.replacing(b(a)));
-  const l = o.lost(spelled, Spelling.same);
+  const l = atOnce(o.lost(spelled, Spelling.same));
   ask(`spellings ${JSON.stringify(q)}`, q, [o.isEmpty, o.meets, o.nothingAtRisk, l === null ? "" : [l.entry, l.place, l.by, l.project].join("|")]);
 }
 const bins = tops[0]! + "/bins";

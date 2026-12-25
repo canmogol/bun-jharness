@@ -27,3 +27,8 @@ export function atOnce<T>(work: Generator<void, T>): T {
     if (step.done) return step.value;
   }
 }
+/** For work that waits for other things too: call it between two steps, and await it when it gives something to wait for. */
+export function pacer(): () => Promise<void> | undefined {
+  let until = performance.now() + SLICE_MS;
+  return () => performance.now() < until ? undefined : new Promise<void>(r => { setImmediate(r); }).then(() => { until = performance.now() + SLICE_MS; });
+}

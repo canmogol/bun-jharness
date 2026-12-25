@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { callTimeout } from "../../src/process/calltimeout.ts";
 import { Cancel } from "../../src/process/cancel.ts";
+import { atOnce } from "../../src/events/slices.ts";
 import { MAX_LOOKS, NameChecks } from "../../src/process/namechecks.ts";
 import { authHeader, withAuth } from "../../src/process/bridge.ts";
 import { volumeType } from "../../src/process/childsandbox.ts";
@@ -32,13 +33,13 @@ describe("name checks", () => {
   test("lines that can't be checked are counted in their place", () => {
     const long = "x".repeat(5000), n = " not shown: too much text to check for names of hidden files)\n";
     let c = checks();
-    expect(c.lines("a\nsecret\nb\n", false, false, visible(c))).toBe("a\nb\n");
-    expect(c.lines(`a\n${long}\n${long}\nb`, false, false, visible(c))).toBe(`a\n(2 lines${n}b`);
-    expect(c.lines("a\nb\nc", true, true, visible(c))).toBe(`(1 line${n}b\n(1 line${n}`);
-    expect(c.lines("a\nb\n", true, true, visible(c))).toBe(`(1 line${n}b\n`);
-    expect(c.lines("", true, true, visible(c))).toBe("");
+    expect(atOnce(c.lines("a\nsecret\nb\n", false, false, visible(c)))).toBe("a\nb\n");
+    expect(atOnce(c.lines(`a\n${long}\n${long}\nb`, false, false, visible(c)))).toBe(`a\n(2 lines${n}b`);
+    expect(atOnce(c.lines("a\nb\nc", true, true, visible(c)))).toBe(`(1 line${n}b\n(1 line${n}`);
+    expect(atOnce(c.lines("a\nb\n", true, true, visible(c)))).toBe(`(1 line${n}b\n`);
+    expect(atOnce(c.lines("", true, true, visible(c)))).toBe("");
     c = checks(2);
-    expect(c.lines("a\nb\nc\nd\n", false, false, visible(c))).toBe(`(2 lines${n}c\nd\n`); // the last lines go first
+    expect(atOnce(c.lines("a\nb\nc\nd\n", false, false, visible(c)))).toBe(`(2 lines${n}c\nd\n`); // the last lines go first
   });
 });
 
@@ -72,7 +73,7 @@ test("1 MB of the worst output is read in good time", async () => {
       quick("proxy " + what, () => proxyRefused(t, 4321));
       quick("bubblewrap " + what, () => tooOld(t));
       quick("name " + what, () => [checkedName(t), withAuth(Buffer.from(t.slice(0, 16_000)), authHeader("u:p"))]);
-      quick("lines " + what, () => new NameChecks(() => false, LATER, 9).lines(t, false, false, l => l));
+      quick("lines " + what, () => atOnce(new NameChecks(() => false, LATER, 9).lines(t, false, false, l => l)));
       quick("redact " + what, () => redact(t, [t.slice(0, 64), t.slice(1, 40)]));
     }
   }

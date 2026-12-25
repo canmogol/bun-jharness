@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { atOnce } from "../../src/events/slices.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { MAX_AT_RISK, Name, OtherSpellings, samePlace, type Lost } from "../../src/process/otherspellings.ts";
 import { cleanUp, dir, file, Gen, link, temp } from "../support/help.ts";
@@ -17,7 +18,7 @@ function ask(added: string[], entries: string[], changed: string[] = [], same = 
   for (const e of entries) o.entry(bytes(e));
   if (o.meets) for (const c of changed) o.changed(bytes(c));
   for (const a of added) o.replacing(bytes(a));
-  return o.lost(top, same);
+  return atOnce(o.lost(top, same));
 }
 
 // What the original asks of this class through git (OtherSpellingsTest) is asked in git's tests.

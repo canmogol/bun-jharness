@@ -1,0 +1,572 @@
+// Typed git operations (D-008, D-039, D-055), checked and run. fetch, pull, push and clone reach HTTPS remotes through the egress proxy only
+// (spec 017); the rest never touch the network. Pull requests go through the git host's API (src/net), which gets its checked request here.
+import { closeSync, constants, lstatSync, openSync, readSync } from "node:fs";
+import { best, keysFor, parseKey, targetOf, text as keyText, type Key, type Target } from "../config/gitcredentials.ts";
+import * as Uri from "../config/uri.ts";
+import { write, type Fields } from "../events/json.ts";
+import * as P from "../events/paths.ts";
+import { pacer } from "../events/slices.ts";
+import * as Spelling from "../security/spelling.ts";
+import type { Workspace } from "../security/workspace.ts";
+import { callTimeout } from "./calltimeout.ts";
+import type { Executable } from "./executables.ts";
+import { fullName, setup, shownRepo, suggestedSecret, target, type Forge, type ForgeRepo, type Forges } from "./forge.ts";
+import { COMMITTED, GitOutputFilter, HIDDEN, STAGED, type HidesPath } from "./gitoutputfilter.ts";
+import * as Request from "./gitrequest.ts";
+import { HARDENING, KEEP_IGNORED, NETWORK, STATUS } from "./gitrequest.ts";
+import { answered, ENV, GitRuns, LOCAL } from "./gitruns.ts";
+import { changedProjectFile, configMessage, GitSwitch, prefixed, type SamePlace } from "./gitswitch.ts";
+import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownArguments, Unlisted, type RestoreLimits, type Selection } from "./gitworkfiles.ts";
+import { OperationException } from "./operationexception.ts";
+import { samePlace } from "./otherspellings.ts";
+import type { ProxyRoute } from "./policy.ts";
+import { proxyRefused, type ProcessResult, type ProcessRunner } from "./runner.ts";
+
+export { kind, network, operations, pullRead } from "./gitrequest.ts";
+
+export interface GitOptions {
+  /** How long a call may take without a timeoutMs of its own, and the most that may ask for (D-028), in ms. */
+  readonly timeoutMs: number;
+  readonly maxMs?: number;
+  /** Refuse network operations at once (D-033, D-055). */
+  readonly offline?: boolean;
+  /** From the user's git.credentials (AC-06): HOST, HOST/OWNER or HOST/OWNER/REPO (spec 134) to a token, and to its secret's name, for messages. */
+  readonly tokens?: Readonly<Record<string, string>>;
+  readonly secretNames?: Readonly<Record<string, string>>;
+  /** More GIT_CONFIG_* entries for network operations. Only tests pass any (a CA file for their local HTTPS server); sessions never do. */
+  readonly extraConfig?: readonly (readonly [string, string])[];
+  /** Spec 172: the built-in git hosts and the user's git.hosts, for pull requests. */
+  readonly forges: Forges;
+  /** For tests on a disk that tells names apart: as on one that takes other names for one. */
+  readonly samePlace?: SamePlace;
+}
+/** Spec 227: how /undo saves the files a restore is about to change. */
+export interface Undo {
+  /** The most files one call saves. */
+  readonly maxFiles: number;
+  /** The largest file it saves. */
+  readonly maxBytes: number;
+  /**
+   * Whether the agent changed this file earlier in the turn and it no longer holds what the agent left: /undo keeps one copy for each turn, so
+   * whoever's text it holds now would be lost.
+   */
+  changedSince(file: string): boolean | Promise<boolean>;
+  /** Saves these workspace-relative files; called once, right before git changes them. What it throws stops the call. */
+  save(files: readonly string[]): void | Promise<void>;
+}
+/** Spec 114: a pull request to open, checked, with the repository from the remote's push URL and the adapter for its host (spec 172). */
+export interface PullRequest {
+  readonly title: string;
+  readonly body: string | null;
+  readonly base: string;
+  readonly head: string;
+  readonly draft: boolean;
+  readonly forge: Forge;
+  readonly repo: ForgeRepo;
+}
+/** Spec 200: the repository a prList or prView reads, and its op's max or number (else 0). */
+export interface PullTarget {
+  readonly op: "prList" | "prView";
+  readonly forge: Forge;
+  readonly repo: ForgeRepo;
+  readonly max: number;
+  readonly number: number;
+}
+/** Spec 134: a git failure that looks like a missing or refused token: the message for the agent and a short one for the user. */
+export interface CredentialHint {
+  readonly op: string;
+  readonly target: string;
+  readonly key: string | null;
+  readonly secret: string | null;
+  readonly refused: boolean;
+  readonly message: string;
+  readonly notice: string;
+}
+
+/** Spec 216: ops whose output names changed files (`create mode ...`, `M\tpath`), with no file text. */
+const NAMING = ["commit", "switch", "pull"];
+/** Spec 227: the most characters of a commit message a question shows. */
+const MESSAGE_SHOWN = 200;
+/** One line for each branch of the remote; a repository can have tens of thousands. */
+const MAX_FETCH_HEAD = 64 << 20;
+/** git's words when the server wants credentials it didn't get, or refused the ones it got. */
+const AUTH_FAILED = new RegExp("could not read (Username|Password)|Authentication failed|returned error: 40[13]|Permission to [^ \\t\\n\\v\\f\\r]+ denied"
+  + "|Invalid username or (password|token)|Repository not found|terminal prompts disabled", "i");
+/**
+ * On macOS git composes accented letters in its arguments, so a name it listed as an index has it, decomposed, would mean another entry. These
+ * names are git's own and go back as they are.
+ */
+const NAMES_AS_LISTED = ["-c", "core.precomposeunicode=false"];
+
+const no = (why: string): never => { throw new OperationException(why); };
+const NOTHING_HIDDEN: HidesPath = () => false;
+const DONE = refusedWith(0, "", { timedOut: false, durationMs: 0 });
+/** What is left of a call's time for checking its output: a second at least, so that a call that used it all can say why. */
+const left = (timeoutMs: number, t0: number): number => Math.max(1000, Math.floor(timeoutMs - (performance.now() - t0)));
+function suffixed(r: ProcessResult, lines: string): ProcessResult {
+  const sep = lines === "" || r.full === "" || r.full.endsWith("\n") ? "" : "\n";
+  return { ...r, output: r.output + sep + lines, full: r.full + sep + lines };
+}
+const isHttps = (url: string): boolean => /^https:\/\//i.test(url);
+/** A URL fit to show: any user:password@ before the host is dropped. */
+export function withoutUserInfo(url: string): string {
+  const scheme = url.indexOf("://"), start = scheme < 0 ? 0 : scheme + 3, slash = url.indexOf("/", start), at = url.lastIndexOf("@", slash < 0 ? url.length : slash);
+  return at >= start ? url.slice(0, start) + url.slice(at + 1) : url;
+}
+export const basic = (token: string): string => Buffer.from("x-access-token:" + token).toString("base64");
+
+/** Result as the JSON string api.git returns; with `hint`, how the user fixes the failure (spec 134). */
+export const toJson = (r: ProcessResult, hint: string | null = null): string =>
+  write({ exitCode: r.exitCode, output: r.output, truncated: r.truncated, timedOut: r.timedOut, durationMs: r.durationMs, hint: hint ?? undefined });
+
+export class GitOperations {
+  readonly #runner: ProcessRunner;
+  readonly #git: Executable;
+  readonly #workspace: Workspace;
+  readonly #o: GitOptions;
+  readonly #max: number;
+  /** Spec 134: the parsed git.credentials keys, each with its token. */
+  readonly #tokens: readonly (readonly [Key, string])[];
+  /** Each key's secret name, for messages; never a token. */
+  readonly #secretNames: ReadonlyMap<string, string>;
+
+  constructor(runner: ProcessRunner, git: Executable, workspace: Workspace, o: GitOptions) {
+    if (git.name !== "git") throw new RangeError("not git: " + git);
+    this.#runner = runner;
+    this.#git = git;
+    this.#workspace = workspace;
+    this.#o = o;
+    this.#max = o.maxMs ?? 600_000;
+    this.#tokens = Object.entries(o.tokens ?? {}).map(([k, v]) => [parseKey(k), v]);
+    this.#secretNames = new Map(Object.entries(o.secretNames ?? {}).map(([k, v]) => [keyText(parseKey(k)), v]));
+  }
+
+  #runs(): GitRuns { return new GitRuns(this.#runner, this.#git, this.#workspace, Math.min(this.#o.timeoutMs, this.#max)); }
+  /** The time a request may take, in ms: its timeoutMs, within the limit, or the default. */
+  timeout(req: Fields): number { return callTimeout(req, this.#o.timeoutMs, this.#max); }
+  /** The argv after the hardening prefix, validated. */
+  args(req: Fields): string[] { return Request.args(req, this.#workspace); }
+  /** The workspace-relative folder a clone request will create, checked (AC-01). */
+  cloneTarget(req: Fields): string { return Request.cloneDir(req, Request.cloneUrl(req), this.#workspace); }
+  #switcher(g: GitRuns, hidden: HidesPath | null): GitSwitch { return new GitSwitch(g, this.#workspace, hidden, this.#o.samePlace ?? samePlace); }
+  /** Spec 216: a filter whose git runs share the time `t`, with these filter-driver overrides. */
+  #filter(g: GitRuns, op: string, hidden: HidesPath, t: number, filters: readonly string[] = []): GitOutputFilter {
+    return new GitOutputFilter(g.apart(op, t, filters), hidden, this.#workspace.root, this.#runner.outputChars);
+  }
+  async #workFiles(g: GitRuns, op: string, hidden: HidesPath | null, t: number): Promise<GitWorkFiles> {
+    return new GitWorkFiles(g.apart(op, t, await g.filtersOff(t)), hidden ?? NOTHING_HIDDEN, this.#workspace.root);
+  }
+  #refuseOffline(op: string): void { if (this.#o.offline) no(`offline mode: git ${op} needs the network`); }
+
+  // ---- Running ----
+
+  /**
+   * Runs a request. Spec 216 (D-250): status, diff and show leave out every path `hidden` hides, and what the others print about such files is left
+   * out too; null leaves the output as git wrote it. Spec 227: `undo` saves the files a restore changes.
+   */
+  async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<ProcessResult> {
+    const t0 = performance.now(), r = await this.#run(req, hidden, undo), op = Request.op(req);
+    // Spec 216: what commit, switch and pull print about the files they changed.
+    return hidden === null || !NAMING.includes(op) ? r : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
+  }
+  async #run(req: Fields, hidden: HidesPath | null, undo: Undo | null): Promise<ProcessResult> {
+    const op = Request.op(req);
+    if (op === "pr") no("git pr opens a pull request through GitHub, not git");
+    if (Request.pullRead(req)) no(`git ${op} reads pull requests through the host's API, not git`);
+    const args = this.args(req), t = this.timeout(req);
+    if (op === "pull") return this.#pull(req, hidden, t);
+    if (Request.network(req)) return this.#network(op, args, t);
+    const g = this.#runs(), staged = Request.bool(req, "staged"), rev = typeof req["rev"] === "string" ? req["rev"] : null;
+    switch (op) {
+      case "add": return this.#stage(g, Request.pathsOf(args), hidden, t);
+      case "restore":
+        if (!staged) await this.#refuseConfigRestore(g, Request.pathsOf(args));
+        return this.#restore(g, Request.pathsOf(args), staged, hidden, undo, t);
+      case "commit": return this.#commit(g, args, hidden, t);
+      case "branch": return this.#branches(g, args, t);
+      case "switch":
+        if (Request.bool(req, "create")) break;
+        return this.#switcher(g, hidden)[Request.bool(req, "update") ? "update" : "plain"](args.at(-1)!, t);
+      case "status": case "diff": case "show": {
+        if (hidden === null) break;
+        // Every git run of it has the repository's filter drivers off, all within the call's time.
+        const f = this.#filter(g, op, hidden, t, await g.filtersOff(t));
+        return op === "status" ? f.status(args) : op === "diff" ? f.diff(args, rev) : f.show(args, rev!);
+      }
+    }
+    return g.local(args, t);
+  }
+
+  /** A detached HEAD gets a first line "* (HEAD detached at <short sha>)" from two typed queries; git itself may name a ref there. */
+  async #branches(g: GitRuns, args: readonly string[], t: number): Promise<ProcessResult> {
+    const r = await g.query(t, ...args);
+    if (r.exitCode !== 0 || (await g.query(t, "symbolic-ref", "-q", "HEAD")).exitCode !== 1) return r;
+    const h = await g.query(t, "rev-parse", "--short", "HEAD"), sha = P.strip(h.full);
+    return h.exitCode !== 0 || !/^[0-9a-f]{4,64}$/.test(sha) ? r : prefixed(r, `* (HEAD detached at ${sha})\n`);
+  }
+
+  // ---- add, restore, commit ----
+
+  /**
+   * Spec 227: stages the files an add covers, except hidden ones, each by its own name with update-index, which takes files only: a folder that
+   * appears at a checked name is an error, never walked. git add --dry-run runs first for git's own answers about paths it doesn't know or ignores.
+   */
+  async #stage(g: GitRuns, paths: readonly string[], hidden: HidesPath | null, t: number): Promise<ProcessResult> {
+    const add = await (await this.#workFiles(g, "add", hidden, t)).toAdd(paths);
+    if (add.refused) return add.refused;
+    const s = add.files, gone = new Set(s.gone);
+    // What leaves the index goes first, by name alone: its folder may be a file or a link by now.
+    return this.#changed(g, s, [
+      [["update-index", "--force-remove", "--"], s.gone],
+      [["update-index", "--add", "--remove", "--replace", "--"], s.files.filter(f => !gone.has(f))],
+    ], refusedWith(add.exitCode, add.warnings, { timedOut: false, durationMs: 0 }), "staged", "stage", t);
+  }
+
+  /**
+   * Spec 114: restoring a folder that holds .jharness/ (the workspace, say) would undo the user's changes to project configuration; then the agent
+   * names the files to restore, or the user restores.
+   */
+  async #refuseConfigRestore(g: GitRuns, paths: readonly string[]): Promise<void> {
+    if (!paths.some(p => p === "" || p === "." || Spelling.inAnyProjectFolder(p))) return;
+    const repo = await g.asked("rev-parse", "--git-dir");
+    if (!repo.timedOut && repo.exitCode === 128 && repo.output.includes("not a git repository")) return; // the restore gives git's own message
+    answered(repo);
+    const changed = await changedProjectFile(g, []);
+    if (changed !== null)
+      no(`restoring ${paths.join(" ")} would change .jharness/ (${changed}), JHarness project configuration, which the agent can't change; name the files to restore, or ask the user`);
+  }
+  async #toRestore(w: GitWorkFiles, paths: readonly string[], undo: Undo | null): Promise<Selection> {
+    const limits: RestoreLimits = undo ?? { maxFiles: Infinity, maxBytes: Infinity, changedSince: () => false };
+    const s = await w.toRestore(paths, { maxFiles: limits.maxFiles, maxBytes: limits.maxBytes, changedSince: f => limits.changedSince(f) }), turn = pacer();
+    for (const f of s.files) {
+      await turn();
+      if (Spelling.inAnyProjectFolder(f)) no(configMessage("restoring " + paths.join(" "), f, "restore it"));
+    }
+    return s;
+  }
+  /** Spec 227: restores or unstages the files the request covers, except hidden ones, each by its own name. Before files on disk change, `undo` saves them. */
+  async #restore(g: GitRuns, paths: readonly string[], staged: boolean, hidden: HidesPath | null, undo: Undo | null, t: number): Promise<ProcessResult> {
+    const w = await this.#workFiles(g, "restore", hidden, t);
+    // A file whose deletion is staged is known too.
+    const known = staged && (await g.query(t, "rev-parse", "--verify", "--quiet", "HEAD")).exitCode === 0 ? ["--with-tree=HEAD"] : [];
+    const refused = await w.check(["ls-files", "--error-unmatch", ...known, "--", ...paths], "Nothing was restored.\n");
+    if (refused) return refused;
+    if (staged) {
+      // git reset of paths is restore --staged without its check that each path is still there, which fails where a file and a folder of one name take
+      // each other's place. It moves no branch and touches no file on disk.
+      const u = await w.toUnstage(paths);
+      return this.#changed(g, u, [[["reset", "-q", "--"], u.files]], DONE, "unstaged", "unstage", t);
+    }
+    const s = await this.#toRestore(w, paths, undo), links = new Set(s.links), kept = s.files.filter(f => !links.has(f));
+    if (undo && kept.length > 0) await undo.save(kept);
+    const r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t);
+    return s.tooBig.length === 0 ? r : suffixed(r, `/undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB, so it wasn't saved.\n`);
+  }
+
+  /** Runs git commands with the files each gets, after `first`, whose exit code stands when they succeed, then says what was left out. */
+  async #changed(
+    g: GitRuns, s: Selection, steps: readonly (readonly [command: readonly string[], files: readonly string[]])[], first: ProcessResult, done: string, user: string, t: number,
+  ): Promise<ProcessResult> {
+    let all = first, before = 0;
+    for (const [command, files] of steps) for (const group of groups(files)) {
+      const r = await g.local([...NAMES_AS_LISTED, ...command, ...group], t);
+      all = prefixed(r, all.full);
+      if (r.exitCode !== 0) return before === 0 ? all : suffixed(all, `The first ${count(before, "file")} were ${done}.\n`);
+      before += group.length;
+    }
+    if (first.exitCode !== 0)
+      all = suffixed({ ...all, exitCode: first.exitCode, unlisted: [] }, before === 0 ? `Nothing was ${done}.\n` : `The other ${count(before, "file")}${before === 1 ? " was " : " were "}${done}.\n`);
+    return suffixed(all, leftOut(s, done, user));
+  }
+
+  /** Spec 227: a commit takes what is staged, the user's own hidden files too, and then says how many of those it holds. */
+  async #commit(g: GitRuns, args: readonly string[], hidden: HidesPath | null, t: number): Promise<ProcessResult> {
+    const t0 = performance.now(), r = await g.local(args, t);
+    if (hidden === null) return r;
+    if (r.exitCode !== 0) {
+      const f = this.#filter(g, "commit", hidden, t, await g.filtersOff(t)), staged = r.exitCode === 1 && !r.timedOut ? await f.count(STAGED) : null;
+      if (staged === null || staged.all > 0) return r;
+      // git then prints a status for people to read; the agent gets the one that is read entry by entry.
+      const said = "Nothing is staged, so nothing was committed.\n", s = await f.status(STATUS);
+      return { ...s, exitCode: r.exitCode, output: said + s.output, full: said + s.full, timedOut: false, durationMs: r.durationMs };
+    }
+    let n: Awaited<ReturnType<GitOutputFilter["count"]>>;
+    try { n = await this.#filter(g, "commit", hidden, left(t, t0)).count(COMMITTED); }
+    catch (e) {
+      if (!(e instanceof OperationException)) throw e;
+      n = null; // out of time, but the commit is made
+    }
+    if (n === null) return suffixed(r, `This commit's files couldn't all be listed, so it may hold files ${HIDDEN}. Tell the user before anything is pushed.\n`);
+    return n.hidden === 0 ? r : suffixed(r, `${count(n.hidden, "file")} in this commit ${n.hidden === 1 ? "is" : "are"} ${HIDDEN} (the deny list, or a credential file):`
+      + " already staged, not by api.git, which can't. Tell the user before anything is pushed.\n");
+  }
+
+  // ---- Network ----
+
+  /** Spec 114: pull is a fetch, a check that the fetched commit leaves .jharness/ as it is, then a fast-forward merge; a pull that would change project configuration is the user's. */
+  async #pull(req: Fields, hidden: HidesPath | null, t: number): Promise<ProcessResult> {
+    const remote = Request.remote(req), f = await this.#network("pull", ["fetch", "--no-recurse-submodules", remote, ...typeof req["ref"] === "string" ? [req["ref"]] : []], t);
+    if (f.exitCode !== 0) return f;
+    const g = this.#runs(), to = await this.#fetchedToMerge(g);
+    await this.#switcher(g, hidden).refuseConfigChange(to, "pulling from " + remote, "pull");
+    const empty = await g.commitOf("HEAD") === null ? await g.headRef() : null;
+    // On a branch without a commit git's merge writes over ignored files whatever it is told; switch doesn't. And -c refuses when the branch got a
+    // commit meanwhile.
+    if (empty?.startsWith("refs/heads/")) return g.local(["switch", KEEP_IGNORED, "--no-track", "-c", empty.slice("refs/heads/".length), to], t);
+    // The commit that was checked, not FETCH_HEAD, which can name several.
+    return g.local(["merge", "--ff-only", KEEP_IGNORED, "--no-stat", "--no-verify-signatures", "--no-edit", to], t);
+  }
+  /**
+   * The one commit the last fetch marked to merge, as git's merge reads it. A fetch without a ref brings every branch and marks those the current
+   * branch names as its upstream: none, or more than one, is refused.
+   */
+  async #fetchedToMerge(g: GitRuns): Promise<string> {
+    const at = P.strip(answered(await g.asked("rev-parse", "--git-path", "FETCH_HEAD")).full);
+    let merge: Set<string>;
+    try { merge = await toMerge(P.resolve(this.#workspace.root, at)); }
+    catch { merge = new Set(); }
+    return (merge.size === 1 ? await g.commitOf([...merge][0]!) : null)
+      ?? no("git can't tell which one branch to pull into this one (it has no upstream, or several), so nothing was changed; name the branch to pull in \"ref\"");
+  }
+
+  /** The remote's URL as git will use it (after insteadOf), whatever it is. */
+  async #urlOf(remote: string, push: boolean, t: number): Promise<string> {
+    const r = await this.#runs().query(t, "remote", "get-url", ...push ? ["--push"] : [], remote);
+    return r.exitCode === 0 ? P.strip(r.full) : no(`no remote named "${remote}" (${P.strip(r.output)})`);
+  }
+  /** The remote's URL, which must be HTTPS (AC-03). */
+  async remoteUrl(remote: string, push: boolean, t: number): Promise<string> {
+    const url = await this.#urlOf(remote, push, t);
+    if (!isHttps(url)) no(`remote "${remote}" is ${withoutUserInfo(url)}; git network operations use https:// remotes only`);
+    // Spec 134: a user name or password in the URL is a credential JHarness neither knows nor redacts; tokens come from git.credentials.
+    const at = url.indexOf("@"), slash = url.indexOf("/", 8);
+    if (at >= 0 && (slash < 0 || at < slash))
+      no(`remote "${remote}"'s URL has a user name or password in it; JHarness sends only tokens mapped in git.credentials. The user removes it with git remote set-url ${remote} ${withoutUserInfo(url)}`);
+    return url;
+  }
+
+  /**
+   * GIT_CONFIG_* entries for a network operation (AC-05, AC-06): the proxy with its credentials, Basic proxy auth, and at most one extraHeader: the
+   * most specific key's token, scoped to the remote's URL (spec 134), so that git sends it only to this URL and below it.
+   */
+  networkConfig(route: ProxyRoute, url: string): (readonly [string, string])[] {
+    const auth = this.#authorization(url);
+    return [
+      ["http.proxy", `http://${route.user}:${route.password}@127.0.0.1:${route.port}`], ["http.proxyAuthMethod", "basic"],
+      ...auth === null ? [] : [[`http.${url}.extraHeader`, "Authorization: " + auth] as const], ...this.#o.extraConfig ?? [],
+    ];
+  }
+  /** Spec 173: the header's value that the URL's git host takes (Basic x-access-token, Bitbucket Cloud's x-token-auth, Data Center's Bearer), or null without a token. */
+  #authorization(url: string): string | null {
+    const token = this.tokenFor(url);
+    return token === null ? null : this.#o.forges.forHost(this.gitTarget(url).host)?.gitAuthorization(token) ?? "Basic " + basic(token);
+  }
+  /** Spec 134: the token of the most specific key that covers the URL, or null. */
+  tokenFor(url: string): string | null { return best(this.#tokens, this.gitTarget(url))?.[1] ?? null; }
+  /**
+   * Spec 134: the git.credentials target of an https URL. Spec 173: on a host with an adapter, the repository that adapter finds in the URL, so
+   * Bitbucket Data Center's https://HOST/scm/PROJECT/REPO.git is HOST/PROJECT/REPO for git as for its pull requests; anything the adapter doesn't take
+   * falls back to the URL's own path.
+   */
+  gitTarget(url: string): Target {
+    let u: Uri.Uri;
+    // One that can't be parsed is refused rather than guessed at.
+    try { u = Uri.read(url); }
+    catch (e) { if (e instanceof Uri.UriError) return no(`the remote's URL isn't a valid URL (${e.message})`); throw e; }
+    const t = targetOf(url), f = this.#o.forges.forHost(t.host);
+    // Spec 134: a path that isn't plain names matches host keys only. The adapter reads only a plain one, and on Data Center one whose only other part
+    // is a leading ~USER owner.
+    if (f === null || t.owner === null && !(f.kind === "bitbucket-datacenter" && u.path.startsWith("/scm/~") && targetOf(url.replace("/scm/~", "/scm/")).owner !== null)) return t;
+    try { return target(this.#o.forges.find(url).repo); }
+    catch (e) { if (e instanceof RangeError) return t; throw e; }
+  }
+
+  async #network(op: string, args: readonly string[], t: number): Promise<ProcessResult> {
+    this.#refuseOffline(op);
+    const route = this.#runner.sandbox.route() ?? no(`git ${op} needs the egress proxy, and this session has none`), g = this.#runs();
+    let url: string, filters: string[] = [];
+    if (op === "clone") url = args[args.indexOf("--") + 1]!;
+    else {
+      const risky = await g.riskyKeys(t);
+      if (risky.length > 0) no(`the repository's own config sets ${risky.join(", ")}, which git network operations don't allow; remove it from .git/config`);
+      // The remote is the first argument after the op that isn't an option.
+      url = await this.remoteUrl(args.slice(1).find(x => !x.startsWith("-"))!, op === "push", t);
+      filters = await g.filtersOff(t);
+    }
+    const config = this.networkConfig(route, url), auth = this.#authorization(url);
+    const env = {
+      ...op === "clone" ? ENV : g.env, GIT_ASKPASS: "", GIT_CONFIG_COUNT: String(config.length),
+      ...Object.fromEntries(config.flatMap(([k, v], i) => [["GIT_CONFIG_KEY_" + i, k], ["GIT_CONFIG_VALUE_" + i, v]])),
+    };
+    const secrets = [...this.#tokens.flatMap(([, tok]) => [tok, basic(tok)]), ...auth === null ? [] : [auth.slice(auth.indexOf(" ") + 1)]];
+    // Seatbelt now and then refuses the first connect to the proxy port with EPERM (about 3% of runs on macOS 14). Nothing reached the proxy then, so
+    // the run is safe to repeat.
+    const refused = `Failed to connect to 127.0.0.1 port ${route.port} `;
+    return this.#runner.retryingProxyRefusals(this.#git.name, t, r => r.full.includes(refused) || proxyRefused(r.full, route.port),
+      left => g.run([...HARDENING, ...NETWORK, ...filters, ...args], left, { env, grants: { ...LOCAL, network: true }, secrets }));
+  }
+
+  // ---- Questions ----
+
+  /**
+   * One line for the approval prompt (AC-07): the remote's URL for fetch, pull and push, such as `git push origin main → https://github.com/a/b.git`,
+   * which also checks it is HTTPS. Spec 227: add, restore and commit also say what they act on: the paths or the message, how many files, the names of
+   * the files a restore changes, and how many files `hidden` hides.
+   */
+  async summary(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<string> {
+    const op = Request.op(req), a = this.args(req);
+    switch (op) {
+      case "add": case "restore":
+        return `git ${op}${Request.bool(req, "staged") ? " --staged" : ""} ${shownArguments(Request.pathsOf(a))}${await this.#acts(req, a, hidden, undo)}`;
+      case "commit": return `git commit "${clean(P.strip(req["message"] as string), MESSAGE_SHOWN)}"${await this.#acts(req, a, hidden, undo)}`;
+      case "fetch": case "pull": case "push": {
+        this.#refuseOffline(op);
+        const remote = Request.remote(req), ref = typeof req["ref"] === "string" ? " " + req["ref"] : "";
+        return `git ${op} ${remote}${ref} → ${await this.remoteUrl(remote, op === "push", this.timeout(req))}`;
+      }
+      case "clone":
+        this.#refuseOffline(op);
+        return `git clone ${a.at(-2)} into ${a.at(-1)}`;
+      case "switch": {
+        const b = a.at(-1)!, ff = Request.bool(req, "update") ? await this.#switcher(this.#runs(), hidden).fastForward(b) : null;
+        return `git switch ${Request.bool(req, "create") ? "-c " : ""}${b}${ff === null ? "" : ff.moves ? ` (fast-forward to ${ff.upstream}: ${ff.counted})` : ` (already at ${ff.upstream})`}`;
+      }
+      case "pr": {
+        const p = await this.pullRequest(req);
+        return `${p.forge.product} ${p.forge.noun} on ${shownRepo(p.forge, p.repo)}: ${p.head} → ${p.base}${p.draft ? " (draft)" : ""}: ${p.title}`;
+      }
+      case "prList": case "prView": {
+        const { forge, repo, max, number } = await this.pullTarget(req);
+        return op === "prList" ? `list open ${forge.product} ${forge.noun}s on ${shownRepo(forge, repo)} (up to ${max})`
+          : `view ${forge.product} ${forge.noun} ${forge.mark}${number} on ${shownRepo(forge, repo)}`;
+      }
+      default: return "git " + op;
+    }
+  }
+  /** Spec 227: what an add, restore or commit acts on, in brackets; empty when git can't list it (the run then says why). */
+  async #acts(req: Fields, a: readonly string[], hidden: HidesPath | null, undo: Undo | null): Promise<string> {
+    // What the user is asked doesn't get shorter with the call's own timeoutMs.
+    const g = this.#runs(), t = g.checkTime, op = Request.op(req), paths = Request.pathsOf(a);
+    try {
+      if (op === "commit") {
+        const n = await this.#filter(g, "commit", hidden ?? NOTHING_HIDDEN, t).count(STAGED);
+        return n === null || n.all === 0 ? "" : ` (${count(n.all, "file")}${n.hidden === 0 ? "" : `, ${n.hidden} of them ${HIDDEN}`})`;
+      }
+      const w = await this.#workFiles(g, op, hidden, t), staged = Request.bool(req, "staged");
+      let s: Selection;
+      if (op === "add") {
+        const add = await w.toAdd(paths);
+        if (add.refused) return "";
+        s = add.files;
+      } else s = staged ? await w.toUnstage(paths) : await this.#toRestore(w, paths, undo);
+      const n = s.files.length, h = s.hidden.size, c = s.changed.length;
+      return " (" + (op === "add" || staged ? count(n, "file") : n === 0 ? "no changes to discard" : `discards the changes in ${count(n, "file")}: ${names(s.files)}`)
+        + (h === 0 ? "" : `; ${h}${h === 1 ? " hidden file is left out" : " hidden files are left out"}`)
+        + (c === 0 ? "" : `; ${count(c, "file")} also changed by someone else in this turn ${c === 1 ? "is left as it is" : "are left as they are"}`)
+        + (s.tooBig.length === 0 ? "" : `; /undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB`) + ")";
+    } catch (e) { if (e instanceof Unlisted) return ""; throw e; }
+  }
+
+  // ---- Pull requests ----
+
+  /** Spec 172: the adapter and repository of a remote's push URL. An https remote is checked as for push; an ssh or scp-like one is read too, as no git runs over it here: only the host and path are used. */
+  async #repository(remote: string, t: number): Promise<{ forge: Forge; repo: ForgeRepo }> {
+    const url = await this.#urlOf(remote, true, t), raw = isHttps(url) ? await this.remoteUrl(remote, true, t) : url;
+    try { return this.#o.forges.find(raw); }
+    catch (e) { if (e instanceof RangeError) return no(`remote "${remote}" is ${withoutUserInfo(raw)}; ${e.message}`); throw e; }
+  }
+  /** Spec 200: checks a prList or prView request and finds its repository. No token is needed: without one the read goes without it. */
+  async pullTarget(req: Fields): Promise<PullTarget> {
+    if (!Request.pullRead(req)) throw new RangeError("not a pull request read");
+    const op = Request.op(req) as PullTarget["op"];
+    this.args(req);
+    this.#refuseOffline(op);
+    const list = op === "prList";
+    return { op, ...await this.#repository(Request.remote(req), this.timeout(req)), max: list ? Request.listMax(req) : 0, number: list ? 0 : Request.number(req) };
+  }
+  /** Spec 114: checks a pr request and finds its repository and head branch, by default the current one. */
+  async pullRequest(req: Fields): Promise<PullRequest> {
+    if (Request.op(req) !== "pr") throw new RangeError("not a pr request");
+    this.args(req);
+    this.#refuseOffline("pr");
+    const t = this.timeout(req), { forge, repo } = await this.#repository(Request.remote(req), t), draft = Request.bool(req, "draft");
+    if (draft && forge.noDrafts !== null) no(forge.noDrafts);
+    // Spec 172: always the git host's key, whatever host the adapter's API is on.
+    if (this.token(repo) === null) no(setup(`opening a ${forge.noun} on ${fullName(repo)} needs a ${forge.product} token`, target(repo), forge.tokenNeeds));
+    let head = Request.branch(req, "head");
+    if (head === null) {
+      const r = await this.#runs().query(t, "rev-parse", "--abbrev-ref", "HEAD");
+      head = P.strip(r.full);
+      if (r.exitCode !== 0 || head === "HEAD" || !Request.REF.test(head)) no("no current branch to open a pull request from; pass \"head\" or switch to a branch");
+    }
+    const base = Request.neededBranch(req, "base");
+    if (head === base) no(`"head" and "base" are both ${base}; push the work to another branch first`);
+    return { title: Request.title(req), body: Request.body(req), base, head, draft, forge, repo };
+  }
+
+  // ---- Tokens ----
+
+  /** Spec 134, 172, 200: the token for a repository by its git host's keys (HOST/OWNER/REPO, then HOST/OWNER, then HOST), for its adapter's API only; null without one. */
+  token(repo: ForgeRepo): string | null { return best(this.#tokens, target(repo))?.[1] ?? null; }
+  /** Which secret and key gave a repository's token, for messages; never the token. */
+  tokenSource(repo: ForgeRepo): string {
+    const e = best(this.#tokens, target(repo));
+    return e === null ? "no token" : this.#source(e[0]);
+  }
+  #source(k: Key): string { return `the token in ${this.#secretNames.get(keyText(k)) ?? "the secret"} (git.credentials key "${keyText(k)}")`; }
+
+  /**
+   * Spec 134: for a failed fetch, pull, push or clone whose output says the server wanted credentials or refused them, what the user does about it;
+   * null for anything else. Names keys and secret names only, never a token.
+   */
+  async credentialHint(req: Fields, r: ProcessResult): Promise<CredentialHint | null> {
+    const op = Request.op(req);
+    if (!Request.network(req) || r.exitCode === 0 || r.timedOut || !AUTH_FAILED.test(r.full)) return null;
+    let t: Target;
+    try { t = this.gitTarget(op === "clone" ? Uri.text(Request.cloneUrl(req)) : await this.remoteUrl(Request.remote(req), op === "push", this.timeout(req))); }
+    catch { return null; }
+    const permissions = op === "push" ? "Contents: read and write" : "Contents: read", to = `git ${op} to ${keyText(t)}`;
+    // Spec 173: a host with another product's adapter says what that product's token needs.
+    const forge = this.#o.forges.forHost(t.host), other = forge?.kind === "github" ? null : forge, chosen = best(this.#tokens, t);
+    if (chosen === null) {
+      const secret = suggestedSecret(t.host);
+      return {
+        op, target: keyText(t), key: null, secret: null, refused: false,
+        message: setup(`${to} needs a ${other ? other.product + " " : ""}token`, t, other?.tokenNeeds
+          ?? `A fine-grained GitHub token needs ${permissions} (and Pull requests: read and write to open pull requests) on the repository.`),
+        notice: `${to} needs a token: add "git": {"credentials": {"${keysFor(t)[0]}": "${secret}"}} to ~/.jharness/settings.json, put ${secret} in ~/.jharness/secrets (0600) or the environment, and restart JHarness`,
+      };
+    }
+    const key = keyText(chosen[0]), secret = this.#secretNames.get(key) ?? null, where = secret ?? "the secret";
+    return {
+      op, target: keyText(t), key, secret, refused: true,
+      message: `${to} was refused with ${this.#source(chosen[0])}: it may have expired or been revoked, or not cover this repository. ${
+        other?.tokenNeeds ?? `A fine-grained GitHub token needs ${permissions} on the repository.`} The user (not the agent) puts a new token in ${where} in ~/.jharness/secrets (mode 0600) or the environment,`
+        + ` or maps a key for ${keyText(t)} in ~/.jharness/settings.json, then restarts JHarness, which reads settings and secrets only at start.`,
+      notice: `${to} was refused with the token in ${where} (key "${key}"): check it hasn't expired and has ${other?.permissions ?? permissions}; after changing it, restart JHarness`,
+    };
+  }
+}
+
+/** The commits that a FETCH_HEAD marks to merge: "HASH<TAB>not-for-merge<TAB>branch 'x' of URL" in each line, the middle part empty for one to merge. */
+async function toMerge(file: string): Promise<Set<string>> {
+  const found = new Set<string>(), s = lstatSync(file), turn = pacer();
+  if (!s.isFile() || s.size > MAX_FETCH_HEAD) return found;
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK), block = Buffer.allocUnsafe(1 << 16);
+  try {
+    let open = "";
+    for (let n = readSync(fd, block); n > 0; n = readSync(fd, block)) {
+      const lines = (open + block.toString("latin1", 0, n)).split(/[\r\n]/);
+      // The start of a line says it all; a line has no other limit.
+      open = lines.pop()!.slice(0, 200);
+      for (const l of lines) mark(l);
+      await turn();
+    }
+    mark(open);
+  } finally { closeSync(fd); }
+  return found;
+  function mark(line: string): void {
+    const hash = /^([0-9a-f]{40,64})\t\t/.exec(line)?.[1];
+    if (hash !== undefined) found.add(hash);
+  }
+}
