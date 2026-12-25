@@ -59,12 +59,32 @@ export function within(root: string, existing: string): string {
   const r = real(existing), one = shorter(r);
   return P.startsWith(one, root) ? one : r;
 }
+/** The longest part of an absolute path that exists. */
+function existing(a: string): string {
+  for (let at: string | null = a; at !== null; at = P.parent(at)) if (F.exists(at)) return at;
+  throw new Error(a + " does not exist");
+}
 /** `of` for the longest part of an absolute path that exists, and the rest as written. */
 export function ofExisting(absolute: string): string {
-  const a = plain(P.normalize(absolute));
-  for (let at: string | null = a; at !== null; at = P.parent(at))
-    if (F.exists(at)) return P.normalize(P.resolve(of(at), P.relativize(at, a)));
-  throw new Error(a + " does not exist");
+  const a = plain(P.normalize(absolute)), at = existing(a);
+  return P.normalize(P.resolve(of(at), P.relativize(at, a)));
+}
+/** `of`, or when the path can't be read, its absolute form as written. Throws Reserved for a reserved path. */
+export function orAbsolute(p: string): string {
+  const a = plain(P.absolute(p));
+  try { return of(p); }
+  catch (e) {
+    if (e instanceof Reserved) throw e;
+    if (!shown) return a;
+    try {
+      // Not there yet: the folders above may be shown twice all the same.
+      const whole = ofExisting(a);
+      return P.startsWith(real(existing(a)), shown.volume) ? whole : a;
+    } catch (x) {
+      if (x instanceof Reserved) throw x;
+      return a;
+    }
+  }
 }
 /** Without the volume's prefix when the short path is the same file; links are left as they are. */
 export function shorter(absolute: string): string {

@@ -1,0 +1,318 @@
+// The OS sandbox every child process runs in (D-048, spec 012): Seatbelt on macOS, bubblewrap on Linux. Children may write only
+// to the workspace (not its .jharness/) and a private temp folder, can't read credential folders, and have no network. When the
+// sandbox is missing or doesn't work, it is unavailable and ProcessRunner runs nothing. Build tools (spec 013) get grants: their
+// cache folders, and a network path to the egress proxy's port only (D-049).
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+import * as F from "../events/files.ts";
+import * as P from "../events/paths.ts";
+import * as RealPath from "../events/realpath.ts";
+import { now, soon, type Steps } from "../events/steps.ts";
+import { Caller } from "../security/permissions.ts";
+import { AUTH, SERVE } from "./bridge.ts";
+import { BWRAP, bubblewrapArgs, namedUnder, writableAsGiven } from "./bubblewrap.ts";
+import { hidesWorkspace, hiding, type Hidden } from "./hiding.ts";
+import { isExecutable, realOrAbsolute, underAny, userHome } from "./hostpaths.ts";
+import { HostSockets, RUN, runtimeFolders } from "./hostsockets.ts";
+import { OperationException } from "./operationexception.ts";
+import { DENIED_FILES, grants, NO_GRANTS, ProxyRoute, type Grants, type Policy } from "./policy.ts";
+import { ReadsDescriptors, tooOld } from "./readsdescriptors.ts";
+import { OWN, RootAllowlist } from "./rootallowlist.ts";
+import { probe } from "./runner.ts";
+import { quote, seatbeltProfile, userTemp } from "./seatbelt.ts";
+
+const SANDBOX_EXEC = "/usr/bin/sandbox-exec", TRUE = "/usr/bin/true", TOUCH = "/usr/bin/touch";
+const PROBE_MS = 15_000;
+
+/** As process.started names it. */
+export type Mechanism = "seatbelt" | "bubblewrap" | "none";
+type Env = Readonly<Record<string, string>>;
+
+/** A child's argv, the descriptors bubblewrap binds, and what the argv hides from the child. Close it once the child has started. */
+export interface Launch extends Disposable {
+  readonly argv: readonly string[];
+  readonly descriptors: readonly number[];
+  readonly hidden: Hidden;
+}
+
+const clip = (s: string): string => {
+  const t = s.trim();
+  return t.length > 300 ? t.slice(0, 300) + "…" : t;
+};
+const message = (e: unknown): string => (e as Error).message;
+
+let descriptorBinds: string | null | undefined;
+/**
+ * Spec 201: why this host can't bind by descriptor (bubblewrap before 0.8), checked once, at the first sandbox's detection; null
+ * when it can. Where it can't, processes.readable folders are bound by path (F-13's risk, said in a start-up notice) and a run
+ * with a tool's reads or a read-back workspace file is refused.
+ */
+async function descriptorBindsUnsupported(): Promise<string | null> {
+  if (descriptorBinds === undefined) {
+    const p = await probe([BWRAP, "--version"], "/", PROBE_MS);
+    descriptorBinds = p.exitCode === 0 ? tooOld(p.output) : "bubblewrap --version failed: " + clip(p.output);
+  }
+  return descriptorBinds;
+}
+/** For tests: why it can't; undefined checks the host again. */
+export function descriptorBindsForTests(why: string | undefined): void { descriptorBinds = why; }
+
+interface Parts {
+  readonly route: ProxyRoute | null;
+  readonly bridge: readonly string[];
+  /** The proxy password for a caller other than main, so its processes' questions name it. */
+  readonly callers: ((caller: string) => string) | null;
+  /** The user's own temp folder on macOS (spec 101, D-134). */
+  readonly userTemp: string | null;
+}
+
+export class ChildSandbox {
+  readonly #parts: Parts;
+  /** @param reason why the sandbox is unavailable and how to fix it; null when available */
+  private constructor(readonly policy: Policy, readonly mechanism: Mechanism, readonly reason: string | null, parts: Partial<Parts> = {}) {
+    this.#parts = { route: null, bridge: [], callers: null, userTemp: null, ...parts };
+  }
+  get available(): boolean { return this.reason === null; }
+
+  /**
+   * Picks the mechanism for this OS and probes it once: /usr/bin/true must run inside it, and /usr/bin/touch on a path outside
+   * the workspace must fail, so a sandbox that allows everything is caught too.
+   */
+  static async detect(given: Policy, os: string = process.platform): Promise<ChildSandbox> {
+    const m: Mechanism = os === "darwin" ? "seatbelt" : os === "linux" ? "bubblewrap" : "none";
+    let p: Policy;
+    try { p = real(given); }
+    catch (e) {
+      if (e instanceof OperationException) return new ChildSandbox(given, m, e.message);
+      throw e;
+    }
+    const unavailable = (why: string): ChildSandbox => new ChildSandbox(p, m, why);
+    const project = P.resolve(p.workspace, ".jharness");
+    if (m === "none") return unavailable(`no OS sandbox for ${os}; JHarness runs no processes here`);
+    if (m === "seatbelt") {
+      if (!isExecutable(SANDBOX_EXEC)) return unavailable(SANDBOX_EXEC + " is missing");
+      const unseen = await notMatched(p);
+      if (unseen !== null) return unavailable(`${m} doesn't keep a process out of ${unseen} by that path; use another path to it`);
+    } else if (!isExecutable(BWRAP)) return unavailable("bubblewrap is not installed; install it (for example: sudo apt install bubblewrap)");
+    try { if (m === "bubblewrap" || await namesDiffer(p.workspace)) mkdirSync(project, { recursive: true }); }
+    catch (e) { return unavailable(`cannot create ${project}: ${message(e)}`); }
+    const s = new ChildSandbox(p, m, null, { userTemp: m === "seatbelt" ? await hostUserTemp(p.workspace) : null });
+    // The probes read nothing, so they skip the walk for deny-listed files (spec 177): too many of them refuse a run, not the
+    // sandbox.
+    const probing = grants({ reads: DENIED_FILES });
+    const attempt = (argv: string[]): ReturnType<typeof probe> => probe(s.wrap(argv, p.workspace, probing), p.workspace, PROBE_MS);
+    let ran: Awaited<ReturnType<typeof probe>>;
+    try { ran = await attempt([TRUE]); }
+    catch (e) {
+      // Spec 194: the host's sockets can't be listed, or too many are in reach.
+      if (e instanceof OperationException) return unavailable(e.message);
+      throw e;
+    }
+    if (ran.exitCode !== 0) return unavailable(`${m} did not start a process (exit ${ran.exitCode}): ${clip(ran.output)}`
+      + (m === "bubblewrap" ? "; bubblewrap needs unprivileged user namespaces. On Ubuntu 24.04 allow them for bwrap only with an AppArmor profile"
+        + " (see the JHarness README), or for every program with: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0" : ""));
+    // Spec 101: under bubblewrap the session's folder is inside the child's private /tmp, where a write succeeds and vanishes; the
+    // workspace's read-only .jharness folder is the write it must refuse there.
+    const outside = P.resolve(m === "bubblewrap" ? project : P.parent(p.tmp)!, "jharness-probe-" + crypto.randomUUID());
+    const wrote = await attempt([TOUCH, outside]);
+    // Checked once, at start, so the session can say what it means.
+    if (m === "bubblewrap") await descriptorBindsUnsupported();
+    if (wrote.exitCode === 0 || F.exists(outside)) {
+      try { rmSync(outside, { force: true }); } catch { /* reported below */ }
+      return unavailable(m + " did not stop a write outside the workspace");
+    }
+    return s;
+  }
+
+  /**
+   * The same sandbox, with a network path to the proxy for runs whose grants ask for it.
+   *
+   * @param bridge how to start the proxy bridge inside the sandbox (Linux); see selfBridgeCommand
+   */
+  withProxy(route: ProxyRoute, bridge: readonly string[]): ChildSandbox {
+    return new ChildSandbox(this.policy, this.mechanism, this.reason, { ...this.#parts, route, bridge });
+  }
+  /**
+   * The same sandbox, giving a process started for a caller other than main that caller's own proxy password: the proxy then
+   * knows whose connection it is, and the process never sees main's.
+   */
+  withCallers(passwords: (caller: string) => string): ChildSandbox {
+    return new ChildSandbox(this.policy, this.mechanism, this.reason, { ...this.#parts, callers: passwords });
+  }
+  /** The proxy route for the caller that asks, or null when runs can't have network. */
+  route(): ProxyRoute | null {
+    const { route, callers } = this.#parts, c = Caller.current();
+    return route === null || callers === null || c === "main" ? route : new ProxyRoute(route.port, route.socket, route.user, callers(c), c);
+  }
+
+  /** Extra environment for every child: TMPDIR is the private temp folder. */
+  env(): Env { return { TMPDIR: this.policy.tmp }; }
+
+  /** The argv that runs `argv` inside the sandbox, with `cwd` as its working folder; every bind by path. */
+  wrap(argv: readonly string[], cwd: string, g: Grants = NO_GRANTS, env: Env = {}): readonly string[] {
+    return now(this.#launch(argv, cwd, g, env, null, false)).argv;
+  }
+  /**
+   * Spec 201: what ProcessRunner starts. The argv as `wrap` gives it, but on Linux the paths the run reads back (reads,
+   * processes.readable, deny-listed workspace files) are opened here without following links and bound by descriptor, so a link
+   * swapped in after the checks can't choose what is bound (F-13).
+   *
+   * @param beforeOpen runs before each of those opens (a test hook)
+   */
+  async prepare(argv: readonly string[], cwd: string, g: Grants, env: Env, beforeOpen: () => void = () => {}): Promise<Launch> {
+    if (this.mechanism !== "bubblewrap") return soon(this.#launch(argv, cwd, g, env, null, false));
+    const why = await descriptorBindsUnsupported(), fds = new ReadsDescriptors(beforeOpen);
+    try {
+      const launch = await soon(this.#launch(argv, cwd, g, env, fds, why === null));
+      if (fds.descriptors.length > 0 && why !== null) throw new OperationException("cannot run a program that reads back paths here: " + why);
+      return launch;
+    } catch (e) {
+      fds.close();
+      throw e;
+    }
+  }
+
+  *#launch(argv: readonly string[], cwd: string, g: Grants, env: Env, fds: ReadsDescriptors | null, byDescriptor: boolean): Steps<Launch> {
+    // The caller's route, taken once: the binds, the profile and the bridge all follow the caller, as the run's environment and
+    // Maven settings do.
+    const route = this.route(), p = this.policy, { bridge } = this.#parts;
+    if (g.network && route === null) throw new OperationException("this run needs the network, but the session has no egress proxy");
+    const writable = g.writable.map(realOrAbsolute), hideWorkspace = hidesWorkspace(p, { ...g, writable }, argv, cwd);
+    const done = (wrapper: readonly string[], hidden: Hidden): Launch =>
+      ({ argv: [...wrapper, "--", ...argv], descriptors: fds?.descriptors ?? [], hidden, [Symbol.dispose]: () => fds?.close() });
+    if (this.mechanism === "none") throw new OperationException(this.reason!);
+    if (this.mechanism === "seatbelt") {
+      const real = { ...g, writable }, hidden = yield* hiding(p, real, hideWorkspace);
+      return done([SANDBOX_EXEC, "-p", seatbeltProfile(p, real, route, { userTemp: g.userTemp ? this.#parts.userTemp : null, hideWorkspace, hidden })], hidden);
+    }
+    const bridged = g.network || g.serves !== 0;
+    if (bridged && bridge.length === 0) throw new OperationException("this run needs the network, but there is no proxy bridge");
+    // Before the binds: the caller's folder is bound into the run only when it exists.
+    if (g.network) writeAuthFile(route!);
+    const given = { ...g, writable: writableAsGiven(g.writable) }, hidden = yield* hiding(p, given, hideWorkspace);
+    // Spec 194: the host's sockets, read for each run, so a service started during the session is covered too.
+    const sockets = HostSockets.ofThisHost();
+    // Spec 197: the child's root, from what this run starts (the bridge included), its environment and grants.
+    const root = this.#root(given, argv, env, sockets.folders);
+    const wrapper = bubblewrapArgs(p, cwd, given, route, { named: namedUnder(argv, sockets.folders, g.confined.args), hideWorkspace, sockets, root, fds, byDescriptor, hidden });
+    if (bridged) {
+      wrapper.push("--", ...bridge, ...g.network ? [route!.socket, String(route!.port), AUTH, route!.authFile] : ["-", "0"]);
+      if (g.serves !== 0) wrapper.push(SERVE, g.serveSocket!, String(g.serves));
+    }
+    return done(wrapper, hidden);
+  }
+
+  /**
+   * Spec 197 (D-227): the folders a bubblewrap child's root holds for this run: the system's, the toolchain's from its argv and
+   * environment, the home's defaults, processes.readable and the tool's own reads (one inside a hidden folder is hidden again
+   * with the folder and bound back after it).
+   */
+  #root(g: Grants, argv: readonly string[], env: Env, runtime: readonly string[]): RootAllowlist {
+    const p = this.policy, bridged = g.network || g.serves !== 0;
+    return RootAllowlist.of({
+      home: userHome(), sessionTmp: p.tmp, runtime, readable: p.readable, toolReads: g.reads.home.map(P.absolute),
+      commands: bridged ? [this.#parts.bridge, argv] : [argv], env, workspace: p.workspace, confined: g.confined,
+    });
+  }
+
+  /** Spec 201: the start-up notice when this bubblewrap sandbox can't bind by descriptor, naming why and F-13's risk; else null. */
+  async descriptorBindNotice(): Promise<string | null> {
+    if (this.mechanism !== "bubblewrap" || !this.available) return null;
+    const why = await descriptorBindsUnsupported();
+    return why === null ? null
+      : `The OS sandbox can't bind paths by descriptor here: ${why}. Folders in processes.readable are bound by path, so a process that swaps one`
+        + " for a link just as a run starts could show that run a hidden file (threat model F-13); a tool's reads entries and deny-listed files"
+        + " read back are refused. Install bubblewrap 0.8 or later to close this";
+  }
+
+  /**
+   * Spec 197 (D-227): paths a failed run's output names that exist on this machine but outside everything its child's root holds,
+   * such as a toolchain's folder the allowlist didn't find. Empty on macOS, where Seatbelt reads everything outside the hidden
+   * paths. Hidden paths aren't named: their hint is spec 177's.
+   */
+  unlisted(argv: readonly string[], cwd: string, g: Grants, env: Env, output: string): string[] {
+    if (this.mechanism !== "bubblewrap" || output === "") return [];
+    const p = this.policy, runtime = runtimeFolders(), root = this.#root(g, argv, env, runtime);
+    const seen = [p.workspace, p.tmp, realOrAbsolute(cwd), ...g.writable.map(realOrAbsolute)];
+    // Never the home or a folder above it, nor JHarness's own folder: the setting refuses them.
+    const homes = [...p.state === null ? [] : [P.parent(p.state)!], userHome()].flatMap(h => [P.absolute(h), realOrAbsolute(h)]);
+    const off = [...OWN, RUN, ...runtime, ...p.hidden, ...homes.map(h => P.resolve(h, ".jharness"))];
+    const out = new Set<string>();
+    let scanned = 0;
+    for (const m of output.matchAll(ABSOLUTE)) {
+      if (scanned++ >= UNLISTED_SCANNED || out.size >= UNLISTED_SHOWN) break;
+      const x = P.normalize(m[1]!.replace(/[.-]+$/, "") || "/");
+      if (x === "/" || underAny(x, off) || !F.isThere(x)) continue;
+      const r = realOrAbsolute(x);
+      if (root.shows(r) || root.shows(x) || underAny(r, seen) || underAny(r, off) || homes.some(h => P.startsWith(h, x) || P.startsWith(h, r))) continue;
+      out.add(x);
+    }
+    return [...out];
+  }
+}
+/** Spec 197: at most this many paths a failed run's output names are checked, and this many reported. */
+const UNLISTED_SCANNED = 200, UNLISTED_SHOWN = 5;
+const ABSOLUTE = /(?<![\w.~$-])(\/[\w.@+~-]+(?:\/[\w.@+~-]+)*)/g;
+
+/** The policy with real paths: a rule names a folder by where it is. */
+function real(p: Policy): Policy {
+  try { return { ...p, workspace: RealPath.of(p.workspace), tmp: RealPath.of(p.tmp), hidden: p.hidden.map(realOrAbsolute) }; }
+  catch (e) {
+    if (e instanceof OperationException) throw e;
+    if (e instanceof RealPath.Reserved) throw new OperationException(e.message);
+    throw new Error("sandbox folders must exist: " + message(e), { cause: e });
+  }
+}
+
+/** Spec 185: the caller's credentials for the bridge, owner-only, written whole (D-221). */
+function writeAuthFile(route: ProxyRoute): void {
+  const f = route.authFile, made = `${f}-${crypto.randomUUID()}.tmp`;
+  try {
+    mkdirSync(route.callerDir, { recursive: true });
+    const fd = openSync(made, "wx", 0o600);
+    try { writeSync(fd, `${route.user}:${route.password}`); }
+    finally { closeSync(fd); }
+    renameSync(made, f);
+  } catch (e) { throw new Error("cannot write " + f, { cause: e }); }
+}
+
+/** What a program on macOS needs to start, so what a rule can't keep it out of for a check. */
+const TO_START = ["/bin/test", "/usr/lib", "/System/Library", "/System/Volumes/Preboot", "/private/var/db"];
+/**
+ * Spec 230: the first of the policy's folders that a Seatbelt rule doesn't match by the path the profile gives it; null when it
+ * matches all of them. Seatbelt compares names, and one it doesn't know for a folder would keep nobody out, so it is asked before
+ * anything runs.
+ */
+async function notMatched(p: Policy): Promise<string | null> {
+  const all = new Set([...p.hidden, p.workspace, p.tmp, ...p.state === null ? [] : [realOrAbsolute(P.parent(p.state)!)]]);
+  const asked = [...all].filter(x => F.exists(x) && !TO_START.some(n => P.startsWith(n, x)));
+  // All at once first, as they nearly always match.
+  if (asked.length === 0 || !await sees(asked)) return null;
+  for (const x of asked) if (await sees([x])) return x;
+  return null;
+}
+/** Whether a process that a rule keeps out of these paths finds one of them. */
+async function sees(paths: readonly string[]): Promise<boolean> {
+  const rule = `(version 1)(allow default)(deny file-read*${paths.map(x => ` (subpath ${quote(x)})`).join("")})`;
+  const argv = [SANDBOX_EXEC, "-p", rule, TO_START[0]!, ...paths.flatMap((x, i) => [...i > 0 ? ["-o"] : [], "-e", x])];
+  return (await probe(argv, "/", PROBE_MS)).exitCode !== 1;
+}
+/**
+ * Spec 228: whether the workspace is on an HFS+ or exFAT volume (an external disk, a disk image), where the project's .jharness is
+ * made when it isn't there. Both ignore some characters in a name that Seatbelt doesn't, so a child could make the folder under
+ * such a name; one that exists is matched by where it is. APFS needs nothing: Seatbelt folds names as it does.
+ */
+async function namesDiffer(workspace: string): Promise<boolean> {
+  const p = await probe(["/sbin/mount"], "/", PROBE_MS, 1 << 20);
+  return ["hfs", "exfat"].includes(volumeType(p.output, workspace) ?? "hfs");
+}
+/** The type of the volume that holds `path`, from mount's listing (DEVICE on FOLDER (TYPE, ...)); null when it isn't in it. */
+export function volumeType(listing: string, path: string): string | null {
+  let at = "", type: string | null = null;
+  for (const m of listing.matchAll(/^.*? on (\/.*) \((\w+)[^()]*\)$/gm)) if (P.startsWith(path, m[1]!) && m[1]!.length >= at.length) [at, type] = [m[1]!, m[2]!];
+  return type;
+}
+/** The user's own temp folder on macOS, which the system names whatever TMPDIR says. */
+async function hostUserTemp(workspace: string): Promise<string | null> {
+  const p = await probe(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], "/", PROBE_MS), t = p.output.trim();
+  return p.exitCode === 0 && t.startsWith("/") ? userTemp(t, userHome(), workspace) : null;
+}

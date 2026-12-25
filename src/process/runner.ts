@@ -1,0 +1,751 @@
+// The only place JHarness starts a process (constitution Article IV, D-008), but for the engine and the proxy bridge. It takes an
+// argv list, never a command string; the executable comes from executables.ts; the environment is cleared except for named
+// variables; the executable must still be the file it resolved to; argument sizes are capped; stdin is empty; the whole process
+// tree is killed on timeout (D-028); and every process runs inside the OS sandbox, or not at all (D-048).
+import { closeSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { constants } from "node:os";
+import type { FileSink, Subprocess } from "bun";
+import type { EventBus, Origin } from "../events/bus.ts";
+import * as F from "../events/files.ts";
+import type { Fields } from "../events/json.ts";
+import { pipe } from "../events/libc.ts";
+import * as P from "../events/paths.ts";
+import { Cancel, Interrupted } from "./cancel.ts";
+import type { ChildSandbox, Launch } from "./childsandbox.ts";
+import type { Executable } from "./executables.ts";
+import { hides } from "./hiding.ts";
+import { userHome } from "./hostpaths.ts";
+import { OperationException } from "./operationexception.ts";
+import { NO_GRANTS, type Grants } from "./policy.ts";
+import { checkFree, PortForward } from "./portforward.ts";
+import { StreamRedactor } from "./streamredactor.ts";
+import { envNameAllowed } from "./tooldefinition.ts";
+
+/** Output kept from the start of a run for parsing and the session log. */
+export const FULL_OUTPUT_CHARS = 1 << 20;
+/** What is kept of a streamed run's standard output, for its event. */
+const STREAMED_KEPT = 65_536;
+/** How long a kill waits for bubblewrap to start its sandbox child before it kills what there is. */
+const WRAPPER_START = 2000;
+/** How long the last output of a process that ended is waited for, and a killed one's end. */
+const GRACE = 5000;
+const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+export type Env = Readonly<Record<string, string>>;
+
+/** Whether `what` settled within `ms`. */
+async function within(what: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: Timer | undefined;
+  const late = new Promise<boolean>(done => { timer = setTimeout(done, Math.min(ms, 2 ** 31 - 1), false); });
+  try { return await Promise.race([what.then(() => true), late]); }
+  finally { clearTimeout(timer); }
+}
+
+// ---- One child ----
+
+interface Start { readonly cwd: string; readonly env: Env; readonly pipeStdin?: boolean; readonly merge: boolean; readonly descriptors?: readonly number[] }
+
+export class Child {
+  readonly #p: Subprocess;
+  /** Settles when it ended. */
+  readonly ended: Promise<void>;
+  readonly stdin: FileSink | null = null;
+  /** The ends to read, whoever takes them closes them. */
+  readonly stdout: number;
+  readonly stderr: number | null;
+
+  /**
+   * Starts `argv` with exactly `env`: stdin from /dev/null or a pipe, stdout and stderr as pipes (or stderr into stdout), the given
+   * descriptors as 3, 4, ..., and every other descriptor closed.
+   */
+  constructor(argv: readonly string[], { cwd, env, pipeStdin = false, merge, descriptors = [] }: Start) {
+    if (!argv[0]?.startsWith("/")) throw new Error("the program must be an absolute path");
+    // Bun would say that the program is missing.
+    if (!F.isDirectory(cwd)) throw new Error(`Cannot run program "${argv[0]}" (in directory "${cwd}"): No such file or directory`);
+    const ours: number[] = [], theirs: number[] = [];
+    const made = (output: boolean): number => {
+      const [r, w] = pipe();
+      ours.push(output ? r : w);
+      theirs.push(output ? w : r);
+      return output ? w : r;
+    };
+    try {
+      const input = pipeStdin ? made(false) : "ignore", out = made(true), err = merge ? out : made(true);
+      this.#p = Bun.spawn([...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors] });
+    } catch (e) {
+      ours.forEach(fd => closeSync(fd));
+      throw e;
+    } finally { theirs.forEach(fd => closeSync(fd)); }
+    if (pipeStdin) this.stdin = sink(ours.shift()!);
+    [this.stdout, this.stderr] = [ours[0]!, ours[1] ?? null];
+    this.ended = this.#p.exited.then(() => {});
+  }
+  get pid(): number { return this.#p.pid; }
+  get alive(): boolean { return this.#p.exitCode === null && this.#p.signalCode === null; }
+  /** Its exit status, 128 + N when signal N ended it, or -1 while it runs. */
+  get exitCode(): number { return this.#p.exitCode ?? (this.#p.signalCode === null ? -1 : 128 + constants.signals[this.#p.signalCode as NodeJS.Signals]); }
+
+  /**
+   * Kills every descendant first (they would be re-parented once the parent dies), then the process.
+   *
+   * A bubblewrap root (`wrapper`) clones its sandbox child once, shortly after it starts, and that child sets no parent-death
+   * signal until its setup is done. A kill whose snapshot missed the fresh child left it running with nothing to stop it, and the
+   * sandboxed program ran to its end. So the kill first waits for the root to have its child or to end. That child is the pid
+   * namespace's first process: killing it kills every process in the sandbox, and the root clones no other.
+   *
+   * @param afterLook runs between the snapshot of the tree and the kill; tests use it to widen that window
+   */
+  async killTree(wrapper: boolean, afterLook: () => void = () => {}): Promise<void> {
+    for (const end = performance.now() + WRAPPER_START; wrapper && this.alive && descendants(this.pid).length === 0 && performance.now() < end;) await Bun.sleep(2);
+    // Alive means not reaped, so its number is still its own.
+    const tree = this.alive ? descendants(this.pid) : [];
+    afterLook();
+    for (const pid of tree) try { process.kill(pid, "SIGKILL"); } catch { /* it ended meanwhile */ }
+    this.#p.kill("SIGKILL");
+    await within(this.ended, GRACE);
+  }
+}
+
+/** What writes to a pipe, closed with it. */
+function sink(fd: number): FileSink {
+  const s = Bun.file(fd).writer(), end = s.end.bind(s);
+  let open = true;
+  // Bun leaves a descriptor it was given open.
+  s.end = async e => {
+    try { return await end(e); }
+    finally { if (open) closeSync(fd); open = false; }
+  };
+  return s;
+}
+
+/** Every process that `pid` started, and theirs, from one look at the system's list. */
+export function descendants(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  const add = (child: number, parent: number): void => void (children.get(parent)?.push(child) ?? children.set(parent, [child]));
+  if (process.platform === "linux") {
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      // PID (NAME) STATE PPID; the name may hold spaces and brackets.
+      try { const s = readFileSync(`/proc/${name}/stat`, "latin1"); add(Number(name), Number(s.slice(s.lastIndexOf(")") + 4).split(" ", 1)[0])); }
+      catch { /* it ended */ }
+    }
+  } else {
+    const { stdout } = Bun.spawnSync(["/bin/ps", "-axo", "pid=,ppid="], { env: {}, stderr: "ignore" });
+    for (const m of stdout.toString().matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)) add(Number(m[1]), Number(m[2]));
+  }
+  const out: number[] = [...children.get(pid) ?? []];
+  for (const p of out) out.push(...children.get(p) ?? []);
+  return out;
+}
+
+/** Reads a pipe to its end. */
+interface Reading {
+  /** Whether the end was reached; settles once the last piece was given out and the pipe closed. */
+  readonly done: Promise<boolean>;
+  stop(): void;
+}
+function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
+  const r = Bun.file(fd).stream().getReader();
+  let stopped = false;
+  const read = async (): Promise<boolean> => {
+    try {
+      for (;;) {
+        const { done, value } = await r.read();
+        if (done) return !stopped;
+        each(value);
+      }
+    } catch {
+      await r.cancel().catch(() => {}); // the reader failed, or who takes the output
+      return false;
+    } finally { closeSync(fd); }
+  };
+  return { done: read().then(whole => { last(); return whole; }), stop: () => { stopped = true; void r.cancel().catch(() => {}); } };
+}
+/** The same for text, redacted. */
+function readingText(fd: number, r: StreamRedactor, each: (s: string) => void): Reading {
+  const d = new TextDecoder("utf-8", { ignoreBOM: true });
+  return reading(fd, b => each(r.feed(d.decode(b, { stream: true }))), () => each(r.feed(d.decode()) + r.finish()));
+}
+/** A process that ended may have left one that holds its pipe: what it wrote is waited for, but not for ever. */
+async function finished(r: Reading): Promise<boolean> {
+  if (await within(r.done, GRACE)) return r.done;
+  r.stop();
+  return false;
+}
+
+/**
+ * Runs a short check (the sandbox's probe) without events: argv as given, a clean environment, the first `max` bytes of output.
+ * Exit code -1 when it didn't start or took too long.
+ */
+export async function probe(argv: readonly string[], cwd: string, timeoutMs: number, max = 4096): Promise<{ exitCode: number; output: string }> {
+  let c: Child;
+  try { c = new Child(argv, { cwd, env: { PATH: BASE_PATH }, merge: true }); }
+  catch (e) { return { exitCode: -1, output: (e as Error).message }; }
+  let out = Buffer.alloc(0);
+  const r = reading(c.stdout, b => { if (out.length < max) out = Buffer.concat([out, b]).subarray(0, max); }, () => {});
+  if (!await within(c.ended, timeoutMs)) {
+    r.stop();
+    await c.killTree(argv[0] === "/usr/bin/bwrap");
+    return { exitCode: -1, output: "timed out" };
+  }
+  await finished(r);
+  return { exitCode: c.exitCode, output: out.toString() };
+}
+
+// ---- Results ----
+
+export interface ProcessResult {
+  readonly exitCode: number;
+  /** The last `outputChars` characters of combined stdout and stderr (D-028). */
+  readonly output: string;
+  /** Whether `output` was cut. */
+  readonly truncated: boolean;
+  /** Up to FULL_OUTPUT_CHARS characters from the start, for parsing and the session log. */
+  readonly full: string;
+  readonly fullTruncated: boolean;
+  readonly timedOut: boolean;
+  readonly durationMs: number;
+  /** Spec 197: paths a failed run's output names that the child's root on Linux didn't hold. */
+  readonly unlisted: readonly string[];
+}
+/**
+ * Spec 216: a run's standard output as bytes, apart from its error stream, for output that is parsed (git ... -z) and must not be
+ * mixed with the program's own messages.
+ */
+export interface Separate {
+  readonly exitCode: number;
+  /** Up to FULL_OUTPUT_CHARS bytes of standard output, as written. */
+  readonly stdout: Buffer;
+  /** Whether there was more; of a streamed run, whether its taker didn't get everything, or failed. */
+  readonly stdoutCut: boolean;
+  /** Up to FULL_OUTPUT_CHARS characters of the error stream. */
+  readonly stderr: string;
+  readonly timedOut: boolean;
+  readonly durationMs: number;
+}
+
+/**
+ * Keeps the first FULL_OUTPUT_CHARS characters and a sliding tail of `tailChars`, of text whose secrets were replaced as it arrived
+ * (spec 193, D-225): a secret across a cut leaves no prefix at the end of the full output and no suffix at the start of the tail.
+ * Sizes and the truncated flags count the redacted output.
+ */
+class Capture {
+  readonly #tailChars: number;
+  #full = "";
+  #tail = "";
+  #total = 0;
+  constructor(tailChars: number) { this.#tailChars = tailChars; }
+
+  keep(s: string): void {
+    this.#total += s.length;
+    if (this.#full.length < FULL_OUTPUT_CHARS) this.#full += s.slice(0, FULL_OUTPUT_CHARS - this.#full.length);
+    this.#tail += s;
+    if (this.#tail.length > 2 * this.#tailChars) this.#tail = lastOf(this.#tail, this.#tailChars);
+  }
+  result(exitCode: number, timedOut: boolean, durationMs: number): ProcessResult {
+    return {
+      exitCode, output: lastOf(this.#tail, this.#tailChars), truncated: this.#total > this.#tailChars, full: this.#full,
+      fullTruncated: this.#total > FULL_OUTPUT_CHARS, timedOut, durationMs, unlisted: [],
+    };
+  }
+}
+const lastOf = (s: string, n: number): string => s.length > n ? s.slice(s.length - n) : s;
+
+// ---- What a caller may pass ----
+
+/** Argument limits (spec 015, AC-07); Linux caps one argument at 128 KiB. */
+const MAX_ARGS = 4096, MAX_ARG_BYTES = 131_072, MAX_TOTAL_BYTES = 1 << 20;
+/**
+ * The only variables a caller may add to the clean base of PATH, HOME, LANG, LC_ALL and the sandbox's TMPDIR (spec 015, AC-06),
+ * besides those a tool definition may set.
+ */
+const ENV_NAMES: ReadonlySet<string> = new Set([
+  "PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_WORK_TREE", "GIT_ASKPASS",
+  "GIT_CONFIG_COUNT", "npm_config_offline", "npm_config_proxy", "npm_config_https_proxy", "npm_config_update_notifier", "npm_config_fund",
+  "npm_config_audit", "npm_config_color", "npm_config_progress", "YARN_HTTP_PROXY", "YARN_HTTPS_PROXY", "pnpm_config_proxy", "pnpm_config_https_proxy",
+  "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
+]);
+/** How git gets the proxy without argv (spec 017). */
+const GIT_CONFIG_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_[0-9]{1,2}$/;
+
+export function checkArgs(args: readonly string[]): void {
+  if (args.length > MAX_ARGS) throw new RangeError(`too many arguments: ${args.length} (at most ${MAX_ARGS})`);
+  let total = 0;
+  for (const a of args) {
+    if (a.includes("\0")) throw new RangeError("argument contains a NUL character");
+    // It would arrive as another text than the one that was checked.
+    if (!a.isWellFormed()) throw new RangeError("argument isn't valid Unicode");
+    const bytes = Buffer.byteLength(a);
+    if (bytes > MAX_ARG_BYTES) throw new RangeError(`argument too long: ${bytes} bytes (at most ${MAX_ARG_BYTES})`);
+    total += bytes;
+  }
+  if (total > MAX_TOTAL_BYTES) throw new RangeError(`arguments too long: ${total} bytes (at most ${MAX_TOTAL_BYTES})`);
+}
+export function checkEnv(env: Env): void {
+  for (const [name, value] of Object.entries(env)) {
+    if (!ENV_NAMES.has(name) && !GIT_CONFIG_ENTRY.test(name) && !envNameAllowed(name))
+      throw new RangeError(`environment variable ${name} is not one JHarness passes to processes`);
+    if (typeof value !== "string" || value.includes("\0")) throw new RangeError(`environment variable ${name} has no value or a NUL character`);
+  }
+}
+
+/** Runs of a process whose proxy connection the sandbox refused, first run included (spec 019, D-057). */
+export const PROXY_ATTEMPTS = 3;
+/** A retry starts only if at least this much of the call's timeout is left. */
+const MIN_RETRY_TIME = 1000;
+/**
+ * Whether a build tool's output shows the sandbox refusing its connection to the proxy port: one line with EPERM or "Operation not
+ * permitted" and 127.0.0.1:PORT, localhost:PORT or 127.0.0.1 port PORT. npm prints "connect EPERM 127.0.0.1:PORT"; Maven and
+ * Gradle print "Connect to 127.0.0.1:PORT [/127.0.0.1] failed: Operation not permitted".
+ */
+export function proxyRefused(output: string, port: number): boolean {
+  const at = new RegExp(`(?:127\\.0\\.0\\.1|localhost)(?::| port )${port}(?![0-9])`);
+  return output.split("\n").some(l => /EPERM|operation not permitted/i.test(l) && at.test(l));
+}
+
+// ---- The runner ----
+
+export interface RunOptions {
+  /** Extra environment variables on top of the clean base. */
+  readonly env?: Env;
+  /** Cache folders and proxy network for build tools (D-049). */
+  readonly grants?: Grants;
+  /**
+   * Values passed in `env` that must not show in the output or events, such as git tokens (spec 017) or an MCP server's secret
+   * variables (spec 193); the proxy password never does.
+   */
+  readonly secrets?: readonly string[];
+}
+export interface BackgroundOptions extends Omit<RunOptions, "secrets"> {
+  /** Characters of output kept, the latest. */
+  readonly keepChars: number;
+  /** Runs once when it ended, by itself or stopped. */
+  readonly onExit?: (b: Background) => void;
+}
+
+export class ProcessRunner {
+  readonly #bus: EventBus;
+  readonly #origin: () => Origin;
+  readonly #running = new Set<Child>();
+  #ended = false;
+  /**
+   * Test hooks: right before each read-back path is opened, and after the sandbox's arguments are made, right before the child
+   * starts, where a test swaps a checked path for a link. Not reachable from agent JavaScript or configuration.
+   */
+  beforeOpen: () => void = () => {};
+  beforeStart: () => void = () => {};
+
+  /** @param outputChars the characters of output returned to the model (timeouts.outputChars) */
+  constructor(bus: EventBus, origin: () => Origin, readonly outputChars: number, readonly sandbox: ChildSandbox) {
+    this.#bus = bus;
+    this.#origin = origin;
+  }
+  #publish(type: string, body: Fields, by = this.#origin()): void { this.#bus.publish(by, type, body); }
+  get #wraps(): boolean { return this.sandbox.mechanism === "bubblewrap"; }
+
+  /** Kills every process that runs, with its tree, and starts no other: the session is breaking off. */
+  async end(): Promise<void> {
+    this.#ended = true;
+    await Promise.all([...this.#running].map(c => c.killTree(this.#wraps)));
+  }
+
+  /** Spec 150: the folder a process runs in, relative to the workspace ("." for its root), or absolute outside it. */
+  cwdShown(cwd: string): string {
+    const c = P.absolute(cwd);
+    let ws = P.absolute(this.sandbox.policy.workspace);
+    try { ws = F.toRealPath(ws); } catch { /* as written */ }
+    return P.startsWith(c, ws) ? P.relativize(ws, c) || "." : cwd;
+  }
+
+  /** The clean environment every child starts with: a short PATH, the home, UTF-8, then the run's and the sandbox's. */
+  #childEnv(env: Env): Env {
+    return Object.assign(Object.create(null), { PATH: BASE_PATH, HOME: userHome(), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" }, env, this.sandbox.env());
+  }
+
+  /** Everything before the start: the checks, the sandbox's argv and descriptors, and process.started. */
+  async #prepare(exe: Executable, args: readonly string[], cwd: string, env: Env, grants: Grants, more: Fields = {}, by?: Origin, quiet = false) {
+    const { sandbox } = this;
+    const refused = (e: unknown): void => {
+      if (e instanceof OperationException) this.#publish("process.refused", { executable: exe.name, path: exe.path, reason: e.message });
+    };
+    if (!sandbox.available) throw new OperationException(`cannot run ${exe.name}: no OS sandbox (${sandbox.reason})`);
+    checkArgs(args);
+    checkEnv(env);
+    try { exe.verify(); }
+    catch (e) {
+      if (!quiet) refused(e);
+      throw e;
+    }
+    const argv = [exe.launchPath, ...args], childEnv = this.#childEnv(env);
+    let launch: Launch;
+    try { launch = await sandbox.prepare(argv, cwd, grants, childEnv, this.beforeOpen); }
+    catch (e) {
+      refused(e);
+      throw e;
+    }
+    this.#publish("process.started", {
+      executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
+      ...more, args: [...args],
+    }, by);
+    return { exe, argv, cwd, env: childEnv, grants, launch };
+  }
+
+  /** Starts a prepared run, which `end` then finds; JHarness's copies of the descriptors are closed once the child has started. */
+  #start(run: Prepared, pipeStdin: boolean, merge: boolean, background?: string): Child {
+    try {
+      using launch = run.launch;
+      this.beforeStart();
+      if (this.#ended) throw new Error("the session is ending");
+      const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
+      this.#running.add(c);
+      void c.ended.then(() => this.#running.delete(c));
+      return c;
+    } catch (e) {
+      // Spec 163: a child that could not start (its folder deleted under the agent, say) still ends its process.started, saying why.
+      const why = `cannot start ${run.exe.name}: ${(e as Error).message}`;
+      this.#publish("process.completed", {
+        ...background === undefined ? {} : { process: background }, executable: run.exe.name, exitCode: -1, durationMs: 0, timedOut: false, output: "",
+        outputTruncated: false, error: why,
+      });
+      throw new Error(why, { cause: e });
+    }
+  }
+
+  /** The secrets that are never shown: the run's own, and the proxy password, which children get in their proxy URL. */
+  #hidden(secrets: readonly string[] = []): string[] {
+    const route = this.sandbox.route();
+    return route === null ? [...secrets] : [...secrets, route.password];
+  }
+
+  /** Waits for its end; true when it had to be killed for taking too long. A cancelled call kills it and calls `stopped`. */
+  async #wait(c: Child, name: string, timeoutMs: number, stopped: () => void): Promise<boolean> {
+    const signal = Cancel.current();
+    let stop = (): void => {};
+    const cancelled = new Promise<void>(done => { stop = done; });
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop);
+    try {
+      const inTime = await within(Promise.race([c.ended, cancelled]), timeoutMs);
+      if (c.alive) await c.killTree(this.#wraps);
+      if (signal?.aborted) {
+        stopped();
+        throw new Interrupted("interrupted while running " + name);
+      }
+      return !inTime;
+    } finally { signal?.removeEventListener("abort", stop); }
+  }
+
+  /** Runs a program to its end, with stdout and stderr together. */
+  async run(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
+    const { env = {}, grants = NO_GRANTS, secrets } = o;
+    const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {});
+    const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
+    const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
+    const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
+    // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
+    const timedOut = await this.#wait(c, exe.name, timeoutMs, () => {
+      reader.stop();
+      const r = capture.result(-1, false, ms());
+      this.#publish("process.completed", {
+        executable: exe.name, exitCode: -1, durationMs: r.durationMs, timedOut: false, cancelled: true, output: r.full, outputTruncated: r.fullTruncated,
+      });
+    });
+    await finished(reader);
+    const r = capture.result(timedOut ? -1 : c.exitCode, timedOut, ms());
+    this.#publish("process.completed", {
+      executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output: r.full, outputTruncated: r.fullTruncated,
+    });
+    return r.exitCode === 0 || timedOut ? r : { ...r, unlisted: this.#unlisted(run, r.full) };
+  }
+
+  /**
+   * Spec 216: as `run`, with standard output and the error stream read apart. The events are the same: process.completed's output
+   * is the error stream, then the standard output as text.
+   *
+   * @param each spec 229: for output of any length, gets all of standard output, redacted, in pieces as it comes; the result keeps
+   *   only its start
+   */
+  async runSeparate(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}, each?: (b: Buffer) => void): Promise<Separate> {
+    const run = await this.#prepare(exe, args, cwd, o.env ?? {}, o.grants ?? NO_GRANTS);
+    const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
+    const c = this.#start(run, false, false), secrets = this.#hidden(o.secrets), keep = each ? STREAMED_KEPT : FULL_OUTPUT_CHARS;
+    const pieces: Buffer[] = [];
+    let size = 0, cut = false;
+    const take = (b: Buffer): void => {
+      const room = keep - size;
+      cut ||= b.length > room;
+      // A copy: a slice would keep the whole piece.
+      if (room > 0) pieces.push(Buffer.from(b.subarray(0, room)));
+      size += Math.min(room, b.length);
+      each?.(b);
+    };
+    // Redacted as run()'s is, before the cap cuts it. It is read as bytes, so the redactor sees each byte as one ISO-8859-1
+    // character and each secret as its UTF-8 bytes.
+    const redactor = new StreamRedactor(secrets.map(s => Buffer.from(s).toString("latin1")));
+    let failed = false;
+    const out = reading(c.stdout, b => take(redactor.none ? Buffer.from(b) : Buffer.from(redactor.feed(Buffer.from(b).toString("latin1")), "latin1")),
+      () => { try { take(Buffer.from(redactor.finish(), "latin1")); } catch { failed = true; } });
+    const said = new Capture(FULL_OUTPUT_CHARS), err = readingText(c.stderr!, new StreamRedactor(secrets), s => said.keep(s));
+    const timedOut = await this.#wait(c, exe.name, timeoutMs, () => {
+      out.stop();
+      err.stop();
+      this.#publish("process.completed", { executable: exe.name, exitCode: -1, durationMs: ms(), timedOut: false, cancelled: true, output: "", outputTruncated: false });
+    });
+    const [whole] = await Promise.all([finished(out), finished(err)]);
+    const exitCode = timedOut ? -1 : c.exitCode, durationMs = ms(), stdout = Buffer.concat(pieces), stderr = said.result(0, false, 0).full;
+    const shown = stderr + stdout.toString();
+    this.#publish("process.completed", {
+      executable: exe.name, exitCode, durationMs, timedOut, output: shown.slice(0, FULL_OUTPUT_CHARS), outputTruncated: cut || shown.length > FULL_OUTPUT_CHARS,
+    });
+    return { exitCode, stdout, stdoutCut: each ? !whole || failed : cut, stderr, timedOut, durationMs };
+  }
+
+  /**
+   * Spec 197 (D-227): the paths a failed run's output names that its child's root doesn't hold, in a process.unlisted event so the
+   * user sees which folder to add to processes.readable.
+   */
+  #unlisted({ exe, argv, cwd, grants, env }: Prepared, output: string): string[] {
+    let paths: string[];
+    try { paths = this.sandbox.unlisted(argv, cwd, grants, env, output); }
+    catch { return []; } // a hint, not worth failing the run's result for
+    if (paths.length > 0) this.#publish("process.unlisted", { executable: exe.name, setting: "processes.readable", paths });
+    return paths;
+  }
+
+  /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
+  async start(exe: Executable, args: readonly string[], cwd: string, o: RunOptions = {}): Promise<Live> {
+    const { env = {}, grants = NO_GRANTS, secrets } = o;
+    const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {}, undefined, true);
+    return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {
+      hides: hides(run.launch.hidden), failed: err => { this.#unlisted(run, err); }, ended: body => this.#publish("process.completed", body),
+    });
+  }
+
+  /** Spec 092: starts a program in the OS sandbox in the background, as `run` would run it, and returns at once. */
+  async startBackground(id: string, exe: Executable, args: readonly string[], cwd: string, o: BackgroundOptions): Promise<Background> {
+    const given = o.grants ?? NO_GRANTS, by = this.#origin();
+    // Spec 093: a served port is checked, and on Linux listened on, before anything starts.
+    if (!this.sandbox.available) throw new OperationException(`cannot run ${exe.name}: no OS sandbox (${this.sandbox.reason})`);
+    const served = given.serves === 0 ? null : await this.#serve(given);
+    try {
+      const run = await this.#prepare(exe, args, cwd, o.env ?? {}, served?.grants ?? given,
+        { process: id, background: true, ...given.userTemp ? { userTemp: true } : {}, ...given.serves === 0 ? {} : { serves: given.serves } }, by);
+      const c = this.#start(run, false, true, id);
+      return new Background(c, given.serves, o.keepChars, this.#hidden(), this.#wraps, b => {
+        served?.close();
+        // Under the agent that started it, whichever turn is running now.
+        this.#publish("process.completed", {
+          executable: exe.name, process: id, exitCode: b.exitCode, durationMs: b.durationMs, timedOut: false, stopped: b.stopped,
+          output: b.tail(FULL_OUTPUT_CHARS), outputTruncated: b.total > FULL_OUTPUT_CHARS,
+        }, by);
+        o.onExit?.(b);
+      });
+    } catch (e) {
+      served?.close();
+      throw e;
+    }
+  }
+  /** A served port's grants, and on Linux the listener and the socket's folder, closed when the process ends. */
+  async #serve(grants: Grants): Promise<{ grants: Grants; close(): void }> {
+    const port = grants.serves;
+    if (!this.#wraps) {
+      await checkFree(port);
+      return { grants, close: () => {} };
+    }
+    const dir = mkdtempSync(P.resolve(P.parent(this.sandbox.policy.tmp)!, "serve-")), socket = P.resolve(dir, "s");
+    const gone = (): void => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* the session's folder goes at its end anyway */ } };
+    try {
+      const f = await PortForward.open(port, socket);
+      return { grants: { ...grants, serveSocket: socket }, close: () => { f.close(); gone(); } };
+    } catch (e) {
+      gone();
+      throw e;
+    }
+  }
+
+  /**
+   * Runs `attempt` and runs it again, up to PROXY_ATTEMPTS times in all, while it fails and `refused` says the sandbox refused its
+   * connection to the proxy port. Seatbelt does this now and then on macOS (spec 019). All runs share `timeoutMs`; a run that timed
+   * out or succeeded is never repeated. Each retry emits process.retried.
+   */
+  async retryingProxyRefusals(
+    executable: string, timeoutMs: number, refused: (r: ProcessResult) => boolean, attempt: (timeoutMs: number) => Promise<ProcessResult>,
+  ): Promise<ProcessResult> {
+    const deadline = performance.now() + timeoutMs;
+    let r = await attempt(timeoutMs);
+    for (let n = 2; n <= PROXY_ATTEMPTS; n++) {
+      const left = Math.floor(deadline - performance.now());
+      if (r.exitCode === 0 || r.timedOut || !refused(r) || left < MIN_RETRY_TIME) break;
+      this.#publish("process.retried", { executable, attempt: n, attempts: PROXY_ATTEMPTS, reason: "proxy-connect-refused", remainingMs: left });
+      r = await attempt(left);
+    }
+    return r;
+  }
+}
+interface Prepared {
+  readonly exe: Executable;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  readonly env: Env;
+  readonly grants: Grants;
+  readonly launch: Launch;
+}
+
+interface LiveEvents {
+  hides(file: string): boolean;
+  /** It ended by itself, failing, with this on stderr. */
+  failed(err: string): void;
+  ended(body: Fields): void;
+}
+/**
+ * A long-running child with its stdin and stdout as pipes, such as a stdio MCP server (spec 037, D-076); stderr keeps its last
+ * 4 KB for error messages.
+ */
+export class Live {
+  readonly #c: Child;
+  readonly #name: string;
+  readonly #wrapped: boolean;
+  readonly #err: Reading;
+  readonly #on: LiveEvents;
+  readonly #t0 = performance.now();
+  #said = "";
+  #closed: Promise<void> | null = null;
+  readonly stdin: FileSink;
+  readonly stdout: ReadableStream<Uint8Array>;
+
+  /**
+   * @param wrapped whether the process is the bubblewrap that runs the program
+   * @param secrets never shown in `stderr`, which start errors quote (spec 193)
+   */
+  constructor(c: Child, name: string, wrapped: boolean, secrets: readonly string[], on: Partial<LiveEvents> = {}) {
+    this.#c = c;
+    this.#name = name;
+    this.#wrapped = wrapped;
+    this.#on = { hides: () => false, failed: () => {}, ended: () => {}, ...on };
+    this.stdin = c.stdin!;
+    this.stdout = owned(c.stdout);
+    // The last 4 KB, cut only after secrets were replaced.
+    this.#err = readingText(c.stderr!, new StreamRedactor(secrets), s => { this.#said = lastOf(this.#said + s, 4096); });
+  }
+  get alive(): boolean { return this.#c.alive; }
+  /** Spec 166: for watching its tree's memory and CPU time (`descendants`); never for signalling. */
+  get pid(): number { return this.#c.pid; }
+  /**
+   * Spec 225: whether the OS sandbox this process runs in hides `file` from it, so the host doesn't hand it the content either.
+   * What its sandbox was built with when it started: the same for as long as it runs.
+   */
+  hides(file: string): boolean { return this.#on.hides(file); }
+  /** The last 4 KB the process wrote to stderr. */
+  get stderr(): string { return this.#said; }
+
+  /**
+   * Waits for the process to end and for its stderr to be read to the end (spec 153): its exit code (128 + N when signal N killed
+   * it), or -1 if it is still running.
+   */
+  async awaitExit(timeoutMs: number): Promise<number> {
+    const end = performance.now() + timeoutMs;
+    if (!await within(this.#c.ended, timeoutMs)) return -1;
+    await within(this.#err.done, Math.max(1, end - performance.now()));
+    return this.#c.exitCode;
+  }
+
+  /** Stops the process if it still runs and records its end in process.completed, once. */
+  close(): Promise<void> { return this.#closed ??= this.#close(); }
+  async #close(): Promise<void> {
+    const c = this.#c;
+    if (c.alive) await c.killTree(this.#wrapped);
+    else if (c.exitCode !== 0) {
+      // It ended by itself, failing: an MCP or language server that couldn't start, perhaps for a folder its root lacks.
+      await within(this.#err.done, 200);
+      this.#on.failed(this.#said);
+    }
+    try { await this.stdin.end(); } catch { /* nobody reads it any more */ }
+    if (!await within(this.#err.done, 200)) this.#err.stop();
+    this.#on.ended({
+      executable: this.#name, exitCode: c.exitCode, durationMs: Math.floor(performance.now() - this.#t0), timedOut: false, output: "", outputTruncated: false,
+    });
+  }
+}
+/** What comes out of a pipe, which is closed at its end or when nobody wants the rest. */
+function owned(fd: number): ReadableStream<Uint8Array> {
+  const r = Bun.file(fd).stream().getReader();
+  let open = true;
+  const close = (): void => { if (open) closeSync(fd); open = false; };
+  return new ReadableStream({
+    async pull(to) {
+      try {
+        const { done, value } = await r.read();
+        if (!done) return to.enqueue(value);
+        close();
+        to.close();
+      } catch (e) {
+        close();
+        to.error(e);
+      }
+    },
+    async cancel() {
+      await r.cancel();
+      close();
+    },
+  });
+}
+
+/**
+ * Spec 092: a child that keeps running in the background, such as a dev server. Its stdout and stderr go into one buffer that keeps
+ * the latest characters, with secrets replaced as they arrive; stdin is empty. When it ends, by itself or by `stop`,
+ * process.completed carries its id as `process`.
+ */
+export class Background {
+  readonly #c: Child;
+  readonly #wrapped: boolean;
+  readonly #t0 = performance.now();
+  #out = "";
+  #dropped = 0;
+  #exitCode: number | null = null;
+  stopped = false;
+  /** Settles after its end was published and its watcher told. */
+  readonly ended: Promise<void>;
+
+  /** @param serves the port it serves on the user's computer (spec 093), or 0 */
+  constructor(c: Child, readonly serves: number, keepChars: number, secrets: readonly string[], wrapped: boolean, onExit: (b: Background) => void) {
+    this.#c = c;
+    this.#wrapped = wrapped;
+    // A secret split across two reads is replaced once whole, before the buffer drops its oldest characters (spec 193).
+    const reader = readingText(c.stdout, new StreamRedactor(secrets), s => {
+      this.#out += s;
+      const cut = this.#out.length - keepChars;
+      if (cut <= keepChars / 2) return;
+      this.#out = this.#out.slice(cut);
+      this.#dropped += cut;
+    });
+    this.ended = c.ended.then(() => finished(reader)).then(() => {
+      this.#exitCode = this.stopped ? -1 : c.exitCode;
+      onExit(this);
+    });
+    this.ended.catch(() => {}); // for a watcher that fails: `stop` tells its caller
+  }
+  get alive(): boolean { return this.#c.alive; }
+  /** The exit code once it ended (-1 when stopped), else null. */
+  get exitCode(): number | null { return this.#exitCode; }
+  get durationMs(): number { return Math.floor(performance.now() - this.#t0); }
+  /** Every character it printed so far, including those no longer kept. */
+  get total(): number { return this.#dropped + this.#out.length; }
+  /** The offset of the first character still kept. */
+  get first(): number { return this.#dropped; }
+  /** Up to `max` characters from offset `from`, or from the first one kept if that is later. */
+  read(from: number, max: number): string {
+    const at = Math.max(from, this.#dropped) - this.#dropped;
+    return this.#out.slice(at, at + max);
+  }
+  /** The last `max` characters. */
+  tail(max: number): string { return lastOf(this.#out, max); }
+
+  /** Stops it and every process it started; returns once it ended. */
+  async stop(): Promise<void> {
+    if (this.alive) {
+      this.stopped = true;
+      await this.#c.killTree(this.#wrapped);
+    }
+    await this.ended;
+  }
+}

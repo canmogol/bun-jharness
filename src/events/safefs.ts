@@ -29,6 +29,32 @@ function withFolder<T>(root: string, rel: string, make: boolean, f: (fd: number)
   }
 }
 
+/**
+ * A descriptor of the folder or file at an absolute path, for handing on, not for reading (O_PATH). Linux only. Opened from /
+ * one name at a time; a link on the way fails with ENOTDIR, and one at the end is opened itself. A folder, the last name too, is
+ * opened as one, so an automount point is mounted first.
+ */
+export function place(path: string): number {
+  let fd = openSync("/", FOLDER);
+  const names = path.split("/").slice(1);
+  try {
+    names.forEach((name, i) => {
+      let next: number;
+      try { next = openSync(inside(fd, name), FOLDER); }
+      catch (e) {
+        if (i < names.length - 1 || code(e) !== "ENOTDIR") throw e;
+        next = openSync(inside(fd, name), O_PATH | c.O_NOFOLLOW);
+      }
+      closeSync(fd);
+      fd = next;
+    });
+    return fd;
+  } catch (e) {
+    closeSync(fd);
+    throw e;
+  }
+}
+
 const split = (rel: string): [folder: string, name: string] => {
   const at = rel.lastIndexOf("/");
   return at < 0 ? [".", rel] : [rel.slice(0, at), rel.slice(at + 1)];
