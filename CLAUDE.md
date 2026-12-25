@@ -51,5 +51,6 @@ bun check && bun test ./test
 - Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in your report. Don't port someone else's part.
 - A part's report says what was ported, how many of the original's tests have a counterpart (`scripts/test-map.py`), what the comparison asked and found, what differs, and what is left. It never claims a check that wasn't run.
 - Keep everything you generate (comparison output, compiled classes, scratch files) under `work/` in your own worktree. A shared scratch folder once let two builders overwrite each other's answers.
+- Run test suites, comparisons and experiments through `scripts/capped.sh [SIZE] COMMAND...`, which gives them a memory limit of their own (4 GB unless you say otherwise). Once, a run without one used up the machine's memory, and the whole session with all its builders was ended.
 - This machine is shared and has 8 cores. Don't leave processes behind, and end only your own.
 - Never change another repository. `third_party/jharness` stays as it was fetched.
