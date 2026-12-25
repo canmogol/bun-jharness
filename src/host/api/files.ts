@@ -1,0 +1,347 @@
+// The api's methods for files (specs 056, 061, 079). The file policy checks each path; the file is then opened, written or removed through its folders, one by
+// one from the workspace's root and none followed if it is a link, so what is used is at the very path that was checked (plainfiles.ts).
+import { lstatSync, readdirSync } from "node:fs";
+import * as F from "../../events/files.ts";
+import { utf8, type Fields } from "../../events/json.ts";
+import * as P from "../../events/paths.ts";
+import { code, lookAt, type Attributes, type OpenFile } from "../../events/safefs.ts";
+import { CHUNK, inSlices, pacer } from "../../events/slices.ts";
+import { decoded } from "../../lsp/workspaceedits.ts";
+import { DEFAULT_MAX, MAX } from "../../process/search.ts";
+import type { Target } from "../../security/filepolicy.ts";
+import { MAX_BYTES } from "../checkpoints.ts";
+import * as Diffs from "../diffs.ts";
+import * as Plain from "../plainfiles.ts";
+import * as Reads from "../reads.ts";
+import { ApiError, json, optText, type Answer, type Call } from "./call.ts";
+
+export const MAX_WRITE_BYTES = 10 << 20;
+/** The most files that one deleteFolder may remove (spec 056), so that undo stays complete and the question readable. */
+export const MAX_DELETE_FILES = 1000;
+
+/** What has the name, a link not followed, or null. */
+function there(p: string): Attributes | null {
+  try { return lookAt(p); }
+  catch { return null; }
+}
+/** The plain file there; refused when it is gone or anything else. */
+function plainFile(p: string, rel: string): Attributes {
+  const a = there(p);
+  if (!a?.isFile) throw new ApiError("no such file: " + rel);
+  return a;
+}
+const refused = (rel: string, e: unknown, what: string): unknown =>
+  e instanceof Plain.NotPlain ? new ApiError(`${rel} changed after it was checked (${e.message}); nothing was ${what}`) : e;
+
+/** The file that a checked path names, open. A folder swapped since the check for a link, to JHarness's folder or out of the workspace, is refused. */
+function open(c: Call, { path, mounted }: Pick<Target, "path" | "mounted">, rel: string): OpenFile {
+  const root = !mounted ? c.root : c.s.files.mounts.filter(m => P.startsWith(path, m)).sort((a, b) => b.length - a.length)[0];
+  if (root === undefined) throw new ApiError(rel + " is in no mount now");
+  try { return Plain.openForReading(root, path); }
+  catch (e) { throw refused(rel, e, "read"); }
+}
+/** A workspace file's bytes; null when it is larger than `max`. */
+function bytesOf(c: Call, path: string, max: number): Buffer | null {
+  using f = open(c, { path, mounted: false }, c.s.files.workspace.relative(path));
+  const { size } = f;
+  return size > max ? null : Reads.all(f, size);
+}
+/** The file's text now, for a diff; null when it is missing, too large or not UTF-8. */
+async function currentText(c: Call, path: string): Promise<string | null> {
+  let b: Buffer | null;
+  try { b = F.isFile(path) ? bytesOf(c, path, Reads.MAX) : null; }
+  catch { return null; }
+  return b === null ? null : inSlices(decoded(b), c.signal);
+}
+
+/**
+ * Saves a checkpoint, writes, records the result and emits file.changed (D-044). A new file gets the `permissions` from its creation (spec 227), null for the
+ * default.
+ */
+async function change(c: Call, path: string, rel: string, diff: string, bytes: Uint8Array, permissions: number | null = null): Promise<void> {
+  const { checkpoints } = c.s;
+  await checkpoints?.beforeChange(c.turn, path, rel);
+  c.live();
+  try { Plain.save(c.root, path, bytes, permissions); }
+  catch (e) { throw refused(rel, e, "written"); }
+  await checkpoints?.afterChange(c.turn, path);
+  c.publish("file.changed", { path: rel, diff });
+}
+/** Saves a checkpoint, then deletes the file (spec 056). */
+async function remove(c: Call, path: string, rel: string): Promise<void> {
+  // A file that the policy hides is never named. A deny-listed one in a build folder isn't hidden (spec 217, D-251).
+  const hidden = c.s.files.hidden(rel), { checkpoints } = c.s;
+  await checkpoints?.beforeChange(c.turn, path, rel, hidden);
+  try { Plain.remove(c.root, path, true); }
+  catch (e) {
+    throw hidden && e instanceof Plain.NotPlain ? new ApiError("a file on the deny list changed after it was checked; it was not deleted")
+      : refused(rel, e, "deleted");
+  }
+  await checkpoints?.afterChange(c.turn, path);
+}
+
+// ---- Reading ----
+
+export async function readFile(c: Call, path: string | null, options: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.read(path ?? "")), rel = t.display, o = await c.args(options);
+  Reads.checkTextOptions(o);
+  return c.run("read", `read ${rel}${Reads.describe(o)}`, { path: rel }, async () => {
+    using f = opened(c, t);
+    // Spec 061: a part of the file, by lines or bytes.
+    if (Object.keys(o).length > 0) return await Reads.text(f, rel, o, c.signal);
+    const { size } = f;
+    if (size > Reads.MAX) throw new ApiError(`${rel} is ${size} bytes; readFile reads up to ${Reads.MAX} at a time: read it in parts with {fromLine, lines} or {offset, length}, or use api.readBytes for binary files`);
+    const text = await inSlices(decoded(Reads.all(f, size)), c.signal);
+    if (text === null) throw new ApiError(rel + " is not UTF-8 text; api.readBytes reads it as base64 or hex, or in another charset");
+    return text;
+  });
+}
+export async function readBytes(c: Call, path: string | null, options: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.read(path ?? "")), rel = t.display, o = await c.args(options);
+  Reads.checkByteOptions(o);
+  return c.run("read", `read bytes of ${rel}${Reads.describe(o)}`, { path: rel }, async () => {
+    using f = opened(c, t);
+    return json(await Reads.bytes(f, rel, o, c.signal));
+  });
+}
+function opened(c: Call, t: Target): OpenFile {
+  if (!F.isFile(t.path)) throw new ApiError(F.isDirectory(t.path) ? t.display + " is a folder" : "no such file: " + t.display);
+  return open(c, t, t.display);
+}
+
+/** Whether a path exists, and its type, size and time (spec 079). */
+export async function stat(c: Call, path: string | null): Promise<Answer> {
+  const t = c.s.files.read(path ?? ""), rel = t.display;
+  c.touch(t, F.isDirectory(t.path));
+  return c.run("read", "stat " + rel, { path: rel }, () => {
+    const s = lstatSync(t.path, { bigint: true, throwIfNoEntry: false });
+    if (s === undefined) return json({ path: rel, exists: false, type: null });
+    const type = s.isDirectory() ? "folder" : s.isFile() ? "file" : s.isSymbolicLink() ? "link" : "other";
+    return json({ path: rel, exists: true, type, ...type === "file" && { bytes: Number(s.size) }, modified: instant(s.mtimeNs) });
+  });
+}
+/** A time in nanoseconds as Java's Instant shows it: with no fraction, or 3, 6 or 9 digits of it. */
+export function instant(ns: bigint): string {
+  const fraction = ((ns % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n, seconds = new Date(Number((ns - fraction) / 1_000_000n)).toISOString().slice(0, 19);
+  return `${seconds}${fraction === 0n ? "" : "." + String(fraction).padStart(9, "0").replace(/(000)+$/, "")}Z`;
+}
+
+/** Without what the deny list hides: a second line of defence behind the search's own exclusions. */
+async function seen<T>(c: Call, all: readonly T[], path: (x: T) => string): Promise<T[]> {
+  const turn = pacer(), out: T[] = [];
+  for (const x of all) {
+    await turn();
+    if (!c.s.files.hidden(path(x))) out.push(x);
+  }
+  return out;
+}
+function max(a: Fields): number {
+  const n = a["max"];
+  if (n === undefined) return DEFAULT_MAX;
+  if (typeof n !== "number" || Math.trunc(n) < 1 || Math.trunc(n) > MAX) throw new ApiError(`"max" must be 1 to ${MAX}`);
+  return Math.trunc(n);
+}
+const folderOf = (a: Fields): string => (a["path"] === undefined ? "." : optText(a, "path")) ?? "";
+
+export async function listFiles(c: Call, query: string | null): Promise<Answer> {
+  const a = await c.args(query), path = folderOf(a), t = c.s.files.read(path), givenInBuildFolder = c.s.files.givenInBuildFolder(path), rel = t.display;
+  c.touch(t, true);
+  const glob = optText(a, "glob"), most = max(a);
+  return c.run("read", `list ${rel}${glob === null ? "" : " " + glob}`, a, async () => {
+    if (!F.isDirectory(t.path)) throw new ApiError(rel + " is not a folder");
+    const r = await c.s.search.listFiles(t.path, { glob, max: most, givenInBuildFolder });
+    return json({ files: await seen(c, r.files, f => f), truncated: r.truncated });
+  });
+}
+export async function grep(c: Call, query: string | null): Promise<Answer> {
+  const a = await c.args(query), pattern = optText(a, "pattern");
+  if (pattern === null || pattern === "") throw new ApiError('grep needs a "pattern"');
+  const path = folderOf(a), t = c.s.files.read(path), givenInBuildFolder = c.s.files.givenInBuildFolder(path);
+  c.touch(t, F.isDirectory(t.path));
+  const glob = optText(a, "glob"), most = max(a), ignoreCase = a["ignoreCase"] ?? false;
+  if (typeof ignoreCase !== "boolean" || a["ignoreCase"] === null) throw new ApiError('"ignoreCase" must be true or false');
+  return c.run("read", `grep ${pattern} in ${t.display}`, a, async () => {
+    const r = await c.s.search.grep(pattern, t.path, { glob, max: most, ignoreCase, givenInBuildFolder });
+    return json({ matches: await seen(c, r.matches, m => m.path), truncated: r.truncated });
+  });
+}
+
+/** The names that Java gives systems and processors. */
+const OS: Record<string, string> = { linux: "Linux", darwin: "Mac OS X" }, ARCH: Record<string, string> = { x64: "amd64", arm64: "aarch64" };
+export const readContext = (c: Call): Promise<Answer> => c.run("read", "read workspace context", {}, async () => {
+  const { s: { files, git }, root } = c, now = new Date(), two = (n: number): string => String(n).padStart(2, "0");
+  let state: Fields | null = null;
+  if (git && F.isDirectory(P.resolve(root, ".git"))) {
+    const r = await git.run({ op: "status" }, p => files.hidden(p));
+    if (r.exitCode === 0) {
+      const [first = "", ...changes] = r.output.split("\n"), line = first.startsWith("## ") ? first.slice(3).replace(/^No commits yet on /, "") : "";
+      state = { branch: line.includes("...") ? line.slice(0, line.indexOf("...")) : line.replace(/ .*/, ""), dirty: changes.some(l => !P.isBlank(l)) };
+    }
+  }
+  const names = (await seen(c, readdirSync(root), n => n)).map(n => F.isDirectory(P.resolve(root, n)) ? n + "/" : n);
+  return json({
+    workspace: root, os: OS[process.platform] ?? process.platform, arch: ARCH[process.arch] ?? process.arch,
+    date: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, git: state, mounts: files.mounts, files: names.sort().slice(0, 200),
+  });
+});
+
+// ---- Changing ----
+
+export async function writeFile(c: Call, path: string | null, content: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.write(path ?? "")), rel = t.display;
+  if (content === null) throw new ApiError("content is missing");
+  const bytes = utf8(content), diff = await Diffs.unified(rel, F.exists(t.path) ? await currentText(c, t.path) : null, content, c.signal);
+  return c.run("write", `write ${rel} (${bytes.length} bytes)`, { path: rel, bytes: bytes.length, diff }, async () => {
+    if (bytes.length > MAX_WRITE_BYTES) throw new ApiError(`content is ${bytes.length} bytes; the limit is ${MAX_WRITE_BYTES}`);
+    if (F.isDirectory(t.path)) throw new ApiError(rel + " is a folder");
+    await change(c, t.path, rel, diff, bytes);
+    return json({ path: rel, bytes: bytes.length });
+  });
+}
+
+export async function editFile(c: Call, path: string | null, oldText: string | null, newText: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.write(path ?? "")), rel = t.display;
+  if (oldText === null || oldText === "" || newText === null) throw new ApiError("editFile needs a non-empty oldText and a newText");
+  const replaced = (text: string, at: number): string => text.slice(0, at) + newText + text.slice(at + oldText.length);
+  const before = await currentText(c, t.path), at = before === null ? -1 : (await inSlices(find(before, oldText), c.signal)).first;
+  const diff = at < 0 ? "" : await Diffs.unified(rel, before, replaced(before!, at), c.signal);
+  return c.run("write", "edit " + rel, { path: rel, diff }, async () => {
+    if (!F.isFile(t.path)) throw new ApiError("no such file: " + rel);
+    // Read again, as it may have changed while the question waited; the edit is the one that was shown.
+    const old = bytesOf(c, t.path, MAX_WRITE_BYTES);
+    if (old === null) throw new ApiError(rel + " is too large to edit");
+    const text = await inSlices(decoded(old), c.signal);
+    if (text === null) throw new ApiError(rel + " is not UTF-8 text");
+    const { first, count } = await inSlices(find(text, oldText), c.signal);
+    if (count === 0) throw new ApiError("oldText was not found in " + rel);
+    if (count > 1) throw new ApiError(`oldText occurs ${count} times in ${rel}; include more context so it occurs once`);
+    const after = replaced(text, first);
+    await change(c, t.path, rel, await Diffs.unified(rel, text, after, c.signal), utf8(after));
+    return json({ path: rel, replacements: 1 });
+  });
+}
+/**
+ * Where `part` first occurs, or -1, and how often, overlapping ones too. Not with indexOf alone: agent code chooses both texts, and for some pairs of millions
+ * of characters that compares each with each, in one go. This takes time in the sum of their lengths (Knuth, Morris and Pratt).
+ */
+export function* find(text: string, part: string): Generator<void, { first: number; count: number }> {
+  let first = -1, count = 0;
+  if (text.length * part.length < 1 << 20) {
+    first = text.indexOf(part);
+    for (let i = first; i >= 0; i = text.indexOf(part, i + 1)) count++;
+    return { first, count };
+  }
+  /** For each start of the part: how much of it is also its own end. */
+  const back = new Int32Array(part.length + 1);
+  for (let i = 1, k = 0; i < part.length; back[++i] = k) {
+    if (i % CHUNK === 0) yield;
+    while (k > 0 && part.charCodeAt(i) !== part.charCodeAt(k)) k = back[k]!;
+    if (part.charCodeAt(i) === part.charCodeAt(k)) k++;
+  }
+  for (let i = 0, k = 0; i < text.length; i++) {
+    if (i % CHUNK === 0) yield;
+    while (k > 0 && (k === part.length || text.charCodeAt(i) !== part.charCodeAt(k))) k = back[k]!;
+    if (text.charCodeAt(i) === part.charCodeAt(k)) k++;
+    if (k === part.length && ++count === 1) first = i + 1 - k;
+  }
+  return { first, count };
+}
+
+/** Moves or renames one file (spec 079), decided like a write of both paths. The target must not exist; /undo brings both back. */
+export async function moveFile(c: Call, from: string | null, to: string | null): Promise<Answer> {
+  if (from === null || to === null) throw new ApiError("moveFile needs from and to");
+  const a = c.s.files.delete(from), b = c.s.files.write(to), source = a.display, target = b.display;
+  c.touch(a);
+  c.touch(b);
+  if (F.isRealDirectory(a.path)) throw new ApiError(source + " is a folder; moveFile moves one file");
+  const { size } = plainFile(a.path, source);
+  if (a.path === b.path) throw new ApiError("from and to are the same file");
+  if (F.isThere(b.path)) throw new ApiError(target + " already exists; delete it first or pick another name");
+  if (size > MAX_BYTES) throw new ApiError(`${source} is ${size} bytes; moveFile moves up to ${MAX_BYTES}, so that undo can bring it back`);
+  const text = await currentText(c, a.path), diff = text === null ? "" : await Diffs.unified(target, null, text, c.signal);
+  return c.run("write", `move ${source} to ${target} (${size} bytes)`, { path: target, from: source, bytes: size }, async () => {
+    const now = plainFile(a.path, source);
+    if (F.isThere(b.path)) throw new ApiError(target + " already exists");
+    if (now.size > MAX_BYTES) throw new ApiError(`${source} grew past ${MAX_BYTES} bytes`);
+    let moved: Plain.Kept | null;
+    try { moved = Plain.keep(c.root, a.path); }
+    catch (e) { throw refused(source, e, "moved"); }
+    if (moved === null) throw new ApiError("no such file: " + source);
+    await change(c, b.path, target, diff, moved.data, moved.permissions);
+    // The file is in its new place, so the old name goes too, whatever happens to the run.
+    await remove(c, a.path, source);
+    c.publish("file.changed", { path: source, diff: "", deleted: true, movedTo: target });
+    return json({ from: source, to: target, bytes: size });
+  });
+}
+
+export async function deleteFile(c: Call, path: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.delete(path ?? "")), rel = t.display;
+  if (F.isRealDirectory(t.path)) throw new ApiError(rel + " is a folder; use api.deleteFolder");
+  const { size } = plainFile(t.path, rel);
+  if (size > MAX_BYTES) throw new ApiError(`${rel} is ${size} bytes; deleteFile deletes up to ${MAX_BYTES}, so that undo can bring it back`);
+  const before = await currentText(c, t.path), diff = before === null ? "" : await Diffs.unified(rel, before, null, c.signal);
+  return c.run("write", `delete ${rel} (${size} bytes)`, { path: rel, bytes: size, diff, deleted: true }, async () => {
+    plainFile(t.path, rel);
+    await remove(c, t.path, rel);
+    c.publish("file.changed", { path: rel, diff, deleted: true });
+    return json({ path: rel, bytes: size });
+  });
+}
+
+interface Held { readonly files: string[]; readonly folders: string[]; bytes: number }
+/** Everything in a folder to delete, folders before what is in them. Refuses the folder for anything in it that may not go or couldn't be brought back. */
+function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
+  const { files, files: { workspace } } = c.s, out: Held = { files: [], folders: [], bytes: 0 }, todo = [folder];
+  const off = (r: string): boolean => files.keepsFolder(r) || P.names(r).includes(".git");
+  const allowed = (r: string): void => {
+    // Spec 213 (D-249): what a build folder (node_modules, target) holds doesn't keep it.
+    if (off(r)) throw new ApiError(`${rel} holds ${r}, which is off limits; the folder can't be deleted`);
+  };
+  allowed(workspace.relative(folder));
+  for (let dir = todo.pop(); dir !== undefined; dir = todo.pop()) {
+    const at = dir;
+    out.folders.push(at);
+    yield* Plain.entries(c.root, at, (name, a) => {
+      const p = P.resolve(at, name), r = workspace.relative(p);
+      allowed(r);
+      // Never followed: a link could lead out of the workspace, and undo can't bring one back.
+      if (a.isLink) throw new ApiError(`${rel} holds the link ${r}; delete it with api.deleteFile first`);
+      if (a.isFolder) { todo.push(p); return; }
+      if (!a.isFile) throw new ApiError(`${rel} holds ${r}, which is not a file or folder`);
+      if (a.size > MAX_BYTES) throw new ApiError(`${r} is ${a.size} bytes; a folder can be deleted only if every file is up to ${MAX_BYTES}, so that undo can bring it back`);
+      out.bytes += a.size;
+      if (out.files.push(p) > MAX_DELETE_FILES) throw new ApiError(`${rel} has more than ${MAX_DELETE_FILES} files; delete smaller folders`);
+    });
+    yield;
+  }
+  return out;
+}
+export async function deleteFolder(c: Call, path: string | null): Promise<Answer> {
+  const t = c.touch(c.s.files.delete(path ?? "")), rel = t.display, { files: policy } = c.s, relative = (p: string): string => policy.workspace.relative(p);
+  if (!F.isRealDirectory(t.path)) throw new ApiError(F.isThere(t.path) ? rel + " is not a folder; use api.deleteFile" : "no such folder: " + rel);
+  let all: Held;
+  try { all = await inSlices(held(c, t.path, rel), c.signal); }
+  catch (e) { throw e instanceof Plain.NotPlain ? new ApiError(`${rel} changed while it was looked at (${e.message})`) : e; }
+  const { files, folders, bytes } = all, count = files.length;
+  // A hidden file is counted but never named. Deny-listed files in a build folder aren't hidden (spec 217, D-251).
+  const first = files.map(relative).filter(f => !policy.hidden(f)).slice(0, 20);
+  const names = count === 0 ? "" : first.length === 0 ? ": …" : `: ${first.join(", ")}${count > first.length ? ", …" : ""}`;
+  const summary = `delete folder ${rel}/ and its ${count}${count === 1 ? " file" : " files"} (${bytes} bytes)${names}`;
+  return c.run("delete", summary, { path: rel, files: count, bytes, first }, async () => {
+    const turn = pacer();
+    for (const f of files) {
+      await turn();
+      c.live();
+      if (there(f)?.isFile) await remove(c, f, relative(f));
+    }
+    // Deepest first, so each folder is empty when it goes.
+    for (const f of folders.reverse()) {
+      await turn();
+      try { Plain.removeFolder(c.root, f); }
+      catch (e) { if (code(e) !== "ENOENT") throw e; /* gone already */ }
+    }
+    c.publish("folder.deleted", { path: rel, files: count, bytes });
+    return json({ path: rel, files: count, bytes });
+  });
+}

@@ -317,3 +317,11 @@ export const remove = (root: string, file: string, otherNames: boolean): void =>
 });
 /** Deletes the empty folder. */
 export const removeFolder = (root: string, folder: string): void => inFolder(root, folder, false, noHook, (dir, name) => dir.deleteFolder(name));
+/** Gives `each` what lies in the folder: every name with its attributes. Neither the folder nor one on the way is followed if it is a link. */
+export function* entries(root: string, folder: string, each: (name: string, a: Attributes) => void): Generator<void, void> {
+  using dir = inFolder(root, folder, false, noHook, (d, name) => d.folder(name));
+  for (const [i, name] of dir.names().entries()) {
+    if (i % 64 === 63) yield;
+    each(name, dir.attributes(name));
+  }
+}

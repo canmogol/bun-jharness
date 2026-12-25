@@ -77,6 +77,12 @@ export interface PullTarget {
   readonly max: number;
   readonly number: number;
 }
+/** What the question about a pull request says: made from the very request that is sent after it. */
+export const pullRequestText = ({ forge, repo, head, base, draft, title }: PullRequest): string =>
+  `${forge.product} ${forge.noun} on ${shownRepo(forge, repo)}: ${head} → ${base}${draft ? " (draft)" : ""}: ${title}`;
+export const pullTargetText = ({ op, forge, repo, max, number }: PullTarget): string =>
+  op === "prList" ? `list open ${forge.product} ${forge.noun}s on ${shownRepo(forge, repo)} (up to ${max})`
+    : `view ${forge.product} ${forge.noun} ${forge.mark}${number} on ${shownRepo(forge, repo)}`;
 /** Spec 134: a git failure that looks like a missing or refused token: the message for the agent and a short one for the user. */
 export interface CredentialHint {
   readonly op: string;
@@ -530,15 +536,8 @@ export class GitOperations {
         const b = a.at(-1)!;
         return `git switch ${Request.bool(req, "create") ? "-c " : ""}${b}${ff === null ? "" : ff.moves ? ` (fast-forward to ${ff.upstream}: ${ff.counted})` : ` (already at ${ff.upstream})`}`;
       }
-      case "pr": {
-        const p = await this.pullRequest(req);
-        return `${p.forge.product} ${p.forge.noun} on ${shownRepo(p.forge, p.repo)}: ${p.head} → ${p.base}${p.draft ? " (draft)" : ""}: ${p.title}`;
-      }
-      case "prList": case "prView": {
-        const { forge, repo, max, number } = await this.pullTarget(req);
-        return op === "prList" ? `list open ${forge.product} ${forge.noun}s on ${shownRepo(forge, repo)} (up to ${max})`
-          : `view ${forge.product} ${forge.noun} ${forge.mark}${number} on ${shownRepo(forge, repo)}`;
-      }
+      case "pr": return pullRequestText(await this.pullRequest(req));
+      case "prList": case "prView": return pullTargetText(await this.pullTarget(req));
       default: return "git " + op;
     }
   }
