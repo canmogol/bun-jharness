@@ -49,6 +49,8 @@ export class Fixture {
   static async create({ home, policy = {}, git = {} }: FixtureOptions = {}): Promise<Fixture> {
     const tmp = temp(), root = repository(join(tmp, "ws")), ws = new Workspace(root), at = dir(home?.(ws.root) ?? join(tmp, "home")), bus = new EventBus("s-api");
     file(join(root, "src/App.java"), "class App {\n  // TODO fix the bug\n  int answer() { return 41; }\n}\n");
+    // As every session does first, so that no process can make it with settings of its own.
+    dir(at, ".jharness");
     const files = new FilePolicy(ws, { ...policy, home: at }), box: ChildSandbox = await sandbox(policyOf({ ws: root, childTmp: dir(tmp, "child-tmp"), home: at }));
     let f: Fixture | null = null;
     const runner = new ProcessRunner(bus, () => f!.origin(), 30_000, box);
