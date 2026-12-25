@@ -318,6 +318,8 @@ export class AgentLoop {
     this.#cancelled = true;
     this.interrupt();
   }
+  /** Ends when no turn runs or waits any more; for a loop that was cancelled. */
+  idle(): Promise<void> { return this.#one.run(() => {}); }
   /** Lets a stopped subagent take new turns when the user talks to it (spec 032). */
   resume(): void { this.#cancelled = false; }
 
@@ -457,9 +459,9 @@ export class AgentLoop {
   }
   /**
    * /clear (spec 064): empties the conversation, so that the model starts fresh. Files stay as they are, and the session and its log go on; undo and rewind stop
-   * here. Gives the number of messages removed.
+   * here. `also` forgets what else belonged to the conversation, before a turn that waits can start. Gives the number of messages removed.
    */
-  clear(): Promise<number> {
+  clear(also: () => void = () => {}): Promise<number> {
     return this.#one.run(async () => {
       const messages = this.#conversation.splice(0).length;
       this.#liveTurns.clear();
@@ -467,6 +469,7 @@ export class AgentLoop {
       this.#clearedThrough = Math.max(this.#clearedThrough, this.turnCounter.current);
       this.#knownTokens = 0;
       this.folders?.forget(this.agent);
+      also();
       this.#publish("conversation.cleared", { messages, clearedThrough: this.#clearedThrough });
       await this.#save();
       return messages;

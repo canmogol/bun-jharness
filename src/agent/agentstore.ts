@@ -52,6 +52,7 @@ export class AgentStore {
         prompt: d.prompt !== null, helpers: d.helpers !== null,
       });
     }
+    for (const [path, error] of await Agents.notListed(home, workspace, trusted)) errors.push({ path, error });
     return write({ agents, errors });
   }
 

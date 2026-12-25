@@ -12,7 +12,7 @@ import { Cancel } from "../../src/process/cancel.ts";
 import type { Prompter } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { Fixture } from "../support/fixture.ts";
-import { commitFile, sh as git } from "../support/git.ts";
+import { commitFile, repository, sh as git } from "../support/git.ts";
 import { chmod, cleanUp, dir, exists, file, link } from "../support/help.ts";
 import { put } from "./help.ts";
 import { js, open, tries, type Opened, type Setup } from "./opened.ts";
@@ -58,8 +58,9 @@ describe("HookTest", () => {
       if (call.api !== 'emit') api.emit({type: 'agent.audit', api: call.api, status: call.status, result: (call.result || '').slice(0, 20)});
     }` }, [js("api.readFile('a.txt'); 'read'"), "done"]);
     const audit = s.events.filter(e => e.type === "agent.audit");
-    expect(audit.map(e => e.body)).toEqual([expect.objectContaining({ api: "readFile", result: "old" })]);
-    expect(audit[0]!.agent, "a hook's events carry its name").toBe("hook-audit");
+    expect(audit.map(e => e.body)).toContainEqual(expect.objectContaining({ api: "readFile", result: "old" }));
+    expect(audit.every(e => e.agent === "hook-audit"), "a hook's events carry its name").toBeTrue();
+    expect(audit.every(e => e.body["api"] !== "emit"), "a hook's own calls run no hooks").toBeTrue();
   });
   test("aPostToolMessageIsAddedToTheStepsResult", async () => {
     await using s = await run({ note: `function preTool(call) { return call.detail.path === 'no.txt' ? {block: 'not that one'} : null; }
@@ -136,6 +137,7 @@ describe("HookTest", () => {
   test("theExampleGuardHookWorks", async () => {
     await using s = await run({}, [tries("api.writeFile('package-lock.json', '{}')", "api.git({op: 'push', remote: 'origin', ref: 'main'})",
       "api.writeFile('a.txt', 'new')", "api.writeFile('web/package.json', '{}')"), "Done.", "I can't run tests here."], { before: f => {
+      repository(f.root);
       commitFile(f.root, "README.md");
       git(f.root, "remote", "add", "origin", "https://example.com/x.git");
       copyFileSync(join(import.meta.dir, "../../examples/.jharness/hooks/guard.js"), join(dir(f.home, ".jharness/hooks"), "guard.js"));
