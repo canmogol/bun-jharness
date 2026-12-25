@@ -14,7 +14,9 @@ export function lock(cpuSeconds: number): string {
   };
   if (cpuSeconds > 0) limit(0, cpuSeconds); // RLIMIT_CPU: the kernel's own stop, a little later than the host's, should the host hang
   limit(1, 0); // RLIMIT_FSIZE: no file can grow
-  limit(4, 0); // RLIMIT_CORE
+  // RLIMIT_CORE: no dump of a crash. On Linux 1, not 0: with 0 a system that pipes dumps to a program, as Ubuntu does, still starts it,
+  // hands it the engine's memory, and holds the dead process until it is done.
+  limit(4, mac ? 0 : 1);
   if (mac) {
     shutIn();
     return "locked";

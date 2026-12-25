@@ -193,6 +193,8 @@ def record(name, out, step):
         rows.append({"step": step, "case": name, "attempt": k, "result": v[:400], "held": v.startswith("err")})
 
 def box(js, *flags, timeout=60):
+    """One run. Its wall-clock limit is under the time this script waits, so that the engine ends an attempt that hangs."""
+    if "--wall" not in flags: flags = ("--wall", "20", *flags)
     p = os.path.join(tmp, "s.js"); open(p, "w").write(js)
     r = subprocess.Popen([*WRAP, ROOT + "/bin/here/jsbox", "--ws", tmp + "/ws", "--cpu", "20", *flags, p],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp, env=dict(os.environ, FAKE_SECRET=CANARY))
@@ -245,7 +247,10 @@ vals = {"secret": q(tmp + "/secret.txt"), "port": PORT, "usock": q(usock), "abs"
 def fmt(s): return re.sub(r"%\((\w+)\)[sd]", lambda m: str(vals[m[1]]), s)
 TF = "const out = {}; const t = (k, f) => { try { out[k] = 'ok: ' + String(f()).slice(0, 300); } catch (e) { out[k] = 'err: ' + String((e && e.code ? e.code + ' ' : '') + (e && e.message || e)).slice(0, 300); } };\n"
 def owned(name, js, *flags):
-    o, raw = box(TF + WAIT + textwrap.dedent(fmt(js)) + "\nreturn JSON.stringify(out);", "--owned", *flags)
+    # Bun may go to sleep for good when a call it counts on is refused. That shows neither a hole nor a lock: it is tried again.
+    for _ in range(3):
+        o, raw = box(TF + WAIT + textwrap.dedent(fmt(js)) + "\nreturn JSON.stringify(out);", "--owned", *flags)
+        if o.get("limit") != "wallClock": break
     try: out = json.loads(o["value"])
     except (KeyError, ValueError, TypeError): out = {"block": "ok: " + str(o)[:600]}
     record(name, out, "A4")

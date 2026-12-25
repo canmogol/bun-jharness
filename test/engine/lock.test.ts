@@ -34,6 +34,11 @@ describe.if(LINUX)("a running engine", () => {
     for (const set of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) expect([set, /^0+$/.test(field(pid, set))]).toEqual([set, true]);
     expect([field(pid, "NoNewPrivs"), field(pid, "Seccomp"), field(pid, "Seccomp_filters")]).toEqual(["1", "2", "2"]);
   });
+  // With 0 the kernel would still hand a crashed engine's memory to the system's crash reporter, and the host would wait for that.
+  test("leaves no dump of a crash", async () => {
+    const pid = await running({ cgroup: "none" });
+    expect(/^Max core file size\s+(\S+)\s+(\S+)/m.exec(of(pid, "limits"))!.slice(1)).toEqual(["1", "1"]);
+  });
   test("shares no namespace with the host, nor its session and environment", async () => {
     const pid = await running({ cgroup: "none" }), session = (p: number): string => of(p, "stat").replace(/^.*\) /s, "").split(" ")[3]!;
     for (const ns of ["user", "mnt", "pid", "net", "ipc", "uts"])
