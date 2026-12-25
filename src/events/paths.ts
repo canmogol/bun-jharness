@@ -65,3 +65,9 @@ export function strip(s: string): string {
   while (end > 0 && WHITE_ONE.test(s[end - 1]!)) end--;
   return s.slice(0, end).replace(LEADING, "");
 }
+/** Without the slashes at its end, however many. Not by a pattern: one takes the square of the length of a run elsewhere. */
+export function withoutSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end);
+}

@@ -6,7 +6,7 @@
 // case, as its file system does; on Linux it keeps case.
 import { readdirSync } from "node:fs";
 import * as F from "../events/files.ts";
-import { glob, GlobError, pattern, source } from "./glob.ts";
+import { anything, canonical, GlobError, type Part, parts, Pattern, slash } from "../events/glob.ts";
 import * as P from "../events/paths.ts";
 import * as Spelling from "./spelling.ts";
 
@@ -46,7 +46,7 @@ interface Meaning {
 }
 function meaningOf(written: string): Meaning {
   // "\/" is a '/' like any other; every other escape stays.
-  let g = written.replace(/\\([^])/g, (all, next: string) => next === "/" ? "/" : all).replace(/\/+$/, "");
+  let g = P.withoutSlashes(written.replace(/\\([^])/g, (all, next: string) => next === "/" ? "/" : all));
   let top = false, every = false;
   for (;;) {
     if (g.startsWith("**/")) { g = g.slice(3); every = true; }
@@ -63,22 +63,24 @@ const says = (m: Meaning, written: string): boolean => written === m.name || m.e
 const nfc = (s: string): string => s.normalize("NFC");
 /** Case folded fully, as APFS compares names, without the characters HFS+ ignores in one. */
 const fold = (s: string): string => Spelling.fold(Spelling.withoutIgnored(s));
-/** As Java compares: the Turkish İ and ı are an i too, which JavaScript's patterns that ignore case leave out. */
+/** As Java compares: the Turkish İ and ı are an i too, which Unicode's simple folding leaves out. */
 const plainI = (s: string): string => s.replace(/[\u0130\u0131]/g, "i");
-const any = (patterns: readonly RegExp[], forms: readonly string[]): boolean => patterns.some(m => forms.some(f => m.test(f)));
+const any = (patterns: readonly Pattern[], forms: readonly string[]): boolean => patterns.some(m => forms.some(f => m.matches(f)));
+/** In any folder, and with everything in it. */
+const BELOW: Part = { either: [[anything, slash], []] }, CONTENTS: Part = { either: [[slash, anything], []] };
 
 export class DenyList {
   /** The globs as written. */
   readonly globs: readonly string[];
   readonly #ignoreCase: boolean;
   readonly #reading: Reading;
-  readonly #byName: RegExp[] = [];
+  readonly #byName: Pattern[] = [];
   /** The globs with '/' as written, but for those that #named says too. */
-  readonly #byPath: RegExp[] = [];
+  readonly #byPath: Pattern[] = [];
   /** What the globs' meanings name, matched against the whole path. */
-  readonly #named: RegExp[] = [];
+  readonly #named: Pattern[] = [];
   /** The same, matching also everything in it: one match for a path and all its folders, none by itself. */
-  readonly #namedWithContents: RegExp[] = [];
+  readonly #namedWithContents: Pattern[] = [];
 
   constructor(extra: readonly string[], { builtIn = true, ignoreCase = IGNORE_CASE, reading = "denied" }: Options = {}) {
     this.#ignoreCase = ignoreCase;
@@ -112,14 +114,13 @@ export class DenyList {
   }
 
   #compile(g: string): void {
-    const re = (x: string): RegExp => glob(x, this.#ignoreCase);
+    const pattern = (ps: readonly Part[]): Pattern => new Pattern(ps, this.#ignoreCase), re = (x: string): Pattern => pattern(parts(x));
     const m = re(g), meaning = meaningOf(g), read = this.#reading === "denied" && meaning.name !== "";
+    // A folder glob also applies below nested folders, e.g. sub/.git/config. All are made before one is added: a glob that fails
+    // here adds nothing.
+    const more = g.endsWith("/**") ? [g.slice(0, -3), "**/" + g, "**/" + g.slice(0, -3)].map(re) : [];
     if (!g.includes("/")) this.#byName.push(m);
-    else if (!read || !says(meaning, g)) {
-      this.#byPath.push(m);
-      // A folder glob also applies below nested folders, e.g. sub/.git/config.
-      if (g.endsWith("/**")) this.#byPath.push(re(g.slice(0, -3)), re("**/" + g), re("**/" + g.slice(0, -3)));
-    }
+    else if (!read || !says(meaning, g)) this.#byPath.push(m, ...more);
     if (!read) return;
     // What it means, on top of what it matches as written; the contents of what it names go with it.
     if (meaning.everyLevel && !meaning.name.includes("/")) {
@@ -127,9 +128,9 @@ export class DenyList {
       // A "**" inside a name crosses folders ("a**b" is a/x/b too), so one name at a time doesn't find it all.
       if (!meaning.name.includes("**")) return;
     }
-    const regex = (meaning.everyLevel ? "(?:.*\\/)?" : "") + source(meaning.name);
-    this.#named.push(pattern(regex, this.#ignoreCase));
-    this.#namedWithContents.push(pattern(regex + "(?:\\/.*)?", this.#ignoreCase));
+    const named = [...meaning.everyLevel ? [BELOW] : [], ...parts(meaning.name)];
+    this.#named.push(pattern(named));
+    this.#namedWithContents.push(pattern([...named, CONTENTS]));
   }
 
   /**
@@ -153,7 +154,7 @@ export class DenyList {
    */
   #forms(name: string): string[] {
     const n = nfc(name);
-    return [...new Set(this.#ignoreCase ? [name, n, fold(name), fold(n)].map(plainI) : [name, n])];
+    return [...new Set(this.#ignoreCase ? [name, n, fold(name), fold(n)].map(f => canonical(plainI(f))) : [name, n])];
   }
 
   /**
