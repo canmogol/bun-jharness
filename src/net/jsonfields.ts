@@ -22,7 +22,8 @@ export function asInt(v: unknown): number {
 }
 /** A count, such as of tokens; one past what the original's numbers hold is the largest of them, where asInt starts again from below. */
 export const asCount = (v: unknown): number => typeof v === "number" ? Math.trunc(Math.min(Math.max(v, INT_MIN), INT_MAX)) : asInt(v);
-export const asBool = (v: unknown, otherwise = false): boolean => typeof v === "boolean" ? v : typeof v === "number" ? Math.trunc(v) !== 0
+/** A boolean, a whole number that isn't 0, or the text true or false. */
+export const asBool = (v: unknown, otherwise = false): boolean => typeof v === "boolean" ? v : typeof v === "number" ? Number.isInteger(v) ? v !== 0 : otherwise
   : typeof v === "string" && ["true", "false"].includes(v.trim()) ? v.trim() === "true" : otherwise;
 /** Only text; "" for anything else. */
 export const str = (v: unknown): string => typeof v === "string" ? v : "";

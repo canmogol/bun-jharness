@@ -26,3 +26,4 @@ The host has one thread for everything. What blocked a thread in Java is a promi
 - `synchronized` around code that awaits becomes `Mutex` (`src/events/mutex.ts`); around code that doesn't, nothing.
 - Anything that can take longer than about 20 ms on 5 MB of input (diffs, pattern search, parsing big files) must yield, stream, or run in a child or the engine, so that the prompt stays live.
 - An untrusted regular expression never becomes a `RegExp` in the host, as those can't be stopped. Use `rg`, the engine, or `src/events/javapattern.ts`, which reads Java's patterns and takes linear time.
+- Other agents' calls go on whenever a call of `api` waits. So it holds a change to the text it was made from right before it writes, with no wait in between, and a run that ends takes its call along: `Call.live()` before each change, `Cancel` for processes, the signal for requests (`src/host/api/call.ts`).

@@ -291,7 +291,8 @@ const lastOf = (s: string, n: number): string => s.length > n ? s.slice(s.length
 // ---- What a caller may pass ----
 
 /** Argument limits (spec 015, AC-07); Linux caps one argument at 128 KiB. */
-const MAX_ARGS = 4096, MAX_ARG_BYTES = 131_072, MAX_TOTAL_BYTES = 1 << 20;
+export const MAX_ARGS = 4096;
+const MAX_ARG_BYTES = 131_072, MAX_TOTAL_BYTES = 1 << 20;
 /**
  * The only variables a caller may add to the clean base of PATH, HOME, LANG, LC_ALL and the sandbox's TMPDIR (spec 015, AC-06),
  * besides those a tool definition may set.
@@ -341,6 +342,8 @@ export function proxyRefused(output: string, port: number): boolean {
 }
 
 // ---- The runner ----
+
+const interrupted = (name: string): Interrupted => new Interrupted("interrupted while running " + name);
 
 export interface RunOptions {
   /** Extra environment variables on top of the clean base. */
@@ -420,6 +423,11 @@ export class ProcessRunner {
       refused(e);
       throw e;
     }
+    // The sandbox took a while: a call that was cancelled meanwhile starts nothing, and says nothing of a process.
+    if (Cancel.cancelled()) {
+      launch[Symbol.dispose]();
+      throw interrupted(exe.name);
+    }
     this.#publish("process.started", {
       executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
       ...more, args: [...args],
@@ -433,18 +441,19 @@ export class ProcessRunner {
       using launch = run.launch;
       this.beforeStart();
       if (this.#ended) throw new Error("the session is ending");
+      if (Cancel.cancelled()) throw interrupted(run.exe.name);
       const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
       this.#running.add(c);
       void c.ended.then(() => this.#running.delete(c));
       return c;
     } catch (e) {
       // Spec 163: a child that could not start (its folder deleted under the agent, say) still ends its process.started, saying why.
-      const why = `cannot start ${run.exe.name}: ${(e as Error).message}`;
+      const stopped = e instanceof Interrupted, why = stopped ? e.message : `cannot start ${run.exe.name}: ${(e as Error).message}`;
       this.#publish("process.completed", {
-        ...background === undefined ? {} : { process: background }, executable: run.exe.name, exitCode: -1, durationMs: 0, timedOut: false, output: "",
-        outputTruncated: false, error: why,
+        ...background === undefined ? {} : { process: background }, executable: run.exe.name, exitCode: -1, durationMs: 0, timedOut: false,
+        ...stopped && { cancelled: true }, output: "", outputTruncated: false, error: why,
       });
-      throw new Error(why, { cause: e });
+      throw stopped ? e : new Error(why, { cause: e });
     }
   }
 
@@ -466,7 +475,7 @@ export class ProcessRunner {
       if (c.alive) await c.killTree(this.#wraps);
       if (signal?.aborted) {
         stopped();
-        throw new Interrupted("interrupted while running " + name);
+        throw interrupted(name);
       }
       return !inTime;
     } finally { signal?.removeEventListener("abort", stop); }

@@ -13,9 +13,25 @@ export const isThere = (p: string): boolean => stat(p, false) !== null;
 export const isLink = (p: string): boolean => stat(p, false)?.isSymbolicLink() ?? false;
 /** What the disk says about a file, links followed, or null. */
 export const info = (p: string): BigIntStats | null => stat(p, true);
+/** The same of the name itself, a link not followed; null also for one that can't be looked at. */
+export const linkInfo = (p: string): BigIntStats | null => stat(p, false);
 export const isFile = (p: string): boolean => stat(p, true)?.isFile() ?? false;
 export const isDirectory = (p: string): boolean => stat(p, true)?.isDirectory() ?? false;
 export const isRealDirectory = (p: string): boolean => stat(p, false)?.isDirectory() ?? false;
+/**
+ * The deepest part of an absolute, normalized path that is there. Looked for from the root down unless it is near the end, as agent code can give a path with
+ * thousands of names, and each may be asked about several times.
+ */
+export function existing(p: string, there: (p: string) => boolean = isThere): string {
+  if (there(p)) return p;
+  let found = "/";
+  for (let at = p.indexOf("/", 1); at > 0; at = p.indexOf("/", at + 1)) {
+    const next = p.slice(0, at);
+    if (!there(next)) break;
+    found = next;
+  }
+  return found;
+}
 export const toRealPath = (p: string): string => realpathSync.native(p);
 /** What the disk says a file is, or null. */
 export function fileKey(p: string): string | null {

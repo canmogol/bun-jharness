@@ -8,7 +8,7 @@ ORDER["net"] = ["security", ...ORDER["security"]!];
 ORDER["process"] = ["net", ...ORDER["net"]];
 ORDER["llm"] = ORDER["process"];
 ORDER["mcp"] = ORDER["lsp"] = ["process", ...ORDER["process"]];
-ORDER["host"] = ["engine", "mcp", "lsp", "llm", ...ORDER["process"]];
+ORDER["host"] = ["engine", "mcp", "lsp", "llm", "process", ...ORDER["process"]];
 ORDER["agent"] = ["host", ...ORDER["host"]];
 ORDER["cli"] = ["agent", "web", ...ORDER["agent"]];
 

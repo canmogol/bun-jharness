@@ -13,6 +13,7 @@ import { parse as parseRemote } from "../net/gitremote.ts";
 import * as Spelling from "../security/spelling.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { callTimeout } from "./calltimeout.ts";
+import { Cancel } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { setup, shownRepo, suggestedSecret } from "./forge.ts";
 import { checkRemote, copied, known, ofRemote, refused } from "./gitconfig.ts";
@@ -28,7 +29,7 @@ import { samePlace } from "./otherspellings.ts";
 import type { Grants, ProxyRoute } from "./policy.ts";
 import { proxyRefused, type ProcessResult, type ProcessRunner } from "./runner.ts";
 
-export { kind, network, operations, pullRead } from "./gitrequest.ts";
+export { checkCount, kind, network, operations, pullRead } from "./gitrequest.ts";
 
 export interface GitOptions {
   /** How long a call may take without a timeoutMs of its own, and the most that may ask for (D-028), in ms. */
@@ -78,6 +79,12 @@ export interface PullTarget {
   readonly max: number;
   readonly number: number;
 }
+/** What the question about a pull request says: made from the very request that is sent after it. */
+export const pullRequestText = ({ forge, repo, head, base, draft, title }: PullRequest): string =>
+  `${forge.product} ${forge.noun} on ${shownRepo(forge, repo)}: ${head} → ${base}${draft ? " (draft)" : ""}: ${title}`;
+export const pullTargetText = ({ op, forge, repo, max, number }: PullTarget): string =>
+  op === "prList" ? `list open ${forge.product} ${forge.noun}s on ${shownRepo(forge, repo)} (up to ${max})`
+    : `view ${forge.product} ${forge.noun} ${forge.mark}${number} on ${shownRepo(forge, repo)}`;
 /** Spec 134: a git failure that looks like a missing or refused token: the message for the agent and a short one for the user. */
 export interface CredentialHint {
   readonly op: string;
@@ -192,6 +199,7 @@ export class GitOperations {
   timeout(req: Fields): number { return callTimeout(req, this.#o.timeoutMs, this.#max); }
   /** The argv after the hardening prefix, validated. */
   args(req: Fields): string[] { return Request.args(req, this.#workspace); }
+  #args(req: Fields): Promise<string[]> { return inSlices(Request.building(req, this.#workspace), Cancel.current()); }
   /** The workspace-relative folder a clone request will create, checked (AC-01). */
   cloneTarget(req: Fields): string { return Request.cloneDir(req, Request.cloneUrl(req), this.#workspace); }
   #switcher(g: GitRuns, hidden: HidesPath | null): GitSwitch { return new GitSwitch(g, this.#workspace, hidden, this.#o.samePlace ?? samePlace); }
@@ -234,7 +242,7 @@ export class GitOperations {
     const op = Request.op(req);
     if (op === "pr") no("git pr opens a pull request through GitHub, not git");
     if (Request.pullRead(req)) no(`git ${op} reads pull requests through the host's API, not git`);
-    const args = this.args(req), t = this.timeout(req);
+    const args = await this.#args(req), t = this.timeout(req);
     const plan = Request.network(req) ? await this.#plan(req, args, t) : null;
     if (agreed) sameAsAsked(agreed, plan ?? await this.question(req, hidden, undo));
     if (op === "pull") return this.#pull(plan!, hidden, t);
@@ -583,7 +591,7 @@ export class GitOperations {
   async summary(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<string> { return (await this.question(req, hidden, undo)).text; }
   /** The same with what it stands for; give it back to `run`. */
   async question(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<Question> {
-    const a = this.args(req);
+    const a = await this.#args(req);
     if (Request.network(req)) { const { text, terms } = await this.#plan(req, a, this.timeout(req)); return { text, terms }; }
     if (WRITES.includes(Request.op(req))) await this.#runs().checkFolder();
     const ff = Request.op(req) === "switch" && Request.bool(req, "update") ? await this.#switcher(this.#runs(), hidden).fastForward(a.at(-1)!) : null;
@@ -600,15 +608,8 @@ export class GitOperations {
         const b = a.at(-1)!;
         return `git switch ${Request.bool(req, "create") ? "-c " : ""}${b}${ff === null ? "" : ff.moves ? ` (fast-forward to ${ff.upstream}: ${ff.counted})` : ` (already at ${ff.upstream})`}`;
       }
-      case "pr": {
-        const p = await this.pullRequest(req);
-        return `${p.forge.product} ${p.forge.noun} on ${shownRepo(p.forge, p.repo)}: ${p.head} → ${p.base}${p.draft ? " (draft)" : ""}: ${p.title}`;
-      }
-      case "prList": case "prView": {
-        const { forge, repo, max, number } = await this.pullTarget(req);
-        return op === "prList" ? `list open ${forge.product} ${forge.noun}s on ${shownRepo(forge, repo)} (up to ${max})`
-          : `view ${forge.product} ${forge.noun} ${forge.mark}${number} on ${shownRepo(forge, repo)}`;
-      }
+      case "pr": return pullRequestText(await this.pullRequest(req));
+      case "prList": case "prView": return pullTargetText(await this.pullTarget(req));
       default: return "git " + op;
     }
   }

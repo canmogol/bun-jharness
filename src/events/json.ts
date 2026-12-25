@@ -55,17 +55,20 @@ export function plain(v: Exact): unknown {
   return v instanceof Map ? Object.fromEntries(Array.from(v, ([k, x]) => [k, plain(x)])) : v;
 }
 /** As `plain`, with pauses. */
-function* plainly(v: Exact): Generator<void, unknown> {
+export function* plainly(v: Exact): Generator<void, unknown> {
   let steps = 0;
   function* of(x: Exact): Generator<void, unknown> {
-    const list = Array.isArray(x), out: unknown[] = [];
-    if (!list && !(x instanceof Map)) return plain(x);
+    if (!Array.isArray(x) && !(x instanceof Map)) return plain(x);
+    const list: unknown[] = [], object: Fields = {};
     for (const [k, y] of x.entries()) {
       if (++steps % STEP === 0) yield;
       const z = Array.isArray(y) || y instanceof Map ? yield* of(y) : plain(y);
-      out.push(list ? z : [k, z]);
+      if (Array.isArray(x)) list.push(z);
+      // Assigned, it would be the object's prototype.
+      else if (k === "__proto__") Object.defineProperty(object, k, { value: z, enumerable: true, configurable: true, writable: true });
+      else object[k as string] = z;
     }
-    return list ? out : Object.fromEntries(out as [string, unknown][]);
+    return Array.isArray(x) ? list : object;
   }
   return yield* of(v);
 }

@@ -12,7 +12,7 @@ import * as HiddenHome from "./hiddenhome.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import * as Spelling from "./spelling.ts";
-import { PathError, Workspace } from "./workspace.ts";
+import { checkLength, PathError, Workspace } from "./workspace.ts";
 
 export interface Target {
   readonly path: string;
@@ -144,6 +144,7 @@ export class FilePolicy {
 
   /** A path the agent may read: in the workspace or a mount, and not denied. */
   read(path: string): Target {
+    checkLength(path);
     let mount = this.#mountFor(path);
     if (!mount) {
       // Spec 082: mounts are kept as real paths; a path through a link (macOS's /var is /private/var) still finds its mount.
@@ -246,6 +247,7 @@ export class FilePolicy {
 
   /** What `write` and `stage` share. */
   #change(path: string): Target {
+    checkLength(path);
     if (this.#mountFor(path)) throw new PathError(path + " is in a read-only mounted folder");
     const real = this.workspace.resolve(path), rel = this.workspace.relative(real);
     this.#checkWorkspace(rel, path);
@@ -329,8 +331,7 @@ export class FilePolicy {
   #deniedOnDisk(relative: string): boolean {
     const root = this.workspace.root, a = P.normalize(P.resolve(root, relative));
     if (a === root || !P.startsWith(a, root)) return false;
-    let existing = a;
-    while (existing !== root && !F.isThere(existing)) existing = P.parent(existing)!;
+    const existing = F.existing(a);
     if (existing === root) return false;
     let real: string, realRoot: string;
     try {

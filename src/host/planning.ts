@@ -5,6 +5,9 @@
 // question's `summary` and its detail. The second makes the change after the user's yes. `asked` is the detail the question showed.
 // The files may have changed while it waited, so the request is checked again, but the change keeps to the `scope` and `path` the
 // user said yes to: it is never made for more projects, or to another file.
+//
+// A run can end while any of these waits, by Esc or by a limit. Nobody then waits for the answer, but the promise goes on. So whoever implements them asks
+// `Cancel.cancelled()` (src/events/cancel.ts) after each wait and right before a change: after a question of its own, as proposePlan's, and in every `apply`.
 import type { Fields } from "../events/json.ts";
 import type { PermissionGate } from "../security/permissions.ts";
 
@@ -24,24 +27,24 @@ export interface Planning {
    * A command to save, or to delete (`remove`). A JS command is loaded once to check it, its calls going through the caller's `gate`.
    * The detail: `path`, `name`, `scope` and `text`.
    */
-  commandChange(json: string, remove: boolean, gate: PermissionGate): Later<Fields>;
-  applyCommandChange(json: string, remove: boolean, gate: PermissionGate, asked: Fields): Later<string>;
+  commandChange(json: string | null, remove: boolean, gate: PermissionGate): Later<Fields>;
+  applyCommandChange(json: string | null, remove: boolean, gate: PermissionGate, asked: Fields): Later<string>;
   /** Spec 082, for api.requestMount. The detail: `path`, `scope` and `text`, the reason. */
-  mountRequest(json: string): Later<Fields>;
-  applyMount(json: string, asked: Fields): Later<string>;
+  mountRequest(json: string | null): Later<Fields>;
+  applyMount(json: string | null, asked: Fields): Later<string>;
   /** Spec 080: the custom agents, and folders that didn't load, as JSON. */
   customAgents(): Later<string>;
   /** From the agent `caller`. The detail: `path`, `name`, `scope` and `text`. */
-  agentChange(json: string, remove: boolean, caller: string): Later<Fields>;
-  applyAgentChange(json: string, remove: boolean, caller: string, asked: Fields): Later<string>;
+  agentChange(json: string | null, remove: boolean, caller: string): Later<Fields>;
+  applyAgentChange(json: string | null, remove: boolean, caller: string, asked: Fields): Later<string>;
   /** Spec 079: the saved functions, and files that didn't load, as a JSON array. */
   functions(): Later<string>;
   /**
    * The code is loaded once to check it, its calls going through the caller's `gate`. Besides `summary`: `user` (true: always asks),
    * and the detail `path`, `name`, `scope`, `text`, and for a project function `diff`.
    */
-  functionChange(json: string, remove: boolean, gate: PermissionGate): Later<Fields>;
-  applyFunctionChange(json: string, remove: boolean, gate: PermissionGate, asked: Fields): Later<string>;
+  functionChange(json: string | null, remove: boolean, gate: PermissionGate): Later<Fields>;
+  applyFunctionChange(json: string | null, remove: boolean, gate: PermissionGate, asked: Fields): Later<string>;
   /** Spec 122: every skill, and folders that didn't load, as JSON. */
   skills(): Later<string>;
   /**
@@ -50,8 +53,8 @@ export interface Planning {
    */
   skill(agent: string, name: string, file: string | null): Later<string>;
   /** The detail: `path`, `name`, `scope` and `text`. */
-  skillChange(json: string): Later<Fields>;
-  applySkillChange(json: string, asked: Fields): Later<string>;
+  skillChange(json: string | null): Later<Fields>;
+  applySkillChange(json: string | null, asked: Fields): Later<string>;
 }
 
 const not = (what: string) => (): never => { throw new Error(what + " in this session"); };

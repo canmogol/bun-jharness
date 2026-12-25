@@ -317,3 +317,18 @@ export const remove = (root: string, file: string, otherNames: boolean): void =>
 });
 /** Deletes the empty folder. */
 export const removeFolder = (root: string, folder: string): void => inFolder(root, folder, false, noHook, (dir, name) => dir.deleteFolder(name));
+/**
+ * What lies in the folder: every name with its attributes, until `enough` of an entry says that no more is needed. Neither the folder nor one on the way is
+ * followed if it is a link.
+ */
+export function* entries(root: string, folder: string, enough: (a: Attributes) => boolean): Generator<void, [name: string, a: Attributes][]> {
+  using dir = inFolder(root, folder, false, noHook, (d, name) => d.folder(name));
+  const out: [string, Attributes][] = [];
+  for (const [i, name] of dir.names().entries()) {
+    if (i % 64 === 63) yield;
+    const a = dir.attributes(name);
+    out.push([name, a]);
+    if (enough(a)) break;
+  }
+  return out;
+}
