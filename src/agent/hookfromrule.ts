@@ -1,7 +1,9 @@
-// Spec 167 (D-203): a rule written in an instruction file, turned into a hook the host enforces. This finds the rules, writes the model's prompt, reads its reply
+// Spec 167 (D-203): a rule written in an instruction file, turned into a hook the host enforces. This finds the rules, writes the model's prompt, reads its
+// reply
 // and runs the drafted hook against the reply's test cases; the session publishes the events and writes the file only after the user's yes.
 //
-// Instruction files are a stranger's and may have a megabyte in one line, so the original's patterns are taken apart where they would go over it again and again.
+// Instruction files are a stranger's and may have a megabyte in one line, so the original's patterns are taken apart where they would go over it again and
+// again.
 import type { RunResult } from "../engine/agentengine.ts";
 import { type Fields, isObject, parse as parseJson, parseInSlices, utf8, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
@@ -16,9 +18,11 @@ export interface Rule { readonly text: string; readonly file: string }
 /** One test case from the model: a call the hook must refuse (block) or let through (allow). */
 export interface Case { readonly expect: "block" | "allow"; readonly api: string; readonly kind: string; readonly summary: string; readonly detail: Fields }
 /** How one case went: `error` when the hook threw, `limit` for a sandbox limit, `skipped` when it wasn't run after one. */
-export interface CaseResult { readonly c: Case; readonly outcome: "block" | "allow" | "error" | "limit" | "skipped"; readonly reason: string | null; readonly passed: boolean }
+export interface CaseResult { readonly c: Case; readonly outcome: "block" | "allow" | "error" | "limit" | "skipped"; readonly reason: string | null;
+  readonly passed: boolean }
 /** The model's reply, read: a hook and its cases, or why the rule can't be one, or what was wrong with the reply. */
-export type Reply = { readonly name: string; readonly source: string; readonly cases: readonly Case[] } | { readonly cannot: string } | { readonly problem: string };
+export type Reply = { readonly name: string; readonly source: string;
+  readonly cases: readonly Case[] } | { readonly cannot: string } | { readonly problem: string };
 /** A drafted hook after its test, for the user to save or not. */
 export interface Draft {
   readonly rule: string;
@@ -49,7 +53,8 @@ function fenceOf(line: string): { fence: string; info: string } | null {
   return m === null || HAS_LINE_END.test(line.slice(m[0].length)) ? null : { fence: m[1]!, info: m[2]! };
 }
 const FENCE = new RegExp(`^[ \\t]{0,3}(\`{3,}|~{3,})[ \\t]*([^${WS}\`]*)`);
-const closes = (f: { fence: string; info: string } | null, open: string): boolean => f !== null && f.fence[0] === open[0] && f.fence.length >= open.length && f.info === "";
+const closes = (f: { fence: string; info: string } | null, open: string): boolean => f !== null && f.fence[0] === open[0] && f.fence.length >= open.length &&
+  f.info === "";
 /** A list item's mark and the white space after it. */
 const MARKER = new RegExp(`^[${WS}]*(?:[-*+]|\\d{1,3}[.)])[${WS}]+`);
 /** Words that make a sentence a rule: at its start, or anywhere in it. */
@@ -125,13 +130,20 @@ export function prompt(text: string, file: string | null): string {
 
     ${rule}${from}
 
-A hook is a JavaScript file that defines preTool(call). JHarness runs it in its own sandbox before every api call of every agent, with call = {agent, api, kind, summary, detail}. detail holds the call's arguments: for api.writeFile(path, text) and api.editFile it is {path, diff}; for api.git({op: "push", ref: "main"}) it is that object; for api.tool it has the tool and its arguments; for api.readFile it is {path}. kind is one of read, write, git-read, git-write, build, http, http-write, delete, mcp, agent, session or config. preTool returns {block: "why, and what to do instead"} to refuse the call, or null to let it through; it can't approve anything. The hook must decide from the call alone: don't call api in it. You may read files or api.help() to learn the fields, but write nothing: JHarness tests the hook and asks the user before it saves it.
+A hook is a JavaScript file that defines preTool(call). JHarness runs it in its own sandbox before every api call of every agent, with call = {agent, api, \
+kind, summary, detail}. detail holds the call's arguments: for api.writeFile(path, text) and api.editFile it is {path, diff}; for api.git({op: "push", ref: \
+"main"}) it is that object; for api.tool it has the tool and its arguments; for api.readFile it is {path}. kind is one of read, write, git-read, git-write, \
+build, http, http-write, delete, mcp, agent, session or config. preTool returns {block: "why, and what to do instead"} to refuse the call, or null to let it \
+through; it can't approve anything. The hook must decide from the call alone: don't call api in it. You may read files or api.help() to learn the fields, but \
+write nothing: JHarness tests the hook and asks the user before it saves it.
 
 Reply with two blocks and nothing that runs:
 1. A block marked hook (\`\`\`hook, not \`\`\`js, which would run) with the whole file.
-2. A \`\`\`json block: {"name": "short-lower-case-name", "cases": [{"expect": "block", "call": {"api": "git", "kind": "git-write", "detail": {"op": "push", "ref": "main"}}}, {"expect": "allow", "call": {…}}]}, with at least two calls the hook must block and two it must allow.
+2. A \`\`\`json block: {"name": "short-lower-case-name", "cases": [{"expect": "block", "call": {"api": "git", "kind": "git-write", "detail": {"op": "push", \
+"ref": "main"}}}, {"expect": "allow", "call": {…}}]}, with at least two calls the hook must block and two it must allow.
 
-If a program can't check the rule from a call's api, kind and arguments (style, naming taste, judgment, how to write or explain things), reply only with a \`\`\`json block {"cannot": "why, in one sentence"}.
+If a program can't check the rule from a call's api, kind and arguments (style, naming taste, judgment, how to write or explain things), reply only with a \
+\`\`\`json block {"cannot": "why, in one sentence"}.
 `;
 }
 
@@ -179,7 +191,8 @@ export async function parse(reply: string | null): Promise<Reply> {
   return { name, source, cases };
 }
 const KINDS: Readonly<Record<string, string>> = {
-  readFile: "read", listFiles: "read", search: "read", stat: "read", readContext: "read", writeFile: "write", editFile: "write", moveFile: "write", deleteFile: "delete", deleteFolder: "delete",
+  readFile: "read", listFiles: "read", search: "read", stat: "read", readContext: "read", writeFile: "write", editFile: "write", moveFile: "write",
+    deleteFile: "delete", deleteFolder: "delete",
   tool: "build", fetch: "http", mcp: "mcp", spawnAgent: "agent",
 };
 /** The kind a call of `api` has when the case doesn't say. */
@@ -190,7 +203,8 @@ export function kindOf(api: string, detail: Fields): string {
 }
 
 /**
- * Runs the drafted hook as the hook runner would: loads it (it must define preTool), then calls preTool once for each case, each in a fresh context. A case that
+ * Runs the drafted hook as the hook runner would: loads it (it must define preTool), then calls preTool once for each case, each in a fresh context. A case
+ * that
  * hits a sandbox limit ends the run; the rest are skipped. An Error says why the hook doesn't load.
  * @param run runs code in the hook's engine, with every api call refused
  */
@@ -204,7 +218,8 @@ export async function test(source: string, cases: readonly Case[], run: (js: str
     if (r.status !== "ok") {
       stopped = r.status !== "error";
       // A pre-tool hook that fails blocks the call (fail closed), but a hook that fails isn't one to save.
-      out.push({ c, outcome: stopped ? "limit" : "error", reason: stopped ? `hit a sandbox limit (${r.limit ?? r.status})` : "threw: " + r.error, passed: false });
+      out.push({ c, outcome: stopped ? "limit" : "error", reason: stopped ? `hit a sandbox limit (${r.limit ?? r.status})` : "threw: " + r.error,
+        passed: false });
       continue;
     }
     let v: unknown = null;
@@ -217,6 +232,7 @@ export async function test(source: string, cases: readonly Case[], run: (js: str
 }
 /** One line for a case: ✓ should block: git {"op":"push","ref":"main"} — blocked: pushing to main…. */
 export function line({ c, outcome, reason, passed }: CaseResult): string {
-  const call = `${c.api} ${write(c.detail)}`, got = outcome === "allow" ? "allowed" : outcome !== "block" ? reason : `blocked${P.isBlank(reason ?? "") ? "" : ": " + reason}`;
+  const call = `${c.api} ${write(c.detail)}`, got = outcome === "allow" ? "allowed" : outcome !== "block" ? reason
+    : `blocked${P.isBlank(reason ?? "") ? "" : ": " + reason}`;
   return `${passed ? "✓" : "✗"} should ${c.expect}: ${call.length > 100 ? call.slice(0, 99) + "…" : call} — ${got}`;
 }

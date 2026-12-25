@@ -5,13 +5,15 @@ import { type Exact, Num, parsing, utf8, write, writing } from "../events/json.t
 import { isBlank } from "../events/paths.ts";
 import { chunkEnd, inSlices } from "../events/slices.ts";
 
-const MAX_STATE_BYTES = 64 * 1024, MAX_LINE = 200, MAX_BADGE = 20, MAX_ROWS = 20, MAX_ROW = 300, MAX_EMIT = 10, MAX_ACTIONS = 5, MAX_LABEL = 40, MAX_SEND = 4000;
+const MAX_STATE_BYTES = 64 * 1024, MAX_LINE = 200, MAX_BADGE = 20, MAX_ROWS = 20, MAX_ROW = 300, MAX_EMIT = 10, MAX_ACTIONS = 5, MAX_LABEL = 40,
+  MAX_SEND = 4000;
 const TONES = ["normal", "dim", "accent", "ok", "warn", "error"] as const;
 const ACTION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export interface Row { readonly text: string; readonly tone: typeof TONES[number] }
 export interface Display { readonly line: string; readonly badge: string; readonly rows: readonly Row[] }
-export interface Action { readonly id: string; readonly label: string; readonly kind: "send" | "run"; /** The message the user may send. */ readonly send?: string }
+export interface Action { readonly id: string; readonly label: string; readonly kind: "send" | "run";
+  /** The message the user may send. */ readonly send?: string }
 export interface PluginResult {
   /** The new state as JSON text; null clears it, undefined keeps it. */
   readonly state?: string | null;
@@ -29,7 +31,8 @@ const no = (what: string): never => { throw new Error(what); };
 function only(o: Obj, what: string, ...known: string[]): void {
   for (const k of o.keys()) if (!known.includes(k)) no(`unknown ${what} field "${k}" (known: ${known.join(", ")})`);
 }
-const list = (v: Exact | undefined, max: number, otherwise: string): Exact[] => (v ?? null) === null ? [] : Array.isArray(v) && v.length <= max ? v : no(otherwise);
+const list = (v: Exact | undefined, max: number, otherwise: string): Exact[] => (v ?? null) === null ? [] : Array.isArray(v) && v.length <= max ? v
+  : no(otherwise);
 
 /** Parses a run's value: null (nothing returned) or an object. An Error says what is wrong. */
 export async function parse(plugin: string, json: string): Promise<PluginResult> {
@@ -37,7 +40,8 @@ export async function parse(plugin: string, json: string): Promise<PluginResult>
   try { root = await inSlices(parsing(json)); }
   catch { return no("the result is not JSON"); }
   if (root === null) return { emit: [], actions: null };
-  if (!(root instanceof Map)) return no(`the result must be an object such as {display: {line: '...'}}, not ${Array.isArray(root) ? "array" : root instanceof Num ? "number" : typeof root}`);
+  if (!(root instanceof Map)) return no(`the result must be an object such as {display: {line: '...'}}, not ` +
+    `${Array.isArray(root) ? "array" : root instanceof Num ? "number" : typeof root}`);
   only(root, "result", "state", "display", "emit", "actions");
   let state: string | null | undefined;
   if (root.has("state")) {
@@ -50,7 +54,8 @@ export async function parse(plugin: string, json: string): Promise<PluginResult>
     pluginEvent(plugin, raw);
     emit.push(raw);
   }
-  return { ...state !== undefined && { state }, ...shown !== undefined && { display: shown }, emit, actions: (root.get("actions") ?? null) === null ? null : actionsOf(root.get("actions")) };
+  return { ...state !== undefined && { state }, ...shown !== undefined && { display: shown }, emit,
+    actions: (root.get("actions") ?? null) === null ? null : actionsOf(root.get("actions")) };
 }
 function displayOf(d: Exact): Display {
   if (!(d instanceof Map)) return no("display must be an object: {line, badge, rows}");

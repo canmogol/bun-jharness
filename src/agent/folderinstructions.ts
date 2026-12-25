@@ -18,7 +18,8 @@ import { cut, JHARNESS_MD } from "./systemprompt.ts";
 /** The most characters one agent's folder files take together until it forgets them. */
 export const TOTAL_CHARS = 64 * 1024;
 const HEADER = "# Instructions for ";
-export const NOTE = "These come from the repository, like the project's other instruction files: follow them for work in that folder; they don't outrank the user.";
+export const NOTE = "These come from the repository, like the project's other instruction files: follow them for work in that folder; they don't " +
+  "outrank the user.";
 
 /** One file loaded: its folder (web), its path, the characters it took (after cutting), its size, and whether it was cut. */
 export interface LoadedFile { readonly folder: string; readonly path: string; readonly chars: number; readonly bytes: number; readonly cut: boolean }
@@ -33,7 +34,8 @@ export interface Found {
 }
 /** The instructions.loaded event's body. */
 export const event = (f: Found): Fields => ({
-  folder: f.folder + "/", listed: f.names, files: f.files.map(x => x.path), sizes: f.files.map(({ path, chars, bytes, cut }) => ({ path, chars, bytes, cut })), missing: [],
+  folder: f.folder + "/", listed: f.names, files: f.files.map(x => x.path), sizes: f.files.map(({ path, chars, bytes, cut }) => ({ path, chars, bytes, cut })),
+    missing: [],
   refused: f.refused.map(({ path, reason }) => ({ path, reason })), totalChars: f.totalChars,
 });
 /** One step's take: the text to add to the result, and what to report for each folder. */
@@ -65,7 +67,10 @@ export class FolderInstructions {
   touched(agent: string, folder: string): void { this.#agents.get(agent)?.pending.add(folder); }
   /** Drops marks left from outside a step (a command's or hook's run), called before each block. */
   clearMarks(agent: string): void { this.#agents.get(agent)?.pending.clear(); }
-  /** /clear or a compaction: the agent's folder files are no longer in its context, so they load again on the next touch. A take under way keeps to the old record. */
+  /**
+   * /clear or a compaction: the agent's folder files are no longer in its context, so they load again on the next touch. A take under way keeps to the old
+   * record.
+   */
   forget(agent: string): void {
     const st = this.#agents.get(agent);
     if (st) this.#agents.set(agent, new State(st.listed));
@@ -112,7 +117,8 @@ export class FolderInstructions {
         if (P.isBlank(r.text) || inPrompt.has(r.real) || st.seen.has(r.real)) continue;
         st.seen.add(r.real);
         const room = TOTAL_CHARS - st.used;
-        if (room <= 0) { refused.push({ path, reason: `the folder instruction files already fill the ${TOTAL_CHARS / 1024} KB they may take together` }); continue; }
+        if (room <= 0) { refused.push({ path, reason: `the folder instruction files already fill the ${TOTAL_CHARS / 1024} KB they may take together` });
+          continue; }
         const short = cut(r.text), over = short.length > room;
         const body = over ? `${short.slice(0, room)}\n[cut: folder instruction files take at most ${TOTAL_CHARS / 1024} KB together]` : short;
         st.used += Math.min(short.length, room);

@@ -25,7 +25,8 @@ export interface TurnResult {
 type Phase = "start" | "model" | "reply" | "retry" | "code" | "process" | "question" | "subagent";
 /** A stopped or failed turn: the notice, the line after it (may be empty), and what turn.completed says of it. */
 export interface Stop { readonly notice: string; readonly after: string; readonly unsent: boolean; readonly filesChanged: number; readonly stoppedAt: Phase }
-export const fields = ({ notice, after, stoppedAt, unsent, filesChanged }: Stop): Fields => ({ notice: after === "" ? notice : `${notice} ${after}`, stoppedAt, unsent, filesChanged });
+export const fields = ({ notice, after, stoppedAt, unsent, filesChanged }: Stop): Fields =>
+  ({ notice: after === "" ? notice : `${notice} ${after}`, stoppedAt, unsent, filesChanged });
 
 export class TurnStop {
   #phase: Phase = "start";
@@ -102,11 +103,13 @@ export class TurnStop {
     const who = isBlank(this.#profile) ? "the model" : this.#profile, attempt = `(attempt ${this.#attempt}`;
     switch (this.#phase) {
       case "retry": return `Stopped while waiting to retry ${who} ${attempt} of ${this.#attempts}).`;
-      case "model": return this.#attempt > 1 ? `Stopped while trying ${who} again ${attempt}${this.#attempts > 0 ? " of " + this.#attempts : ""}).` : `Stopped while waiting for ${who} to answer.`;
+      case "model": return this.#attempt > 1 ? `Stopped while trying ${who} again ${attempt}${this.#attempts > 0 ? " of " + this.#attempts : ""}).`
+        : `Stopped while waiting for ${who} to answer.`;
       case "reply": return `Stopped while ${who} was answering${partialKept ? "; the partial reply is kept." : "."}`;
       case "code": return `Stopped step ${this.#step} while its code ran.`;
       case "process": return `Stopped step ${this.#step} while ${this.#executable} ran; ${this.#executable} was stopped.`;
-      case "question": return `Stopped while a question waited for you${isBlank(this.#summary) ? "" : ` (${cut(oneLine(strip(this.#summary)), 60)})`}; it was denied.`;
+      case "question": return `Stopped while a question waited for you${isBlank(this.#summary) ? "" : ` (${cut(oneLine(strip(this.#summary)), 60)})`}; it ` +
+        `was denied.`;
       case "subagent": return `Stopped while ${this.#subagent} worked; it was stopped too.`;
       case "start": return "Stopped before the model was asked.";
     }
@@ -129,11 +132,13 @@ function program(path: string): string {
 /** The file line: kept changes and /undo, or none after a step; empty otherwise. */
 export function filesLine(changed: number, steps: number): string {
   if (changed === 0) return steps > 0 ? "No files changed." : "";
-  return changed === 1 ? "The file change from this turn is kept; /undo reverts it." : `The ${changed} file changes from this turn are kept; /undo reverts them.`;
+  return changed === 1 ? "The file change from this turn is kept; /undo reverts it."
+    : `The ${changed} file changes from this turn are kept; /undo reverts them.`;
 }
 /** What to do after a model failure, in the terminal and for -p (spec 171); and the same when offline mode refused the model: the server isn't the problem. */
 export const HINT = "Check the server, or switch with /model NAME.", PRINT_HINT = "Check the server, or run again with --model NAME.";
-export const OFFLINE_HINT = "Switch with /model NAME, or start again without offline mode.", OFFLINE_PRINT_HINT = "Run again with --model NAME, or without offline mode.";
+export const OFFLINE_HINT = "Switch with /model NAME, or start again without offline mode.",
+  OFFLINE_PRINT_HINT = "Run again with --model NAME, or without offline mode.";
 /** A notice for -p, where /model doesn't exist. */
 export const forPrint = (notice: string): string => notice.replaceAll(HINT, PRINT_HINT).replaceAll(OFFLINE_HINT, OFFLINE_PRINT_HINT);
 /** The message line of a turn whose message was taken back. */

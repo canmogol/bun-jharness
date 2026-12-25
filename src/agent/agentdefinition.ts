@@ -35,9 +35,12 @@ export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ALWAYS = ["readContext", "help"];
 /** The api methods an agent may list in `tools`. */
 export const API: readonly string[] = [
-  ...ALWAYS, "readFile", "readBytes", "writeFile", "editFile", "deleteFile", "deleteFolder", "listFiles", "grep", "git", "tool", "tools", "processes", "processOutput",
-  "stopProcess", "mcp", "code", "todos", "proposePlan", "http", "fetch", "emit", "spawnAgent", "models", "agents", "stopAgent", "mode", "commands", "saveCommand", "deleteCommand",
-  "functions", "saveFunction", "deleteFunction", "stat", "moveFile", "customAgents", "saveAgent", "deleteAgent", "messageAgent", "requestMount", "skills", "skill", "saveSkill",
+  ...ALWAYS, "readFile", "readBytes", "writeFile", "editFile", "deleteFile", "deleteFolder", "listFiles", "grep", "git", "tool", "tools", "processes",
+    "processOutput",
+  "stopProcess", "mcp", "code", "todos", "proposePlan", "http", "fetch", "emit", "spawnAgent", "models", "agents", "stopAgent", "mode", "commands",
+    "saveCommand", "deleteCommand",
+  "functions", "saveFunction", "deleteFunction", "stat", "moveFile", "customAgents", "saveAgent", "deleteAgent", "messageAgent", "requestMount", "skills",
+    "skill", "saveSkill",
 ];
 const KEYS = ["description", "maxSteps", "mode", "model", "plan", "tools"];
 /** Its files; the first one makes a folder an agent. */
@@ -125,12 +128,14 @@ export function define(f: Omit<Found, "ignored">, json: string, prompt: () => st
     return v === null || typeof v === "string" ? v : fail(`${where}: "${key}" must be a string`);
   };
   const description = textual("description");
-  if (description === null || P.isBlank(description) || description.length > 200) return fail(where + ': "description" must be a string of 1 to 200 characters');
+  if (description === null || P.isBlank(description) || description.length > 200) return fail(where +
+    ': "description" must be a string of 1 to 200 characters');
   const model = textual("model"), t = root.get("tools"), steps = root.get("maxSteps"), plan = root.get("plan");
   if (t !== undefined && !Array.isArray(t)) fail(where + ': "tools" must be a list of api methods');
   for (const x of t as Exact[] | undefined ?? []) if (typeof x !== "string" || !API.includes(x) && !/^tool:[a-z][a-z0-9-]{0,31}$/.test(x))
     fail(`${where}: "tools" entry ${write(x)} is not an api method (${API.toSorted().join(", ")}) or tool:NAME, such as tool:maven`);
-  const maxSteps = steps === undefined ? null : steps instanceof Num && steps.integral && Number(steps.text) >= 1 && Number(steps.text) <= 500 ? Number(steps.text)
+  const maxSteps = steps === undefined ? null : steps instanceof Num && steps.integral && Number(steps.text) >= 1 && Number(steps.text) <= 500
+    ? Number(steps.text)
     : fail(where + ': "maxSteps" must be a whole number from 1 to 500');
   if (plan !== undefined && typeof plan !== "boolean") fail(where + ': "plan" must be true or false');
   let mode = textual("mode") as ModeName | null;
@@ -141,7 +146,8 @@ export function define(f: Omit<Found, "ignored">, json: string, prompt: () => st
   }
   const filled = (s: string | null): string | null => s === null || P.isBlank(s) ? null : s;
   return {
-    ...f, description: P.strip(description), model, tools: t === undefined ? null : new Set([...ALWAYS, ...t as string[]]), maxSteps, mode, prompt: filled(prompt()), helpers: filled(helpers()),
+    ...f, description: P.strip(description), model, tools: t === undefined ? null : new Set([...ALWAYS, ...t as string[]]), maxSteps, mode,
+      prompt: filled(prompt()), helpers: filled(helpers()),
   };
 }
 
@@ -162,6 +168,7 @@ export async function describe(home: string, workspace: string, trusted: boolean
   return [mark(null) + "default  the built-in agent", ...all.map(f => {
     const d = read.get(f.name);
     if (d === undefined) return `${mark(f.name)}${f.name}  (project, ignored: the project isn't trusted)`;
-    return d instanceof ConfigError ? `${mark(f.name)}${f.name}  (${f.source}, invalid) ${d.message}` : `${mark(f.name)}${f.name}  (${f.source}) ${d.description}`;
+    return d instanceof ConfigError ? `${mark(f.name)}${f.name}  (${f.source}, invalid) ${d.message}`
+      : `${mark(f.name)}${f.name}  (${f.source}) ${d.description}`;
   })];
 }

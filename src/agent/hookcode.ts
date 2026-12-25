@@ -1,4 +1,5 @@
-// What a JS hook (spec 034, D-022, D-073) is, apart from running it: the code that loads its file and that calls one of its functions, and what a call is given.
+// What a JS hook (spec 034, D-022, D-073) is, apart from running it: the code that loads its file and that calls one of its functions, and what a call is
+// given.
 // The hook runner and the test of a drafted hook (hookfromrule.ts) use the same.
 import type { RunResult } from "../engine/agentengine.ts";
 import { write, type Fields } from "../events/json.ts";
@@ -24,4 +25,5 @@ export function defined(probe: RunResult): HookFunction[] {
 export const callJs = (code: string, fn: HookFunction, input: Fields): string =>
   `${code}\n;(function () { const r = ${fn}(JSON.parse(${write(write(input))})); return r === undefined || r === null ? 'null' : JSON.stringify(r); })()`;
 /** What `preTool(call)` gets. */
-export const preToolInput = (agent: string, api: string, kind: string, summary: string, detail: Fields | null): Fields => ({ event: "preTool", agent, api, kind, summary, detail: detail ?? {} });
+export const preToolInput = (agent: string, api: string, kind: string, summary: string, detail: Fields | null): Fields =>
+  ({ event: "preTool", agent, api, kind, summary, detail: detail ?? {} });

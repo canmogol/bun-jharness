@@ -47,7 +47,8 @@ describe("JsBlocksTest", () => {
     expect(await unrun('JSON.parse(api.grep({pattern: "TODO"})).matches')).toBe(outside);
     expect(await unrun("```\napi.readFile('a.txt')\n```")).toBe("a code block with no js label");
     expect(await unrun("```ts\nconst x: string = api.readFile('a.txt');\n```")).toBe("a code block marked ts, not js");
-    for (const fine of ["```js\napi.readFile('a.txt')\n```", "I read it with api.readFile and changed two lines.", "Use `api.readFile(path)` to read a file.", '```json\n{"a": 1}\n```\nDone.',
+    for (const fine of ["```js\napi.readFile('a.txt')\n```", "I read it with api.readFile and changed two lines.", "Use `api.readFile(path)` to read a file.",
+      '```json\n{"a": 1}\n```\nDone.',
       "All done: a.txt says new.", null]) expect(await unrun(fine), String(fine)).toBeNull();
   });
   test("unrunIsLinearOnLongLines", async () => {
@@ -56,7 +57,8 @@ describe("JsBlocksTest", () => {
     expect(await unrun(`const${blanks}x`)).toBeNull();
     expect(await unrun("let " + "a ".repeat(100_000))).toBeNull();
     expect(await unrun(`const a =${blanks}api.readFile('x')`)).toBe("code outside a code block");
-    for (const hostile of ["```", "~~~\n", "```\n", " ```x\n", "`", "api.", "   ", "```js\n````\n"]) for (const f of [find, unrun]) await f(hostile.repeat(200_000));
+    for (const hostile of ["```", "~~~\n", "```\n", " ```x\n", "`", "api.", "   ", "```js\n````\n"]) for (const f of [find,
+      unrun]) await f(hostile.repeat(200_000));
     expect(performance.now() - start).toBeLessThan(5000);
   });
 });
@@ -77,17 +79,24 @@ describe("JsBlocksFuzzTest", () => {
 describe("ModelTroubleTest", () => {
   test("eachCause", () => {
     for (const [reason, message, says] of [
-      ["HTTP 502", "x returned HTTP 502: <html>bad gateway</html>", "isn't answering properly (HTTP 502)"], ["HTTP 503", null, "isn't answering properly (HTTP 503)"],
-      ["HTTP 504", null, "isn't answering properly (HTTP 504)"], ["HTTP 500", null, "had an internal error (HTTP 500)"], ["HTTP 529", null, "is overloaded (HTTP 529)"],
+      ["HTTP 502", "x returned HTTP 502: <html>bad gateway</html>", "isn't answering properly (HTTP 502)"],
+        ["HTTP 503", null, "isn't answering properly (HTTP 503)"],
+      ["HTTP 504", null, "isn't answering properly (HTTP 504)"], ["HTTP 500", null, "had an internal error (HTTP 500)"],
+        ["HTTP 529", null, "is overloaded (HTTP 529)"],
       ["HTTP 429", "anthropic returned HTTP 429: slow down", "is rate limiting requests (HTTP 429)"], ["HTTP 408", null, "timed out the request (HTTP 408)"],
       ["HTTP 401", "anthropic returned HTTP 401: invalid x-api-key", "refused the API key (HTTP 401: invalid x-api-key)"],
-      ["HTTP 404", "openai-compatible returned HTTP 404: model not found (gave up after 2 attempts)", "doesn't know this model or address (HTTP 404: model not found)"],
-      ["HTTP 400", null, "refused the request (HTTP 400)"], ["connection: ConnectException", null, "can't be reached; is the server running? (connection refused)"],
+      ["HTTP 404", "openai-compatible returned HTTP 404: model not found (gave up after 2 attempts)",
+        "doesn't know this model or address (HTTP 404: model not found)"],
+      ["HTTP 400", null, "refused the request (HTTP 400)"], ["connection: ConnectException", null,
+        "can't be reached; is the server running? (connection refused)"],
       ["connection: HttpConnectTimeoutException", null, "didn't accept a connection in time (HttpConnectTimeoutException)"],
-      ["connection: HttpTimeoutException", null, "didn't answer within responseTimeout (HttpTimeoutException)"], ["connection: IOException", null, "can't be reached (IOException)"],
+      ["connection: HttpTimeoutException", null, "didn't answer within responseTimeout (HttpTimeoutException)"],
+        ["connection: IOException", null, "can't be reached (IOException)"],
       ["stream: EOFException", null, "cut the reply off (EOFException)"], ["stream error", null, "cut the reply off (stream error)"],
-      ["unreachable: Connection refused", null, "can't be reached; is the server running? (connection refused)"], ["unreachable: Connection reset", null, "can't be reached (Connection reset)"],
-      ["stalled", null, "stopped sending for longer than responseTimeout (stream stalled)"], ["connection: constructor", null, "can't be reached (constructor)"],
+      ["unreachable: Connection refused", null, "can't be reached; is the server running? (connection refused)"],
+        ["unreachable: Connection reset", null, "can't be reached (Connection reset)"],
+      ["stalled", null, "stopped sending for longer than responseTimeout (stream stalled)"],
+        ["connection: constructor", null, "can't be reached (constructor)"],
     ] as const) expect(Trouble.what(reason, message)).toBe(says);
   });
   test("whoNamesTheProfileAndTheServer", () => {

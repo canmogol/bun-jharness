@@ -9,12 +9,14 @@ import { defaultGate } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { dir, file, temp } from "../support/help.ts";
 
-export interface Setup extends Places { readonly tmp: string; readonly bus: EventBus; readonly events: Event[]; readonly origin: () => { agent: string; turn: number }; of(type: string): Event["body"][] }
+export interface Setup extends Places { readonly tmp: string; readonly bus: EventBus; readonly events: Event[];
+  readonly origin: () => { agent: string; turn: number }; of(type: string): Event["body"][] }
 /** A home and a workspace, and a bus that keeps its events. */
 export function setup(trusted = true): Setup {
   const tmp = temp(), bus = new EventBus("s-test"), events: Event[] = [];
   bus.subscribe(e => { events.push(e); });
-  return { tmp, home: dir(tmp, "home"), workspace: dir(tmp, "ws"), trusted, bus, events, origin: () => main(1), of: type => events.filter(e => e.type === type).map(e => e.body) };
+  return { tmp, home: dir(tmp, "home"), workspace: dir(tmp, "ws"), trusted, bus, events, origin: () => main(1),
+    of: type => events.filter(e => e.type === type).map(e => e.body) };
 }
 /** Writes a file below base/.jharness. */
 export const put = (base: string, path: string, text: string): string => file(join(base, ".jharness", path), text);
@@ -27,7 +29,8 @@ export async function refusal(p: Promise<unknown> | (() => unknown)): Promise<st
 /** Runs scripts in real engines, whose api calls `host` answers. */
 export const runs = (host: Host = () => JSON.stringify({ error: "no api here" }), cpuMs?: number): RunScript => async (name, js) => {
   const limits = { ...PROFILES.subagent, ...cpuMs !== undefined && { cpuMs } };
-  const e = new AgentEngine("command-" + name, { name: "subagent", values: {}, limits }, new EventBus("s-run"), () => main(1), { program: ENGINE, cgroup: "none" });
+  const e = new AgentEngine("command-" + name, { name: "subagent", values: {}, limits }, new EventBus("s-run"), () => main(1),
+    { program: ENGINE, cgroup: "none" });
   try { return await e.run(js, host); }
   finally { e.close(); }
 };

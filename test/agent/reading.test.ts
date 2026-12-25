@@ -150,7 +150,8 @@ describe("OpeningTest", () => {
 
 const reasons = (all: readonly Files.Refused[]): string[] => all.map(r => `${r.path}: ${r.reason}`);
 describe("InstructionFilesTest", () => {
-  const read = (ws: string, listed: string[], deny: string[] = [], home: string | null = null): Promise<Files.Loaded> => Files.read(new Workspace(ws), home, deny, listed);
+  const read = (ws: string, listed: string[], deny: string[] = [], home: string | null = null): Promise<Files.Loaded> =>
+    Files.read(new Workspace(ws), home, deny, listed);
   const names = (l: Files.Loaded): string[] => l.files.map(f => f.name);
   test("listedFilesThenJharnessMdLast", async () => {
     const ws = temp();
@@ -171,7 +172,8 @@ describe("InstructionFilesTest", () => {
     link(join(ws, "SETTINGS.md"), join(ws, ".jharness/settings.json"));
     file(join(ws, "private.md"), "hidden");
     link(join(ws, "JHARNESS.md"), outside);
-    const listed = [outside, "../outside.md", "docs/../../outside.md", ".env", ".jharness/settings.json", "docs", "LINK.md", "SETTINGS.md", "private.md", "~/x.md"];
+    const listed = [outside, "../outside.md", "docs/../../outside.md", ".env", ".jharness/settings.json", "docs", "LINK.md", "SETTINGS.md", "private.md",
+      "~/x.md"];
     const l = await read(ws, listed, ["private.md"]), all = reasons(l.refused).join("\n");
     expect(names(l), "nothing is read: " + all).toEqual([]);
     expect(l.refused.map(r => r.path)).toEqual([...listed, "JHARNESS.md"]);
@@ -186,7 +188,8 @@ describe("InstructionFilesTest", () => {
   });
   test("sizeCaps", async () => {
     const ws = temp();
-    for (const [n, size] of [["huge", (1 << 20) + 1], ["a", 40_000], ["b", 40_000], ["c", 1], ["JHARNESS", 40_000]] as const) file(join(ws, n + ".md"), n[0]!.repeat(size));
+    for (const [n, size] of [["huge", (1 << 20) + 1], ["a", 40_000], ["b", 40_000], ["c", 1], ["JHARNESS", 40_000]] as const) file(join(ws, n + ".md"),
+      n[0]!.repeat(size));
     const l = await read(ws, ["huge.md", "a.md", "b.md", "c.md"]), [a, b, j] = l.files.map(f => f.text) as [string, string, string];
     expect(names(l)).toEqual(["a.md", "b.md", "JHARNESS.md"]);
     expect(reasons(l.refused)[0]).toContain("larger than 1 MiB");
@@ -209,7 +212,8 @@ describe("InstructionFilesTest", () => {
     mkfifo(join(ws, "fifo.md"));
     file(join(tmp, "out/x.md"), "outside");
     file(join(ws, "in/x.md"), "inside");
-    const l = await watching(() => { if (exists(join(ws, "in/x.md")) && !exists(join(ws, "was"))) { renameSync(join(ws, "in"), join(ws, "was")); link(join(ws, "in"), join(tmp, "out")); } },
+    const l = await watching(() => { if (exists(join(ws, "in/x.md")) && !exists(join(ws, "was"))) { renameSync(join(ws, "in"), join(ws, "was"));
+      link(join(ws, "in"), join(tmp, "out")); } },
       () => read(ws, ["in/x.md", "bytes.md", "fifo.md"]));
     expect(reasons(l.refused)).toEqual(["in/x.md: can't be read as UTF-8 text", "bytes.md: can't be read as UTF-8 text", "fifo.md: not a regular file"]);
   });
@@ -221,11 +225,13 @@ describe("FolderInstructionsTest", () => {
     f.register("main", () => listed);
     return f;
   };
-  const paths = (t: Folders.Take): string[] => t.found.flatMap(x => x.files.map(l => l.path)), refused = (t: Folders.Take): string[] => reasons(t.found.flatMap(x => x.refused));
+  const paths = (t: Folders.Take): string[] => t.found.flatMap(x => x.files.map(l => l.path)),
+    refused = (t: Folders.Take): string[] => reasons(t.found.flatMap(x => x.refused));
   const NOTHING: Folders.Take = { text: "", found: [] };
   test("nestedFoldersAndSeveralNames", async () => {
     const ws = temp(), f = folders(ws, [], ["AGENTS.md", "CLAUDE.md", "docs/LOCAL.md"]);
-    for (const [p, t] of [["AGENTS.md", "web agents"], ["JHARNESS.md", "web jharness"], ["src/CLAUDE.md", "src claude"], ["src/AGENTS.md", "src agents"], ["src/docs/LOCAL.md", "not a per-folder name"],
+    for (const [p, t] of [["AGENTS.md", "web agents"], ["JHARNESS.md", "web jharness"], ["src/CLAUDE.md", "src claude"], ["src/AGENTS.md", "src agents"],
+      ["src/docs/LOCAL.md", "not a per-folder name"],
       ["src/app/x.ts", "x"]] as const) file(join(ws, "web", p), t);
     f.touched("main", "web/src/app");
     const t = await f.take("main");
@@ -235,11 +241,13 @@ describe("FolderInstructionsTest", () => {
     expect(t.text.indexOf("web/JHARNESS.md")).toBeLessThan(t.text.indexOf("web/src/AGENTS.md"));
     expect(t.text).toContain("don't outrank the user");
     expect(t.text, "a listed path with a folder is not a name per folder").not.toContain("not a per-folder name");
-    expect(Folders.event(t.found[0]!)).toEqual({ folder: "web/", listed: ["AGENTS.md", "CLAUDE.md", "JHARNESS.md"], files: ["web/AGENTS.md", "web/JHARNESS.md"], missing: [], refused: [], totalChars: 22,
+    expect(Folders.event(t.found[0]!)).toEqual({ folder: "web/", listed: ["AGENTS.md", "CLAUDE.md", "JHARNESS.md"], files: ["web/AGENTS.md", "web/JHARNESS.md"],
+      missing: [], refused: [], totalChars: 22,
       sizes: [{ path: "web/AGENTS.md", chars: 10, bytes: 10, cut: false }, { path: "web/JHARNESS.md", chars: 12, bytes: 12, cut: false }] });
   });
   test("oncePerAgent", async () => {
-    const ws = temp(), f = folders(ws, [], ["AGENTS.md"]), take = async (agent: string, folder: string): Promise<string[]> => { f.touched(agent, folder); return paths(await f.take(agent)); };
+    const ws = temp(), f = folders(ws, [], ["AGENTS.md"]), take = async (agent: string, folder: string): Promise<string[]> => { f.touched(agent, folder);
+      return paths(await f.take(agent)); };
     file(join(ws, "web/AGENTS.md"), "web");
     file(join(ws, "web/src/AGENTS.md"), "src");
     expect(await take("main", "web")).toEqual(["web/AGENTS.md"]);
@@ -259,7 +267,8 @@ describe("FolderInstructionsTest", () => {
   });
   test("marksFromTheApiCallEvent", async () => {
     const ws = temp(), f = folders(ws, [], ["AGENTS.md"]), e = (agent: string, type: string): Event =>
-      ({ id: "e", ts: "", session: "s", agent, turn: 1, source: "host", type, level: "all" as Event["level"], body: { api: "listFiles", status: "ok", folders: ["api"] } });
+      ({ id: "e", ts: "", session: "s", agent, turn: 1, source: "host", type, level: "all" as Event["level"],
+        body: { api: "listFiles", status: "ok", folders: ["api"] } });
     file(join(ws, "api/AGENTS.md"), "api");
     f.onEvent(e("sub-9", "api.call"));
     f.onEvent(e("main", "file.changed"));
@@ -269,7 +278,8 @@ describe("FolderInstructionsTest", () => {
   });
   test("caps", async () => {
     const ws = temp(), f = folders(ws, [], ["AGENTS.md"]);
-    for (const [n, size] of [["a", 40 * 1024], ["b", 30 * 1024], ["c", 10 * 1024], ["d", 1]] as const) { file(join(ws, n, "AGENTS.md"), n.repeat(size)); f.touched("main", n); }
+    for (const [n, size] of [["a", 40 * 1024], ["b", 30 * 1024], ["c", 10 * 1024], ["d", 1]] as const) { file(join(ws, n, "AGENTS.md"), n.repeat(size));
+      f.touched("main", n); }
     const t = await f.take("main"), [a, b, c] = t.found.flatMap(x => x.files) as [Folders.LoadedFile, Folders.LoadedFile, Folders.LoadedFile];
     expect(paths(t)).toEqual(["a/AGENTS.md", "b/AGENTS.md", "c/AGENTS.md"]);
     expect([a.cut, a.bytes, b.cut, c.cut, f.used("main")]).toEqual([true, 40 * 1024, false, true, Folders.TOTAL_CHARS]);
@@ -283,7 +293,8 @@ describe("FolderInstructionsTest", () => {
     expect(paths(await f.take("main")), "forgetting frees the budget").toEqual(["d/AGENTS.md"]);
   });
   test("sameChecksAsRootFiles", async () => {
-    const tmp = temp(), ws = dir(tmp, "ws"), f = folders(ws, ["secret/**"], ["AGENTS.md", "web/AGENTS.md"]), write = (p: string, t: string): string => file(join(ws, p, "AGENTS.md"), t);
+    const tmp = temp(), ws = dir(tmp, "ws"), f = folders(ws, ["secret/**"], ["AGENTS.md", "web/AGENTS.md"]),
+      write = (p: string, t: string): string => file(join(ws, p, "AGENTS.md"), t);
     write("secret", "denied");
     link(join(dir(ws, "link"), "AGENTS.md"), file(join(tmp, "outside.md"), "outside"));
     write("big", "x".repeat((1 << 20) + 1));
@@ -302,7 +313,8 @@ describe("FolderInstructionsTest", () => {
     const ws = temp(), f = folders(ws, [], ["AGENTS.md"]);
     file(join(ws, "web/AGENTS.md"), "web");
     file(join(ws, "web/src/AGENTS.md"), "src");
-    f.restored("main", [{ role: "user", content: "Result of your code:\nx\n\n# Instructions for web/ (web/AGENTS.md)\n\nweb" }, { role: "assistant", content: "# Instructions for web/src/ (web/src/AGENTS.md)" }]);
+    f.restored("main", [{ role: "user", content: "Result of your code:\nx\n\n# Instructions for web/ (web/AGENTS.md)\n\nweb" },
+      { role: "assistant", content: "# Instructions for web/src/ (web/src/AGENTS.md)" }]);
     f.touched("main", "web/src");
     expect(paths(await f.take("main")), "web/ came with the saved conversation; an assistant line doesn't count").toEqual(["web/src/AGENTS.md"]);
     const off = new FolderInstructions(new Workspace(ws), null, [], false);
@@ -345,7 +357,8 @@ describe("MentionsTest", () => {
     return { tmp, ws, mount, files: new FilePolicy(new Workspace(ws), { mounts: [mount] }) };
   }
   test("findsMentionsAtWordStarts", async () => {
-    expect(await Mentions.find('@src/App.java and @"my notes.txt" but not a@b.com, then @README.md, again @src/App.java')).toEqual(["src/App.java", "my notes.txt", "README.md,"]);
+    expect(await Mentions.find('@src/App.java and @"my notes.txt" but not a@b.com, then @README.md, again @src/App.java')).toEqual(["src/App.java",
+      "my notes.txt", "README.md,"]);
     expect(await Mentions.find("no mentions here")).toEqual([]);
   });
   test("attachesFilesAndFoldersWithFences", async () => {
@@ -360,7 +373,8 @@ describe("MentionsTest", () => {
   });
   test("theFilePolicyDecides", async () => {
     const { tmp, mount, files } = setUp();
-    const r = await Mentions.attach(`@.env @../outside.txt @${join(tmp, "outside.txt")} @${join(mount, "guide.md")} @logo.png @missing/File.java @Override @team`, files, 100_000);
+    const r = await Mentions.attach(`@.env @../outside.txt @${join(tmp, "outside.txt")} @${join(mount, "guide.md")} @logo.png @missing/File.java @Override ` +
+      `@team`, files, 100_000);
     const why = r.skipped.map(s => `${s.mention}: ${s.reason}`);
     expect(r.attached.map(a => a.path), "a read-only mount can be attached").toEqual([join(mount, "guide.md")]);
     expect(why.length).toBe(5);
@@ -389,13 +403,15 @@ describe("MentionsTest", () => {
   });
   test("completesPathsUnderThePolicy", async () => {
     const { files } = setUp();
-    for (const [word, gives] of [["@s", ["@src/"]], ["@src/main/", ["@src/main/App.java"]], ["@.e", []], ["@../", []], ["@R", ["@README.md"]]] as const) expect(await Mentions.complete(word, files), word).toEqual([...gives]);
+    for (const [word, gives] of [["@s", ["@src/"]], ["@src/main/", ["@src/main/App.java"]], ["@.e", []], ["@../", []],
+      ["@R", ["@README.md"]]] as const) expect(await Mentions.complete(word, files), word).toEqual([...gives]);
   });
   test("a paste full of mentions leaves the prompt live and ends", async () => {
     const { files } = setUp();
     let longest = 0, last = performance.now();
     const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-    const r = await Mentions.attach(Array.from({ length: 50_000 }, (_, i) => `@no/x${i}`).join(" ") + " @" + ".".repeat(1 << 20) + " @x" + "!".repeat(1 << 20), files, 100_000);
+    const r = await Mentions.attach(Array.from({ length: 50_000 }, (_, i) => `@no/x${i}`).join(" ") + " @" + ".".repeat(1 << 20) + " @x" + "!".repeat(1 << 20),
+      files, 100_000);
     clearInterval(tick);
     expect(r.skipped.length).toBe(1001);
     expect(r.skipped.at(-1)!.reason).toBe("only the first 1,000 mentions are looked at");
@@ -407,7 +423,8 @@ describe("MentionsTest", () => {
     file(join(tmp, "out/main/App.java"), "OUTSIDE");
     file(join(tmp, "out/main/names-outside"), "x");
     for (const what of ["@src/main/App.java", "@src/main"]) {
-      const r = await watching(() => { if (!exists(join(ws, "was"))) { renameSync(join(ws, "src"), join(ws, "was")); link(join(ws, "src"), join(tmp, "out")); } }, () => Mentions.attach(what, files, 1000));
+      const r = await watching(() => { if (!exists(join(ws, "was"))) { renameSync(join(ws, "src"), join(ws, "was")); link(join(ws, "src"), join(tmp, "out"));
+        } }, () => Mentions.attach(what, files, 1000));
       expect([r.attached, r.text, r.skipped.length], what).toEqual([[], "", 1]);
       rmSync(join(ws, "src"));
       renameSync(join(ws, "was"), join(ws, "src"));

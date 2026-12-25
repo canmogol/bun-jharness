@@ -41,7 +41,8 @@ export const pathFor = (home: string, workspace: string, session: string): strin
 const saves = new Mutex();
 /** Writes the state: a private temporary file, then a move over the old one. Saves end in the order they were asked for, each with the state as it was then. */
 export function save(s: SessionState, home: string, workspace: string): Promise<void> {
-  const { session, profile, model, turn, compactedThrough, forkedFrom, updated, firstPrompt } = s, file = pathFor(home, workspace, session), dir = dirname(file);
+  const { session, profile, model, turn, compactedThrough, forkedFrom, updated, firstPrompt } = s, file = pathFor(home, workspace, session),
+    dir = dirname(file);
   const all = { version: VERSION, session, workspace: s.workspace, profile, model, turn, compactedThrough, forkedFrom, updated, firstPrompt,
     conversation: s.conversation.map(({ role, content }) => ({ role, content })) };
   return saves.run(async () => {
@@ -56,7 +57,8 @@ export function save(s: SessionState, home: string, workspace: string): Promise<
 
 /** A saved state's text; an Error says what is wrong with it. */
 export async function parse(text: string): Promise<SessionState> {
-  const o = await parseInSlices(text).catch(() => { throw new Error("is not valid JSON"); }), field = (k: string): string | null => (at(o, k) ?? null) === null ? null : asText(at(o, k));
+  const o = await parseInSlices(text).catch(() => { throw new Error("is not valid JSON"); }),
+    field = (k: string): string | null => (at(o, k) ?? null) === null ? null : asText(at(o, k));
   const version = at(o, "version");
   if (asInt(version) !== VERSION) throw new Error("has an unknown version " + (version === undefined ? "" : write(version)));
   const conversation = items(at(o, "conversation")).map((m): ChatMessage => {
@@ -67,7 +69,8 @@ export async function parse(text: string): Promise<SessionState> {
   const session = asText(at(o, "session"));
   if (!/^s-[0-9A-Za-z-]+$/.test(session)) throw new Error("has no session id");
   return {
-    session, workspace: asText(at(o, "workspace")), profile: field("profile"), model: field("model"), turn: asInt(at(o, "turn")), conversation, compactedThrough: asInt(at(o, "compactedThrough")),
+    session, workspace: asText(at(o, "workspace")), profile: field("profile"), model: field("model"), turn: asInt(at(o, "turn")), conversation,
+      compactedThrough: asInt(at(o, "compactedThrough")),
     forkedFrom: field("forkedFrom"), updated: asText(at(o, "updated")), firstPrompt: field("firstPrompt"),
   };
 }
@@ -85,7 +88,9 @@ export async function list(home: string, workspace: string): Promise<SessionStat
   }
   return out.sort((a, b) => a.updated > b.updated ? -1 : a.updated < b.updated ? 1 : 0);
 }
-/** The session to resume or fork: `last` (or null) for the newest, else an id or a unique start of one. An Error for the user when there is none, or several. */
+/**
+ * The session to resume or fork: `last` (or null) for the newest, else an id or a unique start of one. An Error for the user when there is none, or several.
+ */
 export async function find(home: string, workspace: string, ref: string | null): Promise<SessionState> {
   const real = RealPath.of(workspace), all = await list(home, real), newest = all[0];
   if (newest === undefined) throw new Error(`no session to resume in ${real} (a session is saved when its first turn ends)`);

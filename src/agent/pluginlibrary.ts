@@ -104,7 +104,8 @@ function enter(all: Folder, name: string): Folder {
   return all.folder(name);
 }
 const plain = (dir: Folder, file: string, max: number): string =>
-  text(dir, file, max, { missing: file + " is missing", irregular: file + " must be a regular file, not a link", large: `${file} is larger than ${max / 1024} KB` });
+  text(dir, file, max, { missing: file + " is missing", irregular: file + " must be a regular file, not a link",
+    large: `${file} is larger than ${max / 1024} KB` });
 
 /** Parses and checks plugin.json. */
 export function manifest(json: string): Manifest {
@@ -112,13 +113,17 @@ export function manifest(json: string): Manifest {
   try { root = parseExact(json); }
   catch (e) { throw new Error("plugin.json is not JSON: " + (e as Error).message); }
   if (!(root instanceof Map)) throw new Error("plugin.json must be an object");
-  for (const k of root.keys()) if (!["description", "events", "tools"].includes(k)) throw new Error(`plugin.json: unknown field "${k}" (known: description, events, tools)`);
+  for (const k of root.keys()) if (!["description", "events",
+    "tools"].includes(k)) throw new Error(`plugin.json: unknown field "${k}" (known: description, events, tools)`);
   const d = root.get("description"), events = root.get("events"), tools = root.get("tools"), max = MAX_EVENT_PATTERNS;
-  if (typeof d !== "string" || P.isBlank(d) || d.length > 200 || d.includes("\n")) throw new Error('plugin.json needs a "description": one line of 1 to 200 characters');
+  if (typeof d !== "string" || P.isBlank(d) || d.length > 200 ||
+    d.includes("\n")) throw new Error('plugin.json needs a "description": one line of 1 to 200 characters');
   if (!Array.isArray(events) || events.length === 0 || events.length > max)
     throw new Error(`plugin.json needs "events": a list of 1 to ${max} event types, such as turn.completed or file.*`);
-  for (const e of events) if (typeof e !== "string" || !EVENT.test(e)) throw new Error(`plugin.json: ${write(e)} is not an event type, a prefix such as file.*, or *`);
-  if (tools !== undefined && (!Array.isArray(tools) || tools.length > MAX_TOOLS)) throw new Error(`plugin.json: "tools" must be a list of at most ${MAX_TOOLS} api methods`);
+  for (const e of events) if (typeof e !== "string" || !EVENT.test(e)) throw new Error(`plugin.json: ${write(e)} is not an event type, a prefix such as ` +
+    `file.*, or *`);
+  if (tools !== undefined && (!Array.isArray(tools) || tools.length > MAX_TOOLS)) throw new Error(`plugin.json: "tools" must be a list of at most ` +
+    `${MAX_TOOLS} api methods`);
   for (const t of tools as Exact[] | undefined ?? []) {
     if (typeof t !== "string" || !TOOL.test(t)) throw new Error(`plugin.json: ${write(t)} is not an api method name`);
     if (BARRED.includes(t)) throw new Error(`plugin.json: plugins can't use api.${t} (messages to agents go only through the user)`);

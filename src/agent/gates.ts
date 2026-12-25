@@ -6,7 +6,8 @@ import { Caller, deny, Unattended, type Decision, type PermissionGate, type Wait
 import { BARRED } from "./pluginlibrary.ts";
 
 /** `tool` allows every defined tool; `tool:NAME` allows one (spec 028). */
-const lists = (tools: ReadonlySet<string>, op: Operation): boolean => tools.has(op.api) || op.api === "tool" && tools.has("tool:" + asText(op.detail?.["tool"]));
+const lists = (tools: ReadonlySet<string>, op: Operation): boolean => tools.has(op.api) || op.api === "tool" &&
+  tools.has("tool:" + asText(op.detail?.["tool"]));
 const named = (tools: ReadonlySet<string>): string => [...tools].sort().join(", ");
 /** `next`, except for what `refusal` refuses. */
 const narrowed = (next: PermissionGate, refusal: (op: Operation) => Decision | null, decide: PermissionGate["decide"]): PermissionGate =>
@@ -31,7 +32,8 @@ export const pluginAgent = (name: string): string => "plugin-" + name;
  * limits, and changes after 3 refused questions; the rest go to the session's gate as plugin-NAME, in the session's mode, with questions that take yes or no
  * only and are held like a background subagent's.
  */
-export function pluginGate(next: PermissionGate, name: string, tools: ReadonlySet<string>, planMode: () => boolean, budget: Budget, waiter?: Waiter): PermissionGate {
+export function pluginGate(next: PermissionGate, name: string, tools: ReadonlySet<string>, planMode: () => boolean, budget: Budget,
+  waiter?: Waiter): PermissionGate {
   const agent = pluginAgent(name);
   /** The refusals that need no question. */
   const refusal = (op: Operation): Decision | null => {

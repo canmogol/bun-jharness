@@ -16,7 +16,8 @@ export function who(profile: string | null, server: string | null): string {
   return p !== null ? s !== null ? `${p} at ${s}` : p : s !== null ? "the model at " + s : "the model";
 }
 const STATUS: Readonly<Record<string, string>> = {
-  429: "is rate limiting requests", 529: "is overloaded", 500: "had an internal error", 408: "timed out the request", 401: "refused the API key", 403: "refused the API key",
+  429: "is rate limiting requests", 529: "is overloaded", 500: "had an internal error", 408: "timed out the request", 401: "refused the API key",
+    403: "refused the API key",
   404: "doesn't know this model or address",
 };
 const CONNECTION: Readonly<Record<string, string>> = {
@@ -30,7 +31,8 @@ export function what(reason: string | null, message: string | null): string {
   const code = /^HTTP ([0-9]{3})$/.exec(r)?.[1];
   if (code !== undefined) {
     const words = said(message), n = Number(code);
-    return `${STATUS[code] ?? (n >= 500 ? "isn't answering properly" : "refused the request")} (HTTP ${n}${words === "" || n >= 500 || n === 429 ? "" : ": " + words})`;
+    return `${STATUS[code] ?? (n >= 500 ? "isn't answering properly" : "refused the request")} (HTTP ` +
+      `${n}${words === "" || n >= 500 || n === 429 ? "" : ": " + words})`;
   }
   const connection = after("connection: ");
   if (connection !== null) return Object.hasOwn(CONNECTION, connection) ? CONNECTION[connection]! : `can't be reached (${connection})`;
@@ -60,7 +62,8 @@ export function status(body: Fields): string {
 export const seconds = (ms: number): string => `${Math.max(0, Math.trunc((ms + 999) / 1000))} s`;
 /** A model.retry as one line: …; trying again in 2 s (attempt 3 of 5); a wait the server asked for says so. */
 export const retryLine = (body: Fields): string =>
-  `${cause(body)}; trying again in ${seconds(asInt(body["waitMs"]))}${asBool(body["fromServer"]) ? ", as it asks" : ""} (attempt ${asInt(body["attempt"])} of ${asInt(body["attempts"])})`;
+  `${cause(body)}; trying again in ${seconds(asInt(body["waitMs"]))}${asBool(body["fromServer"]) ? ", as it asks" : ""} (attempt ${asInt(body["attempt"])} ` +
+    `of ${asInt(body["attempts"])})`;
 /** A model.error that ended a turn, as a sentence. An error that no request caused (a missing key) is its own message. */
 export function failed(body: Fields): string {
   if (!("reason" in body)) {

@@ -56,7 +56,8 @@ export class FunctionLibrary {
     this.#files = new Watched(this.#stamp.bind(this), this.#load.bind(this));
   }
   *#stamp(): Generator<void, string> {
-    return (yield* stamping("user", this.#home, "functions", false, isJs)) + (this.#project === null ? "" : "\n\n" + (yield* stamping("project", this.#project, "functions", false, isJs)));
+    return (yield* stamping("user", this.#home, "functions", false, isJs)) +
+      (this.#project === null ? "" : "\n\n" + (yield* stamping("project", this.#project, "functions", false, isJs)));
   }
   *#load(): Generator<void, Loaded<SavedFunction>> {
     const found = new Map<string, SavedFunction>(), errors = new Map<string, string>();
@@ -75,8 +76,10 @@ export class FunctionLibrary {
   /** The system prompt's section. */
   async prompt(): Promise<string> {
     const { found } = await this.read();
-    return "\n# Your functions\n\nFunctions you or the user saved earlier. Every block has them as fn.NAME(...); they return plain values, so chain them with each other and with array "
-      + "methods. Use one before writing the same code again, and save code worth reusing with api.saveFunction. api.functions() lists them with their files.\n\n"
+    return "\n# Your functions\n\nFunctions you or the user saved earlier. Every block has them as fn.NAME(...); they return plain values, so chain them " +
+      "with each other and with array "
+      + "methods. Use one before writing the same code again, and save code worth reusing with api.saveFunction. api.functions() lists them with " +
+        "their files.\n\n"
       + (found.size === 0 ? "None saved yet.\n" : [...found.values()].map(f => `- ${line(f)}\n`).join(""));
   }
   /** Lines for /extensions functions. */

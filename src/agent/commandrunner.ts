@@ -54,7 +54,8 @@ export class CommandRunner {
     if (trusted && ProjectFolder.loads(home, workspace, "commands")) await r.#read("project", workspace, signal);
     [r.#commands, r.#errors] = [sorted(r.#commands), sorted(r.#errors)];
     bus.publish(origin(), "commands.loaded", {
-      commands: [...r.#commands.values()].map(({ name, source, kind }) => ({ name, source, kind })), errors: r.#errors.size === 0 ? undefined : Object.fromEntries(r.#errors),
+      commands: [...r.#commands.values()].map(({ name, source, kind }) => ({ name, source, kind })),
+        errors: r.#errors.size === 0 ? undefined : Object.fromEntries(r.#errors),
     });
     return r;
   }
@@ -99,14 +100,16 @@ export class CommandRunner {
 
   /** A JS command: run once to see what it defines. */
   async #script(name: string, source: Scope, file: string, code: string, checking: PermissionGate | null): Promise<Command> {
-    const r = await this.runs(name, `${code}\n;JSON.stringify([typeof run, typeof description === 'string' ? description : '', typeof args !== 'undefined' && Array.isArray(args) ? args.map(String) : []])`,
+    const r = await this.runs(name, `${code}\n;JSON.stringify([typeof run, typeof description === 'string' ? description : '', typeof args !== 'undefined' ` +
+      `&& Array.isArray(args) ? args.map(String) : []])`,
       checking);
     if (r.status !== "ok") throw new Error("doesn't run: " + (r.error ?? r.status));
     const v = await answer(r), args = within(v, 2);
     if (asText(within(v, 0)) !== "function") throw new Error("defines no run(args) function");
     const description = asText(within(v, 1));
     // Spec 079: as for functions, a first-line // comment describes the command when no const description does.
-    return { name, source, kind: "js", file, description: description === "" ? commentDescription(code) : description, body: code, args: choices(Array.isArray(args) ? args.map(a => asText(a)) : []) };
+    return { name, source, kind: "js", file, description: description === "" ? commentDescription(code) : description, body: code,
+      args: choices(Array.isArray(args) ? args.map(a => asText(a)) : []) };
   }
 
   /** The commands by name. */
@@ -124,7 +127,8 @@ export class CommandRunner {
   async run(name: string, args: string): Promise<Expansion> {
     const c = this.#commands.get(name);
     if (c === undefined) throw new Error("no command /" + name);
-    const t0 = performance.now(), ran = (body: Record<string, unknown>): void => { this.bus.publish(this.origin(), "command.ran", { name, from: c.source, kind: c.kind, ...body }); };
+    const t0 = performance.now(), ran = (body: Record<string, unknown>): void =>
+      { this.bus.publish(this.origin(), "command.ran", { name, from: c.source, kind: c.kind, ...body }); };
     let x: Expansion;
     try { x = c.kind === "md" ? { prompt: P.strip(c.body.replaceAll("$ARGUMENTS", () => args)), print: null } : await this.#runScript(c, args); }
     catch (e) {
@@ -135,7 +139,8 @@ export class CommandRunner {
     return x;
   }
   async #runScript(c: Command, args: string): Promise<Expansion> {
-    const r = await this.runs(c.name, `${c.body}\n;(function () { const r = run(${write(args)}); return r === undefined || r === null ? 'null' : JSON.stringify(r); })()`, null);
+    const r = await this.runs(c.name, `${c.body}\n;(function () { const r = run(${write(args)}); return r === undefined || r === null ? 'null' : ` +
+      `JSON.stringify(r); })()`, null);
     if (r.status !== "ok") throw new Error(`/${c.name} failed: ${r.error ?? r.status}`);
     const v = await answer(r), field = (k: string): string | null => (within(v, k) ?? null) === null ? null : asText(within(v, k));
     if (typeof v === "string") return { prompt: v, print: null };
@@ -145,7 +150,8 @@ export class CommandRunner {
 
   /** /commands and /help: one line for each command. */
   describe(): string[] {
-    return [...this.#commands.values()].map(c => `  ${("/c-" + c.name).padEnd(15)} ${c.description === "" ? `(${c.kind})` : c.description}${c.source === "project" ? " [project]" : ""}`);
+    return [...this.#commands.values()].map(c => `  ${("/c-" + c.name).padEnd(15)} ` +
+      `${c.description === "" ? `(${c.kind})` : c.description}${c.source === "project" ? " [project]" : ""}`);
   }
 }
 const answer = (r: RunResult): Promise<unknown> => parseInSlices(r.value ?? "");

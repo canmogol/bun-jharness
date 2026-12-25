@@ -50,9 +50,11 @@ export const read = (ws: Workspace, home: string | null, deny: readonly string[]
     yield;
     const whole = fresh(p);
     if (whole === null) continue;
-    if (total >= TOTAL_CHARS) { refused.push({ path: p, reason: `the listed files already fill the ${TOTAL_CHARS / 1024} KB they may take together` }); continue; }
+    if (total >= TOTAL_CHARS) { refused.push({ path: p, reason: `the listed files already fill the ${TOTAL_CHARS / 1024} KB they may take together` });
+      continue; }
     let text = cut(whole);
-    if (total + text.length > TOTAL_CHARS) text = `${text.slice(0, TOTAL_CHARS - total)}\n[cut: the listed instruction files take at most ${TOTAL_CHARS / 1024} KB together]`;
+    if (total + text.length > TOTAL_CHARS) text = `${text.slice(0, TOTAL_CHARS - total)}\n[cut: the listed instruction files take at most ` +
+      `${TOTAL_CHARS / 1024} KB together]`;
     total += text.length;
     files.push({ name: p, text });
   }

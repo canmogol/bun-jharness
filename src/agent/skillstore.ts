@@ -23,11 +23,13 @@ export interface Change {
 
 export class SkillStore {
   constructor(private readonly at: Places, private readonly bus: EventBus, private readonly origin: () => Origin) {}
-  #folder(scope: Scope, name: string, create: boolean) { return forChange(scope === "user" ? this.at.home : this.at.workspace, [".jharness", "skills", name], create); }
+  #folder(scope: Scope, name: string, create: boolean) { return forChange(scope === "user" ? this.at.home : this.at.workspace, [".jharness", "skills", name],
+    create); }
 
   /** Checks a save request; throws for a bad one. */
   async check(json: string | null): Promise<Change> {
-    const q = await request(json, '{name: "release-notes", description: "…", body: "…"}', ["name", "description", "body", "helpers", "scope"], true), name = asText(q["name"]);
+    const q = await request(json, '{name: "release-notes", description: "…", body: "…"}', ["name", "description", "body", "helpers", "scope"], true),
+      name = asText(q["name"]);
     if (!Skills.NAME.test(name)) throw new Error("\"name\" uses lower-case letters, digits and '-', at most 40 (it's the folder's name)");
     const scope = scopeOf(this.at, "skills", asText(q["scope"], "project"));
     const given = (k: string): string => {
@@ -50,8 +52,10 @@ export class SkillStore {
       files.set("helpers.js", helpers.endsWith("\n") ? helpers : helpers + "\n");
     }
     using dir = this.#folder(scope, name, false);
-    const exists = dir !== null && (look(dir, "SKILL.md")?.isFile ?? false), removes = exists && !files.has("helpers.js") && look(dir, "helpers.js") !== null, path = Skills.path({ scope, name });
-    return { name, scope, files, text: P.strip(together(files) + (removes ? "\n\nhelpers.js: removed" : "")), summary: `${exists ? "replace" : "save"} the skill ${name} (${path})`, path };
+    const exists = dir !== null && (look(dir, "SKILL.md")?.isFile ?? false), removes = exists && !files.has("helpers.js") && look(dir, "helpers.js") !== null,
+      path = Skills.path({ scope, name });
+    return { name, scope, files, text: P.strip(together(files) + (removes ? "\n\nhelpers.js: removed" : "")),
+      summary: `${exists ? "replace" : "save"} the skill ${name} (${path})`, path };
   }
 
   /** After the user's yes: writes the files, and says what happened, as JSON. */

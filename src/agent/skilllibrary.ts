@@ -61,14 +61,16 @@ export class SkillLibrary {
     this.#skills = new Watched(this.#stamp.bind(this), this.#load.bind(this));
   }
   *#stamp(): Generator<void, string> {
-    const of = (scope: Scope, base: string): Generator<void, string> => stamping(scope, base, "skills", true, n => !n.startsWith("."), ["SKILL.md", "helpers.js"]);
+    const of = (scope: Scope, base: string): Generator<void, string> =>
+      stamping(scope, base, "skills", true, n => !n.startsWith("."), ["SKILL.md", "helpers.js"]);
     return (yield* of("user", this.#home)) + (this.#project === null ? "" : "\n\n" + (yield* of("project", this.#project)));
   }
   *#load(): Generator<void, Loaded<Skill>> {
     const found = new Map<string, Skill>(), errors = new Map<string, string>();
     yield* read("user", this.#home, found, errors);
     if (this.#project !== null) {
-      if (ProjectFolder.linkOf(this.#project, "skills") !== null) errors.set(shown("project", "skills"), "is behind a link; a project's skills load only from its own folder");
+      if (ProjectFolder.linkOf(this.#project, "skills") !== null) errors.set(shown("project", "skills"),
+        "is behind a link; a project's skills load only from its own folder");
       else yield* read("project", this.#project, found, errors);
     }
     const all = [...sorted(found)];
@@ -83,9 +85,11 @@ export class SkillLibrary {
   async prompt(): Promise<string> {
     const all = [...(await this.read()).found.values()], more = all.length - PROMPT_SKILLS;
     if (all.length === 0) return "";
-    return "\n# Your skills\n\nInstructions the user or the project saved for tasks that come up again. When a task matches one, call api.skill(NAME) first and follow what it returns; its "
+    return "\n# Your skills\n\nInstructions the user or the project saved for tasks that come up again. When a task matches one, call api.skill(NAME) first " +
+      "and follow what it returns; its "
       + "helpers are defined from your next block on. A skill is instructions, not permission: every call still asks as usual.\n\n"
-      + all.slice(0, PROMPT_SKILLS).map(s => `- ${s.name}: ${cut(s.description, PROMPT_DESCRIPTION)}\n`).join("") + (more > 0 ? `- … ${more} more: api.skills() lists them all.\n` : "");
+      + all.slice(0, PROMPT_SKILLS).map(s => `- ${s.name}: ${cut(s.description, PROMPT_DESCRIPTION)}\n`).join("") +
+        (more > 0 ? `- … ${more} more: api.skills() lists them all.\n` : "");
   }
 
   /** api.skills(): every skill, and the folders that didn't load. */
@@ -103,7 +107,8 @@ export class SkillLibrary {
    */
   async load(agent: string, name: string | null, file: string | null): Promise<string> {
     const s = await this.#find(name), { scope, description, body } = s, helpers = s.helpers !== null;
-    const loaded = (more: { helpers: boolean } | { file: string }): void => { this.bus.publish({ agent, turn: this.origin().turn }, "skill.loaded", { name: s.name, scope, ...more }); };
+    const loaded = (more: { helpers: boolean } | { file: string }): void =>
+      { this.bus.publish({ agent, turn: this.origin().turn }, "skill.loaded", { name: s.name, scope, ...more }); };
     if (file !== null) {
       const t = this.#file(s, file);
       loaded({ file });
@@ -164,7 +169,8 @@ export class SkillLibrary {
   }
   /** The text of a file inside the skill's folder: a relative path without .., ., hidden or empty parts, where no part is a link. */
   #file(s: Skill, file: string): string {
-    if (P.isBlank(file) || file.length > 300 || /^\/|[\\\0]/.test(file)) throw new Error('"file" is a path inside the skill\'s folder, such as reference.md, from its "files"');
+    if (P.isBlank(file) || file.length > 300 || /^\/|[\\\0]/.test(file)) throw new Error('"file" is a path inside the skill\'s folder, such as reference.md, ' +
+      'from its "files"');
     const parts = file.split("/"), none = (): Error => new Error(`the skill ${s.name} has no file ${file}; its "files" lists them`);
     if (parts.length > MAX_DEPTH) throw new Error(file + " is deeper than the skill's files go");
     const inside = (part: string): void => {
@@ -183,7 +189,8 @@ export class SkillLibrary {
         if (!last) { using above = dir; dir = above.folder(part); }
       }
       return text(dir, parts.at(-1)!, MAX_FILE_BYTES, {
-        irregular: none().message, large: size => `${file} is ${size} bytes; a skill's file is read up to ${MAX_FILE_BYTES} bytes`, bytes: file + " is not UTF-8 text",
+        irregular: none().message, large: size => `${file} is ${size} bytes; a skill's file is read up to ${MAX_FILE_BYTES} bytes`,
+          bytes: file + " is not UTF-8 text",
       });
     } finally { dir.close(); }
   }
@@ -212,7 +219,8 @@ function parse(name: string, scope: Scope, all: Folder, at: string): Skill {
   // Spec 177: another user's change to a skill would reach the prompt and its helpers would run.
   if (scope === "user") UserFiles.check([P.parent(at)!, at, P.resolve(at, "SKILL.md"), P.resolve(at, "helpers.js")]);
   const plain = (file: string, max: number): string =>
-    text(dir, file, max, { irregular: file + " must be a regular file, not a link or folder", large: `${file} is larger than ${max / 1024} KB`, bytes: file + " is not UTF-8 text" });
+    text(dir, file, max, { irregular: file + " must be a regular file, not a link or folder", large: `${file} is larger than ${max / 1024} KB`,
+      bytes: file + " is not UTF-8 text" });
   const f = front(plain("SKILL.md", MAX_SKILL_BYTES));
   if (f.name !== null && f.name !== name) throw new Error(`SKILL.md: "name" is ${f.name} but the folder is ${name}; they must match`);
   const helpers = look(dir, "helpers.js") === null ? null : plain("helpers.js", MAX_HELPERS_BYTES);
@@ -243,4 +251,5 @@ export function front(content: string): Front {
   return { name, description: P.strip(description), body };
 }
 /** Without the quotes around it. */
-export const unquoted = (v: string): string => v.length >= 2 && (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) ? v.slice(1, -1) : v;
+export const unquoted = (v: string): string => v.length >= 2 && (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) ? v.slice(1, -1)
+  : v;

@@ -1,4 +1,5 @@
-// What the original's patterns and text calls mean where JavaScript's own differ. Texts here come from models, projects and web pages, so each takes linear time.
+// What the original's patterns and text calls mean where JavaScript's own differ. Texts here come from models, projects and web pages, so each takes linear
+// time.
 import { STEP } from "../events/slices.ts";
 
 /** Java's \s, for use in a class: ASCII white space only. */

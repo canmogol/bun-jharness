@@ -45,7 +45,8 @@ function* closing(text: string, fence: string, from: number): Generator<void, { 
   }
   return null;
 }
-interface Block { readonly start: number; readonly info: string; /** Null when the reply ends in the fence's own line. */ readonly body: string | null; readonly end: number }
+interface Block { readonly start: number; readonly info: string; /** Null when the reply ends in the fence's own line. */ readonly body: string | null;
+  readonly end: number }
 /** The fenced block at or after `from`; one that isn't closed runs to the end of the reply (the stream may have stopped at max tokens). */
 function* block(text: string, from: number): Generator<void, Block | null> {
   const o = from < text.length ? yield* opening(text, from) : null;

@@ -35,7 +35,8 @@ afterEach(cleanUp);
 describe("SystemPromptTest", () => {
   test("containsApiExamplesRulesAndContext", () => {
     const p = Prompt.build('{"workspace":"/w","git":{"branch":"main"}}');
-    for (const says of ["declare const api", "editFile(path: string | { path: string; oldText: string; newText: string }, oldText?: string, newText?: string)", 'api.git({op: "commit"', "One `js` block per reply",
+    for (const says of ["declare const api", "editFile(path: string | { path: string; oldText: string; newText: string }, oldText?: string, newText?: string)",
+      'api.git({op: "commit"', "One `js` block per reply",
       "reply without any code block", '"branch":"main"', "help(name: string | { name: string }): string;"]) expect(p).toContain(says);
     for (const no of ["{{", "Project instructions", "interface AgentRequest"]) expect(p).not.toContain(no);
     expect(p.length, "the system prompt grew").toBeLessThan(25_500);
@@ -49,19 +50,26 @@ describe("SystemPromptTest", () => {
   });
   // The shipped definitions aren't here yet: with them the whole list must stay under 9,000 characters.
   test("a tool that isn't installed gets one line", async () => {
-    const cargo = { name: "cargo", description: "Cargo for Rust.", source: "user", operations: { test: ["package", "release", "locked", "filter"], add: ["dev", "package", "version"], remove: ["package"] },
-      fields: { package: { type: "string", required: true, description: "A crate" }, jobs: { type: "integer", min: 1, max: 64 }, profile: { type: "enum", values: ["dev", "release"] } }, folder: true };
-    const missing = await Prompt.tools(JSON.stringify(["cargo", "go"].map(name => ({ ...cargo, name, available: false, reason: name + " was not found on PATH outside the workspace" }))));
+    const cargo = { name: "cargo", description: "Cargo for Rust.", source: "user",
+      operations: { test: ["package", "release", "locked", "filter"], add: ["dev", "package", "version"], remove: ["package"] },
+      fields: { package: { type: "string", required: true, description: "A crate" }, jobs: { type: "integer", min: 1, max: 64 },
+        profile: { type: "enum", values: ["dev", "release"] } }, folder: true };
+    const missing = await Prompt.tools(JSON.stringify(["cargo",
+      "go"].map(name => ({ ...cargo, name, available: false, reason: name + " was not found on PATH outside the workspace" }))));
     expect(missing).toContain("- cargo (not available: cargo was not found on PATH outside the workspace)\n\n- go (");
     expect(missing).not.toMatch(/operations:|Add or remove a dependency/);
     const installed = await Prompt.tools(JSON.stringify([{ ...cargo, available: true }]));
-    for (const says of ["- cargo: Cargo for Rust.", "test (package, release, locked, filter)", "Add or remove a dependency with the tool's add and remove operations", "add (dev, package, version)",
+    for (const says of ["- cargo: Cargo for Rust.", "test (package, release, locked, filter)",
+      "Add or remove a dependency with the tool's add and remove operations", "add (dev, package, version)",
       "  fields: package (string, required): A crate; jobs (integer 1..64); profile (dev|release)\n  folder: all ops\n"]) expect(installed).toContain(says);
-    expect(await Prompt.tools('[{"name":"uv","available":false,"reason":"this project isn\'t trusted","operations":{"sync":[]}}]'), "only a missing program shortens the entry").toContain("operations: sync");
+    expect(await Prompt.tools('[{"name":"uv","available":false,"reason":"this project isn\'t trusted","operations":{"sync":[]}}]'),
+      "only a missing program shortens the entry").toContain("operations: sync");
     expect(await Prompt.tools("[]")).toEndWith("\nNo tools are defined.\n");
   });
   test("a server's tools are cut", async () => {
-    const m = await Prompt.mcp(JSON.stringify([{ server: "a", available: true, tools: Array.from({ length: 42 }, (_, i) => ({ name: "t" + i, description: "\n " + "d".repeat(130) + "\r\nmore" })) }, { server: "b", available: false, error: "gone" }]));
+    const m = await Prompt.mcp(JSON.stringify([{ server: "a", available: true,
+      tools: Array.from({ length: 42 }, (_, i) => ({ name: "t" + i, description: "\n " + "d".repeat(130) + "\r\nmore" })) },
+      { server: "b", available: false, error: "gone" }]));
     expect(m).toContain(`\n- a\n  t0: ${"d".repeat(120)}…\n`);
     expect(m).toContain("  t39: ");
     expect(m).toEndWith("  … 2 more (list them with api.mcp)\n\n- b (not available: gone)\n");
@@ -76,7 +84,8 @@ describe("SystemPromptTest", () => {
   });
 });
 
-const engineOf = (s: Setup, answer: () => Answer = () => "once"): PermissionEngine => new PermissionEngine("ask", ProjectRules.load(s.home, s.workspace), async () => ({ answer: answer() }), s.bus, s.origin);
+const engineOf = (s: Setup, answer: () => Answer = () => "once"): PermissionEngine =>
+  new PermissionEngine("ask", ProjectRules.load(s.home, s.workspace), async () => ({ answer: answer() }), s.bus, s.origin);
 const planOf = (s: Setup, engine: PermissionEngine | null, answer: () => Promise<Answer> = async () => "once", locked = false): PlanState =>
   new PlanState(s.bus, engine, async () => ({ answer: await answer(), by: "terminal" }), locked);
 describe("PlanTest", () => {
@@ -84,7 +93,8 @@ describe("PlanTest", () => {
     const s = setup(), p = planOf(s, null);
     await p.todos("main", '[{"text":"read","status":"done"},{"text":"fix","status":"in_progress"},"test"]');
     expect(await p.todos("main", null)).toBe('[{"text":"read","status":"done"},{"text":"fix","status":"in_progress"},{"text":"test","status":"pending"}]');
-    for (const [bad, says] of [['[{"text":""}]', "each todo needs a text"], ['[{"text":"x","status":"later"}]', "pending, in_progress or done"], ['"nope"', "takes a list"], [JSON.stringify(Array(51).fill("x")), "at most 50"],
+    for (const [bad, says] of [['[{"text":""}]', "each todo needs a text"], ['[{"text":"x","status":"later"}]', "pending, in_progress or done"],
+      ['"nope"', "takes a list"], [JSON.stringify(Array(51).fill("x")), "at most 50"],
       ["{", "takes a list"], ["[5]", "each todo needs a text"]] as const) expect(await refusal(p.todos("main", bad))).toContain(says);
     await p.todos("sub-1", '["sub item"]');
     expect([p.list("main").length, p.list("sub-1")], "each agent has its own list").toEqual([3, [{ text: "sub item", status: "pending" }]]);
@@ -150,7 +160,8 @@ describe("UserTodosTest", () => {
     expect(p.userTodo("main", "done", "1")).toBe('marked 1 "a" done');
     expect(p.userTodo("main", "remove", " 2 ")).toBe('removed 2 "b"');
     const note = p.drainAgentNotes("main");
-    expect(note).toContain('[The user changed your todo list: marked 1 "a" done. Keep this change when you update the list. It is now:\n1. [done] a\n2. [pending] b\n3. [pending] c]\n');
+    expect(note).toContain('[The user changed your todo list: marked 1 "a" done. Keep this change when you update the list. It is now:\n1. [done] a\n2. ' +
+      '[pending] b\n3. [pending] c]\n');
     expect(note).toEndWith("1. [done] a\n2. [pending] c]");
     expect(p.drainAgentNotes("main"), "each note is sent once").toBe("");
     expect(s.of("todo.updated").map(e => e["by"])).toEqual(["agent", "user", "user"]);
@@ -179,8 +190,10 @@ describe("MountsTest", () => {
     const s = mounts(), { m, other, policy, notes } = s;
     put(s.workspace, "settings.json", '{"agent":{"maxSteps":50, "x": 1.0},"files":{"deny":["a","b"]}}');
     expect(m.defaultScope()).toBe("project");
-    expect(await m.add(m.check(other), m.defaultScope(), "user")).toEqual({ scope: "project", said: `Mounted ${other} read-only, saved in .jharness/settings.json.` });
-    expect(text(project(s)), "other settings kept").toBe(`{\n  "agent" : {\n    "maxSteps" : 50,\n    "x" : 1.0\n  },\n  "files" : {\n    "deny" : [ "a", "b" ],\n    "mounts" : [ "${other}" ]\n  }\n}\n`);
+    expect(await m.add(m.check(other), m.defaultScope(), "user")).toEqual({ scope: "project",
+      said: `Mounted ${other} read-only, saved in .jharness/settings.json.` });
+    expect(text(project(s)), "other settings kept").toBe(`{\n  "agent" : {\n    "maxSteps" : 50,\n    "x" : 1.0\n  },\n  "files" : {\n    "deny" : [ "a", ` +
+      `"b" ],\n    "mounts" : [ "${other}" ]\n  }\n}\n`);
     expect(await m.list()).toEqual([{ path: other, scope: "project" }]);
     expect(policy.read(join(other, "README.md")).mounted, "readable at once").toBe(true);
     expect(notes).toEqual([`[The user mounted ${other} read-only: read files there by their absolute path.]`]);
@@ -195,8 +208,10 @@ describe("MountsTest", () => {
     file(join(s.tmp, "file.txt"));
     dir(s.workspace, "sub");
     dir(s.home, ".jharness/functions");
-    for (const [path, says] of [["relative/path", "absolute"], [join(s.tmp, "missing"), "not a folder"], [join(s.tmp, "file.txt"), "not a folder"], ["/", "whole file system"], [s.home, "home folder"], [s.tmp, "home folder"],
-      ["~", "home folder"], [join(s.workspace, "sub"), "in the workspace"], [join(s.home, ".jharness/functions"), "JHarness's own folder"], ["~/.jharness", "JHarness's own folder"], ["", "absolute path"]] as const)
+    for (const [path, says] of [["relative/path", "absolute"], [join(s.tmp, "missing"), "not a folder"], [join(s.tmp, "file.txt"), "not a folder"],
+      ["/", "whole file system"], [s.home, "home folder"], [s.tmp, "home folder"],
+      ["~", "home folder"], [join(s.workspace, "sub"), "in the workspace"], [join(s.home, ".jharness/functions"), "JHarness's own folder"],
+        ["~/.jharness", "JHarness's own folder"], ["", "absolute path"]] as const)
       expect(await refusal(() => s.m.check(path)), path).toContain(says);
     expect(s.m.check(s.other + "/")).toBe(s.other);
   });
@@ -208,7 +223,8 @@ describe("MountsTest", () => {
     try {
       const { m, other } = mounts(s);
       second.show();
-      for (const [path, says] of [[s.home, "holds your home folder"], [join(s.home, ".jharness"), "JHarness's own folder"], [join(s.home, ".ssh"), "credential file or folder"], [s.workspace, "in the workspace"],
+      for (const [path, says] of [[s.home, "holds your home folder"], [join(s.home, ".jharness"), "JHarness's own folder"],
+        [join(s.home, ".ssh"), "credential file or folder"], [s.workspace, "in the workspace"],
         [join(s.workspace, "sub"), "in the workspace"]] as const) expect(await refusal(() => m.check(second.of(path))), path).toContain(says);
       expect(await refusal(() => m.check(second.volume))).toContain("holds your home folder");
       expect(m.check(second.of(other))).toBe(other);
@@ -226,7 +242,8 @@ describe("MountsTest", () => {
     link(join(s.home, ".jharness"), join(target, ".."));
     if (!MAC) dir(s.home, ".JHARNESS");
     const { m, other } = mounts(s);
-    for (const [path, says] of [[join(target, ".."), "is in JHarness's own folder"], [target, "is in JHarness's own folder"], [join(s.tmp, "dotfiles"), "holds JHarness's own folder"], [join(s.home, ".JHARNESS"), "JHarness's own folder"]] as const)
+    for (const [path, says] of [[join(target, ".."), "is in JHarness's own folder"], [target, "is in JHarness's own folder"],
+      [join(s.tmp, "dotfiles"), "holds JHarness's own folder"], [join(s.home, ".JHARNESS"), "JHarness's own folder"]] as const)
       expect(await refusal(() => m.check(path)), path).toContain(says);
     expect(m.check(other)).toBe(other);
   });
@@ -235,7 +252,8 @@ describe("MountsTest", () => {
     for (const d of [".ssh/keys", "Library/Keychains/made-up", "Library/Caches"]) dir(s.home, d);
     link(join(s.home, "kc"), join(s.home, "Library/Keychains"));
     const { m } = mounts(s);
-    for (const x of [".ssh", ".ssh/keys", "Library/Keychains", "Library/Keychains/made-up", "kc"]) expect(await refusal(() => m.check(join(s.home, x))), x).toContain("credential");
+    for (const x of [".ssh", ".ssh/keys", "Library/Keychains", "Library/Keychains/made-up", "kc"]) expect(await refusal(() => m.check(join(s.home, x))),
+      x).toContain("credential");
     expect(m.check(join(s.home, "Library/Caches"))).toBe(join(s.home, "Library/Caches"));
   });
   test("untrustedProjects", async () => {
@@ -293,8 +311,10 @@ describe("HomeWorkspaceTest", () => {
 });
 
 describe("ResumeTest", () => {
-  const state = (s: Setup, session: string, more: Partial<State.SessionState> = {}): State.SessionState => ({ session, workspace: s.workspace, profile: "p", model: null, turn: 2, compactedThrough: 0, forkedFrom: null,
-    updated: "2026-01-01T00:00:00Z", firstPrompt: "first", conversation: [{ role: "user", content: "first" }, { role: "assistant", content: "Hello.\ud800" }], ...more });
+  const state = (s: Setup, session: string, more: Partial<State.SessionState> = {}): State.SessionState =>
+    ({ session, workspace: s.workspace, profile: "p", model: null, turn: 2, compactedThrough: 0, forkedFrom: null,
+    updated: "2026-01-01T00:00:00Z", firstPrompt: "first", conversation: [{ role: "user", content: "first" }, { role: "assistant", content: "Hello.\ud800" }],
+      ...more });
   const save = (s: Setup, x: State.SessionState): Promise<void> => State.save(x, s.home, s.workspace);
   test("a state is saved privately", async () => {
     const s = setup(), x = state(s, "s-2026-01-01T000000Z-aaaa");
@@ -325,8 +345,10 @@ describe("ResumeTest", () => {
     expect(await refusal(get("s-9"))).toBe(`session s-9 belongs to /elsewhere, not ${s.workspace}`);
   });
   test("what isn't a state says why", async () => {
-    for (const [t, says] of [["{", "is not valid JSON"], ['{"version":2}', "has an unknown version 2"], ['{"version":1,"conversation":[{"role":"system","content":"x"}]}', "has a message that isn't"],
-      ['{"version":1,"session":"../x"}', "has no session id"]] as const) expect(await refusal(State.parse(t))).toBe(says.startsWith("has a message") ? "has a message that isn't a user or assistant text" : says);
+    for (const [t, says] of [["{", "is not valid JSON"], ['{"version":2}', "has an unknown version 2"],
+      ['{"version":1,"conversation":[{"role":"system","content":"x"}]}', "has a message that isn't"],
+      ['{"version":1,"session":"../x"}', "has no session id"]] as const) expect(await refusal(State.parse(t))).toBe(says.startsWith("has a message")
+        ? "has a message that isn't a user or assistant text" : says);
   });
 });
 
@@ -339,7 +361,8 @@ describe("ChecksTest", () => {
     return { c: new Checks({ ...DEFAULTS, ...s }, bus, () => main(0)), bus, events };
   };
   const change = (bus: EventBus, agent: string, path: string): void => { bus.publish({ agent, turn: 1 }, "file.changed", { path, diff: "" }); };
-  const who = () => main(1), no = () => false, ran = (exitCode: number, output = ""): RunResult => ok(JSON.stringify({ ok: true, result: { exitCode, timedOut: false, durationMs: 1250, output } }));
+  const who = () => main(1), no = () => false, ran = (exitCode: number, output = ""): RunResult =>
+    ok(JSON.stringify({ ok: true, result: { exitCode, timedOut: false, durationMs: 1250, output } }));
   test("afterEdit runs once for a step that changed matching files", async () => {
     const { c, bus, events } = checks({ afterEdit: [check("src check", { paths: ["src/**"] }), check("docs check", { paths: ["*.md"] })] });
     c.beginStep("main");
@@ -348,22 +371,28 @@ describe("ChecksTest", () => {
     expect(await c.afterStep(who, 1, async () => ran(0), no)).toBe(`\n\n${AFTER_EDIT_HEAD}- src check: passed (1.3 s)`);
     expect(await c.afterStep(who, 2, async () => ran(0), no), "a step that changed nothing runs none").toBe("");
     change(bus, "main", "docs/README.md");
-    expect(await c.afterStep(who, 3, async () => ran(128, "x\nfatal: no"), no)).toBe(`\n\n${AFTER_EDIT_HEAD}- docs check: FAILED (exit 128, 1.3 s)\n  x\n  fatal: no`);
+    expect(await c.afterStep(who, 3, async () => ran(128, "x\nfatal: no"),
+      no)).toBe(`\n\n${AFTER_EDIT_HEAD}- docs check: FAILED (exit 128, 1.3 s)\n  x\n  fatal: no`);
     expect(events.filter(t => t === "check.started").length).toBe(2);
   });
   test("a failing beforeDone runs again, a passing one not without a change", async () => {
-    const { c, bus } = checks({ beforeDone: [check("marker")] }), done = (exit: number, again: boolean, tries: number) => c.beforeDone(who, async () => ran(exit), again, tries, no);
+    const { c, bus } = checks({ beforeDone: [check("marker")] }),
+      done = (exit: number, again: boolean, tries: number) => c.beforeDone(who, async () => ran(exit), again, tries, no);
     expect((await done(1, false, 0)).ran, "nothing changed").toBe(false);
     change(bus, "main", "a.txt");
-    expect(await done(1, false, 0)).toEqual({ ran: true, failing: ["marker"], text: `${BEFORE_DONE_HEAD} (1 of 2):\n- marker: FAILED (exit 1, 1.3 s)\n  (no output)` });
+    expect(await done(1, false, 0)).toEqual({ ran: true, failing: ["marker"],
+      text: `${BEFORE_DONE_HEAD} (1 of 2):\n- marker: FAILED (exit 1, 1.3 s)\n  (no output)` });
     expect((await done(1, true, 1)).text).toContain("(2 of 2)");
     expect((await done(0, true, 2)).failing).toEqual([]);
     expect((await done(0, false, 0)).ran).toBe(false);
   });
   test("a check that can't run is an error", async () => {
-    const { c, bus } = checks({ afterEdit: [check("a"), check("b"), check("c")] }), answers = [ok('{"ok":false,"error":"no such tool"}'), { ...ok(""), status: "limit" as const, error: null, limit: "wallClock" }, ok("nonsense")];
+    const { c, bus } = checks({ afterEdit: [check("a"), check("b"), check("c")] }),
+      answers = [ok('{"ok":false,"error":"no such tool"}'), { ...ok(""), status: "limit" as const, error: null, limit: "wallClock" }, ok("nonsense")];
     change(bus, "main", "a.txt");
-    expect(await c.afterStep(who, 1, async () => answers.shift()!, no)).toBe(`\n\n${AFTER_EDIT_HEAD}- a: could not run: no such tool\n- b: could not run: limit (wallClock)\n- c: could not run: the check's result didn't parse`);
+    expect(await c.afterStep(who, 1, async () => answers.shift()!,
+      no)).toBe(`\n\n${AFTER_EDIT_HEAD}- a: could not run: no such tool\n- b: could not run: limit (wallClock)\n- c: could not run: the check's result ` +
+      `didn't parse`);
   });
   test("checks that are off run nothing", async () => {
     const { c, bus, events } = checks({ afterEdit: [check("a")], beforeDone: [check("a")] });
@@ -397,7 +426,9 @@ describe("ChecksTest", () => {
   });
   test("shortOutputIsWholeAndLongOutputGivesFailingLinesFirst", async () => {
     expect(await trim("  all good\n", 500)).toBe("all good");
-    const out = Array.from({ length: 400 }, (_, i) => `compiling module ${i}\n${i === 7 ? "src/app.ts:3:7 error 'x' is never used\n" : i === 200 ? "[ERROR] Failed to execute goal\n" : ""}`).join("") + "BUILD FAILURE", t = await trim(out, 600);
+    const out = Array.from({ length: 400 }, (_, i) => `compiling module ` +
+      `${i}\n${i === 7 ? "src/app.ts:3:7 error 'x' is never used\n" : i === 200 ? "[ERROR] Failed to execute goal\n" : ""}`).join("") + "BUILD FAILURE",
+      t = await trim(out, 600);
     expect(t).toStartWith("Failing lines:\nsrc/app.ts:3:7 error 'x' is never used\n[ERROR] Failed to execute goal\nBUILD FAILURE\nLast lines:\n");
     expect(t).toContain("compiling module 399\nBUILD FAILURE\n[");
     expect(t).toMatch(/\[\d,\d{3} characters left out\]$/);
@@ -407,7 +438,8 @@ describe("ChecksTest", () => {
     expect([350, 49, 50, 1249].map(seconds)).toEqual(["0.4 s", "0.0 s", "0.1 s", "1.2 s"]);
   });
   test("globsMatchNamesAnywhereAndPathsFromTheRoot", () => {
-    for (const [globs, path, is] of [[[], "x", true], [["*.java"], "src/main/A.java", true], [["*.java"], "A.java", true], [["*.java"], "A.kt", false], [["web/**"], "web/src/app.ts", true], [["web/**"], "webapp/x", false],
+    for (const [globs, path, is] of [[[], "x", true], [["*.java"], "src/main/A.java", true], [["*.java"], "A.java", true], [["*.java"], "A.kt", false],
+      [["web/**"], "web/src/app.ts", true], [["web/**"], "webapp/x", false],
       [["**/pom.xml"], "pom.xml", true], [["**/pom.xml"], "core/pom.xml", true]] as const) expect(matches(globs, [path]), `${globs} ${path}`).toBe(is);
   });
   test("theCodeIsOneToolCallWithJsonLiterals", () => {
@@ -415,7 +447,8 @@ describe("ChecksTest", () => {
     expect(code(c.afterEdit[0]!)).toContain(`api.tool("npm", {"op":"run","script":"a'); x('"})`);
   });
   test("stepFeedbackPartsRunInOrder", async () => {
-    const seen: string[] = [], part = (name: string): StepFeedback => ({ beginStep: agent => { seen.push(`${name} begin ${agent}`); }, afterStep: async (_, step) => `\n\n[${name} ${step}]` }), lsp = part("lsp");
+    const seen: string[] = [], part = (name: string): StepFeedback =>
+      ({ beginStep: agent => { seen.push(`${name} begin ${agent}`); }, afterStep: async (_, step) => `\n\n[${name} ${step}]` }), lsp = part("lsp");
     expect(all(null, null)).toBeNull();
     expect(all(null, lsp)).toBe(lsp);
     const both = all(part("checks"), lsp)!;
@@ -427,10 +460,13 @@ describe("ChecksTest", () => {
 
 describe("TurnStopTest", () => {
   test("wordsForEachState", () => {
-    expect([filesLine(0, 2), filesLine(0, 0), filesLine(3, 1)]).toEqual(["No files changed.", "", "The 3 file changes from this turn are kept; /undo reverts them."]);
-    const bus = new EventBus("s"), t = new TurnStop("main"), says = (type: HostType, body: Fields, agent = "main"): string => { bus.publish({ agent, turn: 1 }, type, body); return t.where(false); };
+    expect([filesLine(0, 2), filesLine(0, 0), filesLine(3, 1)]).toEqual(["No files changed.", "",
+      "The 3 file changes from this turn are kept; /undo reverts them."]);
+    const bus = new EventBus("s"), t = new TurnStop("main"), says = (type: HostType, body: Fields, agent = "main"): string =>
+      { bus.publish({ agent, turn: 1 }, type, body); return t.where(false); };
     bus.subscribe(t.onEvent);
-    const waited = (what: string): string => `Stopped while a question waited for you (Allow writeFile: ${what}); it was denied.`, ran = "Stopped step 2 while its code ran.", q = (summary: string): Fields => ({ api: "writeFile", summary });
+    const waited = (what: string): string => `Stopped while a question waited for you (Allow writeFile: ${what}); it was denied.`,
+      ran = "Stopped step 2 while its code ran.", q = (summary: string): Fields => ({ api: "writeFile", summary });
     expect(says("turn.started", { prompt: "x" })).toBe("Stopped before the model was asked.");
     expect(says("model.request", { provider: "p", model: "m", profile: "sonnet", attempt: 1 })).toBe("Stopped while waiting for sonnet to answer.");
     expect(says("loop.code", { step: 2, lines: 3 })).toBe(ran);
@@ -450,15 +486,18 @@ describe("TurnStopTest", () => {
     expect(t.describe({ stopReason: "interrupted", steps: 1 }, false, false)!.after).toBe("The file change from this turn is kept; /undo reverts it.");
     says("turn.started", { prompt: "y" });
     says("loop.code", { step: 2, lines: 3 });
-    expect(says("subagent.started", { task: "t", customAgent: "default", maxSteps: 5, background: false }, "sub-1")).toBe("Stopped while sub-1 worked; it was stopped too.");
+    expect(says("subagent.started", { task: "t", customAgent: "default", maxSteps: 5, background: false },
+      "sub-1")).toBe("Stopped while sub-1 worked; it was stopped too.");
   });
   test("a failed turn says what failed and what to do", () => {
-    const bus = new EventBus("s"), t = new TurnStop("main"), error = (reason: string): void => { bus.publish(main(1), "model.error", { provider: "p", message: "gave up", profile: "qwen", server: "localhost:1234", reason, attempts: 3 }); };
+    const bus = new EventBus("s"), t = new TurnStop("main"), error = (reason: string): void =>
+      { bus.publish(main(1), "model.error", { provider: "p", message: "gave up", profile: "qwen", server: "localhost:1234", reason, attempts: 3 }); };
     bus.subscribe(t.onEvent);
     expect(t.describe({ stopReason: "error", steps: 0 }, true, false)).toBeNull();
     error("HTTP 502");
     const s = t.describe({ stopReason: "error", steps: 0 }, true, false)!;
-    expect(fields(s)).toEqual({ notice: `qwen at localhost:1234 isn't answering properly (HTTP 502), after 3 attempts. ${HINT} ${KEPT}`, stoppedAt: "start", unsent: true, filesChanged: 0 });
+    expect(fields(s)).toEqual({ notice: `qwen at localhost:1234 isn't answering properly (HTTP 502), after 3 attempts. ${HINT} ${KEPT}`, stoppedAt: "start",
+      unsent: true, filesChanged: 0 });
     expect(forPrint(s.notice)).toEndWith(PRINT_HINT);
     error("offline");
     expect(t.describe({ stopReason: "error", steps: 0 }, true, false)!.notice).toEndWith(OFFLINE_HINT);
@@ -481,14 +520,19 @@ const CASES = `{"name": "no-push-main", "cases": [
 ]}
 `;
 const reply = (hook: string, cases: string): string => `Here is a hook for the rule.\n\n\`\`\`hook\n${hook}\`\`\`\n\n\`\`\`json\n${cases}\n\`\`\`\n`;
-const drafted = async (r: string): Promise<Extract<FromRule.Reply, { cases: unknown }>> => { const x = await FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
+const drafted = async (r: string): Promise<Extract<FromRule.Reply,
+  { cases: unknown }>> => { const x = await FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
 describe("HookFromRuleTest", async () => {
   test("rulesComeFromListItemsAndSentencesWithImperativeWords", async () => {
-    const agents = ["# Project rules", "", "Read the docs first. Never commit on `master`; open a pull request.", "", "- **Always** run the tests before you finish.", "- Use tabs.", "- Don't edit files under generated/, they are",
-      "  rewritten by the build.", "1. No production code without a spec.", "", "| Rule | Why |", "| --- | --- |", "| Never do X | table rows are not rules |", "", "```sh", "# never run this", "rm -rf /", "```",
+    const agents = ["# Project rules", "", "Read the docs first. Never commit on `master`; open a pull request.", "",
+      "- **Always** run the tests before you finish.", "- Use tabs.", "- Don't edit files under generated/, they are",
+      "  rewritten by the build.", "1. No production code without a spec.", "", "| Rule | Why |", "| --- | --- |", "| Never do X | table rows are not rules |",
+        "", "```sh", "# never run this", "rm -rf /", "```",
       "<!-- never in a comment -->", "    You must keep [CHANGELOG.md](x/CHANGELOG.md) in order.", ""].join("\n");
-    const rules = await FromRule.rules([{ name: "AGENTS.md", text: agents }, { name: "~/.jharness/JHARNESS.md", text: "- Never commit on `master`; open a pull request.\n- Do not push to main.\n" }]);
-    expect(rules.map(r => r.text)).toEqual(["Never commit on `master`; open a pull request.", "Always run the tests before you finish.", "Don't edit files under generated/, they are rewritten by the build.",
+    const rules = await FromRule.rules([{ name: "AGENTS.md", text: agents },
+      { name: "~/.jharness/JHARNESS.md", text: "- Never commit on `master`; open a pull request.\n- Do not push to main.\n" }]);
+    expect(rules.map(r => r.text)).toEqual(["Never commit on `master`; open a pull request.", "Always run the tests before you finish.",
+      "Don't edit files under generated/, they are rewritten by the build.",
       "No production code without a spec.", "You must keep CHANGELOG.md in order.", "Do not push to main."]);
     expect([rules[0]!.file, rules.at(-1)!.file], "a rule found twice is listed once, at its first file").toEqual(["AGENTS.md", "~/.jharness/JHARNESS.md"]);
   });
@@ -501,16 +545,21 @@ describe("HookFromRuleTest", async () => {
   });
   test("a hostile file of a megabyte takes linear time", async () => {
     const start = performance.now();
-    for (const x of ["[", "[](", "- ", "* ", "**", "*", " ", "\t", "`", "```", "> ", "a. ", "- \u2028", "1", "<!--", "never "]) await FromRule.rules([{ name: "A", text: x.repeat((1 << 20) / x.length) + "x\u2028y" }]);
+    for (const x of ["[", "[](", "- ", "* ", "**", "*", " ", "\t", "`", "```", "> ", "a. ", "- \u2028", "1", "<!--",
+      "never "]) await FromRule.rules([{ name: "A", text: x.repeat((1 << 20) / x.length) + "x\u2028y" }]);
     expect(performance.now() - start).toBeLessThan(6000);
   });
   test("theReplyIsReadOrSaysWhatIsWrong", async () => {
-    const ok = await drafted(reply(HOOK, CASES)), problem = async (r: string): Promise<string> => { const x = await FromRule.parse(r); return "problem" in x ? x.problem : ""; };
-    expect([ok.name, ok.cases.map(c => c.kind)], "a case without a kind gets the api's").toEqual(["no-push-main", ["git-write", "git-write", "git-write", "read"]]);
+    const ok = await drafted(reply(HOOK, CASES)), problem = async (r: string): Promise<string> => { const x = await FromRule.parse(r);
+      return "problem" in x ? x.problem : ""; };
+    expect([ok.name, ok.cases.map(c => c.kind)], "a case without a kind gets the api's").toEqual(["no-push-main",
+      ["git-write", "git-write", "git-write", "read"]]);
     expect(await FromRule.parse('```json\n{"cannot": "not checkable: style is taste"}\n```')).toEqual({ cannot: "not checkable: style is taste" });
-    for (const [r, says] of [["```js\n" + HOOK + "```\n```json\n" + CASES + "```", "no block marked hook"], ["```hook\n" + HOOK + "```", "no json block"], [reply(HOOK, CASES.replace("no-push-main", "No Push")), "isn't a hook name"],
+    for (const [r, says] of [["```js\n" + HOOK + "```\n```json\n" + CASES + "```", "no block marked hook"], ["```hook\n" + HOOK + "```", "no json block"],
+      [reply(HOOK, CASES.replace("no-push-main", "No Push")), "isn't a hook name"],
       [reply(HOOK, '{"name": "x", "cases": [{"expect": "block", "call": {"api": "git"}}]}'), "at least one call to block and one to allow"],
-      [reply(HOOK, '{"name": "x", "cases": [{"expect": "maybe", "call": {"api": "git"}}]}'), "expect (block or allow)"], [reply(HOOK, "{not json"), "isn't JSON"], ["", "no reply"]] as const) expect(await problem(r)).toContain(says);
+      [reply(HOOK, '{"name": "x", "cases": [{"expect": "maybe", "call": {"api": "git"}}]}'), "expect (block or allow)"],
+        [reply(HOOK, "{not json"), "isn't JSON"], ["", "no reply"]] as const) expect(await problem(r)).toContain(says);
   });
   test("thePromptNamesTheRuleTheFormatAndThatNothingIsWritten", async () => {
     const p = FromRule.prompt(RULE, "AGENTS.md");
@@ -519,7 +568,8 @@ describe("HookFromRuleTest", async () => {
     expect(await find(p), "the prompt itself has no block that would run").toBeNull();
   });
   const { cases } = await drafted(reply(HOOK, CASES)), REFUSED = "a hook that is tested can't call the api";
-  const run = (cpuMs?: number) => { const r = runs(() => JSON.stringify({ error: REFUSED }), cpuMs); return (js: string): Promise<RunResult> => r("hook", js, null); };
+  const run = (cpuMs?: number) => { const r = runs(() => JSON.stringify({ error: REFUSED }), cpuMs);
+    return (js: string): Promise<RunResult> => r("hook", js, null); };
   const outcomes = (r: FromRule.CaseResult[]): string[] => r.map(x => x.outcome);
   test("a hook is run on its cases", async () => {
     const good = await FromRule.test(HOOK, cases, run());
@@ -543,7 +593,8 @@ describe("HookFromRuleTest", async () => {
     expect(await refusal(FromRule.test("function stop(turn) { return null; }\n", cases, run()))).toContain("defines no preTool");
   });
   test("a hook's api calls get the refusal", async () => {
-    const [r] = await FromRule.test("function preTool(call) { try { api.writeFile('planted.txt', 'x'); } catch (e) { return {block: e.message}; } return null; }\n", cases, run());
+    const [r] = await FromRule.test("function preTool(call) { try { api.writeFile('planted.txt', 'x'); } catch (e) { return {block: e.message}; } return " +
+      "null; }\n", cases, run());
     expect(r!.reason).toContain(REFUSED);
   });
 });
@@ -552,13 +603,18 @@ describe("PluginResultTest", () => {
   const parse = (v: unknown): Promise<PluginResult.PluginResult> => PluginResult.parse("p", typeof v === "string" ? v : JSON.stringify(v));
   test("a result is read, or refused as a whole", async () => {
     expect(await parse("null")).toEqual({ emit: [], actions: null });
-    expect(await parse({ state: { n: 1 }, display: { line: " a\n\u202e\x1b[1m b ", rows: ["x", { text: 5, tone: "ok" }] }, emit: [{ type: "plugin.p.x" }], actions: [{ id: "a", label: "Go", send: "do it" }, { id: "b", label: "Run" }] })).toEqual({
-      state: '{"n":1}', display: { line: "a [1m b", badge: "", rows: [{ text: "x", tone: "normal" }, { text: "5", tone: "ok" }] }, emit: ['{"type":"plugin.p.x"}'],
+    expect(await parse({ state: { n: 1 }, display: { line: " a\n\u202e\x1b[1m b ", rows: ["x", { text: 5, tone: "ok" }] }, emit: [{ type: "plugin.p.x" }],
+      actions: [{ id: "a", label: "Go", send: "do it" }, { id: "b", label: "Run" }] })).toEqual({
+      state: '{"n":1}', display: { line: "a [1m b", badge: "", rows: [{ text: "x", tone: "normal" }, { text: "5", tone: "ok" }] },
+        emit: ['{"type":"plugin.p.x"}'],
       actions: [{ id: "a", label: "Go", kind: "send", send: "do it" }, { id: "b", label: "Run", kind: "run" }] });
     expect(await parse({ state: null, display: null })).toEqual({ state: null, display: null, emit: [], actions: null });
-    for (const [v, says] of [["{", "the result is not JSON"], [[1], "not array"], [{ html: 1 }, 'unknown result field "html"'], [{ state: "x".repeat(70_000) }, "state is larger than 64 KB"], [{ display: { line: "x".repeat(201) } }, "longer than 200"],
-      [{ display: { rows: [{ text: "x", tone: "loud" }] } }, "a row's tone is one of"], [{ emit: [{ type: "turn.started" }] }, "must have type plugin.p.*"], [{ emit: Array(11).fill({}) }, "at most 10 events"],
-      [{ actions: [{ id: "a", label: "x" }, { id: "a", label: "y" }] }, "its own id"], [{ actions: [{ id: "a", label: "\u200b" }] }, "needs a label"], [{ actions: [{ id: "a", label: "x", send: " " }] }, "a message of 1 to 4000"]] as const)
+    for (const [v, says] of [["{", "the result is not JSON"], [[1], "not array"], [{ html: 1 }, 'unknown result field "html"'],
+      [{ state: "x".repeat(70_000) }, "state is larger than 64 KB"], [{ display: { line: "x".repeat(201) } }, "longer than 200"],
+      [{ display: { rows: [{ text: "x", tone: "loud" }] } }, "a row's tone is one of"], [{ emit: [{ type: "turn.started" }] }, "must have type plugin.p.*"],
+        [{ emit: Array(11).fill({}) }, "at most 10 events"],
+      [{ actions: [{ id: "a", label: "x" }, { id: "a", label: "y" }] }, "its own id"], [{ actions: [{ id: "a", label: "\u200b" }] }, "needs a label"],
+        [{ actions: [{ id: "a", label: "x", send: " " }] }, "a message of 1 to 4000"]] as const)
       expect(await refusal(parse(v))).toContain(says);
   });
 });
@@ -566,15 +622,19 @@ describe("PluginResultTest", () => {
 describe("GatesTest", () => {
   const op = (api: string, kind: Operation["kind"] = "read", detail: Fields = {}): Operation => ({ api, kind, summary: api, detail });
   test("a custom agent's gate refuses what it doesn't list, before any question", async () => {
-    const seen: string[] = [], next: PermissionGate = { decide: async o => { seen.push(o.api); return allow("yes"); } }, g = toolsGate(next, "writer", new Set(["readFile", "tool:maven"]));
+    const seen: string[] = [], next: PermissionGate = { decide: async o => { seen.push(o.api); return allow("yes"); } },
+      g = toolsGate(next, "writer", new Set(["readFile", "tool:maven"]));
     expect((await g.decide(op("writeFile"))).reason).toBe("agent writer can't use api.writeFile (its tools: readFile, tool:maven)");
     expect([g.precheck!(op("grep"))!.allowed, g.precheck!(op("readFile"))]).toEqual([false, null]);
-    expect([(await g.decide(op("tool", "build", { tool: "maven" }))).allowed, (await g.decide(op("tool", "build", { tool: "npm" }))).allowed, seen]).toEqual([true, false, ["tool"]]);
+    expect([(await g.decide(op("tool", "build", { tool: "maven" }))).allowed, (await g.decide(op("tool", "build", { tool: "npm" }))).allowed,
+      seen]).toEqual([true, false, ["tool"]]);
   });
   test("a plugin's gate only narrows, and asks as the plugin with a question for yes or no", async () => {
-    let plan = false, silenced = false, loading = false, taken = 0, over: string | null = null, asked: { op: Operation; as: string; unattended: boolean } | null = null;
+    let plan = false, silenced = false, loading = false, taken = 0, over: string | null = null,
+      asked: { op: Operation; as: string; unattended: boolean } | null = null;
     const budget: Budget = { take: () => { taken++; return over; }, silenced: () => silenced, loading: () => loading };
-    const g = pluginGate({ decide: async o => { asked = { op: o, as: Caller.current(), unattended: Unattended.active() }; return allow("yes"); } }, "p", new Set(["writeFile", "stopAgent"]), () => plan, budget);
+    const g = pluginGate({ decide: async o => { asked = { op: o, as: Caller.current(), unattended: Unattended.active() }; return allow("yes"); } }, "p",
+      new Set(["writeFile", "stopAgent"]), () => plan, budget);
     const why = async (o: Operation): Promise<string> => (await g.decide(o)).reason, write = op("writeFile", "write", { path: "a" });
     expect(await why(op("stopAgent"))).toContain("messages to agents go only through the user");
     expect(await why(op("readFile"))).toBe("plugin p can't use api.readFile (its tools: stopAgent, writeFile)");

@@ -19,12 +19,14 @@ import { guide } from "./systemprompt.ts";
 
 const MAX_ITEMS = 50, MAX_TEXT = 200, MAX_PLAN = 20_000;
 /** Put before each message while plan mode is on, so the model knows. */
-export const NOTE = "[Plan mode is on: you can read and investigate, but every change is refused. When you have a plan, call api.proposePlan(plan) with it as Markdown; the user "
+export const NOTE = "[Plan mode is on: you can read and investigate, but every change is refused. When you have a plan, call api.proposePlan(plan) with it " +
+  "as Markdown; the user "
   + "decides whether to carry it out.]";
 /** Spec 069: what the model is told after a change to a mode. */
 export const CHANGE_NOTES: Readonly<Record<Mode, string>> = {
   ask: "[The user switched the permission mode to ask: every change (edits, deletes, git writes, builds, HTTP writes, MCP calls) asks the user first.]",
-  "accept-edits": "[The user switched the permission mode to accept-edits: file edits and file deletes run without asking; folder deletes, git writes, builds, HTTP writes and MCP calls still ask.]",
+  "accept-edits": "[The user switched the permission mode to accept-edits: file edits and file deletes run without asking; folder deletes, git writes, " +
+    "builds, HTTP writes and MCP calls still ask.]",
   auto: "[The user switched the permission mode to auto: changes run without asking, unless the action reviewer has doubts.]",
   plan: NOTE,
 };
@@ -68,7 +70,8 @@ export class PlanState implements Planning {
    * @param engine the session's permission engine, or null when the session has a fixed gate (tests)
    * @param locked the custom agent sets the mode (`plan: true` or `mode`), so the mode can't change
    */
-  constructor(private readonly bus: EventBus, private readonly engine: PermissionEngine | null, private readonly prompter: Prompter | null, readonly locked: boolean) {}
+  constructor(private readonly bus: EventBus, private readonly engine: PermissionEngine | null, private readonly prompter: Prompter | null,
+    readonly locked: boolean) {}
 
   // ---- Modes
 
@@ -140,7 +143,8 @@ export class PlanState implements Planning {
     return write(items);
   }
   /**
-   * Spec 091: the user changes an agent's todo list (/todos AGENT add TEXT, done N, remove N). The list changes at once, and the agent is told with its next code
+   * Spec 091: the user changes an agent's todo list (/todos AGENT add TEXT, done N, remove N). The list changes at once, and the agent is told with its next
+   * code
    * result, or at its next turn. Says what changed, for the user.
    */
   userTodo(agent: string, action: string, arg: string | null): string {
@@ -158,7 +162,8 @@ export class PlanState implements Planning {
       what = action === "done" ? `marked ${n} "${item.text}" done` : `removed ${n} "${item.text}"`;
     } else throw new Error("the actions are add TEXT, done N and remove N");
     this.#store(agent, now, "user");
-    this.addAgentNote(agent, `[The user changed your todo list: ${what}. Keep this change when you update the list. It is now:${now.map((t, i) => `\n${i + 1}. [${t.status}] ${t.text}`).join("")}]`);
+    this.addAgentNote(agent, `[The user changed your todo list: ${what}. Keep this change when you update the list. It is ` +
+      `now:${now.map((t, i) => `\n${i + 1}. [${t.status}] ${t.text}`).join("")}]`);
     return what;
   }
   /** Keeps the list and says who changed it: the agent, or the user (spec 091). */
@@ -177,7 +182,8 @@ export class PlanState implements Planning {
     if (!this.planMode) throw new Error("plan mode is off; carry out the work instead of proposing it");
     const text = plan.length > MAX_PLAN ? plan.slice(0, MAX_PLAN) + "\n[cut]" : plan;
     this.bus.publish(main(0), "plan.proposed", { plan: text });
-    const { answer, by } = await this.prompter?.({ api: "proposePlan", kind: "session", summary: "leave plan mode and carry out this plan", detail: { plan: text } }) ?? { answer: "deny" };
+    const { answer, by } = await this.prompter?.({ api: "proposePlan", kind: "session", summary: "leave plan mode and carry out this plan",
+      detail: { plan: text } }) ?? { answer: "deny" };
     const approved = answer === "once" || answer === "always";
     // Spec 120: who answered the plan.
     this.bus.publish(main(0), "plan.decided", { approved, by });
@@ -191,7 +197,8 @@ export class PlanState implements Planning {
   // ---- Changes: the files may have changed while the user read the question, so each is checked again, for the scope the user said yes to.
 
   async mountRequest(json: string | null): Promise<Fields> {
-    const m = there(this.stores.mounts, "requestMount is not available"), q = await request(json, '{path: "/abs/folder", reason: "…"}', ["path", "reason"], true), reason = strip(asText(q["reason"]));
+    const m = there(this.stores.mounts, "requestMount is not available"),
+      q = await request(json, '{path: "/abs/folder", reason: "…"}', ["path", "reason"], true), reason = strip(asText(q["reason"]));
     if (reason === "" || reason.length > 500) throw new Error('"reason" says why you need the folder, in 1 to 500 characters');
     const path = m.check(asText(q["path"]));
     if ((await m.list()).some(x => x.path === path)) throw new Error(path + " is already mounted; read its files by their absolute path");
@@ -243,5 +250,6 @@ export class PlanState implements Planning {
     const c = await this.#skillStore().check(json);
     return { ...Agents.detail(c), summary: c.summary };
   }
-  async applySkillChange(json: string | null, asked: Fields): Promise<string> { return this.#skillStore().apply(keepsTo(await this.#skillStore().check(as(json, asked)), asked)); }
+  async applySkillChange(json: string | null, asked: Fields): Promise<string> { return this.#skillStore().apply(keepsTo(await this.#skillStore().check(as(json,
+    asked)), asked)); }
 }

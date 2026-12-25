@@ -12,10 +12,12 @@ import { asInt, asText, at } from "../net/jsonfields.ts";
 import { cut, due, grouped, lines, WS } from "./javatext.ts";
 
 /** Lines that look like a failure: put first when output is cut. */
-const FAILING = new RegExp(`\\b(errors?|fail(ed|ure|ures|ing)?|fatal|panic(ked)?|exception)\\b|\\[ERROR]|\\bFAIL\\b|✗|✘|^[${WS}]*[^${WS}]+\\.[A-Za-z0-9]+:\\d+(:\\d+)?\\b`, "i");
+const FAILING = new RegExp(`\\b(errors?|fail(ed|ure|ures|ing)?|fatal|panic(ked)?|exception)\\b|\\[ERROR]|` +
+  `\\bFAIL\\b|✗|✘|^[${WS}]*[^${WS}]+\\.[A-Za-z0-9]+:\\d+(:\\d+)?\\b`, "i");
 const LINE_CHARS = 500;
 export const AFTER_EDIT_HEAD = "JHarness ran these checks after this step (checks.afterEdit):\n";
-export const BEFORE_DONE_HEAD = "Before you finish, JHarness ran these checks (checks.beforeDone), and at least one failed. Fix what they report, or say why you can't, then finish again";
+export const BEFORE_DONE_HEAD = "Before you finish, JHarness ran these checks (checks.beforeDone), and at least one failed. Fix what they report, or say why " +
+  "you can't, then finish again";
 
 /** Runs code in the agent's engine; the agent loop passes its own. */
 export type Runner = (code: string) => Promise<RunResult>;
@@ -82,7 +84,9 @@ export class Checks {
   stepChanged(agent: string): string[] { return [...this.#changes.get(this.#bucket(agent)) ?? []]; }
   dirty(agent: string): boolean { return this.#dirty.has(this.#bucket(agent)); }
 
-  /** After a step: the afterEdit checks whose globs match a path the step changed, each once. Gives the text to add to the step's result, or "" when none ran. */
+  /**
+   * After a step: the afterEdit checks whose globs match a path the step changed, each once. Gives the text to add to the step's result, or "" when none ran.
+   */
   async afterStep(who: () => Origin, step: number, run: Runner, stopped: () => boolean): Promise<string> {
     const { agent } = who(), breath = new Breath(), { afterEdit } = this.settings;
     if (!this.#on || !this.runsFor(agent) || afterEdit.length === 0) return "";
@@ -134,7 +138,8 @@ export class Checks {
     if (r.outcome === "passed") return `${start}passed (${time})\n`;
     if (r.outcome === "error") return `${start}could not run: ${r.summary}\n`;
     const output = await trim(r.output, this.settings.outputChars);
-    return `${start}FAILED (${r.timedOut ? "timed out" : "exit " + r.exitCode}, ${time})\n  ${output === "" ? "(no output)" : output.replaceAll("\n", "\n  ")}\n`;
+    return `${start}FAILED (${r.timedOut ? "timed out" : "exit " + r.exitCode}, ${time})\n  ` +
+      `${output === "" ? "(no output)" : output.replaceAll("\n", "\n  ")}\n`;
   }
 
   /** For /checks: each configured check, when it runs, and its last result. */
@@ -142,19 +147,23 @@ export class Checks {
     const { afterEdit, beforeDone, subagents, maxContinues } = this.settings;
     const section = (head: string, list: readonly Check[], when: When): string[] => list.length === 0 ? [] : [head, ...list.map(c => {
       const r = this.#last.get(`${when}\0${c.label}`), paths = when === "afterEdit" && c.paths.length > 0 ? ` (${c.paths.join(", ")})` : "";
-      return `  ${c.label}${paths} · ${r === undefined ? "not run yet" : `${r.outcome} in ${seconds(r.durationMs)} at ${clock(r.at)}${r.summary === "" ? "" : ": " + r.summary}`}`;
+      const last = r && `${r.outcome} in ${seconds(r.durationMs)} at ${clock(r.at)}${r.summary === "" ? "" : ": " + r.summary}`;
+      return `  ${c.label}${paths} · ${last ?? "not run yet"}`;
     })];
     return [
-      `Checks are ${this.#on ? "on" : "off for this session (/checks on starts them again)"}; subagents ${subagents ? "run them too" : "leave them to the main agent"}; a failing beforeDone `
+      `Checks are ${this.#on ? "on" : "off for this session (/checks on starts them again)"}; subagents ` +
+        `${subagents ? "run them too" : "leave them to the main agent"}; a failing beforeDone `
         + `makes the agent go on up to ${maxContinues} times a turn.`,
-      ...section("After a step that changed files (checks.afterEdit):", afterEdit, "afterEdit"), ...section("Before the turn ends (checks.beforeDone):", beforeDone, "beforeDone"),
+      ...section("After a step that changed files (checks.afterEdit):", afterEdit, "afterEdit"),
+        ...section("Before the turn ends (checks.beforeDone):", beforeDone, "beforeDone"),
     ];
   }
 }
 
 /** The code a check runs: one api.tool call; the name and the request are JSON literals, nothing else is put in. */
 export const code = (c: Check): string =>
-  `(function () { try { return JSON.stringify({ok: true, result: JSON.parse(api.tool(${write(c.tool)}, ${c.request}))}); } catch (e) { return JSON.stringify({ok: false, error: String(e && e.message || e)}); } })()`;
+  `(function () { try { return JSON.stringify({ok: true, result: JSON.parse(api.tool(${write(c.tool)}, ${c.request}))}); } catch (e) { return ` +
+    `JSON.stringify({ok: false, error: String(e && e.message || e)}); } })()`;
 /** What the code's answer says. It comes from the engine, where the agent's helpers ran first, so only an exit code of 0 passes. */
 export async function result(r: RunResult, ms: number): Promise<Result> {
   const error = (summary: string): Result => ({ outcome: "error", exitCode: -1, timedOut: false, durationMs: ms, summary, output: "" });
@@ -163,9 +172,11 @@ export async function result(r: RunResult, ms: number): Promise<Result> {
   try { v = await parseInSlices(r.value); }
   catch { return error("the check's result didn't parse"); }
   if (at(v, "ok") !== true) return error(cut(asText(at(v, "error"), "it failed"), 300));
-  const res = at(v, "result"), exit = at(res, "exitCode"), exitCode = typeof exit === "number" ? asInt(exit) : -1, timedOut = at(res, "timedOut") === true, took = at(res, "durationMs");
+  const res = at(v, "result"), exit = at(res, "exitCode"), exitCode = typeof exit === "number" ? asInt(exit) : -1, timedOut = at(res, "timedOut") === true,
+    took = at(res, "durationMs");
   const output = asText(at(res, "output")), passed = exitCode === 0 && !timedOut;
-  return { outcome: passed ? "passed" : "failed", exitCode, timedOut, durationMs: took === undefined ? ms : asInt(took), summary: passed ? "" : await summary(output), output };
+  return { outcome: passed ? "passed" : "failed", exitCode, timedOut, durationMs: took === undefined ? ms : asInt(took),
+    summary: passed ? "" : await summary(output), output };
 }
 /** The first line that looks like a failure, else the last line that isn't blank. */
 export const summary = (output: string): Promise<string> => inSlices((function* () {
@@ -182,7 +193,8 @@ export const summary = (output: string): Promise<string> => inSlices((function* 
 /** Tenths of a second, half a tenth up. */
 export const seconds = (ms: number): string => `${(Math.floor((ms + 50) / 100) / 10).toFixed(1)} s`;
 /** A time of day, without its seconds when there are none. */
-const clock = (d: Date): string => [d.getHours(), d.getMinutes(), ...d.getSeconds() === 0 ? [] : [d.getSeconds()]].map(n => String(n).padStart(2, "0")).join(":");
+const clock = (d: Date): string => [d.getHours(), d.getMinutes(),
+  ...d.getSeconds() === 0 ? [] : [d.getSeconds()]].map(n => String(n).padStart(2, "0")).join(":");
 const withoutEnd = (s: string): string => P.strip("." + s).slice(1);
 
 /**
@@ -213,7 +225,8 @@ export const trim = (output: string, cap: number): Promise<string> => inSlices((
     used += s.length + 1;
     end = from - 1;
   }
-  return `${failing === "" ? "" : "Failing lines:\n" + failing}Last lines:\n${tail.reverse().join("\n")}\n[${grouped(Math.max(0, out.length - failing.length - used))} characters left out]`;
+  return `${failing === "" ? "" : "Failing lines:\n" + failing}Last ` +
+    `lines:\n${tail.reverse().join("\n")}\n[${grouped(Math.max(0, out.length - failing.length - used))} characters left out]`;
 })());
 
 /**

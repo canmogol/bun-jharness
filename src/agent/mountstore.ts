@@ -77,7 +77,8 @@ export class MountStore {
     if (P.startsWith(real, P.resolve(home, ".jharness"))) throw new Error(real + " is JHarness's own folder");
     // Spec 212 (D-248): nor one in or holding any JHarness folder (the user's too, ignoring case, through links).
     const own = this.files.jharnessFolder(real, true), credential = this.files.credential(real, false);
-    if (own !== null) throw new Error(`${real}${this.files.jharnessFolder(real, false) !== null ? " is in" : " holds"} JHarness's own folder ${own}, which the agent can't read`);
+    if (own !== null) throw new Error(`${real}${this.files.jharnessFolder(real, false) !== null ? " is in" : " holds"} JHarness's own folder ${own}, which ` +
+      `the agent can't read`);
     if (credential !== null) throw new Error(`${real} is in ${credential}, a credential file or folder JHarness hides from the agent and every process`);
     return real;
   }
@@ -87,7 +88,8 @@ export class MountStore {
   }
 
   /**
-   * Adds a mount now and saves it in `scope`, and only there. When it can't be saved there, it lasts this session and the words say why: the folder is readable,
+   * Adds a mount now and saves it in `scope`, and only there. When it can't be saved there, it lasts this session and the words say why: the folder is
+   * readable,
    * and nothing is saved for more projects than the user agreed to.
    */
   add(real: string, scope: Scope, by: "user" | "agent"): Promise<Added> {
@@ -121,7 +123,8 @@ export class MountStore {
       return `Unmounted ${real}${from.length === 0 ? "" : "; removed from " + from.join(" and ")}.`;
     });
   }
-  #changed(path: string, scope: string, change: string, by: string): void { this.bus.publish(this.origin(), "files.mount_changed", { path, scope, change, by }); }
+  #changed(path: string, scope: string, change: string, by: string): void { this.bus.publish(this.origin(), "files.mount_changed",
+    { path, scope, change, by }); }
   #resolve(path: string): string {
     const raw = P.of(this.#homely(path));
     try { return RealPath.of(raw); }
@@ -164,7 +167,8 @@ async function save(base: string, real: string, add: boolean): Promise<boolean> 
     catch (e) { throw new Error(`${file} isn't valid JSON, so it wasn't changed: ${(e as Error).message}`); }
     if (!(root instanceof Map)) throw new Error(`${file} isn't valid JSON, so it wasn't changed: expected a JSON object`);
   }
-  const top = root as Map<string, Exact>, had = top.get("files"), files = had instanceof Map ? had : new Map<string, Exact>(), list = files.get("mounts"), mounts = Array.isArray(list) ? list : [];
+  const top = root as Map<string, Exact>, had = top.get("files"), files = had instanceof Map ? had : new Map<string, Exact>(), list = files.get("mounts"),
+    mounts = Array.isArray(list) ? list : [];
   const left = add ? mounts.some(m => same(asPath(m), real)) ? mounts : [...mounts, real] : mounts.filter(m => !same(asPath(m), real));
   if (left.length === mounts.length) return false;
   top.set("files", files.set("mounts", left));

@@ -25,7 +25,8 @@ export interface Change {
 /** The question's detail: the path and the whole file, and for a project change the diff, as a write shows it. */
 export async function detail(c: Change): Promise<Fields> {
   const { name, scope, text, before } = c, shown = path(c);
-  return { path: shown, name, scope, text: text ?? before, ...scope === "project" && { diff: await unified(shown, before, text ?? ""), ...text === null && { deleted: true } } };
+  return { path: shown, name, scope, text: text ?? before, ...scope === "project" &&
+    { diff: await unified(shown, before, text ?? ""), ...text === null && { deleted: true } } };
 }
 const FOLDER = [".jharness", "functions"];
 
@@ -49,7 +50,8 @@ export class FunctionStore {
       remove ? ["name", "scope"] : ["name", "description", "code", "scope"], false);
     const name = asText(q["name"]).replace(/^fn\./, ""), file = name + ".js";
     if (!NAME.test(name)) throw new Error('"name" is a lower-case letter, then letters and digits, at most 40 (it becomes fn.NAME)');
-    const scope = scopeOf(this.at, "functions", asText(q["scope"], remove ? foundIn(this.at, base => isFile(P.resolve(folder(base, "functions"), file))) : "project")), shown = path({ name, scope });
+    const scope = scopeOf(this.at, "functions", asText(q["scope"],
+      remove ? foundIn(this.at, base => isFile(P.resolve(folder(base, "functions"), file))) : "project")), shown = path({ name, scope });
     const before = ((): string | null => {
       using dir = forChange(this.#base(scope), FOLDER, false);
       return dir && notOther(dir, file) && toShow(dir, file);

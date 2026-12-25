@@ -8,7 +8,8 @@ import * as P from "../events/paths.ts";
 import { code } from "../events/safefs.ts";
 import { asText } from "../net/jsonfields.ts";
 import * as Agents from "./agentdefinition.ts";
-import { folder, forChange, foundIn, isFile, look, put, removeIfThere, request, scopeOf, shown, toShow, writable, type Places, type Scope } from "./extensionfiles.ts";
+import { folder, forChange, foundIn, isFile, look, put, removeIfThere, request, scopeOf, shown, toShow, writable, type Places,
+  type Scope } from "./extensionfiles.ts";
 
 const FIELDS = ["name", "description", "prompt", "helpers", "model", "tools", "maxSteps", "mode", "scope"];
 
@@ -33,7 +34,8 @@ export class AgentStore {
    * @param knownModel whether a model profile has the name
    * @param toolsOf the api methods an agent may call, by agent name; null for all
    */
-  constructor(private readonly at: Places, private readonly knownModel: (name: string) => boolean, private readonly toolsOf: (agent: string) => ReadonlySet<string> | null,
+  constructor(private readonly at: Places, private readonly knownModel: (name: string) => boolean,
+    private readonly toolsOf: (agent: string) => ReadonlySet<string> | null,
     private readonly bus: EventBus, private readonly origin: () => Origin) {}
   #base(scope: Scope): string { return scope === "user" ? this.at.home : this.at.workspace; }
 
@@ -45,7 +47,8 @@ export class AgentStore {
       const path = `${shown(f.source, "agents")}${f.name}/`, d = f.ignored ? null : read.shift()!;
       if (d === null || d instanceof ConfigError) errors.push({ path, error: d?.message ?? "ignored: the project isn't trusted" });
       else agents.push({
-        name: d.name, scope: d.source, description: d.description, model: d.model, tools: d.tools && [...d.tools].sort(), maxSteps: d.maxSteps, mode: d.mode, path,
+        name: d.name, scope: d.source, description: d.description, model: d.model, tools: d.tools && [...d.tools].sort(), maxSteps: d.maxSteps, mode: d.mode,
+          path,
         prompt: d.prompt !== null, helpers: d.helpers !== null,
       });
     }
@@ -54,7 +57,8 @@ export class AgentStore {
 
   /** Checks a save or delete request from `caller`; throws for a bad one. */
   async check(json: string | null, remove: boolean, caller: string): Promise<Change> {
-    const q = await request(json, remove ? '{name: "reviewer"}' : '{name: "reviewer", description: "…", prompt: "…"}', remove ? ["name", "scope"] : FIELDS, true), name = asText(q["name"]);
+    const q = await request(json, remove ? '{name: "reviewer"}' : '{name: "reviewer", description: "…", prompt: "…"}', remove ? ["name", "scope"] : FIELDS,
+      true), name = asText(q["name"]);
     if (!Agents.NAME.test(name)) throw new Error("\"name\" uses lower-case letters, digits and '-', at most 40 (it's the folder's name)");
     const names = [".jharness", "agents", name];
     const there = (base: string): boolean => isFile(P.resolve(folder(base, "agents"), name + "/agent.json"));
@@ -69,7 +73,8 @@ export class AgentStore {
     const files = filesOf(q), def = this.#asLoaded(name, scope, files), mine = this.toolsOf(caller);
     if (def.model !== null && !this.knownModel(def.model)) throw new Error(`"model" ${def.model} isn't a model profile; api.models() lists them`);
     if (mine !== null) {
-      if (def.tools === null) throw new Error(`you may use only some api methods, so the agent must list its "tools", within yours: ${[...mine].sort().join(", ")}`);
+      if (def.tools === null) throw new Error(`you may use only some api methods, so the agent must list its "tools", within yours: ` +
+        `${[...mine].sort().join(", ")}`);
       const wider = [...def.tools].filter(t => t !== "readContext" && t !== "help" && !mine.has(t)).sort();
       if (wider.length > 0) throw new Error("an agent can't use api methods you can't: " + wider.join(", "));
     }
@@ -78,13 +83,15 @@ export class AgentStore {
   #asLoaded(name: string, source: Scope, files: ReadonlyMap<string, string>): Agents.AgentDefinition {
     const file = (f: string): string | null => {
       const t = files.get(f) ?? null;
-      if (t !== null && Buffer.byteLength(t) > Agents.MAX_FILE_BYTES) throw new ConfigError(`${shown(source, "agents")}${name}/${f}: larger than ${Agents.MAX_FILE_BYTES / 1024} KB`);
+      if (t !== null && Buffer.byteLength(t) > Agents.MAX_FILE_BYTES) throw new ConfigError(`${shown(source, "agents")}${name}/${f}: larger than ` +
+        `${Agents.MAX_FILE_BYTES / 1024} KB`);
       return t;
     };
     try {
       const json = files.get("agent.json")!;
       if (Buffer.byteLength(json) > Agents.MAX_JSON_BYTES) throw new ConfigError(`agent.json: larger than ${Agents.MAX_JSON_BYTES / 1024} KB`);
-      return Agents.define({ name, source, dir: P.resolve(folder(this.#base(source), "agents"), name) }, json, () => file("prompt.md"), () => file("helpers.js"));
+      return Agents.define({ name, source, dir: P.resolve(folder(this.#base(source), "agents"), name) }, json, () => file("prompt.md"),
+        () => file("helpers.js"));
     } catch (e) { throw e instanceof ConfigError ? new Error("the agent wouldn't load: " + e.message) : e; }
   }
 
@@ -116,7 +123,8 @@ function filesOf(q: Fields): Map<string, string> {
     if (v !== undefined && typeof v !== "string") throw new Error(`"${k}" must be a string`);
     return v;
   };
-  const a: Record<string, unknown> = { description: q["description"], model: given("model"), mode: given("mode"), tools: q["tools"] ?? undefined, maxSteps: q["maxSteps"] ?? undefined };
+  const a: Record<string, unknown> = { description: q["description"], model: given("model"), mode: given("mode"), tools: q["tools"] ?? undefined,
+    maxSteps: q["maxSteps"] ?? undefined };
   const files = new Map([["agent.json", writable("description", writeIndented(from(a) as Node)) + "\n"]]);
   for (const [k, f] of [["prompt", "prompt.md"], ["helpers", "helpers.js"]] as const) {
     const t = given(k);

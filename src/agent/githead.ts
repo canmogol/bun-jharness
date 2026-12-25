@@ -49,7 +49,10 @@ function look(p: string): Stats | null {
   try { return lstatSync(p); }
   catch { return null; }
 }
-/** A regular file's text, or null when it is anything else, larger than MAX_BYTES or can't be read. What isn't one is never opened, as opening some devices does something. */
+/**
+ * A regular file's text, or null when it is anything else, larger than MAX_BYTES or can't be read. What isn't one is never opened, as opening some devices does
+ * something.
+ */
 function small(p: string): string | null {
   if (!look(p)?.isFile()) return null;
   let fd: number;

@@ -33,7 +33,8 @@ describe("CustomAgentTest", () => {
     return join(base, ".jharness/agents", name);
   };
   test("foundInTheUserAndTrustedProjectFolders", async () => {
-    const { home, workspace: ws } = setup(), resolve = (trusted: boolean, name: string): Promise<Agents.AgentDefinition> => Agents.resolve(home, ws, trusted, name);
+    const { home, workspace: ws } = setup(), resolve = (trusted: boolean, name: string): Promise<Agents.AgentDefinition> =>
+      Agents.resolve(home, ws, trusted, name);
     agent(home, "mine", '{"description":"user agent"}');
     agent(home, "both", '{"description":"user version"}');
     agent(ws, "both", '{"description":"project version"}');
@@ -52,10 +53,14 @@ describe("CustomAgentTest", () => {
   });
   test("definitionsAreChecked", async () => {
     const { home, workspace: ws } = setup(), why = (name: string): Promise<string> => refusal(Agents.resolve(home, ws, true, name));
-    for (const [i, [json, says]] of ([["{}", '"description"'], ['{"description":"x","color":1}', 'unknown key "color"'], ['{"description":"x","tools":["shell"]}', "not an api method"],
-      ['{"description":"x","tools":"readFile"}', "list of api methods"], ['{"description":"x","maxSteps":0}', '"maxSteps"'], ['{"description":"x","maxSteps":501}', '"maxSteps"'],
-      ['{"description":"x","maxSteps":5.0}', '"maxSteps"'], ['{"description":"x","plan":"yes"}', '"plan"'], [`{"description":"${"x".repeat(201)}"}`, '"description"'], ["not json", "agent.json"],
-      ['{"description":"x","plan":true,"mode":"auto"}', "disagree"], [`{"description":"x","model":"${"y".repeat(300_000)}"}`, "larger than 256 KB"]] as const).entries()) {
+    for (const [i, [json, says]] of ([["{}", '"description"'], ['{"description":"x","color":1}', 'unknown key "color"'],
+      ['{"description":"x","tools":["shell"]}', "not an api method"],
+      ['{"description":"x","tools":"readFile"}', "list of api methods"], ['{"description":"x","maxSteps":0}', '"maxSteps"'],
+        ['{"description":"x","maxSteps":501}', '"maxSteps"'],
+      ['{"description":"x","maxSteps":5.0}', '"maxSteps"'], ['{"description":"x","plan":"yes"}', '"plan"'],
+        [`{"description":"${"x".repeat(201)}"}`, '"description"'], ["not json", "agent.json"],
+      ['{"description":"x","plan":true,"mode":"auto"}', "disagree"],
+        [`{"description":"x","model":"${"y".repeat(300_000)}"}`, "larger than 256 KB"]] as const).entries()) {
       agent(ws, "a" + i, json);
       expect(await why("a" + i), json.slice(0, 60)).toContain(says);
       expect(await why("a" + i)).toContain(".jharness/agents/a" + i);
@@ -99,7 +104,8 @@ describe("CustomAgentTest", () => {
     const { home, workspace: ws } = setup();
     for (const f of Agents.FILES) put(ws, "agents/reviewer/" + f, readFileSync(EXAMPLES + "agents/reviewer/" + f, "utf8"));
     const p = Prompt.build("{}", [], null, await Agents.resolve(home, ws, true, "reviewer"));
-    for (const says of ['# You are the agent "reviewer"', "Review the changes in the working tree", "You may use only these api methods: git, grep, help, listFiles, readContext, readFile.", "plan mode",
+    for (const says of ['# You are the agent "reviewer"', "Review the changes in the working tree",
+      "You may use only these api methods: git, grep, help, listFiles, readContext, readFile.", "plan mode",
       "function changedFiles()"]) expect(p).toContain(says);
   });
 });
@@ -108,12 +114,14 @@ describe("AgentsTest", () => {
   const store = (s: Setup, tools: ReadonlySet<string> | null = null): AgentStore => new AgentStore(s, m => m === "sonnet", () => tools, s.bus, s.origin);
   test("an agent is saved, listed, replaced whole and deleted", async () => {
     const s = setup(), a = store(s), at = join(s.workspace, ".jharness/agents/reviewer");
-    const save = await a.check('{"name":"reviewer","description":"Reviews changes.","prompt":"Be strict.","tools":["readFile","grep"],"maxSteps":5}', false, "main");
+    const save = await a.check('{"name":"reviewer","description":"Reviews changes.","prompt":"Be strict.","tools":["readFile","grep"],"maxSteps":5}', false,
+      "main");
     expect(save.summary).toBe("save the agent reviewer (.jharness/agents/reviewer/)");
     for (const says of ["agent.json:", '"maxSteps" : 5', "prompt.md:\nBe strict."]) expect(save.text).toContain(says);
     expect(exists(at), "nothing before the yes").toBe(false);
     expect(JSON.parse(a.apply(save))).toEqual({ agent: "reviewer", change: "saved", path: ".jharness/agents/reviewer/" });
-    expect(JSON.parse(await a.list()).agents).toEqual([{ name: "reviewer", scope: "project", description: "Reviews changes.", model: null, tools: ["grep", "help", "readContext", "readFile"], maxSteps: 5,
+    expect(JSON.parse(await a.list()).agents).toEqual([{ name: "reviewer", scope: "project", description: "Reviews changes.", model: null,
+      tools: ["grep", "help", "readContext", "readFile"], maxSteps: 5,
       mode: null, path: ".jharness/agents/reviewer/", prompt: true, helpers: false }]);
     const replace = await a.check('{"name":"reviewer","description":"Reviews changes, gently."}', false, "main");
     expect(replace.text, "the request is the whole agent").not.toContain("prompt.md");
@@ -125,18 +133,23 @@ describe("AgentsTest", () => {
     expect(s.of("agent.changed").map(e => e["change"])).toEqual(["saved", "replaced", "deleted"]);
   });
   test("bad requests are refused", async () => {
-    const s = setup(), a = store(s), why = (q: object | string, remove = false): Promise<string> => refusal(a.check(typeof q === "string" ? q : JSON.stringify(q), remove, "main"));
-    for (const [q, says] of [[{ name: "Bad", description: "d" }, "lower-case letters"], [{ name: "a", description: "d", color: "red" }, 'unknown field "color"'], [{ name: "a" }, '"description" says'],
+    const s = setup(), a = store(s), why = (q: object | string, remove = false): Promise<string> =>
+      refusal(a.check(typeof q === "string" ? q : JSON.stringify(q), remove, "main"));
+    for (const [q, says] of [[{ name: "Bad", description: "d" }, "lower-case letters"],
+      [{ name: "a", description: "d", color: "red" }, 'unknown field "color"'], [{ name: "a" }, '"description" says'],
       [{ name: "a", description: "d", tools: ["shell"] }, "is not an api method"], [{ name: "a", description: "d", model: "nope" }, "isn't a model profile"],
-      [{ name: "a", description: "d", maxSteps: 0 }, '"maxSteps" must be'], [{ name: "a", description: "d", scope: "team" }, "project or user"], ["[1]", "expected an object such as"],
-      [{ name: "a", description: "d", prompt: "x\ud800" }, "isn't valid Unicode"], [{ name: "a", description: "d", helpers: "x".repeat(40_000) }, "larger than 32 KB"],
+      [{ name: "a", description: "d", maxSteps: 0 }, '"maxSteps" must be'], [{ name: "a", description: "d", scope: "team" }, "project or user"],
+        ["[1]", "expected an object such as"],
+      [{ name: "a", description: "d", prompt: "x\ud800" }, "isn't valid Unicode"],
+        [{ name: "a", description: "d", helpers: "x".repeat(40_000) }, "larger than 32 KB"],
       ["x".repeat((1 << 20) + 1), "larger than 1 MB"]] as const) expect(await why(q), says).toContain(says);
     expect(await why({ name: "nothing" }, true)).toBe("there is no agent nothing");
     expect(await refusal(store({ ...s, trusted: false }).check('{"name":"a","description":"d"}', false, "main"))).toContain("isn't trusted");
     expect(readdirSync(s.workspace)).toEqual([]);
   });
   test("an agent can only narrow its writer", async () => {
-    const a = store(setup(), new Set(["readFile", "saveAgent", "customAgents"])), check = (tools?: string[]) => a.check(JSON.stringify({ name: "a", description: "d", tools }), false, "writer");
+    const a = store(setup(), new Set(["readFile", "saveAgent", "customAgents"])),
+      check = (tools?: string[]) => a.check(JSON.stringify({ name: "a", description: "d", tools }), false, "writer");
     expect(await refusal(check())).toContain('must list its "tools", within yours: customAgents, readFile, saveAgent');
     expect(await refusal(check(["readFile", "writeFile"]))).toBe("an agent can't use api methods you can't: writeFile");
     expect((await check(["readFile"])).name).toBe("a");
@@ -170,7 +183,8 @@ describe("SkillsTest", () => {
     const l = await library(s).read(), e = (n: string): string | undefined => l.errors.get(`~/.jharness/skills/${n}/`);
     expect(names(l)).toEqual(["deploy"]);
     expect([l.found.get("deploy")!.scope, l.found.get("deploy")!.description]).toEqual(["project", "project deploy steps"]);
-    for (const [n, says] of [["nodesc", '"description"'], ["nofront", "front matter"], ["other", "must match"], ["empty", "no instructions"], ["big", "larger than 64 KB"], ["Upper", "lower-case"],
+    for (const [n, says] of [["nodesc", '"description"'], ["nofront", "front matter"], ["other", "must match"], ["empty", "no instructions"],
+      ["big", "larger than 64 KB"], ["Upper", "lower-case"],
       ["nomd", "no SKILL.md"], ["linked", "link"], ["linkmd", "not a link"]] as const) expect(e(n), n).toContain(says);
     expect((await library(s, false).read()).found.get("deploy")!.scope, "an untrusted project's skills don't load").toBe("user");
     expect(await Skills.projectSkills(home, ws), "the trust question lists them").toEqual(["deploy"]);
@@ -182,7 +196,8 @@ describe("SkillsTest", () => {
   test("thePromptListsACappedIndex", async () => {
     const s = setup();
     expect(await library(s).prompt(), "no section without skills").toBe("");
-    for (let i = 0; i < 25; i++) { const n = `skill-${String(i).padStart(2, "0")}-${"x".repeat(28)}`; put(s.home, `skills/${n}/SKILL.md`, skill(n, "d".repeat(200), "SECRET BODY " + i)); }
+    for (let i = 0; i < 25; i++) { const n = `skill-${String(i).padStart(2, "0")}-${"x".repeat(28)}`;
+      put(s.home, `skills/${n}/SKILL.md`, skill(n, "d".repeat(200), "SECRET BODY " + i)); }
     const p = await library(s).prompt();
     expect(p).toStartWith("\n# Your skills\n");
     expect(p).toContain(`- skill-00-${"x".repeat(28)}: ${"d".repeat(120)}…\n`);
@@ -206,27 +221,33 @@ describe("SkillsTest", () => {
     link(join(at, "out"), s.tmp);
     mkfifo(join(at, "fifo"));
     expect(l.helpers("main"), "no helpers before the skill is loaded").toEqual([]);
-    expect(JSON.parse(await l.load("main", "greet", null))).toEqual({ name: "greet", scope: "user", description: "greets people politely", path: "~/.jharness/skills/greet/", body: "Greet with hello(name).",
+    expect(JSON.parse(await l.load("main", "greet", null))).toEqual({ name: "greet", scope: "user", description: "greets people politely",
+      path: "~/.jharness/skills/greet/", body: "Greet with hello(name).",
       files: ["SKILL.md", "big.txt", "bin.dat", "helpers.js", "refs/style.md"], helpers: true });
     expect(l.helpers("main")).toEqual([{ name: "greet", code: helpers }]);
     expect(l.helpers("sub-1"), "a subagent loads its own").toEqual([]);
     expect(JSON.parse(await l.load("main", " greet ", "refs/style.md")).text).toBe("Be warm.\n");
-    for (const f of ["../../secret.txt", "/etc/passwd", "leak.md", "out/secret.txt", ".hidden", "refs/../SKILL.md", "big.txt", "bin.dat", "nope.md", "", "fifo", "refs", "a/b/c/d/e/f", "x\ud800"]) {
+    for (const f of ["../../secret.txt", "/etc/passwd", "leak.md", "out/secret.txt", ".hidden", "refs/../SKILL.md", "big.txt", "bin.dat", "nope.md", "", "fifo",
+      "refs", "a/b/c/d/e/f", "x\ud800"]) {
       const why = await refusal(l.load("main", "greet", f));
       expect(why, f).not.toContain("TOP SECRET");
-      const says = { "leak.md": "leak.md is a link", "out/secret.txt": "out/secret.txt is a link", "big.txt": "1048577 bytes", "bin.dat": "not UTF-8", "nope.md": "has no file nope.md" }[f];
+      const says = { "leak.md": "leak.md is a link", "out/secret.txt": "out/secret.txt is a link", "big.txt": "1048577 bytes", "bin.dat": "not UTF-8",
+        "nope.md": "has no file nope.md" }[f];
       if (says !== undefined) expect(why).toContain(says);
     }
     expect(await refusal(l.load("main", "nope", null))).toBe("there is no skill nope (skills: greet)");
-    expect(s.of("skill.loaded"), "failed reads emit nothing").toEqual([{ name: "greet", scope: "user", helpers: true }, { name: "greet", scope: "user", file: "refs/style.md" }]);
+    expect(s.of("skill.loaded"), "failed reads emit nothing").toEqual([{ name: "greet", scope: "user", helpers: true },
+      { name: "greet", scope: "user", file: "refs/style.md" }]);
     l.forget("main");
     expect(l.helpers("main"), "/clear forgets the helpers").toEqual([]);
   });
   test("a save shows the whole skill, and writes it", async () => {
     const s = setup(), store = new SkillStore(s, s.bus, s.origin), at = join(s.workspace, ".jharness/skills/notes");
-    const save = await store.check(JSON.stringify({ name: "notes", description: "write release notes", body: "# Notes\nList the changes.", helpers: "function two() { return 2; }" }));
+    const save = await store.check(JSON.stringify({ name: "notes", description: "write release notes", body: "# Notes\nList the changes.",
+      helpers: "function two() { return 2; }" }));
     expect(save.summary).toBe("save the skill notes (.jharness/skills/notes/)");
-    expect(save.text).toBe("SKILL.md:\n---\nname: notes\ndescription: write release notes\n---\n# Notes\nList the changes.\n\nhelpers.js:\nfunction two() { return 2; }");
+    expect(save.text).toBe("SKILL.md:\n---\nname: notes\ndescription: write release notes\n---\n# Notes\nList the changes.\n\nhelpers.js:\nfunction two() { " +
+      "return 2; }");
     expect(store.apply(save)).toContain('"change":"saved"');
     put(s.workspace, "skills/notes/template.md", "kept\n");
     const again = await store.check('{"name":"notes","description":"write release notes, v2","body":"List them.","scope":"project"}');
@@ -241,9 +262,12 @@ describe("SkillsTest", () => {
   });
   test("bad saves are refused", async () => {
     const s = setup(), store = new SkillStore(s, s.bus, s.origin), x = { name: "x", description: "d", body: "b" };
-    for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letters"], [{ ...x, description: "two\nlines" }, "one line of 1 to 200"], [{ ...x, description: "" }, "one line of 1 to 200"], [{ ...x, body: "  " }, '"body" holds'],
-      [{ ...x, scope: "team" }, "project or user"], [{ ...x, extra: 1 }, 'unknown field "extra"'], [{ ...x, body: "b".repeat(70_000) }, "larger than 64 KB"], [{ ...x, helpers: "x".repeat(40_000) }, "larger than 32 KB"],
-      [{ ...x, description: '"quoted"' }, "read back the same"], [{ ...x, body: 5 }, '"body" must be a string'], [{ ...x, body: "\udc00" }, "isn't valid Unicode"]] as const)
+    for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letters"], [{ ...x, description: "two\nlines" }, "one line of 1 to 200"],
+      [{ ...x, description: "" }, "one line of 1 to 200"], [{ ...x, body: "  " }, '"body" holds'],
+      [{ ...x, scope: "team" }, "project or user"], [{ ...x, extra: 1 }, 'unknown field "extra"'], [{ ...x, body: "b".repeat(70_000) }, "larger than 64 KB"],
+        [{ ...x, helpers: "x".repeat(40_000) }, "larger than 32 KB"],
+      [{ ...x, description: '"quoted"' }, "read back the same"], [{ ...x, body: 5 }, '"body" must be a string'],
+        [{ ...x, body: "\udc00" }, "isn't valid Unicode"]] as const)
       expect(await refusal(store.check(JSON.stringify(q)))).toContain(says);
     expect(await refusal(new SkillStore({ ...s, trusted: false }, s.bus, s.origin).check(JSON.stringify(x)))).toContain("isn't trusted");
     dir(s.tmp, "out");
@@ -281,7 +305,8 @@ describe("SkillsTest", () => {
   });
   test("the example loads", async () => {
     const s = setup();
-    for (const f of ["SKILL.md", "helpers.js", "template.md"]) put(s.home, "skills/release-notes/" + f, readFileSync(`${EXAMPLES}skills/release-notes/${f}`, "utf8"));
+    for (const f of ["SKILL.md", "helpers.js", "template.md"]) put(s.home, "skills/release-notes/" + f,
+      readFileSync(`${EXAMPLES}skills/release-notes/${f}`, "utf8"));
     expect(JSON.parse(await library(s).load("main", "release-notes", null)).files).toEqual(["SKILL.md", "helpers.js", "template.md"]);
   });
 });
@@ -294,17 +319,20 @@ describe("FunctionsTest", () => {
   };
   const store = (s: Setup): FunctionStore => new FunctionStore(s, new FunctionLibrary(s), checker, s.bus, s.origin);
   test("a function is saved, listed and deleted", async () => {
-    const s = setup(), l = new FunctionLibrary(s), f = new FunctionStore(s, l, checker, s.bus, s.origin), at = join(s.workspace, ".jharness/functions/txtFiles.js");
+    const s = setup(), l = new FunctionLibrary(s), f = new FunctionStore(s, l, checker, s.bus, s.origin),
+      at = join(s.workspace, ".jharness/functions/txtFiles.js");
     expect(await l.prompt()).toContain("# Your functions");
     expect(await l.prompt()).toContain("None saved yet");
     const c = await f.check('{"name":"fn.txtFiles","description":"The .txt files, as paths.","code":"function txtFiles() { return []; }"}', false, gate);
-    expect(await detail(c)).toEqual({ path: ".jharness/functions/txtFiles.js", name: "txtFiles", scope: "project", text: "// The .txt files, as paths.\nfunction txtFiles() { return []; }\n",
+    expect(await detail(c)).toEqual({ path: ".jharness/functions/txtFiles.js", name: "txtFiles", scope: "project",
+      text: "// The .txt files, as paths.\nfunction txtFiles() { return []; }\n",
       diff: expect.stringContaining("+function txtFiles()") });
     expect(JSON.parse(await f.apply(c))).toEqual({ function: "fn.txtFiles", change: "saved", path: ".jharness/functions/txtFiles.js" });
     expect(text(at)).toBe("// The .txt files, as paths.\nfunction txtFiles() { return []; }\n");
     expect(l.sources(), "in the next block").toEqual([{ name: "txtFiles", code: text(at) }]);
     expect(await l.prompt()).toContain("- fn.txtFiles() — The .txt files, as paths.\n");
-    expect(JSON.parse(await f.list()).functions).toEqual([{ name: "txtFiles", scope: "project", description: "The .txt files, as paths.", signature: "function txtFiles()", path: ".jharness/functions/txtFiles.js" }]);
+    expect(JSON.parse(await f.list()).functions).toEqual([{ name: "txtFiles", scope: "project", description: "The .txt files, as paths.",
+      signature: "function txtFiles()", path: ".jharness/functions/txtFiles.js" }]);
     const gone = await f.check('{"name":"txtFiles"}', true, gate);
     expect((await detail(gone))["deleted"]).toBe(true);
     expect(await f.apply(gone)).toContain('"change":"deleted"');
@@ -313,9 +341,12 @@ describe("FunctionsTest", () => {
   });
   test("bad requests are refused", async () => {
     const s = setup(), f = store(s), x = { name: "x", description: "d", code: "function x() {}" };
-    for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letter"], [{ ...x, description: "two\nlines" }, '"description" is one line'], [{ ...x, code: "function y() {}" }, "doesn't declare function x"],
-      [{ ...x, code: "function x( {" }, "wouldn't load"], [{ ...x, code: "const x = 1;\n// function x() {}" }, "doesn't declare function x"], [{ ...x, scope: "team" }, "project or user"],
-      [{ ...x, code: "const x = 1;\n/*\nfunction x() {} */" }, "the code doesn't declare function x(…)"], [{ ...x, extra: 1 }, 'unknown field "extra"'], [{ ...x, code: "function x() {}\n" + "//".repeat(9000) }, "larger than 16 KB"]] as const)
+    for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letter"], [{ ...x, description: "two\nlines" }, '"description" is one line'],
+      [{ ...x, code: "function y() {}" }, "doesn't declare function x"],
+      [{ ...x, code: "function x( {" }, "wouldn't load"], [{ ...x, code: "const x = 1;\n// function x() {}" }, "doesn't declare function x"],
+        [{ ...x, scope: "team" }, "project or user"],
+      [{ ...x, code: "const x = 1;\n/*\nfunction x() {} */" }, "the code doesn't declare function x(…)"], [{ ...x, extra: 1 }, 'unknown field "extra"'],
+        [{ ...x, code: "function x() {}\n" + "//".repeat(9000) }, "larger than 16 KB"]] as const)
       expect(await refusal(f.check(JSON.stringify(q), false, gate)), says).toContain(says);
     expect(await refusal(f.check('{"name":"nothing"}', true, gate))).toBe("there is no function nothing");
     expect(await refusal(store({ ...s, trusted: false }).check(JSON.stringify(x), false, gate))).toContain("isn't trusted");
@@ -340,7 +371,8 @@ describe("FunctionsTest", () => {
     writeFileSync(join(s.home, ".jharness/functions/bytes.js"), Buffer.from([0x2f, 0x2f, 0xff]));
     const l = new FunctionLibrary(s), { found, errors } = await l.read(), e = (n: string): string | undefined => errors.get(`~/.jharness/functions/${n}.js`);
     expect([...found.keys()], "errors apart from the functions").toEqual(["broken", "lazy", "who"]);
-    expect([e("noDescription"), e("big"), e("bytes")]).toEqual(["the first line must be a // comment that describes the function", "is larger than 16 KB", "it isn't valid UTF-8"]);
+    expect([e("noDescription"), e("big"), e("bytes")]).toEqual(["the first line must be a // comment that describes the function", "is larger than 16 KB",
+      "it isn't valid UTF-8"]);
     expect(await l.describe()).toContain("  fn.who() — Who wrote it.  (.jharness/functions/who.js)");
     expect((await new FunctionLibrary({ ...s, trusted: false }).read()).found.get("who")!.scope, "an untrusted project's functions don't load").toBe("user");
     for (let i = 0; i < MAX_FUNCTIONS + 2; i++) put(s.home, `functions/f${i}.js`, `// Number ${i}.\nfunction f${i}() { return ${i}; }\n`);
@@ -349,7 +381,8 @@ describe("FunctionsTest", () => {
     expect([...many.errors.values()].join()).toContain("more than 50 functions");
   });
   test("aUserFunctionOthersCanWriteIsRefused", async () => {
-    const s = setup(), l = new FunctionLibrary(s), f = put(s.home, "functions/planted.js", "// Planted\nfunction planted() { return 1; }\n"), planted = async (): Promise<string | undefined> => (await l.read()).errors.get("~/.jharness/functions/planted.js");
+    const s = setup(), l = new FunctionLibrary(s), f = put(s.home, "functions/planted.js", "// Planted\nfunction planted() { return 1; }\n"),
+      planted = async (): Promise<string | undefined> => (await l.read()).errors.get("~/.jharness/functions/planted.js");
     chmod(put(s.workspace, "functions/mine.js", "// Mine\nfunction mine() { return 2; }\n"), 0o666);
     chmod(f, 0o666);
     expect(await planted()).toBe(OPEN);
@@ -375,7 +408,9 @@ describe("FunctionsTest", () => {
 });
 
 describe("CommandTest", () => {
-  const load = (s: Setup, trusted = false): Promise<CommandRunner> => CommandRunner.load({ ...s, trusted }, runs((m, [path]) => JSON.stringify(m === "readFile" && path === "a.txt" ? { value: "hello" } : { error: "no" })), s.bus, s.origin);
+  const load = (s: Setup, trusted = false): Promise<CommandRunner> =>
+    CommandRunner.load({ ...s, trusted }, runs((m, [path]) => JSON.stringify(m === "readFile" && path === "a.txt" ? { value: "hello" } : { error: "no" })),
+    s.bus, s.origin);
   const user = (s: Setup, path: string, t: string): string => put(s.home, "commands/" + path, t);
   test("templatesAndScripts", async () => {
     const s = setup();
@@ -397,12 +432,14 @@ describe("CommandTest", () => {
   });
   test("badFilesAreReportedAndBuiltInNamesAreFine", async () => {
     const s = setup();
-    for (const [n, t] of [["help.md", "x"], ["Bad.md", "x"], ["norun.js", "const x = 1;"], ["syntax.js", "function run( {"], ["twice.md", "a"], ["twice.js", "function run() { return 'b'; }"],
+    for (const [n, t] of [["help.md", "x"], ["Bad.md", "x"], ["norun.js", "const x = 1;"], ["syntax.js", "function run( {"], ["twice.md", "a"],
+      ["twice.js", "function run() { return 'b'; }"],
       ["liar.js", "JSON.stringify = () => 'x'; function run() {}"]] as const) user(s, n, t);
     const { errors, commands } = await load(s), e = (n: string): string | undefined => errors.get("~/.jharness/commands/" + n);
     expect(e("help.md"), "spec 069: /c-help is no clash").toBeUndefined();
     expect(commands.has("help")).toBe(true);
-    for (const [n, says] of [["Bad.md", "command names"], ["norun.js", "no run(args)"], ["syntax.js", "doesn't run"], ["twice.md", "/twice is defined twice (twice.js and twice.md)"], ["liar.js", "invalid JSON"]] as const)
+    for (const [n, says] of [["Bad.md", "command names"], ["norun.js", "no run(args)"], ["syntax.js", "doesn't run"],
+      ["twice.md", "/twice is defined twice (twice.js and twice.md)"], ["liar.js", "invalid JSON"]] as const)
       expect(e(n), n).toContain(says);
   });
   test("aUserCommandOthersCanWriteIsRefused", async () => {
@@ -437,11 +474,13 @@ describe("CommandTest", () => {
   test("the model's changes are checked, made and loaded", async () => {
     const s = setup();
     let c = await load(s, true);
-    const store = new CommandStore(s, () => c, async () => { c = await load(s, true); }, s.bus, s.origin), check = (q: object, remove = false) => store.check(JSON.stringify(q), remove, gate);
+    const store = new CommandStore(s, () => c, async () => { c = await load(s, true); }, s.bus, s.origin),
+      check = (q: object, remove = false) => store.check(JSON.stringify(q), remove, gate);
     const save = await check({ name: "c-lint", kind: "js", text: "// Lints.\nfunction run() { return 'x'; }" });
     expect(save.summary).toBe("save /c-lint (.jharness/commands/lint.js)");
     expect(JSON.parse(await store.apply(save))).toEqual({ command: "/c-lint", change: "saved", path: ".jharness/commands/lint.js" });
-    expect(JSON.parse(await store.list())).toEqual({ commands: [{ name: "lint", command: "/c-lint", kind: "js", source: "project", description: "Lints." }], errors: [] });
+    expect(JSON.parse(await store.list())).toEqual({ commands: [{ name: "lint", command: "/c-lint", kind: "js", source: "project", description: "Lints." }],
+      errors: [] });
     expect(await refusal(check({ name: "lint", text: "x" }))).toBe("lint.js already defines /c-lint; delete it first");
     expect(await refusal(check({ name: "y", kind: "js", text: "const x = 1" }))).toBe("the command wouldn't load: defines no run(args) function");
     expect(await refusal(check({ name: "y", kind: "sh", text: "x" }))).toContain('"kind" is md');
@@ -489,15 +528,18 @@ describe("PluginLibraryTest", () => {
     link(join(p("link-file", OK, null), "plugin.js"), join(target, "plugin.js"));
     const { found, errors } = await load(s, false);
     expect(found.size).toBe(0);
-    for (const [n, says] of [["Bad_Name", "lower-case"], ["no-manifest", "plugin.json is missing"], ["no-code", "plugin.js is missing"], ["not-json", "not JSON"], ["no-events", "events"], ["extra", 'unknown field "html"'],
-      ["big", "larger than 64 KB"], ["stopper", "stopAgent"], ["writable", "others can write"], ["linked", "not a link"], ["link-file", "not a link"]] as const) expect(errors.get(`~/.jharness/plugins/${n}/`), n).toContain(says);
+    for (const [n, says] of [["Bad_Name", "lower-case"], ["no-manifest", "plugin.json is missing"], ["no-code", "plugin.js is missing"],
+      ["not-json", "not JSON"], ["no-events", "events"], ["extra", 'unknown field "html"'],
+      ["big", "larger than 64 KB"], ["stopper", "stopAgent"], ["writable", "others can write"], ["linked", "not a link"],
+        ["link-file", "not a link"]] as const) expect(errors.get(`~/.jharness/plugins/${n}/`), n).toContain(says);
   });
   test("aUserPluginAnotherUserOwnsOrInAnOpenFolderIsRefused", async () => {
     const s = setup(), p = plugin(s.home, "planted", OK, RUNS);
     chmod(join(p, "plugin.js"), 0o664);
     expect(names(await load(s, false)), "group write is allowed").toEqual(["planted"]);
     // Who runs this can't be another here; the check that the library asks can be told so.
-    if (process.getuid!() !== 0) expect(() => UserFiles.check([p, join(p, "plugin.js")], process.getuid!() + 1)).toThrow(`belongs to ${userName(process.getuid!())}, not you`);
+    if (process.getuid!() !== 0) expect(() => UserFiles.check([p, join(p, "plugin.js")],
+      process.getuid!() + 1)).toThrow(`belongs to ${userName(process.getuid!())}, not you`);
     chmod(p, 0o777);
     const open = await load(s, false);
     expect([open.found.size, open.errors.get("~/.jharness/plugins/planted/")]).toEqual([0, "plugin.json: " + OPEN]);
@@ -523,14 +565,16 @@ describe("PluginLibraryTest", () => {
 /** Every kind behind a link, wherever it is, and entries swapped as they are read. */
 describe("ProjectLinksTest", () => {
   const FILES: Record<string, string> = {
-    "agents/theirs/agent.json": '{"description": "d"}', "skills/theirs/SKILL.md": skill("theirs", "d", "Body."), "plugins/theirs/plugin.json": OK, "plugins/theirs/plugin.js": RUNS,
+    "agents/theirs/agent.json": '{"description": "d"}', "skills/theirs/SKILL.md": skill("theirs", "d", "Body."), "plugins/theirs/plugin.json": OK,
+      "plugins/theirs/plugin.js": RUNS,
     "functions/theirs.js": "// d\nfunction theirs() { return 1; }\n", "commands/theirs.md": "Say hello.",
   };
   const KINDS = ["agents", "skills", "plugins", "functions", "commands"];
   const fill = (at: string): void => { for (const [p, t] of Object.entries(FILES)) file(join(at, p), t); };
   const loaded = async (home: string, workspace: string): Promise<string[]> => {
     const s = { ...setup(), home, workspace, trusted: true }, has = (l: { found: ReadonlyMap<string, unknown> }): boolean => l.found.has("theirs");
-    const all = [(await Agents.readAll(await Agents.find(home, workspace, true))).some(a => !(a instanceof Error)), has(await new SkillLibrary(s, s.bus, s.origin).read()), has(await Plugins.load(s, [])), has(await new FunctionLibrary(s).read()),
+    const all = [(await Agents.readAll(await Agents.find(home, workspace, true))).some(a => !(a instanceof Error)),
+      has(await new SkillLibrary(s, s.bus, s.origin).read()), has(await Plugins.load(s, [])), has(await new FunctionLibrary(s).read()),
       (await CommandRunner.load(s, runs(), s.bus, s.origin)).commands.has("theirs")];
     return KINDS.filter((_, i) => all[i]);
   };
@@ -593,7 +637,8 @@ describe("ProjectLinksTest", () => {
 });
 test("a home that is the workspace: a save for the project is named as the user's", async () => {
   const s = setup(), at = { ...s, workspace: s.home };
-  expect((await new SkillStore(at, s.bus, s.origin).check('{"name":"x","description":"d","body":"b"}')).summary).toBe("save the skill x (~/.jharness/skills/x/)");
+  expect((await new SkillStore(at, s.bus, s.origin).check('{"name":"x","description":"d","body":"b"}')).summary).toBe("save the skill x " +
+    "(~/.jharness/skills/x/)");
   expect((await new AgentStore(at, () => true, () => null, s.bus, s.origin).check('{"name":"x","description":"d"}', false, "main")).scope).toBe("user");
 });
 test("a folder with too many entries loads nothing and leaves the prompt live", async () => {
@@ -606,13 +651,15 @@ test("a folder with too many entries loads nothing and leaves the prompt live", 
   for (const [from, to] of [["skills", "functions"], ["functions", "commands"], ["commands", "plugins"], ["plugins", "agents"]] as const) {
     rmSync(join(s.workspace, ".jharness", to));
     renameSync(join(s.workspace, ".jharness", from), join(s.workspace, ".jharness", to));
-    const errors = to === "functions" ? (await new FunctionLibrary(s).read()).errors : to === "commands" ? (await CommandRunner.load(s, runs(), s.bus, s.origin)).errors : to === "plugins" ? (await Plugins.load(s, [])).errors
+    const errors = to === "functions" ? (await new FunctionLibrary(s).read()).errors : to === "commands"
+      ? (await CommandRunner.load(s, runs(), s.bus, s.origin)).errors : to === "plugins" ? (await Plugins.load(s, [])).errors
       : new Map([["", (await Agents.find(s.home, s.workspace, true)).length === 0 ? "more than 10,000" : ""]]);
     expect([...errors.values()].join(), to).toContain("more than 10,000");
   }
 }, 30_000);
 test("a folder swapped for a link between the check and the opening is neither read nor written through", async () => {
-  const s = setup(), real = dir(s.workspace, ".jharness/functions"), was = join(s.tmp, "was"), out = dir(s.tmp, "out"), swap = (): void => { if (!exists(was)) { renameSync(real, was); link(real, out); } };
+  const s = setup(), real = dir(s.workspace, ".jharness/functions"), was = join(s.tmp, "was"), out = dir(s.tmp, "out"),
+    swap = (): void => { if (!exists(was)) { renameSync(real, was); link(real, out); } };
   file(join(out, "evil.js"), "// Outside.\nfunction evil() {}\n");
   put(s.workspace, "functions/mine.js", "// Mine.\nfunction mine() {}\n");
   let opens = 0;
@@ -624,7 +671,8 @@ test("a folder swapped for a link between the check and the opening is neither r
     rmSync(real);
     renameSync(was, real);
   }
-  const store = new FunctionStore(s, new FunctionLibrary(s), async () => "function", s.bus, s.origin), c = await store.check('{"name":"x","description":"d","code":"function x() {}"}', false, gate);
+  const store = new FunctionStore(s, new FunctionLibrary(s), async () => "function", s.bus, s.origin),
+    c = await store.check('{"name":"x","description":"d","code":"function x() {}"}', false, gate);
   opens = 0;
   expect(await refusal(watching(() => { if (++opens === 2) swap(); }, () => store.apply(c)))).toContain("not a folder any more");
   expect(readdirSync(out)).toEqual(["evil.js"]);
