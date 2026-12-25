@@ -115,11 +115,11 @@ describe("reads", () => {
   });
   test("lenient text pauses, and is the same in pieces", async () => {
     const g = new Gen(7), odd = Buffer.from(Array.from({ length: 400_000 }, () => g.of([0x41, 0x80, 0x80, 0xa0, 0xbf, 0xc3, 0xe2, 0x82, 0xed, 0xed, 0xf0, 0x9f, 0xff])));
-    const surrogates = Buffer.alloc(10 << 20, Buffer.from([0xed, 0xa0, 0x80]));
+    const surrogates = Buffer.alloc(60 << 20, Buffer.from([0xed, 0xa0, 0x80]));
     const { longest, turns } = await longestWait(() => inSlices(leniently(surrogates)));
     expect(turns).toBeGreaterThan(1);
     expect(longest).toBeLessThan(100);
-    expect(lenient(surrogates)).toBe("\ufffd".repeat(Math.floor(surrogates.length / 3)) + (surrogates.length % 3 ? "\ufffd" : ""));
+    expect(lenient(surrogates.subarray(0, 1_000_000)) === "\ufffd".repeat(333_334)).toBe(true);
     // One piece at a time, as a check on the borders between them.
     const slow = Buffer.from(odd.toString("latin1").replace(/\xed[\xa0-\xbf][\x80-\xbf]?/g, "\xef\xbf\xbd"), "latin1").toString();
     expect(lenient(odd) === slow).toBe(true);

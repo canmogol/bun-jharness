@@ -479,7 +479,7 @@ describe("Checkpoints", () => {
     expect(readFileSync(join(root, "1/blobs/7")).equals(BIG)).toBe(true);
   });
   test("an undo of large files leaves the thread free", async () => {
-    await shrunk(6);
+    await shrunk(16);
     const { longest, turns } = await longestWait(async () => expect((await cp.restore(0, false)).done).toBe(true));
     expect(readFileSync(at("b5")).equals(BIG)).toBe(true);
     expect(turns).toBeGreaterThan(5);

@@ -63,7 +63,7 @@ describe("unified", () => {
   const worst: [string, string, string][] = [
     ["two kinds of lines", few(1, 2), few(2, 2)], ["thirty kinds of lines", few(1, 30), few(2, 30)],
     ["nothing in common", lines(5000, i => "a" + i), lines(5000, i => "b" + i)], ["the other way round", lines(5000, i => "a" + i), lines(5000, i => "a" + (4999 - i))],
-    ["ten megabytes", lines(200_000, i => "a line of some length, here " + i), lines(200_000, i => "a line of some length, here " + (i % 97 === 0 ? -i : i))],
+    ["forty megabytes", lines(1_000_000, i => "a line of some length, here " + i), lines(1_000_000, i => "a line of some length, here " + (i % 997 === 0 ? -i : i))],
   ];
   // The limit is about 20 ms; other tests and the garbage collector take some of the time too.
   test.each(worst)("leaves the thread free: %s", async (_, a, b) => {
