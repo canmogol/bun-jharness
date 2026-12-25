@@ -28,7 +28,7 @@ bun check && bun test ./test
 - Java's `isBlank`, `strip`, `split` and case folding differ from `trim`, `split` and `toLowerCase`. `split(",")` in Java drops empty strings at the end.
 - Java compares strings by UTF-16 unit, as `<` does here; `localeCompare` is something else.
 - Class intersections (`v` flag) take 30 ms to compile. Use a lookahead.
-- `JSON.parse` keeps the last of two equal keys, as Jackson does, but rejects text after the value, and turns big integers into doubles. Where a number's text matters, keep the text.
+- `JSON.parse` keeps the last of two equal keys, as Jackson does, but rejects text after the value, has no depth limit and turns big integers into doubles. Use `events/json.ts`: `parse` and `write` for values, `parseExact` where a number's text or the order of names matters.
 - A plain object takes `__proto__` as a key. For names from outside use a `Map` or `Object.create(null)`.
 - `Bun.spawn` inherits the environment unless `env` is given. Always give it.
 - Bun reads `.env` and `bunfig.toml` from the current folder when it runs a script. Built programs have that off; tests that start `bun` in a folder must know it.

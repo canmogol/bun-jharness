@@ -12,8 +12,8 @@ const isLevel = (v: unknown): v is Level => (LEVELS as readonly unknown[]).inclu
 export const shows = (choice: string | null, level: string | null): boolean =>
   (isLevel(level) ? LEVELS.indexOf(level) : 3) <= (isLevel(choice) ? LEVELS.indexOf(choice) : 1);
 
-/** As Jackson's asBoolean: also a whole number that isn't 0 and the text "true". */
-const truthy = (v: unknown): boolean => v === true || Number.isInteger(v) && v !== 0 || typeof v === "string" && v.trim() === "true";
+/** As Jackson's asBoolean: also a whole number that isn't 0 and the text "true". From 1e21 on a number is a double (see `write`). */
+const truthy = (v: unknown): boolean => v === true || Number.isInteger(v) && v !== 0 && Math.abs(v as number) < 1e21 || typeof v === "string" && v.trim() === "true";
 const has = (v: unknown): boolean => v !== undefined && v !== null;
 
 type Rule = Level | ((b: Fields) => Level);

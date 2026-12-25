@@ -12,3 +12,9 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Hard memory limit | Always | Linux with a systemd user session only | D-302 |
 | `engine.IsolateMemoryProtection` setting | Used | Accepted, no effect | D-301 |
 | File names that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
+| Times in logs | Microseconds or nanoseconds | Milliseconds, in the same format (`2026-01-01T00:00:00.120Z`, no fraction when it is zero) | The clock here gives milliseconds; both versions read both |
+| Numbers and names in a guest's or plugin's event | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
+| Reading JSON | Refuses numbers over 1,000 digits and strings over 20 million characters | Reads them | Nothing depends on it |
+| Notices about a log that can't be written | Java's wording, at times with the path twice | The system's words once | Another runtime |
+| Browser view: an error in the host's own code | The connection ends | `500 internal error`, with the same headers | A browser shows it better than a dropped connection |
+| Browser view: requests Bun can't parse (two `Host` headers, an unknown method) | Judged by the viewer | Refused by Bun with 400 or 501 before the viewer sees them | Another server |
