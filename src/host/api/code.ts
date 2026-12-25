@@ -3,7 +3,6 @@
 // through checkpoints and file.changed, or not at all. An action's command is asked as a build, and each edit that the server sends while it runs is checked
 // and asked again.
 import { utf8, type Fields } from "../../events/json.ts";
-import * as F from "../../events/files.ts";
 import * as P from "../../events/paths.ts";
 import { Breath } from "../../events/slices.ts";
 import { Failed, type CommandResult, type Edit, type Uses } from "../../lsp/codeedits.ts";
@@ -98,7 +97,7 @@ const refused = (c: Call, op: string, server: string | null, via: "edit" | "appl
 /** The policy's word on a file of a plan, asked as editFile and moveFile ask for theirs; a path through a link isn't the plan's file. */
 function allowed(c: Call, f: FileChange): Target | null {
   const t = f.after === null ? c.s.files.delete(f.path) : c.s.files.write(f.path);
-  return t.mounted || t.path !== f.path ? null : t;
+  return t.path === f.path ? t : null;
 }
 /** Every file of a plan checked: in the workspace, not through a link, not denied, not under .jharness/, not in a mount, small enough for /undo. */
 async function checkPlan(c: Call, plan: Plan): Promise<Checked[]> {
@@ -214,26 +213,12 @@ async function serverEdit(c: Call, e: Edit, edit: Json, done: { edits: number })
 
 /** Why a file of a checked plan may not be written now, or null: the checks of `checkPlan` again, and its text must be what the plan was made from. */
 async function recheck(c: Call, f: Checked): Promise<string | null> {
-  try { if (!allowed(c, f) || !plainPath(c.root, f.path)) return f.rel + " goes through a link now; nothing was written"; }
+  try { if (!allowed(c, f)) return f.rel + " goes through a link now; nothing was written"; }
   catch (e) { return `${f.rel} can't be written now (${c.said(e)}); nothing was written`; }
   let now: string | null | undefined;
   try { now = await read(c.root, f.path, Infinity); }
   catch (e) { if (!(e instanceof Refused)) throw e; }
   return now === f.before ? null : f.rel + " changed while the edit waited; nothing was written; ask the server again";
-}
-/** Whether no folder between the root and the file is a link, and the nearest existing one is where the path says. */
-function plainPath(root: string, file: string): boolean {
-  const parent = P.parent(file);
-  if (parent === null || !P.startsWith(parent, root)) return false;
-  let existing = root;
-  for (const name of P.names(P.relativize(root, parent))) {
-    const next = P.resolve(existing, name);
-    if (F.isLink(next)) return false;
-    if (!F.isThere(next)) break;
-    existing = next;
-  }
-  try { return F.toRealPath(existing) === existing; }
-  catch { return false; }
 }
 
 /**
@@ -276,10 +261,12 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
       await checkpoints?.afterChange(c.turn, f.path);
     }
   } catch (x) {
-    const left = await putBack(c, touched, permissions), swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
+    const { left, others } = await putBack(c, touched, permissions), swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
     if (swapped) refused(c, e.op, e.server, "edit", why);
-    throw new ApiError(`IOException: couldn't write the edit (${swapped ? "refused: " : ""}${why}); ${left.length === 0 ? "the files it touched were put back"
-      : `these couldn't be put back: ${left.join(", ")}; /undo has their checkpoints`}`);
+    throw new ApiError(`IOException: couldn't write the edit (${swapped ? "refused: " : ""}${why}); ${left.length > 0
+      ? `these couldn't be put back: ${left.join(", ")}; /undo has their checkpoints`
+      : others.length > 0 ? "the other files it touched were put back" : "the files it touched were put back"}${others.length === 0 ? ""
+      : `; someone else changed these after the edit wrote them, so they were left with both changes: ${others.join(", ")}`}`);
   }
   for (const f of written(all))
     c.publish("file.changed", { path: f.rel, diff: await Diffs.unified(f.rel, f.movedFrom !== null ? null : f.before, f.after) });
@@ -291,10 +278,18 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
   await c.s.code!.applied(e, { changes: all, edits: 0 });
   applied(c, e, all);
 }
-/** Puts every touched file back as it was before the plan, then records it in the checkpoint; gives those that it couldn't. */
-async function putBack(c: Call, touched: readonly Checked[], permissions: ReadonlyMap<string, number>): Promise<string[]> {
-  const left: string[] = [];
+/**
+ * Puts every touched file back as it was before the plan, then records it in the checkpoint. One that doesn't hold what this edit wrote any more has another
+ * agent's or the user's work in it, and stays. Gives those that it couldn't put back, and those that it left to others.
+ */
+async function putBack(c: Call, touched: readonly Checked[], permissions: ReadonlyMap<string, number>): Promise<{ left: string[]; others: string[] }> {
+  const left: string[] = [], others: string[] = [];
   for (const f of touched.toReversed()) {
+    try { holds(c, f.path, f.rel, f.after === null ? null : utf8(f.after)); }
+    catch {
+      others.push(f.rel);
+      continue;
+    }
     try {
       const there = Plain.exists(f.path);
       if (f.before !== null) Plain.write(c.root, f.path, utf8(f.before), !there, { permissions: permissions.get(f.path) ?? null });
@@ -306,7 +301,7 @@ async function putBack(c: Call, touched: readonly Checked[], permissions: Readon
     // The file is back; only the checkpoint's record of it may be old, and /undo then asks before it restores the file.
     try { await c.s.checkpoints?.afterChange(c.turn, f.path); } catch { /* as said */ }
   }
-  return left;
+  return { left, others };
 }
 function applied(c: Call, e: Edit, all: readonly Checked[]): void {
   const files = written(all);

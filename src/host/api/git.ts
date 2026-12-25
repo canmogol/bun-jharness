@@ -34,7 +34,6 @@ class GitUndo implements Git.Undo {
       if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.push(t.path);
       this.#files.push(t.path);
     }
-    this.c.live();
   }
   /** Records what git left. */
   async done(): Promise<void> {
@@ -51,6 +50,7 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   if (op === "clone") files.write(git.cloneTarget(a));
   // Spec 114: staging and unstaging only record files as they are, so project configuration may be staged.
   const stages = op === "add" || op === "restore" && asBool(a["staged"]), turn = pacer();
+  Git.checkCount(a["paths"]);
   for (const p of items(a["paths"])) {
     await turn();
     c.live();
@@ -64,7 +64,6 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   return c.run(kind, asked.text, a, async () => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
     if (kind === "git-write") await checkpoints?.touchedGit(c.turn, op === "switch" && asBool(a["update"]) ? "switch with update" : op);
-    c.live();
     let r: ProcessResult;
     // The question comes along: git does what it said, or nothing.
     try { r = await c.outside(() => git.run(a, hidden, undo, asked)); }

@@ -26,6 +26,9 @@ const MAX_SHOWN = 100;
 const MAX_NOTED = 20, MAX_SYMBOLS = 30;
 /** How often a rename is asked again because its answer named files the server didn't have open. */
 const MAX_ASKED_AGAIN = 2;
+/** The most characters of a title, which goes into questions, events and results; the longest name of a command, whose saved rule is by its name. */
+const MAX_TITLE = 500, MAX_COMMAND = 500;
+const titled = (s: string): string => s.length > MAX_TITLE ? s.slice(0, MAX_TITLE) + "…" : s;
 /** The longest name that is looked for in a text. */
 const MAX_WORD = 1000;
 
@@ -253,11 +256,11 @@ export class CodeEdits {
     const r = await ask(srv, "textDocument/codeAction", actionParams(file, { start, end }, here, only)), all = Array.isArray(r) ? r : [];
     const actions: Fields[] = [];
     for (const a of all.slice(0, MAX_ACTIONS)) {
-      const command = at(a, "command"), bare = typeof command === "string", title = asText(at(a, "title"), "(untitled)");
+      const command = at(a, "command"), bare = typeof command === "string", title = titled(asText(at(a, "title"), "(untitled)"));
       actions.push({
-        id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : asText(at(a, "kind"), ""), preferred: asBool(at(a, "isPreferred")),
+        id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : titled(asText(at(a, "kind"), "")), preferred: asBool(at(a, "isPreferred")),
         diagnostics: await inSlices(shown(items(at(a, "diagnostics")), MAX_SHOWN)), edit: !bare && has(a, "edit"), command: bare || command instanceof Map,
-        ...has(a, "disabled") && { disabled: asText(at(a, "disabled", "reason"), "disabled") },
+        ...has(a, "disabled") && { disabled: titled(asText(at(a, "disabled", "reason"), "disabled")) },
       });
     }
     return {
@@ -294,7 +297,7 @@ export class CodeEdits {
   }
   /** A code action (or a bare command) as an edit: its `edit` planned, its `command` kept to run after. */
   async #fromAction(op: Edit["op"], srv: LspServer, a: Exact): Promise<Edit> {
-    const title = asText(at(a, "title"), op), command = at(a, "command");
+    const title = titled(asText(at(a, "title"), op)), command = at(a, "command");
     if (typeof command === "string") return edit(op, title, NONE, await commandOf(srv, a), srv);
     const p = await this.#plan(srv, at(a, "edit"));
     return edit(op, title, p, command instanceof Map ? await commandOf(srv, command) : undefined, srv);
@@ -347,7 +350,7 @@ const listed = (some: readonly string[], all = some.length): string => some.slic
   + (all > MAX_NOTED ? ` and ${all - MAX_NOTED} more` : "");
 const edit = (op: Edit["op"], title: string, p: Plan, command: Json, by: LspServer): Edit => {
   const commandName = command === undefined ? null : asText(at(command, "command"));
-  const commandTitle = commandName === null ? null : asText(at(command, "title"), commandName);
+  const commandTitle = commandName === null ? null : titled(asText(at(command, "title"), commandName));
   return { op, server: by.config.name, title, plan: p, unchanged: [], note: null, commandName, commandTitle, command, by };
 };
 /** At most so many diagnostics as an action's list has them. */
@@ -390,6 +393,8 @@ async function resolved(srv: LspServer, a: Exact): Promise<Exact> {
 async function commandOf(srv: LspServer, c: Exact): Promise<Exact> {
   const name = asText(at(c, "command"), ""), p = at(srv.capabilities, "executeCommandProvider"), list = at(p, "commands");
   if (name === "") throw new Failed("the action's command has no name");
+  // Not cut: a saved rule allows a command by its name.
+  if (name.length > MAX_COMMAND) throw new Failed(`${label(srv.config)} offered a command whose name has ${name.length} characters (at most ${MAX_COMMAND})`);
   if (!(p instanceof Map)) throw new Failed(`${label(srv.config)} offered command ${name} but doesn't run commands (executeCommandProvider)`);
   if (Array.isArray(list) && await inSlices(finding(list, n => asText(n) === name)) === undefined)
     throw new Failed(`${label(srv.config)} offered command ${name}, which isn't among the commands it runs`);

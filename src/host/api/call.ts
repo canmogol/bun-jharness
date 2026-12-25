@@ -6,7 +6,7 @@
 import type { Clock } from "../../engine/engine.ts";
 import type { Origin } from "../../events/bus.ts";
 import { EventError, type HostType } from "../../events/eventtypes.ts";
-import { isObject, JsonError, parseInSlices, writing, type Fields } from "../../events/json.ts";
+import { isObject, JsonError, parse, parsing, plainly, writing, type Exact, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
 import { code, FileError, NotAFile, NotTheFileChecked } from "../../events/safefs.ts";
 import { reason } from "../../events/files.ts";
@@ -26,6 +26,8 @@ export class ApiError extends Error {}
 
 /** The longest text one call returns, in UTF-16 units. As JSON it may be six times as long, which the engine still takes. */
 export const MAX_VALUE = 16 << 20;
+/** The most fields of a request object; no method knows more than a few. */
+const MAX_FIELDS = 1000;
 
 /** JSON text of a value of any size, made in slices. */
 export const json = async (v: unknown): Promise<string> => (await inSlices(writing(v))).join("");
@@ -137,7 +139,10 @@ export class Call {
   /** The request object of a call, sent as JSON; none is an empty one. */
   async args(text: string | null): Promise<Fields> {
     if (text === null || text === "undefined" || text === "null" || P.isBlank(text)) return {};
-    const v = await parseInSlices(text, this.signal);
+    const e = text.length <= CHUNK ? parse(text) : await inSlices(parsing(text), this.signal);
+    // Refused by its size, as each method goes through the names.
+    if (e instanceof Map && e.size > MAX_FIELDS) throw new ApiError(`the request has ${e.size} fields; a call takes up to ${MAX_FIELDS}`);
+    const v = text.length <= CHUNK ? e : await inSlices(plainly(e as Exact), this.signal);
     if (!isObject(v)) throw new JsonError("expected a JSON object");
     return v;
   }
