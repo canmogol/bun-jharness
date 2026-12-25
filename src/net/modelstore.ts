@@ -32,12 +32,15 @@ export const sizeText = (m: LocalModel): string => Math.round(m.bytes / 1_000_00
 
 export const LAYA: LocalModel = {
   name: "laya", file: "laya-q8_0.gguf", url: "https://huggingface.co/ggml-org/Laya-GGUF/resolve/845f314dd047fc2444a5289a4d50c1e1d59e27e1/Laya-Q8_0.gguf",
-  sha256: "c06528c5746d3bb8baa72a27938be95abbfd0b226f8471e8a9e365ed0bb066d2", bytes: 449_397_600, license: "Apache-2.0", source: "https://huggingface.co/ggml-org/Laya-GGUF",
+  sha256: "c06528c5746d3bb8baa72a27938be95abbfd0b226f8471e8a9e365ed0bb066d2", bytes: 449_397_600, license: "Apache-2.0",
+    source: "https://huggingface.co/ggml-org/Laya-GGUF",
   description: "Laya Q8_0, a ModernBERT decision model (421M parameters), for the local action reviewer",
 };
 export const WHISPER_BASE_EN: LocalModel = {
-  name: "whisper-base-en", file: "ggml-base.en.bin", url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
-  sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", bytes: 147_964_211, license: "MIT", source: "https://huggingface.co/ggerganov/whisper.cpp",
+  name: "whisper-base-en", file: "ggml-base.en.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
+  sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", bytes: 147_964_211, license: "MIT",
+    source: "https://huggingface.co/ggerganov/whisper.cpp",
   description: "Whisper base.en (74M parameters) for whisper.cpp, for dictation on the prompt (Ctrl+G)",
 };
 export const MODELS: readonly LocalModel[] = [LAYA, WHISPER_BASE_EN];
@@ -116,7 +119,8 @@ async function open(client: HttpClient, from: string, signal?: AbortSignal): Pro
     if (r.status === 200) return r.body;
     r.body.close();
     if (![301, 302, 303, 307, 308].includes(r.status))
-      throw new HttpException(`HTTP ${r.status} from ${host}${r.status === 403 ? " (if the proxy refused it, allow the host in ~/.jharness/network.rules)" : ""}`, r.status);
+      throw new HttpException(`HTTP ${r.status} from ${host}${r.status === 403 ? " (if the proxy refused it, allow the host in ~/.jharness/network.rules)"
+        : ""}`, r.status);
     const to = header(r.headers, "location");
     if (to === null) throw new Error("a redirect without a Location");
     url = follow(url, to);

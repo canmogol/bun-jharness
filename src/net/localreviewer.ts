@@ -33,7 +33,8 @@ export function localReviewer(settings: ReviewerSettings, link: Link, bus: Event
     summary: summaryFor, sendsDetail: false,
     /** Main's request gets the whole budget. A subagent's request and task get half each, and what one doesn't need goes to the other. */
     texts(main, task) {
-      const measured = link.requestChars?.() ?? -1, n = measured < 0 ? FLOOR_CHARS : Math.min(Math.max(measured, FLOOR_CHARS), CEILING_CHARS), half = Math.trunc(n / 2);
+      const measured = link.requestChars?.() ?? -1, n = measured < 0 ? FLOOR_CHARS : Math.min(Math.max(measured, FLOOR_CHARS), CEILING_CHARS),
+        half = Math.trunc(n / 2);
       if (task === null) return [shorten(main, n), null];
       const forMain = main.length <= half ? main.length : Math.max(half, n - task.length);
       return [shorten(main, forMain), shorten(task, n - Math.min(forMain, main.length))];

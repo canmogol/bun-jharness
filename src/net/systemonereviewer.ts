@@ -25,13 +25,15 @@ interface Options {
 export function systemOneReviewer({ settings, apiKey, bus, origin, workspace, bodies }: Options): DecisionReviewer {
   // Made here, so that its connections are the session's own, whichever agent's action is reviewed.
   const http = client(), { timeout } = settings;
-  const headers: Header[] = [["Content-Type", "application/json"], ["Accept", "application/json"], ...apiKey === null ? [] : [["Authorization", "Bearer " + apiKey] as const]];
+  const headers: Header[] = [["Content-Type", "application/json"], ["Accept", "application/json"], ...apiKey === null ? []
+    : [["Authorization", "Bearer " + apiKey] as const]];
   return new DecisionReviewer(settings, {
     summary: op => op.summary, sendsDetail: true,
     texts: (main, task) => [cut(main, MAX_REQUEST_CHARS), task === null ? null : cut(task, MAX_REQUEST_CHARS)],
     async send(body) {
       const r: HttpRequest = { method: "POST", url: settings.url!, headers, body };
-      const log = await bodies?.()?.request({ agent: origin().agent, profile: "reviewer", attempt: 1, method: r.method, url: r.url, headers, body, secrets: apiKey === null ? [] : [apiKey] }) ?? NONE;
+      const log = await bodies?.()?.request({ agent: origin().agent, profile: "reviewer", attempt: 1, method: r.method, url: r.url, headers, body,
+        secrets: apiKey === null ? [] : [apiKey] }) ?? NONE;
       let status: number, text: string;
       try {
         [status, text] = await limited(timeout, undefined, async signal => {
@@ -53,7 +55,8 @@ export function systemOneReviewer({ settings, apiKey, bus, origin, workspace, bo
   }, bus, origin, workspace);
 }
 /** Why a request failed: a timeout says so, one while connecting too; anything else names the cause. */
-export const failure = (e: Error, timeout: number): string => e instanceof TimedOut || e.message === CONNECT_TIMED_OUT ? `no answer within ${timeout} ms` : `cannot reach it: ${e.message || e.name}`;
+export const failure = (e: Error, timeout: number): string => e instanceof TimedOut || e.message === CONNECT_TIMED_OUT ? `no answer within ${timeout} ms`
+  : `cannot reach it: ${e.message || e.name}`;
 /** The error's detail, when the answer has one as text; else the status alone says enough. */
 function detailOf(text: string): string {
   try {

@@ -2,7 +2,8 @@
 // token goes in PRIVATE-TOKEN, which personal, group and project access tokens all take. Checks are the jobs of the merge
 // request's head pipeline; the review is each reviewer's state (GitLab's approval rules aren't read).
 import { write } from "../events/json.ts";
-import { asBool, asInt, asText, at, basic, cut, fields, forgeRepo, fullName, idOf, items, NEW_TOKEN, plainText, pushFirst, str, together, under, type Forge, type ForgeRepo, type Proposal } from "./forge.ts";
+import { asBool, asInt, asText, at, basic, cut, fields, forgeRepo, fullName, idOf, items, NEW_TOKEN, plainText, pushFirst, str, together, under, type Forge,
+  type ForgeRepo, type Proposal } from "./forge.ts";
 import { webHost } from "./gitremote.ts";
 import type { CheckState, Listed, ReviewState } from "./pullview.ts";
 
@@ -11,7 +12,8 @@ export const MAX_DEPTH = 21;
 const id = (r: ForgeRepo): string => encodeURIComponent(fullName(r)), project = (r: ForgeRepo): string => "/projects/" + id(r);
 
 /** The API has no draft field on create: a draft is a title with one of GitLab's prefixes, which is added unless it is there. */
-export const titleOf = ({ title, draft }: Pick<Proposal, "title" | "draft">): string => draft && !/^(draft:|\[draft\]|\(draft\))/i.test(title) ? "Draft: " + title : title;
+export const titleOf = ({ title, draft }: Pick<Proposal, "title" | "draft">): string => draft && !/^(draft:|\[draft\]|\(draft\))/i.test(title) ? "Draft: "
+  + title : title;
 /** GitLab's message is a text, a list, or an object of field to list; error is a text. */
 export function wordsOf(a: unknown, raw: string): string {
   const m = at(a, "message"), error = at(a, "error"), more = at(a, "error_description");
@@ -22,7 +24,8 @@ const isDraft = (mr: unknown, otherwise = false): boolean => asBool(at(mr, at(mr
 const listed = (mr: unknown): Listed => {
   const state = asText(at(mr, "state"));
   return {
-    number: asInt(at(mr, "iid")), title: str(at(mr, "title")), url: str(at(mr, "web_url")), state: state === "opened" ? "open" : state === "merged" ? "merged" : "closed", draft: isDraft(mr),
+    number: asInt(at(mr, "iid")), title: str(at(mr, "title")), url: str(at(mr, "web_url")), state: state === "opened" ? "open" : state === "merged" ? "merged"
+      : "closed", draft: isDraft(mr),
     head: str(at(mr, "source_branch")), base: str(at(mr, "target_branch")), author: str(at(mr, "author", "username")), updatedAt: str(at(mr, "updated_at")),
   };
 };
@@ -40,7 +43,8 @@ const REVIEWS: Record<string, ReviewState> = { approved: "approved", requested_c
 export const GITLAB: Forge = {
   kind: "gitlab", product: "GitLab", noun: "merge request", mark: "!", hosts: ["gitlab.com"], noDrafts: null,
   permissions: "the api scope and the Developer role",
-  tokenNeeds: "A GitLab personal, group or project access token needs the api scope and at least the Developer role on the project (write_repository too for the push before it).",
+  tokenNeeds: "A GitLab personal, group or project access token needs the api scope and at least the Developer role on the project (write_repository too for"
+    + " the push before it).",
   gitAuthorization: token => basic("x-access-token", token),
   auth: token => ["PRIVATE-TOKEN", token],
   repository(remote) {
@@ -59,7 +63,8 @@ export const GITLAB: Forge = {
   refused({ status, answer, raw, repo, proposal: { head, base }, source }) {
     const text = wordsOf(answer, raw), lower = text.toLowerCase(), r = fullName(repo), open = ` (a merge request from ${head} to ${base} is already open)`;
     const hint = status === 401 ? ` (${source}${NEW_TOKEN}`
-      : status === 403 ? ` (${source} can't open merge requests on ${r}: the token needs the api scope and at least the Developer role on the project. The user (not the agent) changes the token on GitLab, or maps`
+      : status === 403 ? ` (${source} can't open merge requests on ${r}: the token needs the api scope and at least the Developer role on the project. The`
+        + ` user (not the agent) changes the token on GitLab, or maps`
         + ` another token to ${repo.host}/${repo.path[0]} in git.credentials in ~/.jharness/settings.json and restarts JHarness)`
       : status === 404 ? ` (no project ${r} the token can see on ${repo.host})`
       : status === 409 ? open
@@ -77,7 +82,8 @@ export const GITLAB: Forge = {
     v.pull = listed(mr);
     v.sha = at(mr, "sha");
     v.body = str(at(mr, "description"));
-    const conflicts = at(mr, "has_conflicts"), undecided = ["checking", "unchecked", "preparing", "approvals_syncing"].includes(asText(at(mr, "detailed_merge_status")));
+    const conflicts = at(mr, "has_conflicts"), undecided = ["checking", "unchecked", "preparing",
+      "approvals_syncing"].includes(asText(at(mr, "detailed_merge_status")));
     v.mergeable = undecided || typeof conflicts !== "boolean" ? null : !conflicts;
     v.pipeline = idOf(at(mr, "head_pipeline", "id"));
     const status = str(at(mr, "head_pipeline", "status"));

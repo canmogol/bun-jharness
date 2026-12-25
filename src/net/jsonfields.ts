@@ -3,7 +3,8 @@
 type Step = string | number;
 /** A field, or an item of a list, some levels down; undefined when it isn't there. */
 export function at(v: unknown, ...path: Step[]): unknown {
-  for (const p of path) v = typeof v === "object" && v !== null && Object.hasOwn(v, p) && Array.isArray(v) === (typeof p === "number") ? (v as Record<Step, unknown>)[p] : undefined;
+  for (const p of path) v = typeof v === "object" && v !== null && Object.hasOwn(v, p) && Array.isArray(v) === (typeof p === "number")
+    ? (v as Record<Step, unknown>)[p] : undefined;
   return v;
 }
 /** Text, or a number or a boolean as text; else `otherwise`, and "" for a list or an object. */

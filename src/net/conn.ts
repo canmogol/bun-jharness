@@ -8,8 +8,10 @@ export class ConnError extends Error {
   constructor(message: string, readonly kind: "refused" | "denied" | "timeout" | "tls" | "io" = "io") { super(message); this.name = "IOException"; }
 }
 const SAYS: Record<string, string> = {
-  ECONNREFUSED: "Connection refused", ECONNRESET: "Connection reset", EPIPE: "Broken pipe", EHOSTUNREACH: "No route to host", ENETUNREACH: "Network is unreachable", ETIMEDOUT: "Connection timed out",
-  EADDRNOTAVAIL: "Cannot assign requested address", EACCES: "Permission denied", EMFILE: "Too many open files", ERR_STREAM_DESTROYED: "Socket closed", ERR_STREAM_WRITE_AFTER_END: "Socket closed",
+  ECONNREFUSED: "Connection refused", ECONNRESET: "Connection reset", EPIPE: "Broken pipe", EHOSTUNREACH: "No route to host",
+    ENETUNREACH: "Network is unreachable", ETIMEDOUT: "Connection timed out",
+  EADDRNOTAVAIL: "Cannot assign requested address", EACCES: "Permission denied", EMFILE: "Too many open files", ERR_STREAM_DESTROYED: "Socket closed",
+    ERR_STREAM_WRITE_AFTER_END: "Socket closed",
 };
 export function connError(e: unknown, kind: ConnError["kind"] = "io"): ConnError {
   if (e instanceof ConnError) return e;
@@ -143,7 +145,10 @@ export async function readHead(c: Conn, ms = Infinity): Promise<Head | null> {
     size += n;
   }
 }
-/** Refuses what one reader could take another way than the next: a proxy that joined or stripped such lines could be made to read credentials that the client never sent so. */
+/**
+ * Refuses what one reader could take another way than the next: a proxy that joined or stripped such lines could be made to read credentials that the client
+ * never sent so.
+ */
 export function parseHead(text: string): Head {
   const [start = "", ...lines] = text.split("\r\n"), headers: Header[] = [];
   for (const l of lines) {

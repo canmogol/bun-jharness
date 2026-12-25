@@ -36,7 +36,8 @@ export const target = ({ host, path }: ForgeRepo): Target => ({ host, owner: pat
 export interface Proposal { readonly title: string; readonly body: string | null; readonly base: string; readonly head: string; readonly draft: boolean }
 export interface Opened { readonly number: number; readonly url: string; readonly draft: boolean }
 /** A refused request: the answer, as it is and as text, and what was asked. */
-export interface Refusal { readonly status: number; readonly answer: unknown; readonly raw: string; readonly repo: ForgeRepo; readonly proposal: Proposal; readonly source: string }
+export interface Refusal { readonly status: number; readonly answer: unknown; readonly raw: string; readonly repo: ForgeRepo; readonly proposal: Proposal;
+  readonly source: string }
 /** One GET that follows a view: a name for `read`, and the path with its query under the read base. */
 export interface Call { readonly name: string; readonly path: string }
 

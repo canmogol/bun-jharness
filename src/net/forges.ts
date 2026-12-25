@@ -19,12 +19,17 @@ export function kindOf(kind: string): Forge {
   if (!f) throw new RangeError(`no git host kind ${kind} (known: ${known()})`);
   return f;
 }
-/** The built-in hosts and the user's git.hosts. A RangeError refuses a built-in host named as another kind, and another host named bitbucket, whose token Bitbucket Cloud would get. */
+/**
+ * The built-in hosts and the user's git.hosts. A RangeError refuses a built-in host named as another kind, and another host named bitbucket, whose token
+ * Bitbucket Cloud would get.
+ */
 export function forges(hosts: ReadonlyMap<string, HostKind> = new Map()): Forges {
   const m = new Map<string, Forge>(ADAPTERS.flatMap(f => f.hosts.map(h => [h, f] as const)));
   for (const [host, kind] of [...hosts].sort(([a], [b]) => a < b ? -1 : 1)) {
     const f = kindOf(kind), before = m.get(host);
-    if (f === BITBUCKET_CLOUD && before !== f) throw new RangeError(`git.hosts.${host}: bitbucket is Bitbucket Cloud, bitbucket.org only; a self-hosted Bitbucket is bitbucket-datacenter`);
+    if (f === BITBUCKET_CLOUD && before !== f) {
+      throw new RangeError(`git.hosts.${host}: bitbucket is Bitbucket Cloud, bitbucket.org only; a self-hosted Bitbucket is bitbucket-datacenter`);
+    }
     if (before && before !== f) throw new RangeError(`git.hosts.${host}: ${host} is ${before.kind} already; leave it out`);
     m.set(host, f);
   }
@@ -33,7 +38,9 @@ export function forges(hosts: ReadonlyMap<string, HostKind> = new Map()): Forges
 /** A remote's adapter and repository; a RangeError says which remotes work and how to name a self-hosted host. */
 export function find(all: Forges, remote: GitRemote): { forge: Forge; repo: ForgeRepo } {
   const host = webHost(remote), forge = all.get(host);
-  if (!forge) throw new RangeError("pull requests need a https://github.com/OWNER/REPO remote, one on gitlab.com, codeberg.org or bitbucket.org, or one on a host the user names in ~/.jharness/settings.json:"
-    + ` "git": {"hosts": {"${host}": "KIND"}} with KIND one of ${known()} (GitHub Enterprise Server is github, Bitbucket Data Center is bitbucket-datacenter), then restarts JHarness`);
+  if (!forge) throw new RangeError("pull requests need a https://github.com/OWNER/REPO remote, one on gitlab.com, codeberg.org or bitbucket.org, or one on a"
+    + " host the user names in ~/.jharness/settings.json:"
+    + ` "git": {"hosts": {"${host}": "KIND"}} with KIND one of ${known()} (GitHub Enterprise Server is github, Bitbucket Data Center is`
+    + ` bitbucket-datacenter), then restarts JHarness`);
   return { forge, repo: forge.repository(remote) };
 }

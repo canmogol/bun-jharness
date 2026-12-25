@@ -32,7 +32,9 @@ const detach = (n: Node): void => {
 };
 
 const set = (names: string): ReadonlySet<string> => new Set(names.split(" "));
-const BLOCK = set("html head body frameset script noscript style meta link title frame noframes section nav aside hgroup header footer p h1 h2 h3 h4 h5 h6 dialog search ul ol pre div blockquote hr address figure figcaption form fieldset dl dt dd li table caption thead tfoot tbody colgroup col tr th td details menu plaintext template article main center dir applet marquee listing #root");
+const BLOCK = set("html head body frameset script noscript style meta link title frame noframes section nav aside hgroup header footer p h1 h2 h3 h4 h5 h6"
+  + " dialog search ul ol pre div blockquote hr address figure figcaption form fieldset dl dt dd li table caption thead tfoot tbody colgroup col tr th td"
+  + " details menu plaintext template article main center dir applet marquee listing #root");
 const BLOCK_SVG = set("svg femerge femergenode"), BLOCK_MATH = set("math");
 const VOID = set("meta link base frame img br wbr embed hr input keygen col area basefont bgsound param source track");
 /** Elements whose text is not a text of the page. */
@@ -44,31 +46,46 @@ export const keepsSpace = (e: Element): boolean => e.in(KEEPS_SPACE);
 /** Whether its text stands apart from what is around it, as a button's does. */
 export const isBoundary = (e: Element): boolean => e.in(BOUNDARY);
 
-const SCOPE = set("applet caption html marquee object select table td template th"), SCOPE_MATH = set("annotation-xml mi mn mo ms mtext"), SCOPE_SVG = set("desc foreignobject title");
+const SCOPE = set("applet caption html marquee object select table td template th"), SCOPE_MATH = set("annotation-xml mi mn mo ms mtext"),
+  SCOPE_SVG = set("desc foreignobject title");
 const LISTS = set("ol ul"), BUTTONS = set("button"), TABLES = set("html table template"), NONE = set("");
-const IMPLIED = set("dd dt li optgroup option p rb rp rt rtc"), IMPLIED_MORE = set("caption colgroup dd dt li optgroup option p rb rp rt rtc tbody td tfoot th thead tr");
-const SPECIAL = set("address applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir div dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input keygen li link listing main marquee menu meta nav noembed noframes noscript object ol p param plaintext pre script search section select source style summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp");
+const IMPLIED = set("dd dt li optgroup option p rb rp rt rtc"),
+  IMPLIED_MORE = set("caption colgroup dd dt li optgroup option p rb rp rt rtc tbody td tfoot th thead tr");
+const SPECIAL = set("address applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir div dl dt"
+  + " embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input keygen li link listing main"
+  + " marquee menu meta nav noembed noframes noscript object ol p param plaintext pre script search section select source style summary table tbody td"
+  + " template textarea tfoot th thead title tr track ul wbr xmp");
 const isScope = (e: Element): boolean => (e.space === "html" ? SCOPE : e.space === "svg" ? SCOPE_SVG : SCOPE_MATH).has(e.name);
 const isSpecial = (e: Element): boolean => (e.space === "html" ? SPECIAL : e.space === "svg" ? SCOPE_SVG : SCOPE_MATH).has(e.name);
 
-const HEADINGS = set("h1 h2 h3 h4 h5 h6"), TO_HEAD = set("base basefont bgsound link meta noframes script style template title"), BODY_BR_HTML = set("body br html"), BODY_BR_HEAD_HTML = set("body br head html");
-const P_CLOSERS = set("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer header hgroup main menu nav ol p search section summary ul");
-const END_CLOSERS = set("address article aside blockquote button center details dialog dir div dl fieldset figcaption figure footer header hgroup listing main menu nav ol pre search section select summary ul");
+const HEADINGS = set("h1 h2 h3 h4 h5 h6"), TO_HEAD = set("base basefont bgsound link meta noframes script style template title"),
+  BODY_BR_HTML = set("body br html"), BODY_BR_HEAD_HTML = set("body br head html");
+const P_CLOSERS = set("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer header hgroup main menu nav ol p"
+  + " search section summary ul");
+const END_CLOSERS = set("address article aside blockquote button center details dialog dir div dl fieldset figcaption figure footer header hgroup listing"
+  + " main menu nav ol pre search section select summary ul");
 const FORMATTING = set("a b big code em font i nobr s small strike strong tt u"), APPLETS = set("applet marquee object"), MEDIA = set("param source track");
 const LI_BREAKERS = set("address div p"), DROPPED_IN_BODY = set("caption col colgroup frame head tbody td tfoot th thead tr");
-const T_BODIES = set("tbody tfoot thead"), CELLS = set("td th"), FOSTER = set("table tbody tfoot thead tr"), CELLS_ROW = set("td th tr"), TABLE_END_ERRORS = set("body caption col colgroup html tbody td tfoot th thead tr");
-const TABLE_PARTS = set("caption col colgroup tbody td tfoot th thead tr"), BODY_EXIT = set("caption col colgroup tbody tfoot thead"), ROW_EXIT = set("caption col colgroup tbody tfoot thead tr");
-const BODY_END_IGNORED = set("body caption col colgroup html td th tr"), ROW_END_IGNORED = set("body caption col colgroup html td th"), CAPTION_END_IGNORED = set("body col colgroup html tbody td tfoot th thead tr");
-const CELL_END_IGNORED = set("body caption col colgroup html"), CELL_TABLE = set("table tbody tfoot thead tr"), TEMPLATE_TABLE = set("caption colgroup tbody tfoot thead"), TABLE_TO_HEAD = set("script style template");
-const FOREIGN_BREAKOUT = set("b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strike strong sub sup table tt u ul var");
+const T_BODIES = set("tbody tfoot thead"), CELLS = set("td th"), FOSTER = set("table tbody tfoot thead tr"), CELLS_ROW = set("td th tr"),
+  TABLE_END_ERRORS = set("body caption col colgroup html tbody td tfoot th thead tr");
+const TABLE_PARTS = set("caption col colgroup tbody td tfoot th thead tr"), BODY_EXIT = set("caption col colgroup tbody tfoot thead"),
+  ROW_EXIT = set("caption col colgroup tbody tfoot thead tr");
+const BODY_END_IGNORED = set("body caption col colgroup html td th tr"), ROW_END_IGNORED = set("body caption col colgroup html td th"),
+  CAPTION_END_IGNORED = set("body col colgroup html tbody td tfoot th thead tr");
+const CELL_END_IGNORED = set("body caption col colgroup html"), CELL_TABLE = set("table tbody tfoot thead tr"),
+  TEMPLATE_TABLE = set("caption colgroup tbody tfoot thead"), TABLE_TO_HEAD = set("script style template");
+const FOREIGN_BREAKOUT = set("b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre"
+  + " ruby s small span strike strong sub sup table tt u ul var");
 const MATH_TEXT = set("mi mn mo ms mtext");
 /** The deepest that open elements nest; past it the innermost ends, so that no page can use up the stack. */
 const MAX_DEPTH = 512, MAX_FORMATTING = 512, MAX_ATTRIBUTES = 512;
 
-type State = "initial" | "beforeHtml" | "beforeHead" | "inHead" | "afterHead" | "inBody" | "text" | "inTable" | "inTableText" | "inCaption" | "inColumnGroup" | "inTableBody" | "inRow" | "inCell"
-  | "inTemplate" | "afterBody" | "inFrameset" | "afterFrameset" | "afterAfterBody" | "afterAfterFrameset";
+type State = "initial" | "beforeHtml" | "beforeHead" | "inHead" | "afterHead" | "inBody" | "text" | "inTable" | "inTableText" | "inCaption"
+  | "inColumnGroup" | "inTableBody" | "inRow" | "inCell" | "inTemplate" | "afterBody" | "inFrameset" | "afterFrameset"
+  | "afterAfterBody" | "afterAfterFrameset";
 /** Where white space before the next text is a token of its own. */
-const WHITE_FIRST: ReadonlySet<State> = new Set<State>(["initial", "beforeHtml", "beforeHead", "inHead", "afterHead", "inColumnGroup", "afterBody", "afterAfterBody", "afterAfterFrameset"]);
+const WHITE_FIRST: ReadonlySet<State> = new Set<State>(["initial", "beforeHtml", "beforeHead", "inHead", "afterHead", "inColumnGroup", "afterBody",
+  "afterAfterBody", "afterAfterFrameset"]);
 const start = (name: string): Tag => ({ type: "start", name, attrs: new Map(), selfClosing: false });
 const end = (name: string): Tag => ({ type: "end", name, attrs: new Map(), selfClosing: false });
 
@@ -142,7 +159,8 @@ class Builder {
     const e = this.#stack.findLast(x => x.is(name) || x.in(TABLES));
     return e?.is(name) ?? false;
   }
-  #implied(but: string | null = null, names = IMPLIED): void { while (this.#stack.at(-1)?.in(names) && !(but !== null && this.#currentIs(but))) this.#stack.pop(); }
+  #implied(but: string | null = null, names = IMPLIED): void { while (this.#stack.at(-1)?.in(names)
+    && !(but !== null && this.#currentIs(but))) this.#stack.pop(); }
   #closeP(): void { if (this.#inScope("p", BUTTONS)) this.#process(end("p")); }
   /** Ends an element after those whose end tag may be left out. */
   #close(name: string, but: string | null = null): void { this.#implied(but); this.#popTo(name); }
@@ -301,7 +319,8 @@ class Builder {
     const e = this.#stack.at(-1);
     if (!e || e.space === "html" || type === "eof") return true;
     if (e.space === "math" && MATH_TEXT.has(e.name) && (type === "chars" || type === "start" && name !== "mglyph" && name !== "malignmark")) return true;
-    return e.space === "math" && e.name === "annotation-xml" && type === "start" && name === "svg" || isHtmlIntegration(e) && (type === "start" || type === "chars");
+    return e.space === "math" && e.name === "annotation-xml" && type === "start" && name === "svg" || isHtmlIntegration(e)
+      && (type === "start" || type === "chars");
   }
   #reset(): void {
     for (let i = this.#stack.length - 1; i >= 0; i--) {
@@ -310,7 +329,8 @@ class Builder {
       if (i > 0 && name === "head") { this.#state = "inHead"; return; }
       if (name === "html") { this.#state = this.#head ? "afterHead" : "beforeHead"; return; }
       const s = name === "template" ? this.#templates.at(-1) : T_BODIES.has(name) ? "inTableBody"
-        : ({ tr: "inRow", caption: "inCaption", colgroup: "inColumnGroup", table: "inTable", body: "inBody", frameset: "inFrameset" } as Record<string, State>)[name];
+        : ({ tr: "inRow", caption: "inCaption", colgroup: "inColumnGroup", table: "inTable", body: "inBody", frameset: "inFrameset" } as Record<string,
+          State>)[name];
       if (s) { this.#state = s; return; }
     }
     this.#state = "inBody";
@@ -689,7 +709,8 @@ class Builder {
       if (t.name === "template") return this.#inHead(t);
     }
     if (t.type === "start") {
-      const { name } = t, into = (state: State): void => { this.#clearTo("table", "template"); if (state === "inCaption") this.#enlist(this.#formatting.length, null); this.#add(t); this.#state = state; };
+      const { name } = t, into = (state: State): void => { this.#clearTo("table", "template");
+        if (state === "inCaption") this.#enlist(this.#formatting.length, null); this.#add(t); this.#state = state; };
       if (name === "caption") return into("inCaption");
       if (name === "colgroup") return into("inColumnGroup");
       if (T_BODIES.has(name)) return into("inTableBody");
@@ -805,7 +826,8 @@ class Builder {
       return this.#clearFormatting();
     }
     if (t.type === "end" && CELL_END_IGNORED.has(t.name)) return;
-    if (t.type === "end" && CELL_TABLE.has(t.name) ? !this.#inTable(t.name) : t.type === "start" && TABLE_PARTS.has(t.name) && !this.#inTable("td") && !this.#inTable("th")) return;
+    if (t.type === "end" && CELL_TABLE.has(t.name) ? !this.#inTable(t.name) : t.type === "start" && TABLE_PARTS.has(t.name) && !this.#inTable("td")
+      && !this.#inTable("th")) return;
     if (t.type === "end" && CELL_TABLE.has(t.name) || t.type === "start" && TABLE_PARTS.has(t.name)) {
       this.#process(end(this.#inTable("td") ? "td" : "th"));
       return this.#process(t);
@@ -820,7 +842,8 @@ class Builder {
       return this.#process(t);
     }
     if (t.type === "end" || TO_HEAD.has(t.name)) { if (t.type === "start" || t.name === "template") this.#inHead(t); return; }
-    const state = TEMPLATE_TABLE.has(t.name) ? "inTable" : t.name === "col" ? "inColumnGroup" : t.name === "tr" ? "inTableBody" : CELLS.has(t.name) ? "inRow" : "inBody";
+    const state = TEMPLATE_TABLE.has(t.name) ? "inTable" : t.name === "col" ? "inColumnGroup" : t.name === "tr" ? "inTableBody" : CELLS.has(t.name) ? "inRow"
+      : "inBody";
     this.#templates.pop();
     this.#templates.push(state);
     this.#again(state, t);
@@ -918,7 +941,8 @@ class Builder {
 const white = (t: Token): Chars | null => t.type === "chars" && isBlank(t.data) ? t : null;
 const copy = (e: Element): Element => new Element(e.name, e.space, new Map(e.attrs));
 /** Gives an element the attributes of a second tag that it doesn't have. */
-function merge({ attrs }: Tag, into: Element): void { for (const [k, v] of attrs) if (into.attrs.size < MAX_ATTRIBUTES && !into.attrs.has(k)) into.attrs.set(k, v); }
+function merge({ attrs }: Tag, into: Element): void { for (const [k, v] of attrs) if (into.attrs.size < MAX_ATTRIBUTES && !into.attrs.has(k)) into.attrs.set(k,
+  v); }
 function modeOf(name: string, space: Space): "rcdata" | "rawtext" | "script" | null {
   if (name === "script" && space !== "math") return "script";
   return space !== "html" ? null : RCDATA.has(name) ? "rcdata" : DATA.has(name) ? "rawtext" : null;

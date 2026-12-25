@@ -43,14 +43,16 @@ export class DecisionReviewer implements ActionReviewer {
   /** @param workspace the workspace folder's name, sent as context */
   constructor(readonly settings: ReviewerSettings, readonly model: Model, readonly bus: EventBus, readonly origin: () => Origin, readonly workspace: string) {
     // An auto turn's prompt is a placeholder, not the user's; the last real one stays (spec 153).
-    bus.subscribe(({ type, agent, body }) => { if (type === "turn.started" && (body["prompt"] ?? null) !== null && !asBool(body["auto"])) this.#requests.set(agent, asText(body["prompt"])); });
+    bus.subscribe(({ type, agent, body }) => { if (type === "turn.started" && (body["prompt"] ?? null) !== null
+      && !asBool(body["auto"])) this.#requests.set(agent, asText(body["prompt"])); });
   }
   #publish(agent: string, type: "review.check" | "review.failed" | "review.verdict", op: Operation, more: Fields): void {
     this.bus.publish({ agent, turn: this.origin().turn }, type, { api: op.api, kind: op.kind, ...more });
   }
 
   checks(op: Operation, agent: string): Verdict {
-    const main = this.#requests.get("main") ?? "", m = this.settings.checks ? check(op, agent === "main" ? main : `${main}\n${this.#requests.get(agent) ?? ""}`) : null;
+    const main = this.#requests.get("main") ?? "", m = this.settings.checks
+      ? check(op, agent === "main" ? main : `${main}\n${this.#requests.get(agent) ?? ""}`) : null;
     if (!m) return { outcome: "keep", confidence: -1, reason: "no rule check matched" };
     this.#publish(agent, "review.check", op, { check: m.check, outcome: "ask" });
     return { outcome: "ask", confidence: -1, reason: `rule check ${m.check}: ${m.reason}` };
@@ -77,19 +79,22 @@ export class DecisionReviewer implements ActionReviewer {
     this.#publish(agent, "review.verdict", op, { confidence: noul, outcome, ...timing() });
     return {
       outcome, confidence: noul,
-      reason: outcome === "deny" ? `the action reviewer judged this action off-task ${c}` : outcome === "ask" ? `the action reviewer is not sure this action fits the request ${c}` : `the action reviewer agreed ${c}`,
+      reason: outcome === "deny" ? `the action reviewer judged this action off-task ${c}` : outcome === "ask"
+        ? `the action reviewer is not sure this action fits the request ${c}` : `the action reviewer agreed ${c}`,
     };
   }
 
   /** The System One request: the model, the state and the one question. */
   request(op: Operation, agent: string): Fields {
-    const [userRequest, agentTask] = this.model.texts(this.#requests.get("main") ?? "(none yet)", agent === "main" ? null : this.#requests.get(agent) ?? "(unknown)");
+    const [userRequest, agentTask] = this.model.texts(this.#requests.get("main") ?? "(none yet)", agent === "main" ? null : this.#requests.get(agent)
+      ?? "(unknown)");
     const detail = op.detail !== null && this.model.sendsDetail ? shorter(copy(op.detail)) : undefined;
     return {
       model: this.settings.model,
       state: {
         userRequest, agent, ...agentTask !== null && { agentTask }, workspace: this.workspace,
-        action: { api: op.api, kind: op.kind, summary: this.model.summary(op), detail: detail !== undefined && write(detail).length > MAX_DETAIL_CHARS ? "(too long to include)" : detail },
+        action: { api: op.api, kind: op.kind, summary: this.model.summary(op), detail: detail !== undefined && write(detail).length > MAX_DETAIL_CHARS
+          ? "(too long to include)" : detail },
       },
       questions: { [QUESTION]: { type: "noul", instructions: INSTRUCTIONS } },
     };
@@ -110,6 +115,7 @@ function shorter(v: unknown): unknown {
 export const cut = (s: string, max: number): string => s.length <= max ? s : `${s.slice(0, max)}\n…(cut, ${s.length - max} more characters)`;
 /** A share with two places, rounded as Java does: by its shortest decimal form, so that 0.145 is 0.15. */
 export function twoPlaces(v: number): string {
-  const [, digits = ""] = (v < 1e-3 ? "0.0" : String(v)).split("."), n = Math.trunc(v) * 100 + Number(digits.slice(0, 2).padEnd(2, "0")) + (digits.charAt(2) >= "5" ? 1 : 0);
+  const [, digits = ""] = (v < 1e-3 ? "0.0" : String(v)).split("."), n = Math.trunc(v) * 100 + Number(digits.slice(0, 2).padEnd(2, "0"))
+    + (digits.charAt(2) >= "5" ? 1 : 0);
   return `${Math.trunc(n / 100)}.${String(n % 100).padStart(2, "0")}`;
 }

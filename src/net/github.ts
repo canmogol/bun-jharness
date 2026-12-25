@@ -2,7 +2,8 @@
 // that the user names github in git.hosts. Checks are the head commit's check runs and its statuses; the review is each
 // reviewer's latest one.
 import { write } from "../events/json.ts";
-import { asBool, asInt, asText, at, basic, cut, forgeRepo, items, NEW_TOKEN, pushFirst, str, twoNames, under, fullName, type Forge, type ForgeRepo } from "./forge.ts";
+import { asBool, asInt, asText, at, basic, cut, forgeRepo, items, NEW_TOKEN, pushFirst, str, twoNames, under, fullName, type Forge,
+  type ForgeRepo } from "./forge.ts";
 import { webHost } from "./gitremote.ts";
 import type { CheckState, Listed } from "./pullview.ts";
 import { isBlank, strip } from "../events/paths.ts";
@@ -16,7 +17,8 @@ const listed = (pr: unknown): Listed => ({
   number: asInt(at(pr, "number")), title: str(at(pr, "title")), url: str(at(pr, "html_url")),
   // One in a list has no merged, only merged_at.
   state: asText(at(pr, "state")) === "open" ? "open" : asBool(at(pr, "merged")) || typeof at(pr, "merged_at") === "string" ? "merged" : "closed",
-  draft: asBool(at(pr, "draft")), head: str(at(pr, "head", "ref")), base: str(at(pr, "base", "ref")), author: str(at(pr, "user", "login")), updatedAt: str(at(pr, "updated_at")),
+  draft: asBool(at(pr, "draft")), head: str(at(pr, "head", "ref")), base: str(at(pr, "base", "ref")), author: str(at(pr, "user", "login")),
+    updatedAt: str(at(pr, "updated_at")),
 });
 /** A check run's state, from its status and conclusion. */
 export function run(r: unknown): CheckState {
@@ -57,8 +59,10 @@ export const GITHUB: Forge = {
     const text = [isBlank(message) ? cut(raw) : message, ...items(at(answer, "errors"))
       .map(e => asText(at(e, "message"), strip(asText(at(e, "field")) + " " + asText(at(e, "code"))))).filter(m => !isBlank(m))].join("; ");
     const hint = status === 401 ? ` (${source}${NEW_TOKEN}`
-      : status === 403 ? ` (${source} can't open pull requests on ${r}: a fine-grained token needs Pull requests: read and write and Contents: read on ${r}, a classic token the repo scope.`
-        + ` The user (not the agent) changes the token's access on GitHub, or maps another token to ${repo.host}/${r} in git.credentials in ~/.jharness/settings.json and restarts JHarness)`
+      : status === 403 ? ` (${source} can't open pull requests on ${r}: a fine-grained token needs Pull requests: read and write and Contents: read on ${r},`
+        + ` a classic token the repo scope.`
+        + ` The user (not the agent) changes the token's access on GitHub, or maps another token to ${repo.host}/${r} in git.credentials in`
+        + ` ~/.jharness/settings.json and restarts JHarness)`
       : status === 404 ? ` (no repository ${r} the token can see)`
       : status !== 422 ? ""
       : text.includes("already exists") ? ` (a pull request from ${head} to ${base} is already open)`
@@ -82,7 +86,8 @@ export const GITHUB: Forge = {
   more(r, v) {
     const p = repoPath(r), reviews = { name: "reviews", path: `${p}/pulls/${v.pull.number}/reviews?per_page=100` };
     if (v.sha === null) { v.noHead(); return [reviews]; }
-    return [{ name: "checks", path: `${p}/commits/${v.sha}/check-runs?per_page=100` }, { name: "statuses", path: `${p}/commits/${v.sha}/status?per_page=100` }, reviews];
+    return [{ name: "checks", path: `${p}/commits/${v.sha}/check-runs?per_page=100` }, { name: "statuses", path: `${p}/commits/${v.sha}/status?per_page=100` },
+      reviews];
   },
   read(call, a, v) {
     if (call === "checks") {

@@ -20,7 +20,8 @@ export const MAX_LIST = 50;
 
 interface Answer { readonly status: number; readonly raw: string; readonly json: unknown; readonly link: string | null }
 /** What every request of one call shares: one deadline for all of them and their bodies. */
-interface Doing { readonly forge: Forge; readonly repo: ForgeRepo; readonly client: HttpClient; readonly token: string | null; readonly timeout: number; readonly end: number; readonly signal: AbortSignal | undefined }
+interface Doing { readonly forge: Forge; readonly repo: ForgeRepo; readonly client: HttpClient; readonly token: string | null; readonly timeout: number;
+  readonly end: number; readonly signal: AbortSignal | undefined }
 export interface Asked {
   readonly forge: Forge;
   readonly repo: ForgeRepo;
@@ -63,9 +64,11 @@ export class ForgeClient {
   /** Opens the pull request. An HttpException has the product's reason when it refuses, with its status. */
   async open(asked: Asked, p: Proposal): Promise<Fields> {
     const { forge: f, repo, token, source } = asked, from = performance.now();
-    if (token === null || isBlank(token)) throw new HttpException(`no ${f.product} token for ${repo.host}/${fullName(repo)}: the user maps one in git.credentials`);
+    if (token === null || isBlank(token)) throw new HttpException(`no ${f.product} token for ${repo.host}/${fullName(repo)}: the user maps one in`
+      + ` git.credentials`);
     if (p.draft && f.noDrafts !== null) throw new HttpException(f.noDrafts);
-    const own = f.api(repo), api = this.#route(own), d = this.#start(asked), built = f.request(api, repo, p), r = { ...built, headers: [...built.headers, f.auth(token)] };
+    const own = f.api(repo), api = this.#route(own), d = this.#start(asked), built = f.request(api, repo, p),
+      r = { ...built, headers: [...built.headers, f.auth(token)] };
     checked(r, d);
     // A mistake in an adapter must never send the token anywhere else.
     if (!sameOrigin(r.url, api)) throw new Error(`${f.kind} built a request for ${parseUri(r.url)?.host}, not its API ${parseUri(api)?.host}`);
@@ -73,7 +76,9 @@ export class ForgeClient {
     try { a = await send(d, r, "opening the " + f.noun, OPEN_BYTES); }
     catch (e) {
       // Past the deadline the request may have gone, with only its answer missing.
-      if (e instanceof HttpException && e.pastDeadline) throw past(`${e.message}; the ${f.noun} may have been opened: check with api.git({op: "prList"}) before opening it again`);
+      if (e instanceof HttpException
+        && e.pastDeadline)
+        throw past(`${e.message}; the ${f.noun} may have been opened: check with api.git({op: "prList"}) before opening it again`);
       throw e;
     }
     const o = f.opened(a.status, a.json, p);
@@ -89,9 +94,12 @@ export class ForgeClient {
     if (!(max >= 1 && max <= MAX_LIST)) throw new RangeError("max must be from 1 to " + MAX_LIST);
     const { forge: f, repo } = asked, from = performance.now(), d = this.#start(asked), what = f.noun + "s", a = await this.#get(d, f.list(repo, max), what);
     if (a.status !== 200) throw refusal(d, what, a, asked.source);
-    if (!Array.isArray(a.json) && !Array.isArray((a.json as Fields)["values"])) throw new HttpException(`${f.product} answered ${a.status} without a list of ${what}`);
+    if (!Array.isArray(a.json)
+      && !Array.isArray((a.json as Fields)["values"]))
+      throw new HttpException(`${f.product} answered ${a.status} without a list of ${what}`);
     const all = f.listed(a.json), shown = all.slice(0, max), truncated = all.length >= max;
-    const lines = shown.map(p => `${f.mark}${p.number} ${line(p.head, NAME_CHARS)} → ${line(p.base, NAME_CHARS)}: ${line(p.title, TITLE_CHARS)}${p.draft ? " (draft)" : ""}\n`);
+    const lines = shown.map(p => `${f.mark}${p.number} ${line(p.head, NAME_CHARS)} → ${line(p.base, NAME_CHARS)}: ${line(p.title, TITLE_CHARS)}${p.draft
+      ? " (draft)" : ""}\n`);
     if (shown.length === 0) lines.push(`no open ${what} on ${fullName(repo)}\n`);
     else if (truncated) lines.push(`(the first ${max}; there may be more)\n`);
     return withoutToken(git(from, {
@@ -105,15 +113,19 @@ export class ForgeClient {
    */
   async view(asked: Asked, number: number): Promise<Fields> {
     if (!(number >= 1)) throw new RangeError("number must be a whole number from 1");
-    const { forge: f, repo } = asked, from = performance.now(), d = this.#start(asked), what = `${f.noun} ${f.mark}${number}`, a = await this.#get(d, f.view(repo, number), what);
+    const { forge: f, repo } = asked, from = performance.now(), d = this.#start(asked), what = `${f.noun} ${f.mark}${number}`,
+      a = await this.#get(d, f.view(repo, number), what);
     if (a.status !== 200) throw refusal(d, what, a, asked.source);
-    if (typeof a.json !== "object" || a.json === null || Array.isArray(a.json)) throw new HttpException(`${f.product} answered ${a.status} without a ${f.noun}`);
+    if (typeof a.json !== "object" || a.json === null
+      || Array.isArray(a.json))
+      throw new HttpException(`${f.product} answered ${a.status} without a ${f.noun}`);
     const v = new PullView();
     f.viewed(a.json, v);
     if (v.pull.number !== number) throw new HttpException(`${f.product} answered with ${f.noun} ${f.mark}${v.pull.number}, not ${f.mark}${number}`);
     let timedOut = false;
     for (const call of f.more(repo, v)) if (!await this.#step(d, call, v)) timedOut = true;
-    return withoutToken(git(from, { ...v.json(), repository: fullName(repo), provider: f.kind, host: repo.host }, v.output(f), v.checksTruncated, timedOut), d.token);
+    return withoutToken(git(from, { ...v.json(), repository: fullName(repo), provider: f.kind, host: repo.host }, v.output(f), v.checksTruncated, timedOut),
+      d.token);
   }
   /** One of a view's calls on its own, for the contract tests. */
   async step(asked: Asked, call: Call, v: PullView): Promise<void> { await this.#step(this.#start(asked), call, v); }
@@ -149,7 +161,9 @@ export class ForgeClient {
     if (!sameServer(readUri(own), readUri(f.api(repo)))) throw new Error(`${f.kind}'s read base ${own} isn't its API's host ${parseUri(f.api(repo))?.host}`);
     const base = this.#route(own), r: HttpRequest = { method: "GET", url: under(base, path), headers: readHeaders(f, token) };
     checked(r, d);
-    if (!isUnder(r.url, base, f.encoded?.(repo) ?? null)) throw new Error(`${f.kind} built a read for ${parseUri(r.url)?.host}${parseUri(r.url)?.path}, not under ${base}`);
+    if (!isUnder(r.url, base, f.encoded?.(repo)
+      ?? null))
+      throw new Error(`${f.kind} built a read for ${parseUri(r.url)?.host}${parseUri(r.url)?.path}, not under ${base}`);
     return send(d, r, "reading the " + what, this.#maxBytes);
   }
 }
@@ -175,11 +189,13 @@ async function send(d: Doing, r: HttpRequest, doing: string, cap: number): Promi
     if (e instanceof Cancelled) throw new HttpException("interrupted while " + doing);
     if (!(e instanceof ConnError)) throw no(`${product} request failed while ${doing}: ${(e as Error).message}`);
     const why = unanswered(product, r.url, e);
-    throw no(e.kind !== "refused" ? why : `${why} (no connection was made, so nothing was ${r.method === "GET" ? "read" : "sent"}${r.method === "POST" ? ": nothing was opened" : ""})`);
+    throw no(e.kind !== "refused" ? why : `${why} (no connection was made, so nothing was ${r.method === "GET" ? "read" : "sent"}${r.method === "POST"
+      ? ": nothing was opened" : ""})`);
   }
   if (got.truncated) {
     throw new HttpException(cap === OPEN_BYTES && status >= 200 && status < 300
-      ? `${product} answered ${status}: the ${noun} was opened, but its answer is over ${cap} bytes, so its number and URL weren't read; find it with api.git({op: "prList"})`
+      ? `${product} answered ${status}: the ${noun} was opened, but its answer is over ${cap} bytes, so its number and URL weren't read; find it with`
+        + ` api.git({op: "prList"})`
       : `${product}'s answer while ${doing} is over http.maxResponseBytes (${cap} bytes)`);
   }
   // Before anything is read from it or cut, so that a token across a field's bound leaves no part of itself.
@@ -190,7 +206,8 @@ async function send(d: Doing, r: HttpRequest, doing: string, cap: number): Promi
 export function unanswered(product: string, url: string, e: ConnError): string {
   if (e.kind !== "denied") return `${product} didn't answer: ${e.message || (e.kind === "refused" ? "connection refused" : e.name)}`;
   const host = parseUri(url)?.host;
-  return `the proxy refused ${host}: the network rules don't allow it, or it was denied when asked; allow it with /network allow ${host} (an allow line in ~/.jharness/network.rules), then try again`;
+  return `the proxy refused ${host}: the network rules don't allow it, or it was denied when asked; allow it with /network allow ${host} (an allow line in`
+    + ` ~/.jharness/network.rules), then try again`;
 }
 /** An answer as JSON; an empty object when it is none. */
 export function jsonOf(body: string): unknown {
@@ -200,12 +217,15 @@ export function jsonOf(body: string): unknown {
 
 /** A refused read in the product's words, with what to do for the usual statuses. */
 function refusal({ forge: f, repo, token }: Doing, what: string, a: Answer, source: string): HttpException {
-  const r = fullName(repo), setup = `the user (not the agent) maps one to ${repo.host}/${r} in git.credentials in ~/.jharness/settings.json, puts it in ~/.jharness/secrets (mode 0600) or the environment, and restarts JHarness`;
+  const r = fullName(repo),
+    setup = `the user (not the agent) maps one to ${repo.host}/${r} in git.credentials in ~/.jharness/settings.json, puts it in ~/.jharness/secrets (mode`
+      + ` 0600) or the environment, and restarts JHarness`;
   const wants = ` (${f.product} wants a token: ${setup})`;
   const hint = a.status === 401 ? token === null ? wants : ` (${source} was refused: it may have expired or been revoked; ${setup})`
     : a.status === 403 ? token === null ? wants : ` (${source} can't read ${f.noun}s on ${r}: it needs read access to the repository and its ${f.noun}s)`
     : a.status !== 404 ? ""
-    : token === null ? ` (no public repository or ${f.noun} there; for a private one ${setup})` : ` (no repository ${r} or ${what} the token can see on ${repo.host})`;
+    : token === null ? ` (no public repository or ${f.noun} there; for a private one ${setup})`
+      : ` (no repository ${r} or ${what} the token can see on ${repo.host})`;
   return new HttpException(redact(`${f.product} refused reading the ${what} on ${r} (HTTP ${a.status}): ${f.reason(a.json, a.raw)}${hint}`, token), a.status);
 }
 /** The whole result without the token, which a host can repeat in any field; it is looked for as JSON writes it. */
@@ -216,7 +236,8 @@ function withoutToken(result: Fields, token: string | null): Fields {
 }
 
 const portOf = (u: Uri): number => u.port !== -1 ? u.port : u.scheme?.toLowerCase() === "https" ? 443 : 80;
-const sameServer = (a: Uri, b: Uri): boolean => a.host !== null && a.scheme?.toLowerCase() === b.scheme?.toLowerCase() && a.host.toLowerCase() === b.host?.toLowerCase() && portOf(a) === portOf(b);
+const sameServer = (a: Uri, b: Uri): boolean => a.host !== null && a.scheme?.toLowerCase() === b.scheme?.toLowerCase()
+  && a.host.toLowerCase() === b.host?.toLowerCase() && portOf(a) === portOf(b);
 /** Whether a request goes to the API's server, under its path. */
 export function sameOrigin(url: string, api: string): boolean {
   const a = readUri(url), b = readUri(api);

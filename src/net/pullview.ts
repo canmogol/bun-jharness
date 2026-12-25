@@ -26,7 +26,8 @@ export const cut = (s: string, max: number): string => s.length <= max ? s : s.s
 /** For a line of output: white space and control characters made one space, then cut. */
 export const line = (s: string, max: number): string => cut(strip(s.replace(/[\0- \x7f\x85\u2028\u2029]+/g, " ")), max);
 export const listedJson = (p: Listed): Fields => ({
-  number: p.number, title: cut(p.title, TITLE_CHARS), url: cut(p.url, URL_CHARS), state: p.state, draft: p.draft, head: cut(p.head, NAME_CHARS), base: cut(p.base, NAME_CHARS),
+  number: p.number, title: cut(p.title, TITLE_CHARS), url: cut(p.url, URL_CHARS), state: p.state, draft: p.draft, head: cut(p.head, NAME_CHARS),
+    base: cut(p.base, NAME_CHARS),
   author: cut(p.author, NAME_CHARS), updatedAt: cut(p.updatedAt, NAME_CHARS),
 });
 
@@ -81,7 +82,8 @@ export class PullView {
   /** A failure is known even when a source was refused; anything else may then hide one. */
   get checksState(): string {
     // The pipeline's own status counts downstream pipelines and manual jobs, which the list of jobs doesn't show.
-    if (this.pipelineStatus !== null) return ({ success: "passing", failed: "failing", canceled: "failing", skipped: "none" } as Record<string, string>)[this.pipelineStatus] ?? "pending";
+    if (this.pipelineStatus !== null) return ({ success: "passing", failed: "failing", canceled: "failing", skipped: "none" } as Record<string,
+      string>)[this.pipelineStatus] ?? "pending";
     if (this.#count("failed") > 0) return "failing";
     return this.checksUnknown ? "unknown" : this.#count("pending") > 0 ? "pending" : this.checks.length === 0 ? "none" : "passing";
   }
@@ -97,7 +99,8 @@ export class PullView {
     return {
       ...listedJson(this.pull), headSha: this.sha, body: cut(this.body, BODY_CHARS), mergeable: this.mergeable,
       checks: {
-        state: this.checksState, total: this.checks.length, passed: this.#count("passed"), failed: this.#count("failed"), pending: this.#count("pending"), skipped: this.#count("skipped"),
+        state: this.checksState, total: this.checks.length, passed: this.#count("passed"), failed: this.#count("failed"), pending: this.#count("pending"),
+          skipped: this.#count("skipped"),
         runs: this.checks.map(({ name, state, url }) => ({ name, state, url })), truncated: this.checksTruncated,
       },
       review: {
@@ -110,10 +113,13 @@ export class PullView {
   /** The result's output: the pull request, its link, its checks and its review, a line each. */
   output(f: Pick<Forge, "mark">): string {
     const { pull: p } = this, approvals = this.#reviews("approved"), changes = this.#reviews("changes_requested");
-    const review = approvals + changes === 0 ? "" : ` (${approvals} approval${approvals === 1 ? "" : "s"}${changes > 0 ? `, ${changes} asked for changes` : ""})`;
+    const review = approvals + changes === 0 ? "" : ` (${approvals} approval${approvals === 1 ? "" : "s"}${changes > 0 ? `, ${changes} asked for changes`
+      : ""})`;
     return [
-      `${f.mark}${p.number} ${p.state}${p.draft ? " (draft)" : ""}: ${line(p.title, TITLE_CHARS)} (${line(p.head, NAME_CHARS)} → ${line(p.base, NAME_CHARS)})`, line(p.url, URL_CHARS),
-      `checks: ${this.checksState}${this.checks.length === 0 ? "" : ` (${this.#count("passed")} passed, ${this.#count("failed")} failed, ${this.#count("pending")} pending)`}`,
+      `${f.mark}${p.number} ${p.state}${p.draft ? " (draft)" : ""}: ${line(p.title, TITLE_CHARS)} (${line(p.head, NAME_CHARS)} → ${line(p.base, NAME_CHARS)})`,
+        line(p.url, URL_CHARS),
+      `checks: ${this.checksState}${this.checks.length === 0 ? ""
+        : ` (${this.#count("passed")} passed, ${this.#count("failed")} failed, ${this.#count("pending")} pending)`}`,
       `review: ${this.reviewState}${review}`, ...this.notes.map(n => "note: " + line(n, BODY_CHARS)),
     ].join("\n") + "\n";
   }

@@ -31,12 +31,16 @@ export function parse(raw: string | null): GitRemote {
   return { scheme: "ssh", host: hostOf(m[1]!.slice(at + 1)), port: -1, path: segments(m[2]!) };
 }
 function url(s: string, scheme: string): GitRemote {
-  if (scheme !== "https" && scheme !== "ssh") return no(`the remote's scheme is ${scheme.length > 20 ? scheme.slice(0, 20) + "…" : scheme}:; pull requests need an https://, ssh:// or USER@HOST:PATH remote`);
+  if (scheme !== "https" && scheme !== "ssh") return no(`the remote's scheme is ${scheme.length > 20 ? scheme.slice(0, 20) + "…"
+    : scheme}:; pull requests need an https://, ssh:// or USER@HOST:PATH remote`);
   let u: Uri;
   try { u = read(s); }
   catch (e) { return e instanceof UriError ? no("the remote's URL isn't valid: " + e.message) : (() => { throw e; })(); }
   if (u.query !== null || u.fragment !== null) no("the remote's URL has a query or fragment");
-  if (u.userInfo !== null && (scheme === "https" || !USER.test(u.userInfo))) no("the remote's URL has a user name or password in it; JHarness sends only tokens mapped in git.credentials");
+  if (u.userInfo !== null
+    && (scheme === "https"
+    || !USER.test(u.userInfo)))
+    no("the remote's URL has a user name or password in it; JHarness sends only tokens mapped in git.credentials");
   return { scheme, host: hostOf(u.host ?? no("the remote's URL has no host")), port: u.port, path: segments(u.path) };
 }
 function hostOf(h: string): string {
@@ -48,7 +52,9 @@ function segments(raw: string): string[] {
   const p = withoutSlashes(raw).replace(/\.git$/, "").replace(/^\/+/, "");
   if (p === "") no("the remote's URL has no repository path");
   const seg = p.split("/");
-  for (const x of seg) if (!/^[A-Za-z0-9_.~+-]{1,255}$/.test(x) || x === "." || x === "..") no("the remote's path has a part that isn't a plain name (letters, digits, '.', '-', '_')");
+  for (const x of seg) if (!/^[A-Za-z0-9_.~+-]{1,255}$/.test(x) || x === "."
+    || x === "..")
+    no("the remote's path has a part that isn't a plain name (letters, digits, '.', '-', '_')");
   return seg;
 }
 /** The host that a token and a git.hosts entry are keyed by: with the port of an https remote on another than 443. An ssh remote's port is the ssh server's. */

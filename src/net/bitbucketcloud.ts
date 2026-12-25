@@ -4,7 +4,8 @@
 // Checks are the pull request's statuses; the review is the participants' states; Cloud says nothing of conflicts.
 import { write } from "../events/json.ts";
 import { isBlank } from "../events/paths.ts";
-import { asBool, asInt, asText, at, basic, cut, fields, forgeRepo, fullName, items, NEW_TOKEN, pushFirst, str, together, twoNames, under, type Forge, type ForgeRepo } from "./forge.ts";
+import { asBool, asInt, asText, at, basic, cut, fields, forgeRepo, fullName, items, NEW_TOKEN, pushFirst, str, together, twoNames, under, type Forge,
+  type ForgeRepo } from "./forge.ts";
 import { webHost } from "./gitremote.ts";
 import type { Listed } from "./pullview.ts";
 
@@ -23,15 +24,18 @@ export function wordsOf(a: unknown, raw: string): string {
 const listed = (pr: unknown): Listed => {
   const state = asText(at(pr, "state"));
   return {
-    number: asInt(at(pr, "id")), title: str(at(pr, "title")), url: str(at(pr, "links", "html", "href")), state: state === "OPEN" ? "open" : state === "MERGED" ? "merged" : "closed", draft: asBool(at(pr, "draft")),
-    head: str(at(pr, "source", "branch", "name")), base: str(at(pr, "destination", "branch", "name")), author: nameOf(at(pr, "author")), updatedAt: str(at(pr, "updated_on")),
+    number: asInt(at(pr, "id")), title: str(at(pr, "title")), url: str(at(pr, "links", "html", "href")), state: state === "OPEN" ? "open" : state === "MERGED"
+      ? "merged" : "closed", draft: asBool(at(pr, "draft")),
+    head: str(at(pr, "source", "branch", "name")), base: str(at(pr, "destination", "branch", "name")), author: nameOf(at(pr, "author")),
+      updatedAt: str(at(pr, "updated_on")),
   };
 };
 
 export const BITBUCKET_CLOUD: Forge = {
   kind: "bitbucket", product: "Bitbucket Cloud", noun: "pull request", mark: "#", hosts: [HOST], noDrafts: null,
   permissions: "the write:pullrequest:bitbucket scope (pullrequest:write for an access token)",
-  tokenNeeds: "A Bitbucket Cloud API token needs the write:pullrequest:bitbucket scope, and write:repository:bitbucket for the push before it; a repository, project or workspace access token needs pullrequest:write and"
+  tokenNeeds: "A Bitbucket Cloud API token needs the write:pullrequest:bitbucket scope, and write:repository:bitbucket for the push before it; a repository,"
+    + " project or workspace access token needs pullrequest:write and"
     + " repository:write.",
   gitAuthorization: token => basic("x-token-auth", token),
   auth: token => ["Authorization", "Bearer " + token],
@@ -47,14 +51,17 @@ export const BITBUCKET_CLOUD: Forge = {
   },
   request: (api, r, p) => ({
     method: "POST", url: under(api, pulls(r)), headers: [["Accept", "application/json"], ["Content-Type", "application/json"]],
-    body: write({ title: p.title, source: { branch: { name: p.head } }, destination: { branch: { name: p.base } }, description: p.body ?? undefined, draft: p.draft || undefined }),
+    body: write({ title: p.title, source: { branch: { name: p.head } }, destination: { branch: { name: p.base } }, description: p.body ?? undefined,
+      draft: p.draft || undefined }),
   }),
   opened: (status, a) => status !== 201 ? null : { number: asInt(at(a, "id")), url: asText(at(a, "links", "html", "href")), draft: asBool(at(a, "draft")) },
   refused({ status, answer, raw, repo, proposal: { head, base }, source }) {
     const text = wordsOf(answer, raw), lower = text.toLowerCase(), r = fullName(repo);
     const hint = status === 401 ? ` (${source}${NEW_TOKEN}`
-      : status === 403 ? ` (${source} can't open pull requests on ${r}: an API token needs the write:pullrequest:bitbucket scope, an access token pullrequest:write, and write access to ${r}. The user (not the agent) makes a`
-        + ` new token on Bitbucket, or maps another token to bitbucket.org/${repo.path[0]} in git.credentials in ~/.jharness/settings.json and restarts JHarness)`
+      : status === 403 ? ` (${source} can't open pull requests on ${r}: an API token needs the write:pullrequest:bitbucket scope, an access token`
+        + ` pullrequest:write, and write access to ${r}. The user (not the agent) makes a`
+        + ` new token on Bitbucket, or maps another token to bitbucket.org/${repo.path[0]} in git.credentials in ~/.jharness/settings.json and restarts`
+        + ` JHarness)`
       : status === 404 ? ` (no repository ${r} the token can see on bitbucket.org)`
       : lower.includes("branch") && /not found|does not exist|no such/.test(lower) ? ` (${pushFirst(head)})`
       : lower.includes("no changes") ? ` (${head} has no commits that ${base} doesn't have)`

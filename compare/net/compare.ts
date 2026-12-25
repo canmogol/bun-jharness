@@ -189,6 +189,7 @@ const html = (i: number): string => {
   if (i % 4 === 0) return mutate(g.of(pages), [...some(TAGS, 2, 2).map(t => `<${t}>`), `</${g.of(TAGS)}>`, "<", ">", "&", '"', " ", "\n", "/", "=", "<!--"], 8);
   // Misnested formatting, which has rules of its own.
   if (i % 16 === 2) return some([0], 4, 40).map(() => `${g.of(["<", "<", "</"])}${g.of(FORMATTING)}>${g.below(3) ? "" : "x"}`).join("");
+  if (i % 160 === 3) { const t = g.of(["b", "a", "i"]), deep = 1 + g.below(14); return `<${t}>x${"<div>".repeat(deep)}y</${t}>z${"</div>w".repeat(g.below(deep + 1))}<p>v`; }
   if (i % 4 === 1) return g.of(["", "<!DOCTYPE html>", "<html>", "<!DOCTYPE html><html><head><title>x</title></head><body>"]) + page(6);
   return g.of(["", "", "<!DOCTYPE html>", "<body>", "<table>", "<!DOCTYPE html><p>", "<svg>", "<math>", "<select>", "<frameset>", "<template>"]) + soup(1 + g.below(g.below(4) ? 12 : 60));
 };

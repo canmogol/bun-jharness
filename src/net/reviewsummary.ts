@@ -11,13 +11,16 @@ import { asBool, asText, at, items } from "./jsonfields.ts";
 export const MAX_CHARS = 300;
 const MAX_PATHS = 10, MAX_MESSAGE_CHARS = 120, REDACTED = "[redacted]";
 /** Names whose values are secrets, in lower case and without - and _. */
-const SECRET_KEYS = ["token", "secret", "password", "passwd", "passphrase", "credential", "cookie", "apikey", "accesskey", "privatekey", "authorization", "clientsecret", "sessionid"];
+const SECRET_KEYS = ["token", "secret", "password", "passwd", "passphrase", "credential", "cookie", "apikey", "accesskey", "privatekey", "authorization",
+  "clientsecret", "sessionid"];
 /** The end of the text, or before its last line's end. */
 const END = "(?=(?:\\r\\n|[\\n\\r\\x85\\u2028\\u2029])?(?![^]))", SPACE = " \\t\\n\\v\\f\\r";
 /** What tokens look like, whatever name or line they stand in. */
 const TOKENS = new RegExp([
-  `-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*?(?:-----END [A-Z ]*PRIVATE KEY-----|${END})`, "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}", "\\bgithub_pat_[A-Za-z0-9_]{20,}", "\\bglpat-[A-Za-z0-9_-]{20,}", "\\bsk-[A-Za-z0-9_-]{16,}",
-  "\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}", "\\bxox[abprs]-[A-Za-z0-9-]{10,}", "\\bA(?:KIA|SIA)[0-9A-Z]{16}\\b", "\\bAIza[0-9A-Za-z_-]{35}", "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+  `-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*?(?:-----END [A-Z ]*PRIVATE KEY-----|${END})`, "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}",
+    "\\bgithub_pat_[A-Za-z0-9_]{20,}", "\\bglpat-[A-Za-z0-9_-]{20,}", "\\bsk-[A-Za-z0-9_-]{16,}",
+  "\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}", "\\bxox[abprs]-[A-Za-z0-9-]{10,}", "\\bA(?:KIA|SIA)[0-9A-Z]{16}\\b", "\\bAIza[0-9A-Za-z_-]{35}",
+    "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
   `\\b(?:[bB][eE][aA][rR][eE][rR])[${SPACE}]+[A-Za-z0-9._~+/=-]{8,}`, `(?<=://)[^/@${SPACE}:]+:[^/@${SPACE}]+(?=@)`,
 ].join("|"), "g");
 /** Leaves out what looks like a token. */
@@ -34,7 +37,8 @@ function git(d: Fields): string | null {
   const op = asText(d["op"]);
   if (op === "add" || op === "restore") {
     const paths = items(d["paths"]).map(p => asText(p, "null")), more = paths.length - MAX_PATHS;
-    return paths.length === 0 ? null : `git ${op}${op === "restore" && asBool(d["staged"]) ? " --staged" : ""} ${paths.slice(0, MAX_PATHS).join(" ")}${more > 0 ? ` and ${more} more` : ""}`;
+    return paths.length === 0 ? null : `git ${op}${op === "restore" && asBool(d["staged"]) ? " --staged" : ""} ${paths.slice(0, MAX_PATHS).join(" ")}${more > 0
+      ? ` and ${more} more` : ""}`;
   }
   const message = op === "commit" ? strip(asText(d["message"])) : "", first = strip(message.split("\n", 1)[0]!);
   return message === "" ? null : `git commit "${first.length > MAX_MESSAGE_CHARS ? first.slice(0, MAX_MESSAGE_CHARS) + "…" : first}"`;

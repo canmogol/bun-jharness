@@ -30,14 +30,16 @@ function names(): NonNullable<typeof named> {
 }
 /** What the references &#128; to &#159; mean, as browsers read them. */
 const WINDOWS_1252 = [
-  8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143, 144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376,
+  8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143, 144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250,
+    339, 157, 382, 376,
 ];
 const at = (pattern: RegExp, s: string, from: number): RegExpExecArray | null => { pattern.lastIndex = from; return pattern.exec(s); };
 /** The character reference after the & before `from`: its text and where it ends, or null when it is none. */
 function reference(s: string, from: number, inAttribute: boolean): { text: string; end: number } | null {
   const number = at(/#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?/y, s, from);
   if (number) {
-    const n = number[1] !== undefined ? parseInt(number[1], 16) : Number(number[2]), code = n === 0 || n > 0x10ffff ? 0xfffd : n >= 128 && n < 160 ? WINDOWS_1252[n - 128]! : n;
+    const n = number[1] !== undefined ? parseInt(number[1], 16) : Number(number[2]), code = n === 0 || n > 0x10ffff ? 0xfffd : n >= 128 && n < 160
+      ? WINDOWS_1252[n - 128]! : n;
     return { text: String.fromCodePoint(code), end: from + number[0].length };
   }
   let name = at(/[A-Za-z]*[0-9]*/y, s, from)![0], end = from + name.length;
@@ -126,7 +128,8 @@ export class Tokens {
   /** White space, written out or as references. */
   #white(): void {
     for (;;) {
-      const run = at(/[\t\n\f\r ]*/y, this.#s, this.#at)![0], after = this.#at += run.length, r = this.#s[after] === "&" ? reference(this.#s, after + 1, false) : null;
+      const run = at(/[\t\n\f\r ]*/y, this.#s, this.#at)![0], after = this.#at += run.length, r = this.#s[after] === "&" ? reference(this.#s, after + 1, false)
+        : null;
       this.#chars += run;
       if (!r || !isBlank(r.text)) return;
       this.#chars += r.text;
@@ -174,7 +177,8 @@ export class Tokens {
     this.#next = { type: "comment" };
   }
   #instruction(from: number): void {
-    const target = at(/[A-Za-z_][A-Za-z0-9_-]*(?=[\t\n\f\r ?>])/y, this.#s, from)?.[0].toLowerCase(), known = target !== undefined && target !== "xml" && target !== "xml-stylesheet";
+    const target = at(/[A-Za-z_][A-Za-z0-9_-]*(?=[\t\n\f\r ?>])/y, this.#s, from)?.[0].toLowerCase(), known = target !== undefined && target !== "xml"
+      && target !== "xml-stylesheet";
     // One that never ends is nothing at all, unlike a comment.
     if (from >= this.#s.length || known && this.#s.indexOf(">", from) < 0) { this.#at = this.#s.length; this.#next = { type: "eof" }; }
     else this.#comment(from);

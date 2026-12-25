@@ -67,7 +67,8 @@ export async function limited<T>(ms: number, signal: AbortSignal | undefined, ca
 type Proxy = { readonly address: ProxyAddress; readonly credentials: Credentials; readonly callers: ((caller: string) => Credentials) | null };
 let current: Proxy | null = null;
 /** Called when a session's egress proxy starts; clients made from then on use it. `callers` gives the credentials for an agent other than main, or a plugin. */
-export function useProxy(address: ProxyAddress, credentials: Credentials, callers: ((caller: string) => Credentials) | null = null): void { current = { address, credentials, callers }; }
+export function useProxy(address: ProxyAddress, credentials: Credentials,
+  callers: ((caller: string) => Credentials) | null = null): void { current = { address, credentials, callers }; }
 /** Called when that proxy closes; a newer session's proxy is left alone. */
 export function stopProxy(address: ProxyAddress): void { if (current?.address.port === address.port) current = null; }
 export const isProxied = (): boolean => current !== null;
@@ -120,7 +121,8 @@ class Line {
   /** Goes on with TLS, for a server that proves to be `host`. */
   async secure(host: string): Promise<Conn> {
     this.#conn!.release();
-    const s = secure({ socket: this.#socket!, host, ...parseAddress(host) ? {} : { servername: host }, ALPNProtocols: ["http/1.1"] }), c = this.#conn = new Conn(s);
+    const s = secure({ socket: this.#socket!, host, ...parseAddress(host) ? {} : { servername: host }, ALPNProtocols: ["http/1.1"] }),
+      c = this.#conn = new Conn(s);
     await this.#ready(s, "secureConnect", c, "tls");
     // Told once more by the socket itself, as the environment can turn the check off that ends the handshake.
     if (s.authorized !== true) throw new ConnError(`the server's certificate isn't trusted: ${s.authorizationError}`, "tls");
@@ -159,7 +161,8 @@ function requestHead({ method, headers, body }: HttpRequest, u: Uri, auth: strin
   const length = body ? utf8(body).length : /^(POST|PUT|PATCH)$/.test(method) ? 0 : null;
   const lines = [
     `${method} ${tls ? "" : "http://" + host}${path} HTTP/1.1`, "Host: " + host, ...tls ? [] : ["Proxy-Authorization: " + auth],
-    ...length === null ? [] : ["Content-Length: " + length], "Connection: close", ...header(headers, "user-agent") === null ? ["User-Agent: " + USER_AGENT] : [],
+    ...length === null ? [] : ["Content-Length: " + length], "Connection: close", ...header(headers, "user-agent") === null ? ["User-Agent: " + USER_AGENT]
+      : [],
     // As the original sends them: a character beyond ASCII is a question mark.
     ...headers.map(([n, v]) => `${n}: ${v.replace(/[^\0-\x7f]/g, "?")}`),
   ];
@@ -227,7 +230,8 @@ export class Body implements AsyncIterable<Buffer> {
       if (this.#framing === "chunked" && this.#left === 0 && !await this.#chunk() || this.#framing === this.#got) { this.close(); return null; }
       const b = await this.#c.read(this.#framing === "close" ? Infinity : this.#left);
       if (b === null) {
-        if (this.#framing !== "close") throw new ConnError(this.#framing === "chunked" ? "chunked transfer encoding, state: READING_DATA" : `fixed content-length: ${this.#framing}, bytes received: ${this.#got}`);
+        if (this.#framing !== "close") throw new ConnError(this.#framing === "chunked" ? "chunked transfer encoding, state: READING_DATA"
+          : `fixed content-length: ${this.#framing}, bytes received: ${this.#got}`);
         this.close();
         return null;
       }

@@ -12,7 +12,8 @@ export interface PageText { readonly title: string; readonly text: string }
 const DROP = new Set("script style noscript svg nav header footer form template iframe button select input textarea head object embed canvas".split(" "));
 const BLOCK = new Set("p div section article main aside table tr blockquote figure figcaption dl dt dd address details summary body html".split(" "));
 /** Text that is left out of a page: what the browser wouldn't show, by its attributes. */
-const isHidden = (e: Element): boolean => e.attrs.has("hidden") || e.attr("aria-hidden").toLowerCase() === "true" || /display:[ \t\n\v\f\r]*none/i.test(e.attr("style"));
+const isHidden = (e: Element): boolean => e.attrs.has("hidden") || e.attr("aria-hidden").toLowerCase() === "true"
+  || /display:[ \t\n\v\f\r]*none/i.test(e.attr("style"));
 
 /** The page's title and text; a large page is read in slices, so that the prompt stays live. */
 export const pageText = (html: string, base: string): Promise<PageText> => inSlices(reading(html, base));
@@ -62,7 +63,8 @@ function* textOf(root: Element): Generator<void, string> {
       } else if (c instanceof Element) {
         if (parts.length > 0 && !space && (isBlock(c) || c.name === "br" || isBoundary(c) && hasText(c))) add(" ");
         yield* children(c, keepsWithin(c));
-        if (!space && isInline(e.children[i + 1]) && (isBoundary(c) || isBlock(c) || c.children.some(x => x instanceof Element && isBlock(x)))) { parts.push(" "); space = true; }
+        if (!space && isInline(e.children[i + 1]) && (isBoundary(c) || isBlock(c)
+          || c.children.some(x => x instanceof Element && isBlock(x)))) { parts.push(" "); space = true; }
       }
     }
   }

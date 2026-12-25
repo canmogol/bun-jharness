@@ -156,5 +156,6 @@ export function decide(r: NetworkRules, host: string, port: number, ip: A.Addres
   if (r.offline) return { action: "deny", reason: "offline mode: no allow rule matches " + host };
   const own = r.project.defaultAction, users = r.general.defaultAction;
   const file = own !== null && (r.trusted || r.stricterDefault && stricter(own, users ?? "ask")) ? r.project : r.general;
-  return file.defaultAction === null ? { action: "ask", reason: "no rule matched" } : { action: file.defaultAction, reason: `default ${file.defaultAction} (${file.path})` };
+  return file.defaultAction === null ? { action: "ask", reason: "no rule matched" }
+    : { action: file.defaultAction, reason: `default ${file.defaultAction} (${file.path})` };
 }

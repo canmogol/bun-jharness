@@ -2,7 +2,8 @@
 // when its title starts with one of the instance's own prefixes, so a draft is refused with that advice. Checks are the head
 // commit's combined status (Actions report there too); the review is each reviewer's latest one, dismissed ones left out.
 import { write } from "../events/json.ts";
-import { asBool, asInt, asText, at, basic, forgeRepo, fullName, items, NEW_TOKEN, pushFirst, str, twoNames, under, type Forge, type ForgeRepo } from "./forge.ts";
+import { asBool, asInt, asText, at, basic, forgeRepo, fullName, items, NEW_TOKEN, pushFirst, str, twoNames, under, type Forge,
+  type ForgeRepo } from "./forge.ts";
 import { messageOf } from "./github.ts";
 import { webHost } from "./gitremote.ts";
 import type { CheckState, Listed } from "./pullview.ts";
@@ -11,14 +12,17 @@ const repoPath = (r: ForgeRepo): string => `/repos/${r.path[0]}/${r.path[1]}`;
 /** Gitea's usual limit for a page. */
 const PAGE = 50;
 const listed = (pr: unknown): Listed => ({
-  number: asInt(at(pr, "number")), title: str(at(pr, "title")), url: str(at(pr, "html_url")), state: asBool(at(pr, "merged")) ? "merged" : asText(at(pr, "state")) === "open" ? "open" : "closed",
-  draft: asBool(at(pr, "draft")), head: str(at(pr, "head", "ref")), base: str(at(pr, "base", "ref")), author: str(at(pr, "user", "login")), updatedAt: str(at(pr, "updated_at")),
+  number: asInt(at(pr, "number")), title: str(at(pr, "title")), url: str(at(pr, "html_url")), state: asBool(at(pr, "merged")) ? "merged"
+    : asText(at(pr, "state")) === "open" ? "open" : "closed",
+  draft: asBool(at(pr, "draft")), head: str(at(pr, "head", "ref")), base: str(at(pr, "base", "ref")), author: str(at(pr, "user", "login")),
+    updatedAt: str(at(pr, "updated_at")),
 });
 const STATES: Record<string, CheckState> = { success: "passed", warning: "passed", skipped: "skipped", pending: "pending" };
 
 const forge = (kind: "gitea" | "forgejo", product: string, hosts: readonly string[]): Forge => ({
   kind, product, noun: "pull request", mark: "#", hosts,
-  noDrafts: product + "'s API has no draft pull requests: it shows one as work in progress when its title starts with one of the instance's prefixes (WIP: or [WIP] by default). Open it without draft, with a title such as"
+  noDrafts: product + "'s API has no draft pull requests: it shows one as work in progress when its title starts with one of the instance's prefixes (WIP: or"
+    + " [WIP] by default). Open it without draft, with a title such as"
     + ' "WIP: …" if it isn\'t ready',
   permissions: "the write:repository scope",
   tokenNeeds: `A ${product} access token needs the write:repository scope.`,
@@ -37,9 +41,11 @@ const forge = (kind: "gitea" | "forgejo", product: string, hosts: readonly strin
   refused({ status, answer, raw, repo, proposal: { head, base }, source }) {
     const text = messageOf(answer, raw), lower = text.toLowerCase(), r = fullName(repo);
     const hint = status === 401 ? ` (${source}${NEW_TOKEN}`
-      : status === 403 ? ` (${source} can't open pull requests on ${r}: the token needs the write:repository scope and write access to ${r}. The user (not the agent) changes the token on ${product}, or maps another`
+      : status === 403 ? ` (${source} can't open pull requests on ${r}: the token needs the write:repository scope and write access to ${r}. The user (not`
+        + ` the agent) changes the token on ${product}, or maps another`
         + ` token to ${repo.host}/${r} in git.credentials in ~/.jharness/settings.json and restarts JHarness)`
-      : status === 404 ? lower.includes("branch") || lower.includes("head") ? ` (${pushFirst(head)})` : ` (no repository ${r} the token can see on ${repo.host}, or no branch ${head} there: push it first)`
+      : status === 404 ? lower.includes("branch") || lower.includes("head") ? ` (${pushFirst(head)})`
+        : ` (no repository ${r} the token can see on ${repo.host}, or no branch ${head} there: push it first)`
       : status === 409 ? ` (a pull request from ${head} to ${base} is already open)`
       : status === 423 ? ` (${r} is archived)` : "";
     return `${product} refused the pull request (HTTP ${status}): ${text}${hint}`;

@@ -19,7 +19,8 @@ const MAX_URL = 8192, MAX_BODY_BYTES = 1 << 20, MAX_HEADERS = 50, MAX_REDIRECTS 
 const METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"], READS = ["GET", "HEAD"], REDIRECTS = [301, 302, 303, 307, 308];
 /** Headers the agent may not set: hop-by-hop, framing and the proxy's (AC-02). */
 const FORBIDDEN = ["host", "content-length", "connection", "transfer-encoding", "upgrade", "keep-alive", "te", "trailer", "expect"];
-const SECRET_HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie"], SECRET_WORDS = ["token", "key", "secret", "auth", "password", "session"];
+const SECRET_HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie"],
+  SECRET_WORDS = ["token", "key", "secret", "auth", "password", "session"];
 
 /** A checked request. */
 export interface Request {
@@ -90,7 +91,8 @@ export class HttpOperations {
   async http(r: Request, signal?: AbortSignal): Promise<Fields> {
     const a = await this.#send(r, signal);
     return {
-      status: a.status, url: a.url, headers: Object.fromEntries(headerMap(a.headers)), contentType: a.contentType, body: a.text.slice(0, this.settings.maxChars),
+      status: a.status, url: a.url, headers: Object.fromEntries(headerMap(a.headers)), contentType: a.contentType,
+        body: a.text.slice(0, this.settings.maxChars),
       bytes: a.bytes, truncated: a.truncated || a.text.length > this.settings.maxChars, binary: a.binary,
     };
   }
@@ -105,10 +107,12 @@ export class HttpOperations {
   async #send(r: Request, signal?: AbortSignal): Promise<Answer> {
     const from = performance.now(), { logHeaders, logBodies } = this.settings;
     const sent = new Map([["user-agent", USER_AGENT], ...r.headers.map(([n, v]) => [n.toLowerCase(), v] as const)]);
-    this.bus.publish(this.origin(), "http.request", { method: r.method, url: r.url, ...logHeaders && { headers: this.#shown(sent) }, ...logBodies && r.body !== null && { body: r.body } });
+    this.bus.publish(this.origin(), "http.request", { method: r.method, url: r.url, ...logHeaders && { headers: this.#shown(sent) }, ...logBodies
+      && r.body !== null && { body: r.body } });
     const done = (a: Answer | null, error?: string): void => {
       this.bus.publish(this.origin(), "http.response", {
-        method: r.method, url: a?.url ?? r.url, status: a?.status ?? 0, contentType: a?.contentType ?? "", bytes: a?.bytes ?? 0, truncated: a?.truncated ?? false,
+        method: r.method, url: a?.url ?? r.url, status: a?.status ?? 0, contentType: a?.contentType ?? "", bytes: a?.bytes ?? 0, truncated: a?.truncated
+          ?? false,
         durationMs: Math.trunc(performance.now() - from), redirects: a?.redirects ?? 0, ...error !== undefined && { error },
         ...a && logHeaders && { headers: this.#shown(headerMap(a.headers)) }, ...a && logBodies && !a.binary && { body: a.text },
       });
@@ -118,7 +122,8 @@ export class HttpOperations {
       done(a);
       return a;
     } catch (e) {
-      const x = e instanceof TimedOut ? new HttpException(`timed out after ${r.timeout} ms`) : e instanceof Cancelled ? new HttpException("cancelled") : e as Error;
+      const x = e instanceof TimedOut ? new HttpException(`timed out after ${r.timeout} ms`) : e instanceof Cancelled ? new HttpException("cancelled")
+        : e as Error;
       done(null, x.message);
       throw x;
     }
@@ -141,7 +146,8 @@ export class HttpOperations {
       if (a.status === 403 && header(a.headers, DENIED.toLowerCase()) !== null) { a.body.close(); throw blocked(); }
       const { bytes, truncated } = await a.body.take(r.method === "HEAD" ? 0 : this.settings.maxResponseBytes);
       const contentType = strip(header(a.headers, "content-type") ?? ""), binary = !isText(contentType);
-      return { status: a.status, url, headers: a.headers, contentType, text: binary ? "" : decode(bytes, contentType), bytes: bytes.length, truncated, binary, redirects };
+      return { status: a.status, url, headers: a.headers, contentType, text: binary ? "" : decode(bytes, contentType), bytes: bytes.length, truncated, binary,
+        redirects };
     } catch (e) {
       if (!(e instanceof ConnError)) throw e;
       if (e.kind === "denied") throw blocked();
@@ -151,7 +157,8 @@ export class HttpOperations {
     }
   }
   #shown(headers: ReadonlyMap<string, string>): Fields {
-    return Object.fromEntries([...headers].sort(([a], [b]) => a < b ? -1 : 1).map(([n, v]) => [n, this.settings.redactSecrets && isSecret(n) ? "[redacted]" : v]));
+    return Object.fromEntries([...headers].sort(([a], [b]) => a < b ? -1 : 1).map(([n, v]) =>
+      [n, this.settings.redactSecrets && isSecret(n) ? "[redacted]" : v]));
   }
 }
 
@@ -205,15 +212,23 @@ export function isSecret(name: string): boolean {
 /** Text types (AC-05); a missing type counts as text. */
 export function isText(contentType: string): boolean {
   const t = strip(contentType.toLowerCase().split(";", 1)[0]!);
-  return t === "" || t.startsWith("text/") || ["application/json", "application/xml", "application/javascript"].includes(t) || t.endsWith("+json") || t.endsWith("+xml");
+  return t === "" || t.startsWith("text/") || ["application/json", "application/xml", "application/javascript"].includes(t) || t.endsWith("+json")
+    || t.endsWith("+xml");
 }
+/** Java's names for these two. */
+const LATIN_1 = new Set(("iso-8859-1 iso8859-1 iso_8859-1 iso_8859_1 iso8859_1 8859_1 iso_8859-1:1987 iso-ir-100 latin1 l1"
+  + " ibm-819 ibm819 cp819 819 csisolatin1").split(" "));
+const ASCII = new Set(("us-ascii ascii ascii7 iso646-us iso_646.irv:1983 iso_646.irv:1991 ansi_x3.4-1968 ansi_x3.4-1986 646 cp367 ibm367 csascii"
+  + " iso-ir-6 us").split(" "));
 /** The text of a body in the charset that its type names; UTF-8 when it names none, or one that isn't known. */
 export function decode(bytes: Uint8Array, contentType: string): string {
-  const named = contentType.split(";").map(strip).find(p => /^charset=/i.test(p)), charset = strip((named ?? "charset=utf-8").slice(8).replaceAll('"', "")).toLowerCase();
+  const named = contentType.split(";").map(strip).find(p => /^charset=/i.test(p)),
+    charset = strip((named ?? "charset=utf-8").slice(8).replaceAll('"', "")).toLowerCase();
   const as = (label: string): string => new TextDecoder(label as Bun.Encoding, { ignoreBOM: true }).decode(bytes);
-  // To the web's decoder these four are other charsets than to Java.
-  if (/^(iso-?8859[-_]1|iso_8859-1:1987|iso-ir-100|iso8859_1|latin1|l1|ibm-?819|cp819|csisolatin1|819)$/.test(charset)) return Buffer.from(bytes).toString("latin1");
-  if (/^(us-ascii|ascii7?|iso646-us|iso_646\.irv:19(83|91)|ansi_x3\.4-19(68|86)|646|cp367|ibm367|csascii|default|iso-ir-6|us)$/.test(charset)) return Buffer.from(bytes).toString("latin1").replace(/[\x80-\xff]/g, "\ufffd");
-  if (/^(utf-?16|utf_16|unicode|unicodebig)$/.test(charset)) return bytes[0] === 0xff && bytes[1] === 0xfe ? as("utf-16le").slice(1) : as("utf-16be").replace(/^\ufeff/, "");
+  // To the web's decoder these are other charsets than to Java.
+  if (LATIN_1.has(charset)) return Buffer.from(bytes).toString("latin1");
+  if (ASCII.has(charset)) return Buffer.from(bytes).toString("latin1").replace(/[\x80-\xff]/g, "\ufffd");
+  if (/^(utf-?16|utf_16|unicode|unicodebig)$/.test(charset)) return bytes[0] === 0xff && bytes[1] === 0xfe ? as("utf-16le").slice(1)
+    : as("utf-16be").replace(/^\ufeff/, "");
   try { return as(charset); } catch { return as("utf-8"); }
 }

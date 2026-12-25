@@ -89,4 +89,5 @@ export function range(text: string): Range {
   return rangeOf(a, Number(bits));
 }
 export const contains = ({ base, bits }: Range, { bytes }: Address): boolean => bytes.length === base.length
-  && base.every((b, i) => { const left = bits - 8 * i, mask = left >= 8 ? 0xff : left <= 0 ? 0 : 0xff << (8 - left) & 0xff; return (b & mask) === (bytes[i]! & mask); });
+  && base.every((b, i) => { const left = bits - 8 * i, mask = left >= 8 ? 0xff : left <= 0 ? 0
+    : 0xff << (8 - left) & 0xff; return (b & mask) === (bytes[i]! & mask); });

@@ -20,7 +20,8 @@ import { noPrompter, type Answer, type Prompter, type Reply } from "../security/
 import type { Operation } from "../security/operation.ts";
 import * as A from "./address.ts";
 import {
-  BadHead, BAD_HEADER_NAME, Conn, ConnError, connError, contentLength, FOLDED_HEADER, header, HEAD_TOO_LONG, isToken, NO_HEADER_NAME, readHead, TWO_AUTHORIZATIONS, type Head,
+  BadHead, BAD_HEADER_NAME, Conn, ConnError, connError, contentLength, FOLDED_HEADER, header, HEAD_TOO_LONG, isToken, NO_HEADER_NAME, readHead,
+    TWO_AUTHORIZATIONS, type Head,
 } from "./conn.ts";
 import { decide, type NetworkRules } from "./networkrules.ts";
 import { refuseLink } from "./ruleseditor.ts";
@@ -59,9 +60,11 @@ const NO_CREDENTIALS = "the request came without proxy credentials", WRONG_CREDE
   NO_LENGTH = "a request body must have a Content-Length", BAD_LENGTH = "the request's Content-Length is not 1 to 18 digits",
   TWO_LENGTHS = "the request has more than one Content-Length", CONTROL_CHARACTER = "a line of the request head has a control character",
   METHOD_NOT_TOKEN = "the request's method is not a token", BAD_VERSION = "the request's version is not HTTP/1.0 or HTTP/1.1",
-  BODY_STALLED = "the request body stalled or broke off", BODY_SHORT = "the request body ended before its Content-Length", OTHER_REFUSAL = "the request was refused";
+  BODY_STALLED = "the request body stalled or broke off", BODY_SHORT = "the request body ended before its Content-Length",
+    OTHER_REFUSAL = "the request was refused";
 export const REFUSAL_REASONS: ReadonlySet<string> = new Set([
-  NO_CREDENTIALS, WRONG_CREDENTIALS, HEAD_TOO_LONG, BAD_REQUEST_LINE, NOT_PROXIED, BAD_CONNECT_TARGET, BAD_URL, NO_HOST, NO_LENGTH, BAD_LENGTH, TWO_LENGTHS, CONTROL_CHARACTER, METHOD_NOT_TOKEN,
+  NO_CREDENTIALS, WRONG_CREDENTIALS, HEAD_TOO_LONG, BAD_REQUEST_LINE, NOT_PROXIED, BAD_CONNECT_TARGET, BAD_URL, NO_HOST, NO_LENGTH, BAD_LENGTH, TWO_LENGTHS,
+    CONTROL_CHARACTER, METHOD_NOT_TOKEN,
   BAD_VERSION, BODY_STALLED, BODY_SHORT, FOLDED_HEADER, NO_HEADER_NAME, BAD_HEADER_NAME, TWO_AUTHORIZATIONS, OTHER_REFUSAL,
 ]);
 /**
@@ -202,7 +205,8 @@ export class EgressProxy {
     const { start, headers } = head, caller = this.#caller(head);
     if (caller === null) {
       // D-221: logged too, so that a tool that never sends its credentials shows in the log.
-      await this.#refuse(client, null, 407, "Proxy Authentication Required", header(headers, "proxy-authorization") === null ? NO_CREDENTIALS : WRONG_CREDENTIALS, start,
+      await this.#refuse(client, null, 407, "Proxy Authentication Required", header(headers, "proxy-authorization") === null ? NO_CREDENTIALS
+        : WRONG_CREDENTIALS, start,
         'Proxy-Authenticate: Basic realm="jharness"\r\n');
       return drain(client, head);
     }
@@ -276,7 +280,8 @@ export class EgressProxy {
         const up = await open(ip, to.port);
         // The Host is the target that the rules checked, never one the client sent.
         const kept = head.headers.filter(([n]) => !/^(proxy-.*|connection|keep-alive|host)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("");
-        await up.write(Buffer.from(`${method} ${u.path || "/"}${u.query === null ? "" : "?" + u.query} ${version}\r\nHost: ${hostHeader(u)}\r\n${kept}Connection: close\r\n\r\n`, "latin1"));
+        await up.write(Buffer.from(`${method} ${u.path || "/"}${u.query === null ? "" : "?"
+          + u.query} ${version}\r\nHost: ${hostHeader(u)}\r\n${kept}Connection: close\r\n\r\n`, "latin1"));
         for (let left = length; left > 0;) {
           const b = await client.read(left, this.#timeouts.read).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
           if (b === null) throw new ClientSide(BODY_SHORT);
@@ -286,7 +291,9 @@ export class EgressProxy {
         const answer = await readHead(up);
         if (answer === null) throw new ConnError("the server closed the connection without an answer");
         answering = true;
-        await client.write(Buffer.from(answer.start + "\r\n" + answer.headers.filter(([n]) => !/^(connection|keep-alive)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("") + "Connection: close\r\n\r\n", "latin1"));
+        await client.write(Buffer.from(answer.start + "\r\n"
+          + answer.headers.filter(([n]) => !/^(connection|keep-alive)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("") + "Connection: close\r\n\r\n",
+          "latin1"));
         for (let b = await up.read(); b !== null; b = await up.read()) await client.write(b);
       });
     } catch (e) {
@@ -372,7 +379,10 @@ export class EgressProxy {
           return `allowed by the user for this session (could not save the rule: ${why})`;
         }
         try { this.reload(); }
-        catch (e) { notice(`The rule for ${key} was saved to ${file}, but the rules can't be read again, so for now it counts for this session: ${(e as Error).message}`); }
+        catch (e) {
+          notice(`The rule for ${key} was saved to ${file}, but the rules can't be read again,`
+            + ` so for now it counts for this session: ${(e as Error).message}`);
+        }
         return "allowed by the user; saved to " + file;
       case "unattended": return no("no one could answer (no turn was running, or a background subagent asked)");
       case "nobody": return no("no one could answer, as this run has no prompt");
@@ -411,7 +421,8 @@ export class EgressProxy {
   refusedEvent(caller: string | null, status: number, given: string, request: string | null): void {
     const reason = REFUSAL_REASONS.has(given) ? given : OTHER_REFUSAL;
     if (this.#closed || !this.#admit(status, reason, request)) return;
-    this.#publish(caller, "network.refused", { status, reason, ...request !== null && { request: requestSummary(request) }, ...caller !== null && caller !== "main" && { caller } });
+    this.#publish(caller, "network.refused", { status, reason, ...request !== null && { request: requestSummary(request) }, ...caller !== null
+      && caller !== "main" && { caller } });
   }
   /** Whether this refusal is logged; publishes the last minute's summaries when a new minute starts. */
   #admit(status: number, reason: string, request: string | null): boolean {
@@ -487,9 +498,11 @@ const oneLine = (e: Error): string => (P.isBlank(e.message) ? e.name : e.message
 /** A 502 that says what failed, so that the client's error names it instead of an empty body. */
 export function badGateway(target: string, e: Error): Buffer {
   const body = Buffer.from(`jharness egress proxy: cannot reach ${target}: ${oneLine(e)}\n`);
-  return Buffer.concat([Buffer.from(`HTTP/1.1 502 Bad Gateway\r\n${DENIED}: upstream\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`), body]);
+  return Buffer.concat([Buffer.from(`HTTP/1.1 502 Bad Gateway\r\n${DENIED}: upstream\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length:`
+    + ` ${body.length}\r\nConnection: close\r\n\r\n`), body]);
 }
-const respond = (to: Conn, code: number, text: string, extra = ""): Promise<void> => to.write(`HTTP/1.1 ${code} ${text}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+const respond = (to: Conn, code: number, text: string, extra = ""): Promise<void> =>
+  to.write(`HTTP/1.1 ${code} ${text}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`);
 
 /**
  * After a refusal, reads what is left of the request's body: closing a connection with unread bytes resets it, and the client then

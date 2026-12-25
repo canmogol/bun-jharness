@@ -3,7 +3,8 @@
 import { trim } from "../config/units.ts";
 import { parse as parseAddress } from "./address.ts";
 
-interface Url { readonly protocol: string; readonly authority: string | null; readonly host: string; readonly port: number; readonly path: string; readonly query: string | null; readonly ref: string | null }
+interface Url { readonly protocol: string; readonly authority: string | null; readonly host: string; readonly port: number; readonly path: string;
+  readonly query: string | null; readonly ref: string | null }
 /** The text isn't a URL to Java. */
 class Malformed extends Error {}
 const bad = (): never => { throw new Malformed(); };
@@ -33,11 +34,13 @@ function checked(u: Url): Url {
   const file = (u.path + (u.query === null ? "" : "?" + u.query)).replace(/^\/(?:\.\.?\/)+/, "/") + (u.ref === null ? "" : "#" + u.ref);
   const hash = file.indexOf("#"), before = hash < 0 ? file : file.slice(0, hash), mark = before.lastIndexOf("?");
   return withHost({
-    ...u, authority: u.host + (u.port < 0 ? "" : ":" + u.port), path: mark < 0 ? before : before.slice(0, mark), query: mark < 0 ? null : before.slice(mark + 1), ref: hash < 0 ? null : file.slice(hash + 1),
+    ...u, authority: u.host + (u.port < 0 ? "" : ":" + u.port), path: mark < 0 ? before : before.slice(0, mark), query: mark < 0 ? null
+      : before.slice(mark + 1), ref: hash < 0 ? null : file.slice(hash + 1),
   });
 }
 const withHost = (u: Url): Url => isHttp(u.protocol) && u.host === "" ? bad() : u;
-const text = (u: Url): string => `${u.protocol}:${u.authority ? "//" + u.authority : ""}${u.path}${u.query === null ? "" : "?" + u.query}${u.ref === null ? "" : "#" + u.ref}`;
+const text = (u: Url): string => `${u.protocol}:${u.authority ? "//" + u.authority : ""}${u.path}${u.query === null ? "" : "?" + u.query}${u.ref === null ? ""
+  : "#" + u.ref}`;
 
 /** As new URL(base, spec) and URLStreamHandler.parseURL. */
 function parse(base: Url | null, spec: string): Url {
