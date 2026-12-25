@@ -31,8 +31,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Browser view: requests Bun can't parse (two `Host` headers, an unknown method) | Judged by the viewer | Refused by Bun with 400 or 501 before the viewer sees them | Another server |
 | Model body log: a stream that ends inside the JSON of its last `data:` line (Esc, a lost connection) | That line as it came, so a key split between it and the line before could be read in the log | `data: (unfinished line, left out)`, when there is a key to look for | Security: what can't be read as JSON can't be searched for the key's pieces |
 | Model body log: a reply that was cancelled or broke off, and ends in the first 4 or more characters of a key | They stay in the log | They are left out | Security: nearly a whole key could be read there |
-| Settings, themes and secrets that aren't valid UTF-8 | Refused with `Input length = 1` | Refused with "it isn't valid UTF-8" | It says what is wrong |
-| The user's settings, a theme or the secrets as a pipe | Waits for the other end, for ever | Refused | One thread: nothing else would run |
+| Settings, themes, network rules and secrets that aren't valid UTF-8 | Refused with `Input length = 1` | Refused with "it isn't valid UTF-8" | It says what is wrong |
+| The user's settings, a theme, network rules or the secrets as a pipe | Waits for the other end, for ever | Refused | One thread: nothing else would run |
 | `files.mounts` with a NUL character or invalid Unicode | An internal error ends JHarness | The setting is refused by name | A settings mistake is reported as one |
 | Unknown key in a model profile | Lists the known ones in another order in each run | In one order | Java's sets have none |
 | A glob whose `[...]` doesn't end, such as `[]` | The refusal shows the regular expression made from it | It shows the glob | There is no such expression here |
@@ -52,3 +52,27 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A copy in the checkpoint folder that became a FIFO, a link or too large | A FIFO is waited on for ever, a link followed | An error that says so | One thread: nothing else would run |
 | `api.readFile` by lines: a line over 1 MB | Read to its end, so bad bytes in it are the error | The error that it is too long, or the lines before it, at once | Its end may be terabytes away |
 | Linux without `/proc` | No file can be opened | The same, with a message that says to mount `/proc` | Names in an open folder are reached through it |
+| A `deny` line for `evil.com`, and the host written `evil.com.` | Not covered: the default or a wider `allow` decides | Covered | Security: both names are the same host. An `allow` still names only what it says |
+| A name whose answer is an IPv4 address inside an IPv6 one (`::ffff:127.0.0.1`) | May be compared as an IPv6 address, which no built-in deny covers | Compared as the IPv4 address | Security |
+| Without an egress proxy | The HTTP client connects by itself; only `api.http` and `api.fetch` refuse | No request at all: "no egress proxy in this session, so no request can be sent" | Article V |
+| Proxy credentials of JHarness's own requests | Sent after a 407, which is in the log as `network.refused` | Sent at once | One request less; only other tools still show a 407 |
+| Connections of model requests | Kept for the next request | One for each request, so a `network.allowed` event for each | A small client of our own (D-307) |
+| `User-Agent` of requests that name none (git hosts, reviewer) | `Java-http-client/25…` | `JHarness/VERSION` | Another client |
+| Errors of TLS | Java's wording | OpenSSL's, with the same start | Another library |
+| Trailers after a chunked answer | An error | Read and left out | The standard allows them |
+| Answers with bytes their charset doesn't have, or in a charset only Java knows | As many � as Java counts; that charset | As many as a browser shows; UTF-8 | Bun's decoder |
+| A request to the proxy that is only empty lines | The connection ends | 407 | It is a request without credentials |
+| `jar:`, `jrt:` and `jmod:` links in a page | Read as Java's own URLs | As the page has them | Nothing here opens them |
+| An answer of a System One server over 64 KB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
+| Esc during an action review | The review ends at once, as failed | It ends with its answer or its time limit | `ActionReviewer` has no signal yet |
+| Redirects of `api.http` and `api.fetch` to another scheme, host or port | `Authorization`, `Cookie` and the like go along | Every header whose name sounds like a secret stays behind | Security: any server could collect them |
+| A redirect from https to http | Followed | "refused a redirect from https to http" | Security, as the model download always did |
+| An "always" for a host that a line can't name exactly (`my_host`, `x.com.`, `x.com#y`, `*.com`) | Saved: the next start fails, or a wider rule counts | It counts for the session, and a notice says so | Security |
+| Names with other characters than letters, digits, `.`, `-` and `_` | Looked up | "cannot resolve" | The rules and a resolver could read two names |
+| A name with more than 64 addresses | All are checked | Refused | Bounded work; no real name has so many |
+| `api.fetch`: `timeoutMs` and Esc | End the request only | Also the reading of the page | A hostile page could go on for long |
+| `api.fetch`: a link whose address, or whose page's `<base>`, is over 8192 characters | With its address | Its text only | A small page could become gigabytes; api.fetch takes no longer URL |
+| More than 20 interim (1xx) answers | Read for ever | An error | An endless answer |
+| A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
+| A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
+| A client of the proxy that ended its side, or a server that takes nothing | Waited for without end | Cut after 10 minutes in which the server neither says nor takes anything | Else each killed client could leave a connection |

@@ -5141,3 +5141,5 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 ## D-306 · Existing files stay valid
 **2026-12-25, owner.** Settings, sessions, saved approvals, trust, network rules, tools, agents, skills, functions, hooks, plugins and themes of 0.0.4 load unchanged, and what the port writes can be read by 0.0.4.
 
+## D-307 · Our own HTTP client, not fetch
+**2026-12-25.** `src/net/httpclient.ts` speaks HTTP/1.1 on `node:net` and `node:tls`. Measured on Bun 1.5.0, `fetch` with an explicit `proxy` connects directly to every host that `NO_PROXY` names, normalises the URL that was checked, and offers no way to see that `NODE_TLS_REJECT_UNAUTHORIZED=0` turned the certificate check off. Ours can only connect to the session's proxy, reads no variable, and asks the TLS socket itself whether the server was trusted. The price is a connection for each request. HTML is read by our own parser (`src/net/html.ts`), written after jsoup 1.24.1, as HTMLRewriter builds no tree.

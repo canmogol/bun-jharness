@@ -121,3 +121,12 @@ test("a URI's host is what java.net.URI says", () => {
   for (const [text, host] of [["http://h:80/x", "h"], ["https://[::1]:8443/", "[::1]"], ["http://1.2.3.4", "1.2.3.4"], ["http://my_host/", null], ["http://1.2.3/", null], ["http:h", null], ["http://a@b@c/", null]] as const) expect(Uri.parse(text)?.host ?? null, text).toBe(host);
   for (const text of ["http://", "http://h/a b", "http://h/%zz", "1http://h/", "http://[::1", "http://h/\\x"]) expect(Uri.parse(text), text).toBeNull();
 });
+test("a URI's reasons and references are java.net.URI's", () => {
+  const reason = (s: string): string => { try { Uri.read(s); return "none"; } catch (e) { return (e as Error).message; } };
+  for (const [text, says] of [["http://h/a b", "Illegal character in path"], ["http://h/?a b", "Illegal character in query"], ["http://", "Expected authority"], ["http://h/%zz", "Malformed escape pair"], ["1x:y", "Illegal character in scheme name"], ["x:", "Expected scheme-specific part"]] as const)
+    expect(reason(text), text).toBe(says);
+  for (const [base, to, is] of [
+    ["http://h/a/b?q", "c", "http://h/a/c"], ["http://h/a/b", "../../c", "http://h/../c"], ["http://h/a/b", "?x", "http://h/a/?x"], ["http://h", "c", "http://h/c"], ["http://h/a", "//k/z", "http://k/z"], ["http://h/a", "https://k", "https://k"],
+    ["http://h/a/b", "/%2e%2e/c", "http://h/%2e%2e/c"], ["a/../:", "@x/../a:b", "./a:b"],
+  ] as const) expect(Uri.text(Uri.resolve(Uri.read(base), Uri.read(to))), `${base} ${to}`).toBe(is);
+});
