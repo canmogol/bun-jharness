@@ -9,11 +9,11 @@ import type { EventBus, Origin } from "../events/bus.ts";
 import { isObject, utf8, type Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
 import type { Kind } from "../security/operation.ts";
-import { ConnError, header, type Header } from "./conn.ts";
+import { ConnError, header, sameServer, type Header } from "./conn.ts";
 import { DENIED } from "./egressproxy.ts";
 import { ForgeClient } from "./forgeclient.ts";
 import { Cancelled, client, CONNECT_TIMED_OUT, HttpException, isProxied, limited, NO_PROXY, TimedOut, USER_AGENT } from "./httpclient.ts";
-import { pageText } from "./pagetext.ts";
+import { pageText, type PageText } from "./pagetext.ts";
 
 const MAX_URL = 8192, MAX_BODY_BYTES = 1 << 20, MAX_HEADERS = 50, MAX_REDIRECTS = 5;
 const METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"], READS = ["GET", "HEAD"], REDIRECTS = [301, 302, 303, 307, 308];
@@ -89,7 +89,7 @@ export class HttpOperations {
 
   /** Sends an api.http request and returns its result. */
   async http(r: Request, signal?: AbortSignal): Promise<Fields> {
-    const a = await this.#send(r, signal);
+    const { a } = await this.#send(r, signal);
     return {
       status: a.status, url: a.url, headers: Object.fromEntries(headerMap(a.headers)), contentType: a.contentType,
         body: a.text.slice(0, this.settings.maxChars),
@@ -98,13 +98,15 @@ export class HttpOperations {
   }
   /** Sends an api.fetch request and returns the page as text (AC-06). */
   async fetchPage(r: Request, signal?: AbortSignal): Promise<Fields> {
-    const a = await this.#send(r, signal), max = this.settings.maxChars;
-    if (a.binary) throw new HttpException(`not a text page (${a.contentType})`);
-    const { title, text } = /^(text\/html|application\/xhtml\+xml)/i.test(a.contentType) ? await pageText(a.text, a.url) : { title: "", text: a.text };
+    const max = this.settings.maxChars, { a, page } = await this.#send(r, signal, (a, s) => a.binary ? null
+      : /^(text\/html|application\/xhtml\+xml)/i.test(a.contentType) ? pageText(a.text, a.url, max, s) : { title: "", text: a.text });
+    if (!page) throw new HttpException(`not a text page (${a.contentType})`);
+    const { title, text } = page;
     return { status: a.status, url: a.url, title, text: text.slice(0, max), truncated: a.truncated || text.length > max };
   }
 
-  async #send(r: Request, signal?: AbortSignal): Promise<Answer> {
+  /** @param read makes a page's text, which the time limit and a cancel cut off too */
+  async #send(r: Request, signal?: AbortSignal, read?: (a: Answer, signal: AbortSignal) => PageText | Promise<PageText> | null): Promise<{ a: Answer; page: PageText | null }> {
     const from = performance.now(), { logHeaders, logBodies } = this.settings;
     const sent = new Map([["user-agent", USER_AGENT], ...r.headers.map(([n, v]) => [n.toLowerCase(), v] as const)]);
     this.bus.publish(this.origin(), "http.request", { method: r.method, url: r.url, ...logHeaders && { headers: this.#shown(sent) }, ...logBodies
@@ -118,9 +120,9 @@ export class HttpOperations {
       });
     };
     try {
-      const a = await limited(r.timeout, signal, s => this.#follow(r, s));
-      done(a);
-      return a;
+      const got = await limited(r.timeout, signal, async s => { const a = await this.#follow(r, s); return { a, page: await read?.(a, s) ?? null }; });
+      done(got.a);
+      return got;
     } catch (e) {
       const x = e instanceof TimedOut ? new HttpException(`timed out after ${r.timeout} ms`) : e instanceof Cancelled ? new HttpException("cancelled")
         : e as Error;
@@ -129,13 +131,18 @@ export class HttpOperations {
     }
   }
   async #follow(r: Request, signal: AbortSignal): Promise<Answer> {
-    let url = r.url;
+    let { url, headers } = r;
     for (let redirects = 0; ; redirects++) {
-      const a = await this.#once(r, url, redirects, signal), to = header(a.headers, "location");
+      const a = await this.#once({ ...r, headers }, url, redirects, signal), to = header(a.headers, "location");
       if (!REDIRECTS.includes(a.status) || to === null || !READS.includes(r.method)) return a;
       if (redirects === MAX_REDIRECTS) throw new HttpException(`more than ${MAX_REDIRECTS} redirects (last to ${to})`);
-      try { url = absolute(resolve(readUri(url), readUri(strip(to)))).url; }
+      const from = readUri(url);
+      try { url = absolute(resolve(from, readUri(strip(to)))).url; }
       catch { throw new HttpException("bad redirect to " + to); }
+      const next = readUri(url);
+      // Any server may redirect anywhere: what a request proves itself with goes to no one else, and nothing goes from https to http.
+      if (from.scheme === "https" && next.scheme !== "https") throw new HttpException("refused a redirect from https to http");
+      if (!sameServer(from, next)) headers = headers.filter(([n]) => !isSecret(n));
     }
   }
   async #once(r: Request, url: string, redirects: number, signal: AbortSignal): Promise<Answer> {

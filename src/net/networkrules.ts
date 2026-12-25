@@ -21,16 +21,41 @@ export interface Rule {
   readonly source: string;
 }
 export const targetText = (t: Target): string => "host" in t ? t.host : "suffix" in t ? "*." + t.suffix : t.text;
-/** Whether the rule names a connection by exact host or address, not by a wildcard. */
-const explicit = (r: Rule): boolean => !("suffix" in r.target);
 
-export function matches({ action, target: t, port: p }: Rule, host: string, port: number, ip: A.Address): boolean {
-  if (p !== 0 && p !== port) return false;
-  if ("range" in t) return A.contains(t.range, ip);
-  let h = host.toLowerCase();
+/**
+ * The rules of a list by what they name, as a project can bring a file of a million lines and every address of every connection is
+ * looked for: each key leads to the first rule with it.
+ */
+interface Index { readonly first: ReadonlyMap<string, number>; /** The lengths of the ranges, by the kind of address. */ readonly bits: ReadonlyMap<string, ReadonlySet<number>> }
+const keyOf = (action: Action, port: number, kind: string, name: string): string => `${action} ${port} ${kind} ${name}`;
+const masked = (b: Uint8Array, bits: number): string => b.map((x, i) => x & 0xff00 >> Math.min(8, Math.max(0, bits - 8 * i))).toHex();
+const indexes = new WeakMap<readonly Rule[], Index>();
+function indexOf(rules: readonly Rule[]): Index {
+  const known = indexes.get(rules);
+  if (known) return known;
+  const first = new Map<string, number>(), bits = new Map<string, Set<number>>();
+  for (const [i, { action, target: t, port }] of rules.entries()) {
+    const kind = "range" in t ? `${t.range.base.length}/${t.range.bits}` : "host" in t ? "host" : "suffix";
+    const key = keyOf(action, port, kind, "range" in t ? masked(t.range.base, t.range.bits) : "host" in t ? t.host : t.suffix);
+    if (!first.has(key)) first.set(key, i);
+    if ("range" in t) { const of = `${action} ${t.range.base.length}`, all = bits.get(of) ?? new Set(); bits.set(of, all.add(t.range.bits)); }
+  }
+  const index = { first, bits };
+  indexes.set(rules, index);
+  return index;
+}
+/** The first rule of the list with this action that names the connection; with `explicit`, by exact host or address, not by a wildcard. */
+export function firstMatch(rules: readonly Rule[], action: Action, host: string, port: number, { bytes }: A.Address, explicit = false): Rule | undefined {
+  if (rules.length === 0) return undefined;
+  const { first, bits } = indexOf(rules);
+  let h = host.toLowerCase(), found = Infinity;
   // evil.com. is evil.com to every resolver, so a deny rule covers it; an allow rule still names only what it says.
   if (action === "deny" && h.endsWith(".")) h = h.slice(0, -1);
-  return "host" in t ? t.host === h : h.endsWith("." + t.suffix);
+  const look = (kind: string, name: string): void => { for (const p of [0, port]) found = Math.min(found, first.get(keyOf(action, p, kind, name)) ?? Infinity); };
+  look("host", h);
+  if (!explicit) for (let dot = h.indexOf("."); dot >= 0; dot = h.indexOf(".", dot + 1)) look("suffix", h.slice(dot + 1));
+  for (const n of bits.get(`${action} ${bytes.length}`) ?? []) look(`${bytes.length}/${n}`, masked(bytes, n));
+  return rules[found];
 }
 /** The line as written in a rules file. */
 export function line({ action, target, port }: Rule): string {
@@ -74,6 +99,8 @@ export function parse(text: string, path: string): RulesFile {
       catch (e) { if (e instanceof RangeError) fail(`${where}: ${e.message}`); throw e; }
     } else fail(`${where}: unknown keyword "${word}" (known: default, allow, deny)`);
   }
+  // Now, not at the first connection.
+  indexOf(rules);
   return { path, defaultAction, rules };
 }
 
@@ -141,17 +168,18 @@ const stricter = (a: Action, b: Action): boolean => a !== b && (a === "deny" || 
  * Within a file deny beats allow. Where nothing matches, the default decides (the project's when trusted), else ask.
  */
 export function decide(r: NetworkRules, host: string, port: number, ip: A.Address): Decision {
-  const project = r.trusted ? r.project.rules : r.project.rules.filter(x => x.action === "deny"), general = [...r.automatic ?? [], ...r.general.rules];
-  const first = (rules: readonly Rule[], action: Action, only = (_: Rule): boolean => true): Rule | undefined =>
-    rules.find(x => x.action === action && only(x) && matches(x, host, port, ip));
+  const project = (action: Action, explicit = false): Rule | undefined => r.trusted || action === "deny"
+    ? firstMatch(r.project.rules, action, host, port, ip, explicit) : undefined;
+  const general = (action: Action, explicit = false): Rule | undefined => firstMatch(r.automatic ?? [], action, host, port, ip, explicit)
+    ?? firstMatch(r.general.rules, action, host, port, ip, explicit);
   const by = (x: Rule): Decision => ({ action: x.action, reason: `${line(x)} (${x.source})` });
 
-  const projectDeny = first(project, "deny");
+  const projectDeny = project("deny");
   if (projectDeny) return by(projectDeny);
-  const generalDeny = first(general, "deny");
-  if (internal(ip) && !first(project, "allow", explicit) && (generalDeny || !first(general, "allow", explicit)))
+  const generalDeny = general("deny");
+  if (internal(ip) && !project("allow", true) && (generalDeny || !general("allow", true)))
     return { action: "deny", reason: `built-in deny of internal addresses (${A.text(ip)})` };
-  const decided = first(project, "allow") ?? generalDeny ?? first(general, "allow");
+  const decided = project("allow") ?? generalDeny ?? general("allow");
   if (decided) return by(decided);
   if (r.offline) return { action: "deny", reason: "offline mode: no allow rule matches " + host };
   const own = r.project.defaultAction, users = r.general.defaultAction;

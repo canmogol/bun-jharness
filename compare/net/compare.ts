@@ -1,6 +1,7 @@
 // Asks this port and the original's own classes the same random questions about addresses, network rules, URLs, request heads,
 // pages, git hosts' answers and action reviews. compare/net/run.sh runs both sides and compares them.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import entities from "../../assets/entities.json" with { type: "json" };
 import { ConfigError } from "../../src/config/check.ts";
@@ -25,6 +26,7 @@ import * as ForgeClient from "../../src/net/forgeclient.ts";
 import * as Forges from "../../src/net/forges.ts";
 import * as Remote from "../../src/net/gitremote.ts";
 import { localReviewer, shorten } from "../../src/net/localreviewer.ts";
+import { follow } from "../../src/net/modelstore.ts";
 import { cut, line, listedJson, PullView } from "../../src/net/pullview.ts";
 import { redact, summaryFor } from "../../src/net/reviewsummary.ts";
 import { check, toolWords } from "../../src/net/rulechecks.ts";
@@ -195,7 +197,9 @@ const html = (i: number): string => {
 };
 for (let i = 0; i < 60_000 * k; i++) {
   const text = html(i), base = g.of(BASES), { title, text: read } = await pageText(text, base);
-  ask({ kind: "page", text, base }, () => `${title} ~ ${read}`);
+  // The text that stops early is the same up to where it is cut.
+  const max = g.below(read.length + 9), { text: some } = await pageText(text, base, max), cut = some.slice(0, max) === read.slice(0, max) && some.length > max === read.length > max;
+  ask({ kind: "page", text, base }, () => cut ? `${title} ~ ${read}` : `cut at ${max}: ${some}`);
 }
 for (const name of NAMES_OF_ENTITIES) {
   const text = `<p title="&${name}=">&${name};x &${name}x &${name.slice(0, -1)} <a href="?a&${name};&${name}b&${name}">l</a>`, { title, text: read } = await pageText(text, BASES[0]!);
@@ -289,14 +293,16 @@ const refusalBody = (): string => {
   return g.below(8) ? JSON.stringify(v) : g.of(["", " ", "<html>\n oops </html>", "{", "null", "[]", "5", '"x"', '{"message": "a"} tail']);
 };
 const proposed = (): F.Proposal => ({ title: g.of(["T", "Draft: x", "draft: y", "[Draft] z", "(DRAFT) q", 'a "q"\n\u0001é', "WIP"]), body: g.of([null, "", "Why\n\u2028"]), base: g.of(["main", "a/b"]), head: "h", draft: g.below(2) === 0 });
-times(12_000, () => {
+const answered = new Map<string, unknown>();
+for (let i = 0; i < 12_000 * k; i++) {
   const forge = g.of(KINDS), f = Forges.kindOf(forge), repo = REPO[forge]!, proposal = proposed(), text = refusalBody(), status = g.of([400, 401, 403, 404, 409, 422, 423, 500]);
+  if (!answered.has(text)) answered.set(text, await ForgeClient.jsonOf(text));
   ask({ kind: "refused", forge, ...repo, proposal, text, status }, () => {
-    const answer = ForgeClient.jsonOf(text), o = f.opened(201, answer, proposal);
+    const answer = answered.get(text), o = f.opened(201, answer, proposal);
     return `${f.refused({ status, answer, raw: text, repo, proposal, source: "SOURCE" })} ~ ${f.reason(answer, text)} ~ Opened[number=${o!.number}, url=${o!.url}, draft=${o!.draft}]`;
   });
   if (g.below(4) === 0) ask({ kind: "propose", forge, ...repo, proposal }, () => { const r = f.request(f.api(repo), repo, proposal); return `${r.method} ${r.url} ${r.body} ${f.noDrafts === null} ${f.gitAuthorization("t")}`; });
-});
+}
 const all = Object.fromEntries(Object.entries(PARTS).map(([k, p]) => [k, recorded(p.folder)]));
 times(6000, () => {
   const forge = g.of(KINDS), f = Forges.kindOf(forge), repo = REPO[forge]!, p = PARTS[forge]!, of = (op: string): unknown => g.of(all[forge]!.filter(r => r.op === op && r.status === 200)).body, shaken = (op: string): unknown => shake(of(op), g.below(5));
@@ -358,6 +364,8 @@ times(10_000, () => {
   const text = mutate(g.of(["ghp_" + "a".repeat(20), "github_pat_" + "a".repeat(20), "glpat-" + "a".repeat(20), "sk-" + "a".repeat(16), "sk_live_" + "a".repeat(8), "xoxb-" + "1".repeat(10), "AKIA" + "C".repeat(16), "AIza" + "f".repeat(35), "eyJ" + "a".repeat(8) + "." + "b".repeat(8) + "." + "c".repeat(8), "BeaRer  abcdefgh", "https://u:p@h/x",
     "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\nrest", "-----BEGIN PRIVATE KEY-----\nabc\n", "://a:b@c://d:e@f"]) + g.of(["", " tail", "é", "_x"]), ["a", " ", "\n", "-", "é", "_", "@", ":", "\r\n"], 3);
   ask({ kind: "redact", text: "x " + text }, () => redact("x " + text));
+  const tokens = some(["eyJ", "eyJ", "aaaaaaaa", "aaaaaaaa", "bbbbbbb", ".", ".", ".", "-", " ", "_", "\u00e9", "sk-", "bearer ", "://", ":", "@"], 3, 14).join("");
+  ask({ kind: "redact", text: tokens }, () => redact(tokens));
   const long = Array.from({ length: g.below(200) }, () => g.of(["a", "b ", "😀", "\ud83d", "\ude00", "word"])).join("").repeat(g.of([1, 1, 1, 30])), max = g.of([0, 1, 20, 40, 41, 42, 50, 200, 1000, g.below(300)]);
   if (max > 0 || long === "") ask({ kind: "shorten", text: long, max }, () => shorten(long, max));
   const v = g.of([0, 1, 0.5, 0.145, 0.125, 0.995, 0.005, 0.0049, 0.0004, 1e-7, 0.1 + 0.2, g.below(1000) / 1000, g.below(1e6) / 1e6, g.below(1e9) / 1e9]);
@@ -378,6 +386,63 @@ for (let i = 0; i < 4000 * k; i++) {
   const v = await r.review(op, agent);
   ask({ kind: "review", op, agent, answer, settings, turns }, () => `${said.map(x => x + " ").join("")}${v.outcome} ${double(v.confidence)} ${v.reason}`);
 }
+
+// --- the proxy itself, with a server on this machine
+
+const IPS = ["93.184.216.34", "93.184.216.35", "8.8.8.8", "10.1.2.3", "10.2.2.3", "127.0.0.1", "192.168.1.1", "::1", "2001:db8::1", "::ffff:10.1.1.1", "169.254.169.254"];
+let rules: Rules.NetworkRules, addresses: A.Address[] = [], events = "";
+const watched = new EventBus("s"), SERVED = { body: "", answer: "", got: "" };
+watched.subscribe(e => { events += ` ${e.type}${write(e.body)}`; });
+const ruled = (general: string, project: string, trusted: boolean): Rules.NetworkRules => ({ general: Rules.parse(general, "general"), project: Rules.parse(project, "project"), trusted });
+rules = ruled("", "", true);
+const proxy = await Proxy.EgressProxy.start({ rules: () => rules, prompter: null, bus: watched, origin: () => main(1), projectRules: "/nonexistent/network.rules", resolve: async () => addresses });
+const behind = createServer(s => {
+  let got = "";
+  s.on("error", () => {});
+  s.on("data", d => { got += d.toString("latin1"); const end = got.indexOf("\r\n\r\n"); if (end >= 0 && got.length >= end + 4 + SERVED.body.length) { SERVED.got = got; s.end(Buffer.from(SERVED.answer, "latin1")); } });
+});
+await new Promise<void>(r => { behind.listen(0, "127.0.0.1", r); });
+const PORT = String((behind.address() as AddressInfo).port), AUTH = Proxy.basic(proxy.credentials);
+for (let i = 0; i < 6000 * k; i++) {
+  const text = rulesText(true), project = rulesText(true), trusted = g.below(2) === 0, host = g.of(HOSTS), port = g.of([443, 80]), ips = some(IPS.slice(0, g.below(3) ? 3 : IPS.length), 0, 4);
+  rules = ruled(text, project, trusted);
+  proxy.reload();
+  addresses = ips.map(A.literal);
+  events = "";
+  const ip = await proxy.check(host, port), says = `${ip && A.text(ip)}${events}`;
+  ask({ kind: "connect", text, project, trusted, host, port, ips }, () => says);
+}
+rules = ruled("default allow\nallow 127.0.0.1", "", true);
+proxy.reload();
+addresses = [A.literal("127.0.0.1")];
+const NAMES = ["Host", "Connection", "keep-alive", "Proxy-Connection", "Proxy-X", "X-A", "Accept", "cookie", "Via", "TE", "Upgrade", "Authorization", "Transfer-Encoding", "Content-Length"], VALUES = ["x", "", "close", " a  b ", "\ta\t", "\u00e9", "chunked", "evil.test", "0", "a: b", "\"q\"", "Keep-Alive, x", "x\u0001"];
+const fields = (names: readonly string[], most: number): string => some([0], 0, most).map(() => `${g.of(names)}:${g.of(["", " "])}${g.of(VALUES)}\r\n`).join("");
+for (let i = 0; i < 4000 * k; i++) {
+  const body = g.below(3) ? "" : g.of(["a", "body\r\n\r\nmore", "\0\u00ff"]), method = body ? "POST" : g.of(["GET", "HEAD", "OPTIONS", "get", "G T"]);
+  const target = `http://${g.of(["", "", "", "u:p@"])}${g.of(["h.test", "H.Test", "h.test", "[::1]"])}:PORT${g.of(["", "/", "/a%2Fb/../c", "/?", "?q=1", "//x", "/a#f", "/\u00e9"])}`;
+  const text = `${method} ${target} ${g.of(["HTTP/1.1", "HTTP/1.1", "HTTP/1.1", "HTTP/1.0", "HTTP/2.0"])}\r\n${fields(g.below(4) ? NAMES.slice(0, 11) : NAMES, 4)}Proxy-Authorization: AUTH\r\n${body ? `Content-Length: ${body.length}\r\n` : ""}${fields(NAMES.slice(0, 11), 2)}\r\n`;
+  const answer = g.below(12) === 0 ? g.of(["", "HTTP/1.1 200 OK\r\nX\r\n\r\n", "HTTP/1.1 200 OK\r\n folded\r\n\r\n", "HTTP/1.1 200 OK\r\nX Y: 1\r\n\r\n", "x".repeat(17_000), "garbage\r\n\r\nrest"])
+    : `${g.of(["HTTP/1.1 200 OK", "HTTP/1.0 404 Not here", "HTTP/1.1 204", "HTTP/1.1 100 Continue"])}\r\n${fields(NAMES, 4)}\r\n${g.of(["", "text", "\0\u00ff\r\n\r\n"])}`;
+  Object.assign(SERVED, { body, answer, got: "nothing" });
+  events = "";
+  const said = await new Promise<string>(r => {
+    const c = connect(proxy.address), parts: Buffer[] = [];
+    c.on("error", () => {});
+    c.on("data", d => parts.push(Buffer.from(d)));
+    c.on("close", () => r(Buffer.concat(parts).toString("latin1")));
+    c.write(Buffer.from(text.replace("PORT", PORT).replace("AUTH", AUTH) + body, "latin1"));
+  });
+  const all = `${SERVED.got} ~ ${said} ~${events}`.replaceAll(PORT, "PORT");
+  ask({ kind: "relay", text, body, answer }, () => all);
+}
+await proxy.close();
+behind.close();
+times(8000, () => {
+  const text = g.below(2) ? address() : mutate(g.of([...HOSTS, "my_host", "example.com.", "good.com#.evil.test", "*.com", "a b", "x:443\nallow y", "10.0.0.0/8"]), ["#", "*", ".", "_", "@", ",", " ", ":", "\n", "/8", "-", "A"], 1), port = g.of([443, 80, 1, 65535, 0]);
+  ask({ kind: "always", text, port }, () => Proxy.lineFor(text, port) ?? "not this");
+  const from = g.of(["https://huggingface.co/a/b/c.bin", "http://h:80/x?y#z", "HTTPS://H/"]), to = url();
+  ask({ kind: "follow", text: from, to }, () => { try { return follow(from, to).replace(/^([^:/]+:)\/\/\//, "$1/"); } catch (e) { return e instanceof Uri.UriError ? "not one" : "no: " + (e as Error).message; } });
+});
 
 rmSync(tmp, { force: true });
 writeFileSync(join(out, "questions.json"), JSON.stringify(questions));

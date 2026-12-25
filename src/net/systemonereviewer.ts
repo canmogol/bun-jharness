@@ -10,8 +10,8 @@ import { cut, DecisionReviewer, Failure, MAX_REQUEST_CHARS } from "./decisionrev
 import { client, CONNECT_TIMED_OUT, limited, TimedOut, type HttpRequest } from "./httpclient.ts";
 import { at } from "./jsonfields.ts";
 
-/** Far more than an answer needs. */
-const MAX_ANSWER = 1024 * 1024;
+/** Far more than an answer's few hundred bytes, and little enough to be read in one go. */
+const MAX_ANSWER = 64 * 1024;
 interface Options {
   readonly settings: ReviewerSettings;
   /** The bearer token, or null for a server without one. */

@@ -134,6 +134,8 @@ public final class Answers {
                 String a = HttpAnswers.answer(q);
                 a = a != null ? a : ForgeAnswers.answer(q);
                 a = a != null ? a : ReviewAnswers.answer(q);
+                a = a != null ? a : ProxyAnswers.answer(q);
+                a = a != null ? a : dev.jharness.net.models.ModelAnswers.answer(q);
                 yield java.util.Objects.requireNonNull(a, "no answer for " + q.get("kind"));
             }
         };
@@ -156,6 +158,7 @@ public final class Answers {
                 w.write(b.append('\n').toString());
             }
         }
+        ProxyAnswers.close();
         Files.deleteIfExists(tmp.resolve("rules"));
         Files.delete(tmp);
     }

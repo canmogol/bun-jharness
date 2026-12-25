@@ -20,11 +20,44 @@ const TOKENS = new RegExp([
   `-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*?(?:-----END [A-Z ]*PRIVATE KEY-----|${END})`, "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}",
     "\\bgithub_pat_[A-Za-z0-9_]{20,}", "\\bglpat-[A-Za-z0-9_-]{20,}", "\\bsk-[A-Za-z0-9_-]{16,}",
   "\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}", "\\bxox[abprs]-[A-Za-z0-9-]{10,}", "\\bA(?:KIA|SIA)[0-9A-Z]{16}\\b", "\\bAIza[0-9A-Za-z_-]{35}",
-    "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
   `\\b(?:[bB][eE][aA][rR][eE][rR])[${SPACE}]+[A-Za-z0-9._~+/=-]{8,}`, `(?<=://)[^/@${SPACE}:]+:[^/@${SPACE}]+(?=@)`,
 ].join("|"), "g");
-/** Leaves out what looks like a token. */
-export const redact = (s: string): string => s.replace(TOKENS, REDACTED);
+/**
+ * The next JSON web token from `from` on: \beyJ and 8 or more characters, a dot, 8 or more, a dot, 8 or more. By hand, as a pattern
+ * would read a long run of such characters again for each eyJ in it: when the first one that fits has no such dots after its run,
+ * neither has another.
+ */
+function webToken(s: string, from: number): Span | null {
+  const run = /[A-Za-z0-9_-]{11,}/g, rest = /\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/y;
+  run.lastIndex = from;
+  for (let m = run.exec(s); m; m = run.exec(s)) {
+    rest.lastIndex = run.lastIndex;
+    if (!rest.test(s)) continue;
+    for (let i = m[0].indexOf("eyJ"); i >= 0 && i + 11 <= m[0].length; i = m[0].indexOf("eyJ", i + 1)) {
+      const at = m.index + i;
+      if (at === 0 || !/\w/.test(s[at - 1]!)) return { index: at, end: rest.lastIndex };
+    }
+  }
+  return null;
+}
+interface Span { readonly index: number; readonly end: number }
+function other(s: string, from: number): Span | null {
+  TOKENS.lastIndex = from;
+  const m = TOKENS.exec(s);
+  return m && { index: m.index, end: TOKENS.lastIndex };
+}
+/** Leaves out what looks like a token: from left to right, and never a part of one that is out already. */
+export function redact(s: string): string {
+  let out = "", at = 0, web = webToken(s, 0), any = other(s, 0);
+  while (web || any) {
+    const next = web && (!any || web.index <= any.index) ? web : any!;
+    out += s.slice(at, next.index) + REDACTED;
+    at = next.end;
+    if (web && web.index < at) web = webToken(s, at);
+    if (any && any.index < at) any = other(s, at);
+  }
+  return out + s.slice(at);
+}
 
 /** The summary the model sees: a richer one where there is one, else the operation's own. */
 export function summaryFor(op: Operation): string {

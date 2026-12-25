@@ -4,7 +4,7 @@
 // JSON.stringify, it writes a double as Java does (1.0E7), a control character in capitals (\u001B), and a lone surrogate as it
 // is. Three checks of Jackson's are left out, as nothing depends on them: numbers over 1000 digits, names over 50,000 characters
 // and strings over 20 million.
-import { atOnce, CHUNK, chunkEnd, STEP } from "./slices.ts";
+import { atOnce, CHUNK, chunkEnd, inSlices, STEP } from "./slices.ts";
 
 /** A JSON object. */
 export type Fields = Record<string, unknown>;
@@ -53,6 +53,26 @@ export function plain(v: Exact): unknown {
   if (Array.isArray(v)) return v.map(plain);
   // fromEntries defines each name, also __proto__.
   return v instanceof Map ? Object.fromEntries(Array.from(v, ([k, x]) => [k, plain(x)])) : v;
+}
+/** As `plain`, with pauses. */
+function* plainly(v: Exact): Generator<void, unknown> {
+  let steps = 0;
+  function* of(x: Exact): Generator<void, unknown> {
+    const list = Array.isArray(x), out: unknown[] = [];
+    if (!list && !(x instanceof Map)) return plain(x);
+    for (const [k, y] of x.entries()) {
+      if (++steps % STEP === 0) yield;
+      const z = Array.isArray(y) || y instanceof Map ? yield* of(y) : plain(y);
+      out.push(list ? z : [k, z]);
+    }
+    return list ? out : Object.fromEntries(out as [string, unknown][]);
+  }
+  return yield* of(v);
+}
+/** As `parse`, for a text that may be large: in slices, so that the prompt stays live. */
+export async function parseInSlices(text: string, signal?: AbortSignal): Promise<unknown> {
+  if (text.length <= CHUNK) return parse(text);
+  return inSlices((function* () { return yield* plainly(yield* parsing(text)); })(), signal);
 }
 /** A deep copy of a JSON value without its undefined fields. */
 export function copy(v: unknown): unknown {

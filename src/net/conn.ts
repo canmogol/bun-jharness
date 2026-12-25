@@ -1,6 +1,7 @@
 // A connection that is read and written with promises, one step after the other as the original's threads do it, so that no more
 // is taken from one side than the other side has room for.
 import type { Duplex } from "node:stream";
+import type { Uri } from "../config/uri.ts";
 
 /** What stopped a connection, in the system's words as Java's messages have them. */
 export class ConnError extends Error {
@@ -21,6 +22,8 @@ export function connError(e: unknown, kind: ConnError["kind"] = "io"): ConnError
 
 /** The most that is taken from the system before someone reads it. */
 const HELD = 64 * 1024;
+/** How long reads that never wait may go on before others get a turn, and timers with them. */
+const TURN_MS = 10;
 
 export class Conn {
   readonly #s: Duplex;
@@ -32,6 +35,8 @@ export class Conn {
   #wake: () => void = () => {};
   /** Refuses the writes still under way: a stream that is destroyed doesn't always answer for them. */
   readonly #writes = new Set<(e: unknown) => void>();
+  /** When a reader last gave others a turn. */
+  #turn = performance.now();
   /** Ends when both directions are closed. */
   readonly closed: Promise<void>;
 
@@ -59,6 +64,10 @@ export class Conn {
 
   /** The next bytes, at most `max`; null at the end. Waits `ms` at most. */
   async read(max = Infinity, ms = Infinity): Promise<Buffer | null> {
+    if (performance.now() - this.#turn > TURN_MS) {
+      await new Promise<void>(r => { setImmediate(r); });
+      this.#turn = performance.now();
+    }
     for (const until = performance.now() + ms; this.#held.length === 0;) {
       if (this.#error) throw this.#error;
       if (this.#ended) return null;
@@ -166,3 +175,8 @@ export function parseHead(text: string): Head {
   if (headers.filter(([n]) => n.toLowerCase() === "proxy-authorization").length > 1) throw new BadHead(TWO_AUTHORIZATIONS);
   return { start, headers };
 }
+
+const portOf = (u: Uri): number => u.port !== -1 ? u.port : u.scheme?.toLowerCase() === "https" ? 443 : 80;
+/** Whether two addresses lead to the same server: scheme, host and port. */
+export const sameServer = (a: Uri, b: Uri): boolean => a.host !== null && a.scheme?.toLowerCase() === b.scheme?.toLowerCase()
+  && a.host.toLowerCase() === b.host?.toLowerCase() && portOf(a) === portOf(b);

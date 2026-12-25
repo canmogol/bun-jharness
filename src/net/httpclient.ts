@@ -42,6 +42,8 @@ const CONNECT_TIMEOUT_MS = 10_000;
 export const CONNECT_TIMED_OUT = "HTTP connect timed out";
 /** The most an answer's head may have, as in the original. */
 const MAX_ANSWER_HEAD = 384 * 1024;
+/** The most interim answers before the real one. */
+const MAX_INTERIM = 20;
 
 /** A call that failed after its request was checked (spec 016); the message is shown to the model. */
 export class HttpException extends Error {
@@ -96,7 +98,8 @@ async function send(proxy: ProxyAddress, auth: string, r: HttpRequest, signal?: 
     }
     await c.write(head);
     if (r.body) await c.write(utf8(r.body));
-    for (;;) {
+    for (let n = 0; ; n++) {
+      if (n > MAX_INTERIM) throw new ConnError(`more than ${MAX_INTERIM} interim answers`);
       const a = await answer(c);
       // An interim answer, such as 100 Continue, comes before the real one.
       if (a.status >= 200) return { ...a, body: new Body(c, line, framing(r.method, a)) };
@@ -151,7 +154,7 @@ class Line {
   }
 }
 
-/** Throws a RangeError for a request that can't be sent, before anything is; its message may hold a header's value. */
+/** Throws a RangeError for a request that can't be sent, before anything is; its message has no header's value, which may be a secret. */
 export function check(r: HttpRequest): void { requestHead(r, readUri(r.url), ""); }
 /** The request as it goes out. */
 function requestHead({ method, headers, body }: HttpRequest, u: Uri, auth: string): Buffer {
@@ -161,7 +164,7 @@ function requestHead({ method, headers, body }: HttpRequest, u: Uri, auth: strin
   if (method === "" || !isToken(method)) throw new RangeError(`illegal method "${method}"`);
   for (const [n, v] of headers) {
     if (n === "" || !isToken(n)) throw new RangeError(`invalid header name: "${n}"`);
-    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(v)) throw new RangeError(`invalid header value: "${v}"`);
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(v)) throw new RangeError(`invalid value of the header "${n}"`);
   }
   const host = u.host + (u.port < 0 || u.port === (tls ? 443 : 80) ? "" : ":" + u.port), path = escaped((u.path || "/") + (u.query ? "?" + u.query : ""));
   const length = body ? utf8(body).length : /^(POST|PUT|PATCH)$/.test(method) ? 0 : null;
@@ -188,7 +191,8 @@ async function answer(c: Conn): Promise<Omit<HttpResponse, "body">> {
     text += b.toString("latin1");
     end = more.exec(text);
     if (end) {
-      c.unread(Buffer.from(text.slice(more.lastIndex), "latin1"));
+      // A byte is a character here, and the end is always in what came last.
+      c.unread(b.subarray(b.length - (text.length - more.lastIndex)));
       text = text.slice(0, end.index);
     }
     if (text.length > MAX_ANSWER_HEAD) bad(`Header size too big: ${text.length} > ${MAX_ANSWER_HEAD}`);
@@ -199,7 +203,7 @@ async function answer(c: Conn): Promise<Omit<HttpResponse, "body">> {
     const at = l.indexOf(":"), name = l.slice(0, at), value = trim(l.slice(at + 1).replace(/\t/g, " "));
     if (at <= 0) return [];
     if (!isToken(name)) bad(`Invalid header name "${name}"`);
-    if (/[\0-\x1f\x7f]/.test(value)) bad(`Invalid header value "${name}: ${value}"`);
+    if (/[\0-\x1f\x7f]/.test(value)) bad(`Invalid header value of "${name.toLowerCase()}"`);
     return [[name.toLowerCase(), value]];
   });
   return { status: Number(status[1]), headers };
@@ -274,13 +278,20 @@ export class Body implements AsyncIterable<Buffer> {
   }
   /** Up to `limit` bytes of it, and whether there were more; the rest isn't read. */
   async take(limit: number): Promise<{ bytes: Buffer; truncated: boolean }> {
-    const parts: Buffer[] = [];
-    let size = 0;
+    // One buffer that grows: a server may send each byte as a chunk of its own, and a Buffer for each would take 200 times the body.
+    let all = Buffer.allocUnsafeSlow(Math.min(limit, 16 * 1024)), size = 0;
     for (let b = await this.read(); b !== null; b = await this.read()) {
-      parts.push(b.subarray(0, limit - size));
-      if ((size += b.length) > limit) { this.close(); break; }
+      const to = Math.min(limit, size + b.length);
+      if (to > all.length) {
+        const more = Buffer.allocUnsafeSlow(Math.min(limit, Math.max(to, 2 * all.length)));
+        all.copy(more, 0, 0, size);
+        all = more;
+      }
+      b.copy(all, size, 0, to - size);
+      if (size + b.length > limit) { this.close(); return { bytes: all, truncated: true }; }
+      size = to;
     }
-    return { bytes: Buffer.concat(parts), truncated: size > limit };
+    return { bytes: all.subarray(0, size), truncated: false };
   }
   /** Ends the connection; what wasn't read is lost. */
   close(): void {
