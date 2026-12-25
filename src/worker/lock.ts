@@ -2,7 +2,7 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { inner } from "../seccomp.ts";
 
-export function lock(): string {
+export function lock(cpuSeconds: number): string {
   const { symbols: c, close } = dlopen("libc.so.6", {
     syscall: { args: [FFIType.i64, FFIType.u64, FFIType.u64, FFIType.ptr], returns: FFIType.i64 },
     prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
@@ -11,6 +11,7 @@ export function lock(): string {
   const limit = (what: number, n: number): void => {
     if (c.setrlimit(what, ptr(new BigUint64Array([BigInt(n), BigInt(n)]))) !== 0) throw new Error("setrlimit " + what);
   };
+  if (cpuSeconds > 0) limit(0, cpuSeconds); // RLIMIT_CPU: the kernel's own stop, a little later than the host's, should the host hang
   limit(1, 0); // RLIMIT_FSIZE: no file can grow
   limit(4, 0); // RLIMIT_CORE
   if (c.prctl(38, 1n, 0n, 0n, 0n) !== 0) throw new Error("no_new_privs"); // PR_SET_NO_NEW_PRIVS

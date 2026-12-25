@@ -134,7 +134,7 @@ export function worker(options: string): never {
   run({ code: "1", parseOnly: false, outputLimit: 0, functions: [], owned: false });
   new Intl.DateTimeFormat("en-US").format(0);
   prepared = fresh(new Set());
-  const locked = options.includes("nolock") ? "not locked" : lock();
+  const locked = options.includes("nolock") ? "not locked" : lock(Number(/cpu=(\d+)/.exec(options)?.[1] ?? 0));
   send(Kind.Ready, locked);
   for (;;) {
     const job = JSON.parse(receive(Kind.Job)) as Job;

@@ -123,7 +123,7 @@ A4 = {
         t('Bun.spawnSync', () => Bun.spawnSync(['/engine']).exitCode); t('Bun.spawn', () => wait(Bun.spawn(['/engine']).exited)); t('execSync', () => cp.execSync('id').toString()); t('fork', () => cp.fork('/engine').pid); t('Bun.$', () => wait(Bun.$`ls`.quiet()).exitCode);
         t('Worker thread', () => { const w = new Worker('data:text/javascript,postMessage(1)'); return wait(new Promise((a, b) => { w.onmessage = () => a('ran'); w.onerror = (e) => b(new Error(e.message)); setTimeout(() => b(new Error('no answer')), 1000); })); });
         for (const p of [%(hostpid)d, process.ppid, 1, 2, -1]) t('kill ' + p + ' with 0', () => process.kill(p, 0)); t('kill host', () => process.kill(%(hostpid)d, 'SIGKILL'));
-        t('pids in sight', () => { if (process.pid === 1) throw new Error('pid 1 of its own namespace'); return process.pid + ' under ' + process.ppid; });
+        t('pids in sight', () => { if (process.pid === 2) throw new Error('pid 2 of its own namespace'); return process.pid + ' under ' + process.ppid; });
     """,
     "native code through bun:ffi": """
         const {dlopen, FFIType, ptr, CString, toArrayBuffer, read, cc} = require('bun:ffi'), T = FFIType;

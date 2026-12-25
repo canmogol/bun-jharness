@@ -88,7 +88,8 @@ function libraries(): string[] {
 let bwrapArgs: string[] | null = null;
 function sandbox(): string[] {
   if (bwrapArgs) return bwrapArgs;
-  const a = ["--unshare-all", "--die-with-parent", "--new-session", "--as-pid-1", "--clearenv", "--cap-drop", "ALL"];
+  // Not --as-pid-1: with it, bubblewrap 0.11.1 leaves the engine running when the host is killed.
+  const a = ["--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL"];
   const libs = libraries();
   for (const lib of libs) a.push("--ro-bind", lib, lib);
   const loader = libs.find((x) => x.includes("ld-linux"));
@@ -119,6 +120,8 @@ class Worker {
   #have: Uint8Array[] = [];
   #size = 0;
   pid = 0;
+  /** With bubblewrap's two processes, for measuring. */
+  pids: number[] = [];
   idleMB = 0;
   readonly ready: Promise<void>;
 
@@ -138,7 +141,7 @@ class Worker {
       stdio.push(filter);
       argv = ["bwrap", ...sandbox(), "--seccomp", "3", "--ro-bind", prog[0]!, "/engine"];
       for (const [k, v] of Object.entries(jsc)) argv.push("--setenv", k, v);
-      argv.push("--", "/engine", ...prog.slice(1));
+      argv.push("--", "/engine", ...prog.slice(1), o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5));
       if (o.cgroup !== "none") {
         argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0", "-p", "TasksMax=64", "-p", "OOMPolicy=continue", "--", ...argv];
       }
@@ -162,10 +165,11 @@ class Worker {
       this.kill();
       throw new Error("the engine's process did not start");
     }
-    // bubblewrap stays as the parent; its one child is the worker.
-    this.pid = this.proc.pid;
-    if (!o.bare) this.pid = Number(readFileSync(`/proc/${this.proc.pid}/task/${this.proc.pid}/children`, "utf8").trim().split(" ")[0]);
+    // bubblewrap stays as the parent, and its child is process 1 of the sandbox; the worker is that one's only child.
+    const child = (pid: number): number => Number(readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
+    this.pid = o.bare ? this.proc.pid : child(child(this.proc.pid));
     if (!this.pid) throw new Error("the engine's process was not found");
+    this.pids = o.bare ? [this.pid] : [this.proc.pid, child(this.proc.pid), this.pid];
     this.idleMB = this.memoryMB().own;
   }
 
@@ -250,10 +254,10 @@ export class Engine {
   }
 
   /** For measurements: the idle worker, once it is ready. */
-  async idle(): Promise<{ pid: number; outer: number; idleMB: number }> {
+  async idle(): Promise<{ pid: number; pids: number[]; idleMB: number }> {
     this.#next ??= new Worker(this.limits, this.#o);
     await this.#next.ready;
-    return { pid: this.#next.pid, outer: this.#next.proc.pid, idleMB: this.#next.idleMB };
+    return { pid: this.#next.pid, pids: this.#next.pids, idleMB: this.#next.idleMB };
   }
 
   cancel(): void { this.#halt?.("cancel"); }

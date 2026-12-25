@@ -49,6 +49,7 @@ Choices made alone, newest last. **Check** marks those the owner should look at.
 | M2 | My first search of the engine's memory for the last run's text could read nothing and so found nothing | It now runs in the host, which may read it, and a control finds the text in the process that held it |
 | M3 | The host queued answers without waiting, so a worker that never reads could have filled its memory | It waits for each answer to be taken; tested with 1 MB answers |
 | M4 | `**/*.txt` missed files at the top | Found by comparing `api` calls with JHarness's, not by the evals. Fixed, with a test |
+| M5 | After a SIGKILL of the host its engine went on: bubblewrap 0.11.1 doesn't pass `--die-with-parent` on with `--as-pid-1`. A script in a loop would have used a core for ever | Found by comparing exit codes. The option is gone, the kernel limits the engine's CPU time as well, and both are tested (`results/exit-codes.json`) |
 
 ## Differences between the brief and what I found
 

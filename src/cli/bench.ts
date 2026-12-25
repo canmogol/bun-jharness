@@ -99,7 +99,7 @@ switch (positionals[0]) {
       while (engines.length < n) engines.push(new Engine(PROFILES.main));
       const ids = await Promise.all(engines.map((e) => e.idle()));
       await Bun.sleep(300);
-      const workers = ids.reduce((s, i) => s + pss(i.pid) + pss(i.outer), 0), self = pss("self");
+      const workers = ids.reduce((s, i) => s + i.pids.reduce((n, p) => n + pss(p), 0), 0), self = pss("self");
       rows.push({ engines: n, hostMB: round(self), workersMB: round(workers), totalMB: round(self + workers) });
     }
     const [a, , c] = rows as { engines: number; totalMB: number }[];

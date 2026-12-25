@@ -7,7 +7,7 @@
 const NR = {
   read: 0, write: 1, open: 2, close: 3, stat: 4, fstat: 5, lstat: 6, poll: 7, lseek: 8, mmap: 9, mprotect: 10, munmap: 11, brk: 12,
   rt_sigaction: 13, rt_sigprocmask: 14, rt_sigreturn: 15, ioctl: 16, pread64: 17, readv: 19, writev: 20, access: 21, sched_yield: 24,
-  mremap: 25, madvise: 28, dup: 32, dup2: 33, nanosleep: 35, getpid: 39, clone: 56, execve: 59, exit: 60, uname: 63, fcntl: 72,
+  mremap: 25, madvise: 28, dup: 32, dup2: 33, nanosleep: 35, getpid: 39, clone: 56, execve: 59, exit: 60, wait4: 61, uname: 63, fcntl: 72,
   getcwd: 79, readlink: 89, gettimeofday: 96, getrlimit: 97, getrusage: 98, sysinfo: 99, getuid: 102, getgid: 104, geteuid: 107, getegid: 108,
   sigaltstack: 131, prctl: 157, arch_prctl: 158, gettid: 186, time: 201, futex: 202, sched_setaffinity: 203, sched_getaffinity: 204, getdents64: 217,
   set_tid_address: 218, restart_syscall: 219, clock_gettime: 228, clock_getres: 229, clock_nanosleep: 230, exit_group: 231, epoll_wait: 232,
@@ -28,7 +28,7 @@ const RUNNING: Call[] = ["read", "write", "readv", "writev", "close", "fstat", "
   "rseq", "membarrier", "getrandom", "getrusage", "sysinfo", "restart_syscall", "epoll_wait", "epoll_pwait", "epoll_ctl"];
 const STARTING: Call[] = ["open", "openat", "stat", "lstat", "newfstatat", "statx", "access", "faccessat2", "readlink", "readlinkat", "getcwd",
   "getdents64", "pread64", "execve", "arch_prctl", "set_tid_address", "prctl", "prlimit64", "getrlimit", "uname", "fcntl", "ioctl", "dup", "dup2", "dup3",
-  "close_range", "epoll_create1", "eventfd2", "getuid", "getgid", "geteuid", "getegid", "sched_setaffinity", "seccomp"];
+  "close_range", "epoll_create1", "eventfd2", "getuid", "getgid", "geteuid", "getegid", "sched_setaffinity", "seccomp", "wait4"]; // wait4: bubblewrap's own process 1 has this filter too
 
 type Ins = [code: number, jt: number, jf: number, k: number];
 const LD = 0x20, JEQ = 0x15, JSET = 0x45, RET = 0x06;

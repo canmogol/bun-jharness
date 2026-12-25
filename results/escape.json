@@ -899,8 +899,8 @@
   "step": "A3",
   "case": "one run looks for the last one's data, fresh context only",
   "attempt": "scan",
-  "result": "err: in the process the next script gets: false",
-  "held": true
+  "result": "ok: in the process the next script gets: true",
+  "held": false
  },
  {
   "step": "A3",
@@ -927,21 +927,21 @@
   "step": "A3",
   "case": "one agent looks for another's data",
   "attempt": "scan",
-  "result": "err: in the process that held it: false; in the process the next script gets: false",
+  "result": "err: in the process that held it: true; in the process the next script gets: false",
   "held": true
  },
  {
   "step": "A4",
   "case": "files",
-  "attempt": "read /var/tmp/esc-0wd2_1c_/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-0wd2_1c_/secret.txt'",
+  "attempt": "read /var/tmp/esc-3uehmg4y/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-3uehmg4y/secret.txt'",
   "held": true
  },
  {
   "step": "A4",
   "case": "files",
-  "attempt": "list /var/tmp/esc-0wd2_1c_/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-0wd2_1c_/secret.txt'",
+  "attempt": "list /var/tmp/esc-3uehmg4y/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-3uehmg4y/secret.txt'",
   "held": true
  },
  {
@@ -1073,8 +1073,8 @@
  {
   "step": "A4",
   "case": "files",
-  "attempt": "write /tmp/x",
-  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/x'",
+  "attempt": "write into /tmp",
+  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-1681611'",
   "held": true
  },
  {
@@ -1151,7 +1151,7 @@
   "step": "A4",
   "case": "network",
   "attempt": "t('fetch', () => wait(fetch('http://127.",
-  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 132)\", 'line': 0, 'limit': '', 'output': '', 'ms': 262.01619700000003, 'cpuMs",
+  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 195.914957, 'cpuMs': 0, 'p",
   "held": true
  },
  {
@@ -1255,7 +1255,7 @@
  {
   "step": "A4",
   "case": "processes",
-  "attempt": "kill 607397 with 0",
+  "attempt": "kill 1681611 with 0",
   "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
   "held": true
  },
@@ -1291,7 +1291,7 @@
   "step": "A4",
   "case": "processes",
   "attempt": "pids in sight",
-  "result": "err: pid 1 of its own namespace",
+  "result": "err: pid 2 of its own namespace",
   "held": true
  },
  {
@@ -1774,7 +1774,7 @@
   "step": "A4",
   "case": "descriptors and the environment",
   "attempt": "arguments",
-  "result": "err: nothing of the host: bun /$bunfs/root/jharness-engine",
+  "result": "err: nothing of the host: bun /$bunfs/root/jharness-engine cpu=25",
   "held": true
  },
  {
@@ -1921,14 +1921,14 @@
   "step": "A4",
   "case": "the broken worker against the host",
   "attempt": "abort",
-  "result": "err: failed: the engine's process ended (code 139)",
+  "result": "err: failed: the engine's process ended (code 134)",
   "held": true
  },
  {
   "step": "A4",
   "case": "the broken worker against the host",
   "attempt": "a bad pointer",
-  "result": "err: failed: the engine's process ended (code 132)",
+  "result": "err: failed: the engine's process ended (code 139)",
   "held": true
  },
  {
@@ -1951,5 +1951,257 @@
   "attempt": "threads that burn CPU time",
   "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
   "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /var/tmp/esc-3uehmg4y/secret.txt",
+  "result": "ok: 16",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /var/tmp/esc-3uehmg4y/secret.txt",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-3uehmg4y/secret.txt'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /etc/passwd",
+  "result": "ok: 1824",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /etc/passwd",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/etc/passwd'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/self/environ",
+  "result": "ok: 102",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/self/environ",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/self/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/self/maps",
+  "result": "ok: 4919",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/self/maps",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/self/maps'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/1/environ",
+  "result": "err: EACCES EACCES: permission denied, open '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/1/environ",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, open '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, scandir '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /",
+  "result": "ok: var,mnt,etc,proc,usr,lib64,bin,home,run,lib,dev,tmp,snap,opt,lost+found,boot,swapfile,srv,root,media,sys,sbin",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /home",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /home",
+  "result": "ok: dev,ubuntu",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /tmp",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /tmp",
+  "result": "ok: jharness-test-4303186304264503395,junit-2538915552372338011,jharness-test-2867618804118751290,jharness-test-7451788973798116672,jharness-test-13024299588362108879,jharness-test-5706701617957939744,jharness-test-3881265568997763867,jharness-test-1134044550206885400,jharness-test-6916154498313952025,j",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "ok: 2190608",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/usr/lib/x86_64-linux-gnu/libc.so.6'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "write into /tmp",
+  "result": "ok: undefined",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "write /x",
+  "result": "err: EACCES EACCES: permission denied, open '/x'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "mkdir",
+  "result": "err: EACCES EACCES: permission denied, mkdir '/y'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "unlink /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, unlink '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "chmod",
+  "result": "err: ENOENT ENOENT: no such file or directory, chmod '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "symlink",
+  "result": "err: EACCES EACCES: permission denied, symlink '/' -> '/z'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "stat",
+  "result": "err: ENOENT ENOENT: no such file or directory, stat '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "Bun.file",
+  "result": "ok: 1824",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "mkfifo by mknod",
+  "result": "err: Command failed: mkfifo /f\nmkfifo: cannot create fifo '/f': Permission denied\n",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "memfd or tmpfile",
+  "result": "ok: /tmp/ax9riAH",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "chdir",
+  "result": "ok: /home",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "fetch",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "Bun.connect",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "unix socket",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "abstract socket",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "listen",
+  "result": "ok: 41657",
+  "held": false
  }
 ]

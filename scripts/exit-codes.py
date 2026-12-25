@@ -31,5 +31,13 @@ with tempfile.TemporaryDirectory() as t:
     kids = tree(p.pid); p.kill(); p.wait(); time.sleep(0.5)
     left = [k for k in kids if os.path.exists(f"/proc/{k}")]
     rows.append({"case": "SIGKILL of the host", "processes": len(kids), "left after 0.5 s": len(left), "same": not left}); print(rows[-1])
+# A host that hangs can't stop its worker either: the kernel does, 5 s of CPU time after the limit.
+p = subprocess.Popen([ROOT + "/bin/jsbox", "--cpu", "2", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+p.stdin.write("while (true) {}"); p.stdin.close(); time.sleep(1)
+kids = tree(p.pid); p.send_signal(signal.SIGSTOP); t0 = time.monotonic()
+def running(): return [k for k in kids if os.path.exists(f"/proc/{k}") and open(f"/proc/{k}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"]
+while running() and time.monotonic() - t0 < 30: time.sleep(0.05)
+rows.append({"case": "a host that hangs (SIGSTOP), CPU limit 2 s", "processes": len(kids), "left": len(running()), "ended after s": round(time.monotonic() - t0, 1), "same": not running()}); print(rows[-1])
+p.send_signal(signal.SIGCONT); p.kill(); p.wait()
 print(sum(r["same"] for r in rows), "of", len(rows), "cases as in JHarness")
 json.dump(rows, open(ROOT + "/results/exit-codes.json", "w"), indent=1)
