@@ -752,6 +752,7 @@ describe("FileChaosTest", () => {
   });
 });
 
+const NO_GIT = program("git", "/nonexistent") === null;
 describe("BranchWatchTest", () => {
   test("theBranchStartsTheSessionAndChangesArePublishedOnce", async () => {
     await using s = await asking(new Asking(), [], { before: p => { file(join(p.root, ".git/HEAD"), "ref: refs/heads/master\n"); } });
@@ -771,7 +772,7 @@ describe("BranchWatchTest", () => {
     expect(s.of("session.started")).toMatchObject([{ branch: null }]);
     expect(s.session.branch.head).toBeNull();
   });
-  test.skipIf(program("git", "/nonexistent") === null)("theAgentsSwitchAndAnOutsideChangeArePickedUp", async () => {
+  test.skipIf(NO_GIT)("theAgentsSwitchAndAnOutsideChangeArePickedUp", async () => {
     const repo = (p: Places): void => { repository(p.root); git(p.root, "add", "."); git(p.root, "commit", "-q", "-m", "init"); };
     await using s = await asking(new Asking(), [js("api.git({op: 'switch', branch: 'feature-x', create: true})"), "Switched."], { before: repo });
     // Long, so that only the agent's call can explain the first change.

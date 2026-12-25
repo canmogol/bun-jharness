@@ -523,6 +523,7 @@ describe("SessionSandboxTest", () => {
   });
 });
 
+const NO_NPM = program("npm", "/nonexistent") === null;
 describe("SessionBuildTest", () => {
   const building = async (trusted: boolean): Promise<Opened> => {
     const s = await open({ gate: allowAll, trusted, replies: [js("const r = JSON.parse(api.tool('npm', {op: 'test'}));\nr.exitCode + ' ' + r.output"), "done"],
@@ -530,7 +531,7 @@ describe("SessionBuildTest", () => {
     await s.turn("run the tests");
     return s;
   };
-  test.skipIf(program("npm", "/nonexistent") === null)("trustedProjectsRunNpmInTheSandbox", async () => {
+  test.skipIf(NO_NPM)("trustedProjectsRunNpmInTheSandbox", async () => {
     await using s = await building(true);
     const npm = (type: string): Fields | undefined => s.of(type).find(e => e["executable"] === "npm");
     expect(npm("process.started")).toMatchObject({ network: true });

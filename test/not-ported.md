@@ -16,3 +16,5 @@
 | `ModelHelperTest.theStartingThreadLivesAsLongAsTheHelper` | bubblewrap's `--die-with-parent` follows the thread that started it, and there is one thread, which lives as long as the program |
 | `LocalReviewerTest.theScriptShortensTheSameWay` | `scripts/helper-cases.py` measures the model with the original and isn't here; `compare/net` compares the shortening with the original's |
 | `ApiContractTest.nativeMetadataListsEveryHostMethod` | Nothing is found by reflection, so there is no list for a native build |
+| `WriteHookTest.aPathWithoutAHooksFolderIsRefused` | A hook is written by its name into a home or a workspace, never by a path |
+| `HomeWorkspaceTest.theHandOverToTheScreenLosesNoNotice` | Thirty rounds of a race between threads; taking the kept notices and listening is one step here, which `HomeWorkspaceTest` checks once |
