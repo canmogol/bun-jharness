@@ -7,11 +7,15 @@ import type { Planning } from "../planning.ts";
 import { ApiError, optText, type Answer, type Call } from "./call.ts";
 
 const SHOWN = 80;
-/** Text on one line, for a question. */
-const oneLine = (s: string): string => {
-  const t = P.strip(s).replace(/[ \t\n\v\f\r]+/g, " ");
-  return t.length > SHOWN ? t.slice(0, SHOWN) + "…" : t;
-};
+/** Text on one line, for a question; no more of it is looked at than is shown. */
+function oneLine(s: string): string {
+  let line = "";
+  for (const [part] of P.strip(s).matchAll(/[ \t\n\v\f\r]+|[^ \t\n\v\f\r]+/g)) {
+    line += /^[ \t\n\v\f\r]/.test(part) ? " " : part;
+    if (line.length > SHOWN) return line.slice(0, SHOWN) + "…";
+  }
+  return line;
+}
 
 export function planningOf(c: Call): Planning {
   if (!c.s.planning) throw new ApiError(c.api + " is not available in this session");

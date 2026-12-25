@@ -62,9 +62,8 @@ export function within(root: string, existing: string): string {
 /** `of` for the longest part of an absolute path that exists, and the rest as written. */
 export function ofExisting(absolute: string): string {
   const a = plain(P.normalize(absolute));
-  for (let at: string | null = a; at !== null; at = P.parent(at))
-    if (F.exists(at)) return P.normalize(P.resolve(of(at), P.relativize(at, a)));
-  throw new Error(a + " does not exist");
+  const at = F.existing(a, F.exists);
+  return P.normalize(P.resolve(of(at), P.relativize(at, a)));
 }
 /** `of`, or for what isn't there the absolute path as written, in its short form when the folders above are shown twice. */
 export function orAbsolute(p: string): string {
@@ -73,8 +72,7 @@ export function orAbsolute(p: string): string {
   try { return of(P.resolve(process.cwd(), p)); }
   catch (e) { if (e instanceof Reserved) throw e; }
   if (!shown) return a;
-  let at = a;
-  while (!F.exists(at)) at = P.parent(at) ?? "/";
+  const at = F.existing(a, F.exists);
   // Asked of the path as given too: Bun, unlike Java, has already left the volume in the real one.
   const on = (x: string): boolean => P.startsWith(x.toLowerCase(), shown!.volume.toLowerCase());
   return on(at) || on(real(at)) ? ofExisting(a) : a;
@@ -85,7 +83,7 @@ export function shorter(absolute: string): string {
   const { top, volume } = shown;
   const short = (p: string): string => P.resolve(top, P.relativize(volume, p));
   // A link, and what is behind one, is reached through the folder that holds it, which decides.
-  for (let at: string | null = absolute; at !== null && at !== volume; at = P.parent(at))
+  for (let at: string | null = F.existing(absolute); at !== null && at !== volume; at = P.parent(at))
     if (F.isThere(at) && shown.same(at, short(at))) return short(absolute);
   return absolute;
 }
@@ -110,7 +108,8 @@ export class Places {
 
   /** The path by the nearest of these places that it is or lies in, or null when it is in none. */
   by(absolute: string): string | null {
-    for (let at: string | null = absolute; at !== null && at !== "/"; at = P.parent(at)) {
+    // One that isn't there has no key, nor what would lie in it.
+    for (let at: string | null = F.existing(absolute, F.exists); at !== null && at !== "/"; at = P.parent(at)) {
       const k = Places.#key(at), known = k === null ? undefined : this.#byKey.get(k);
       if (known !== undefined) return P.normalize(P.resolve(known, P.relativize(at, absolute)));
     }

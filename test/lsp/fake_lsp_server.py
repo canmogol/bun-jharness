@@ -17,6 +17,8 @@ Spec 180 adds rename, document symbols, code actions and commands:
   --extra PATH       a JSON list of extra documentChanges entries ("{root}" is the root URI) added to every rename,
                      and sent by the "fake.hostile" command
   --rename-files     a rename of NAME also renames NAME.fake to NEW.fake
+  --long-title N     an action, and then a command, with N characters in each of its texts
+  --edit-and-command an action with an edit and the "fake.hostile" command after it
   --organize-command organize imports is a command ("fake.organize") that sends workspace/applyEdit
   --edit-on-open     on the first didOpen, ask the client to apply an edit by itself (it must refuse)
   --unversioned      rename edits use the "changes" map, without versions
@@ -64,7 +66,7 @@ opts = {}
 i = 0
 while i < len(args):
     a = args[i]
-    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap", "--tell", "--many"):
+    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap", "--tell", "--many", "--long-title"):
         opts[a] = args[i + 1]
         i += 2
     else:
@@ -309,12 +311,20 @@ def code_actions(params):
                         "edit": fix_edit(uri, line)})
             out.append({"title": "Fix by command", "kind": "quickfix", "diagnostics": [d],
                         "command": {"title": "Fix by command", "command": "fake.fix", "arguments": [uri, line]}})
+            if "--edit-and-command" in opts:
+                out.append({"title": "Fix, then command", "kind": "quickfix", "edit": fix_edit(uri, line),
+                            "command": {"title": "Afterwards", "command": "fake.hostile", "arguments": []}})
             if "--at-once" in opts:
                 other = uri[: uri.rfind("/") + 1] + "other.fake"
                 for title, rest in (("Twice at once", [uri, False]), ("Twice with versions", [uri, True]), ("Two files at once", [other, False])):
                     out.append({"title": title, "command": "fake.pair", "arguments": [uri] + rest})
             if "--two-edits" in opts:
                 out.append({"title": "Import and fix", "command": "fake.both", "arguments": [uri]})
+    if "--long-title" in opts:
+        long = "t" * int(opts["--long-title"])
+        start = {"line": 0, "character": 0}
+        edit = {"changes": {uri: [{"range": {"start": start, "end": start}, "newText": "x"}]}}
+        out[:0] = [{"title": long, "kind": long, "edit": edit}, {"title": long, "command": long, "arguments": []}]
     if "--many" in opts:
         out.insert(0, {"title": "Many", "diagnostics": [{}] * int(opts["--many"])})
     out.append({"title": "Resolve me", "kind": "quickfix", "data": {"uri": uri}})

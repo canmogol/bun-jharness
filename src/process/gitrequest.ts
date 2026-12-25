@@ -2,12 +2,14 @@
 // arguments it becomes. Free-form arguments are never accepted.
 import * as Uri from "../config/uri.ts";
 import * as F from "../events/files.ts";
-import type { Fields } from "../events/json.ts";
+import { isObject, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import { atOnce } from "../events/slices.ts";
 import type { Kind } from "../security/operation.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { TIMEOUT_FIELD } from "./calltimeout.ts";
 import { OperationException } from "./operationexception.ts";
+import { MAX_ARGS } from "./runner.ts";
 
 const set = (...names: string[]): readonly string[] => names.flatMap(n => ["-c", n]);
 /**
@@ -167,11 +169,21 @@ function rev(req: Fields): string[] {
   if (r === undefined) return [];
   return typeof r === "string" && REV.test(r) ? [r] : no("\"rev\" must be a branch, tag, hash or range such as main..HEAD, not an option");
 }
-function paths(req: Fields, workspace: Workspace, required: boolean): string[] {
+/** Refuses more paths than a process takes arguments, before anything is asked about each. */
+export function checkCount(paths: unknown): void {
+  const n = Array.isArray(paths) ? paths.length : isObject(paths) ? Object.keys(paths).length : 0;
+  if (n > MAX_ARGS) no(`too many arguments: ${n} (at most ${MAX_ARGS})`);
+}
+function* paths(req: Fields, workspace: Workspace, required: boolean): Generator<void, string[]> {
   const p = req["paths"];
   if (p === undefined) return required ? no("\"paths\" is required") : [];
   if (!Array.isArray(p) || p.length === 0 && required) return no("\"paths\" must be a list of workspace paths");
-  const rel = p.map(x => typeof x === "string" ? workspace.relative(workspace.resolve(x)) : no("\"paths\" must be strings"));
+  checkCount(p);
+  const rel: string[] = [];
+  for (const x of p as unknown[]) {
+    yield;
+    rel.push(typeof x === "string" ? workspace.relative(workspace.resolve(x)) : no("\"paths\" must be strings"));
+  }
   return rel.length === 0 ? [] : ["--", ...rel];
 }
 /** The paths of an argument list that `args` built. */
@@ -209,19 +221,21 @@ export function cloneDir(req: Fields, u: Uri.Uri, workspace: Workspace): string 
 }
 
 /** The argv after the hardening prefix, validated. */
-export function args(req: Fields, workspace: Workspace): string[] {
+export const args = (req: Fields, workspace: Workspace): string[] => atOnce(building(req, workspace));
+/** The same with pauses: each path is looked at on the disk. */
+export function* building(req: Fields, workspace: Workspace): Generator<void, string[]> {
   const o = op(req), takes = FIELDS.get(o)!, has = (field: string, option: string): string[] => bool(req, field) ? [option] : [];
   for (const [f, v] of Object.entries(req))
     if (v !== undefined && f !== "op" && f !== TIMEOUT_FIELD
       && !takes.includes(f)) no(`git ${o} does not take "${f}" (takes: ${[...sorted(takes), TIMEOUT_FIELD].join(", ")})`);
   switch (o) {
-    case "status": return [...STATUS, ...paths(req, workspace, false)];
+    case "status": return [...STATUS, ...yield* paths(req, workspace, false)];
     // Spec 216: --submodule=short, so a user's diff.submodule=diff can't print a submodule's own files.
     case "diff": return ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--submodule=short", ...has("staged", "--staged"),
-      ...has("stat", STAT), ...rev(req), ...paths(req, workspace, false)];
+      ...has("stat", STAT), ...rev(req), ...yield* paths(req, workspace, false)];
     case "log": return ["log", "--no-color", "--no-ext-diff", "--no-textconv", "-n", String(logMax(req["max"])),
       // A built-in format, so the repository's format.pretty can't ask for signatures.
-      ...bool(req, "oneline") ? ["--format=oneline", "--abbrev-commit"] : ["--format=medium"], ...rev(req), ...paths(req, workspace, false)];
+      ...bool(req, "oneline") ? ["--format=oneline", "--abbrev-commit"] : ["--format=medium"], ...rev(req), ...yield* paths(req, workspace, false)];
     case "show": {
       // A merge's combined diff, whatever log.diffMerges says.
       const a = ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--submodule=short", "--diff-merges=dense-combined",
@@ -230,14 +244,14 @@ export function args(req: Fields, workspace: Workspace): string[] {
       return req["rev"] === undefined ? no("\"rev\" is required") : [...a, ...rev(req)];
     }
     case "branch": return [...BRANCH_LIST];
-    case "add": return ["add", ...paths(req, workspace, true)];
+    case "add": return ["add", ...yield* paths(req, workspace, true)];
     case "commit": {
       const m = req["message"];
       if (typeof m !== "string" || P.isBlank(m)) return no("git commit needs a non-empty \"message\"");
       // One argv element: the message can never be read as an option.
       return m.includes("\0") ? no("commit message contains a NUL character") : ["commit", "--no-verify", "--message=" + m];
     }
-    case "restore": return ["restore", ...has("staged", "--staged"), ...paths(req, workspace, true)];
+    case "restore": return ["restore", ...has("staged", "--staged"), ...yield* paths(req, workspace, true)];
     case "fetch": return ["fetch", "--no-recurse-submodules", ...has("prune", "--prune"), remote(req), ...ref(req)];
     case "pull": return ["pull", "--ff-only", "--no-verify-signatures", "--no-rebase", "--no-recurse-submodules", "--no-edit", remote(req), ...ref(req)];
     case "push": return ["push", "--no-verify", ...has("setUpstream", "--set-upstream"), remote(req), ...ref(req)];

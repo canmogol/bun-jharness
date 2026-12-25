@@ -55,6 +55,22 @@ export interface Started {
   readonly summary: string;
   readonly process: Background;
 }
+/** A request worked out with one definition: what would run, and where. Nothing is made or started for it. */
+interface Plan {
+  readonly def: ToolDefinition;
+  readonly exe: Executable;
+  readonly dir: string;
+  readonly values: ReadonlyMap<string, unknown>;
+  /** Without what each run makes for itself, such as Maven's settings file. */
+  readonly argv: readonly string[];
+  /** The port that it serves in the background, or null. */
+  readonly port: number | null;
+}
+/** A run that a question shows, and what it stands for; `run` and `startBackground` take it back and do that or nothing. */
+export interface Agreed extends Plan {
+  readonly summary: string;
+  readonly detail: Fields;
+}
 interface Prepared {
   readonly exe: Executable;
   readonly argv: readonly string[];
@@ -68,6 +84,7 @@ interface Prepared {
 interface Hold { readonly who: string; readonly writable: readonly string[]; alive(): boolean }
 
 const no = (why: string): never => { throw new OperationException(why); };
+const changed = (tool: string): string => `tool ${tool} changed while its question waited, or while its run was set up; nothing was run. Run it again to ask anew`;
 const isGiven = (v: unknown): boolean => v !== undefined && v !== null && v !== false;
 
 /** Finds each tool's executable on this process's PATH, skipping folders inside the workspace. */
@@ -249,13 +266,29 @@ export class BuildOperations {
 
   // ---- Checking a request ----
 
+  #of(tool: string | ToolDefinition): ToolDefinition { return typeof tool === "string" ? this.definition(tool) : tool; }
   /** Checks the request and the project without running anything, so a bad request fails before anyone is asked to approve it. */
-  async check(tool: string, req: Fields): Promise<void> {
-    const d = this.definition(tool);
-    if (!this.#o.trusted) no(tool + " runs the project's own code; trust this project first (JHarness asks when it opens a folder; see ~/.jharness/trusted.json)");
-    await this.args(tool, req);
-    this.executable(d, this.dir(d, req));
+  async check(tool: string, req: Fields): Promise<void> { await this.#plan(this.definition(tool), req); }
+  async #plan(d: ToolDefinition, req: Fields): Promise<Plan> {
+    if (!this.#o.trusted) no(d.name + " runs the project's own code; trust this project first (JHarness asks when it opens a folder; see ~/.jharness/trusted.json)");
+    const o = op(d, req), values = await this.#values(d, o, req), dir = this.dir(d, req), argv = this.#argv(d, o, values, null, []), exe = this.executable(d, dir);
     this.#timeout(req);
+    const serves = d.serves.get(o) ?? null, port = typeof serves !== "string" ? serves : values.has(serves) ? Number(values.get(serves)) : null;
+    return { def: d, exe, dir, values, argv, port };
+  }
+  /**
+   * Checks a request as `check` does and gives what its question shows. The definition, the program, the folder and the arguments come along: a file may be loaded
+   * anew or a folder swapped while the user thinks, and while the host works the request out again.
+   */
+  async question(tool: string, req: Fields, background = false): Promise<Agreed> {
+    const p = await this.#plan(this.definition(tool), req);
+    if (background) this.checkRoom();
+    const detail = this.detail(p.def, req), summary = this.summary(p.def, req);
+    if (!background) return { ...p, summary, detail };
+    // Spec 093: an operation that serves a port says where the user can open it.
+    const serving = this.#serving(p.port);
+    return { ...p, summary: `${summary}, in the background${serving === null ? "" : ", " + serving}`,
+      detail: { ...detail, background, ...serving !== null && { serving } } };
   }
   #timeout(req: Fields): number { return callTimeout(req, this.#o.timeouts.process, this.#o.timeouts.processMax); }
 
@@ -307,7 +340,11 @@ export class BuildOperations {
    * The argv after the executable, validated. `settings` is Maven's generated settings file; the entries the model's field values made go to `fromModel` too.
    */
   async args(tool: string, req: Fields, settings: string | null = null, fromModel: string[] = []): Promise<string[]> {
-    const d = this.definition(tool), o = op(d, req), values = await this.#values(d, o, req), a: string[] = [];
+    const d = this.definition(tool), o = op(d, req);
+    return this.#argv(d, o, await this.#values(d, o, req), settings, fromModel);
+  }
+  #argv(d: ToolDefinition, o: string, values: ReadonlyMap<string, unknown>, settings: string | null, fromModel: string[]): string[] {
+    const a: string[] = [];
     for (const x of d.args) {
       if (x !== `{${PROXY_SETTINGS}}`) { a.push(x); continue; }
       if (settings === null) continue;
@@ -430,18 +467,33 @@ export class BuildOperations {
 
   // ---- Running ----
 
-  async run(tool: string, req: Fields): Promise<ProcessResult> {
-    const r = await this.#prepare(tool, req), held = this.#hold(null, `a running ${tool} child`, r.grants.writable, r.def);
+  /** @param agreed the question that the user said yes to, null when none was asked */
+  async run(tool: string, req: Fields, agreed: Agreed | null = null): Promise<ProcessResult> {
+    const p = await this.#again(tool, req, agreed);
+    // No wait from here to the start.
+    const r = this.#ready(p, req, agreed), held = this.#hold(null, `a running ${tool} child`, r.grants.writable);
     try {
       // Seatbelt now and then refuses a connect to the proxy port with EPERM (spec 019). The tools don't retry that themselves, so the whole approved run is
       // repeated.
       return await this.#o.runner.retryingProxyRefusals(r.exe.name, this.#timeout(req), x => proxyRefused(x.full, r.route.port), t => this.#o.runner.run(r.exe, r.argv, r.dir, t, { env: r.env, grants: r.grants }));
     } finally { this.#holds.delete(held); }
   }
-  async #prepare(tool: string, req: Fields): Promise<Prepared> {
-    await this.check(tool, req);
-    const d = this.definition(tool), { sandbox } = this.#o.runner, route = sandbox.route() ?? no(tool + " needs the egress proxy, and this session has none"), dir = this.dir(d, req), exe = this.executable(d, dir);
-    const settings = d.proxy === "maven-settings" ? writeMavenSettings(route) : null, fromModel: string[] = [], argv = await this.args(tool, req, settings, fromModel), caches = this.caches(d);
+  /** The request worked out again right before its run, with the definition that the question was made of. */
+  #again(tool: string, req: Fields, agreed: Agreed | null): Promise<Plan> {
+    if (agreed) this.#stillDefined(agreed.def, agreed);
+    return this.#plan(agreed?.def ?? this.definition(tool), req);
+  }
+  /** Refuses a definition that isn't in use any more, by what its file says. */
+  #stillDefined(d: ToolDefinition, agreed: Agreed | null): void {
+    const now = this.#tools.tools.get(d.name);
+    if (now !== d && (now?.hash !== d.hash || now.writable.join("\0") !== d.writable.join("\0")))
+      no(agreed ? changed(d.name) : `tool ${d.name} changed while this run was being set up (its file was reloaded); run it again`);
+  }
+  /** Everything for a start, made in one go, once it is sure that what starts is what was worked out, and what the user agreed to. */
+  #ready(p: Plan, req: Fields, agreed: Agreed | null): Prepared {
+    const { def: d, dir, exe, values } = p, { sandbox } = this.#o.runner, route = sandbox.route() ?? no(d.name + " needs the egress proxy, and this session has none");
+    const settings = d.proxy === "maven-settings" ? writeMavenSettings(route) : null, fromModel: string[] = [],
+      argv = this.#argv(d, op(d, req), values, settings, fromModel), caches = this.caches(d);
     for (const c of caches) makeFolder(c);
     const network = d.proxy !== "none";
     const g = grants({
@@ -451,16 +503,21 @@ export class BuildOperations {
     });
     const r = { exe, argv, env: this.env(d, exe, route, sandbox.policy.tmp), grants: g, route, dir, def: d };
     this.afterPrepare();
+    this.#stillDefined(d, agreed);
+    // The program and the folder are asked for again: the last look was before a wait. The network, the environment and the folders it may write come from the
+    // definition alone.
+    const now = this.dir(d, req), found = this.executable(d, now);
+    for (const x of [p, ...agreed ? [agreed] : []])
+      if (x.dir !== now || x.exe.path !== found.path || x.exe.launchPath !== found.launchPath || x.port !== p.port || x.argv.join("\0") !== p.argv.join("\0"))
+        no(changed(d.name));
     return r;
   }
   /**
-   * Holds the folders only while `def` is still the tool's definition; a run prepared from definitions a reload has since replaced is refused, so a reload's
-   * check counts every run that goes ahead. Each folder counts as written and where it leads now, so a link changed later doesn't move what a reload compares
+   * Holds the folders of a run whose definition is still the tool's (`#stillDefined`, asked in the same step), so a reload's check counts every run that goes
+   * ahead. Each folder counts as written and where it leads now, so a link changed later doesn't move what a reload compares
    * against while the child still writes the old place.
    */
-  #hold(key: string | null, who: string, writable: readonly string[], def: ToolDefinition): string {
-    const now = this.#tools.tools.get(def.name);
-    if (now !== def && (now?.hash !== def.hash || now.writable.join("\0") !== def.writable.join("\0"))) no(`tool ${def.name} changed while this run was being set up (its file was reloaded); run it again`);
+  #hold(key: string | null, who: string, writable: readonly string[]): string {
     const k = key ?? "run-" + this.#nextHold++;
     this.#holds.set(k, { who, writable: [...new Set(writable.flatMap(w => forms(w) ?? [P.absolute(w)]))], alive: () => true });
     return k;
@@ -486,17 +543,17 @@ export class BuildOperations {
    * Starts an operation in the background (`api.tool(name, {op, background: true})`). With `waitFor`, waits until its output contains that text, it ends, or
    * the timeout passes; it keeps running in every case but the second. Returns the process as JSON, with the output so far.
    */
-  async startBackground(tool: string, req: Fields, agent: string, waitFor: string | null = null): Promise<string> {
+  async startBackground(tool: string, req: Fields, agent: string, waitFor: string | null = null, agreed: Agreed | null = null): Promise<string> {
     const ending = (): void => { if (this.#closed) no("the session is ending"); };
     ending();
     this.checkRoom();
-    const wait = this.#timeout(req), r = await this.#prepare(tool, req), port = await this.port(tool, req);
+    const wait = this.#timeout(req), p = await this.#again(tool, req, agreed), { port } = p;
     // Others may have started, or the session ended, while this one was checked.
     ending();
     this.checkRoom();
-    const id = "p" + this.#nextProcess++, summary = this.summary(tool, req), g = { ...r.grants, serves: port ?? 0 }, who = `the background process ${id} (${tool})`;
+    const r = this.#ready(p, req, agreed), id = "p" + this.#nextProcess++, summary = this.summary(r.def, req), g = { ...r.grants, serves: port ?? 0 }, who = `the background process ${id} (${tool})`;
     // Held before the child starts, so a reload never misses one already running.
-    this.#hold(id, who, g.writable, r.def);
+    this.#hold(id, who, g.writable);
     let started: Started | null = null, b: Background;
     this.#starting++;
     try {
@@ -513,17 +570,15 @@ export class BuildOperations {
   }
   /** Spec 093, 096: the port a request's operation serves: fixed, or its port field's value or default; null if none. */
   async port(tool: string, req: Fields): Promise<number | null> {
-    const d = this.definition(tool), o = op(d, req), s = d.serves.get(o) ?? null;
-    if (typeof s !== "string") return s;
-    const v = (await this.#values(d, o, req)).get(s);
-    return v === undefined ? null : Number(v);
+    const d = this.definition(tool), s = d.serves.get(op(d, req)) ?? null;
+    return typeof s !== "string" ? s : (await this.#plan(d, req)).port;
   }
   /**
    * Spec 093: what the approval question adds for an operation that serves a port in the background, or null. On macOS, Seatbelt can't keep a server that
    * listens on all addresses from the network (D-126).
    */
-  async serving(tool: string, req: Fields): Promise<string | null> {
-    const port = await this.port(tool, req);
+  async serving(tool: string, req: Fields): Promise<string | null> { return this.#serving(await this.port(tool, req)); }
+  #serving(port: number | null): string | null {
     return port === null ? null : `serving ${url(port)}${this.#o.runner.sandbox.mechanism === "seatbelt" ? ", which your network may reach too" : ""}`;
   }
   /** The background processes, oldest first. */
@@ -565,7 +620,7 @@ export class BuildOperations {
    * The result `api.tool` returns (spec 060): with a `hint` when the run failed and its output looks like a refused write or names a hidden file. The hint says
    * where the tool may write, so the model tells the user instead of guessing.
    */
-  async toJson(tool: string, r: ProcessResult): Promise<string> {
+  async toJson(tool: string | ToolDefinition, r: ProcessResult): Promise<string> {
     const hint = await this.hint(tool, r, this.#o.runner.sandbox.mechanism);
     return write({ exitCode: r.exitCode, output: r.output, truncated: r.truncated, timedOut: r.timedOut, durationMs: r.durationMs, hint: hint ?? undefined });
   }
@@ -573,16 +628,18 @@ export class BuildOperations {
    * The hint for a failed run, or null: a hidden file's, else a refused write's; then, on macOS, the keychain's when the output mentions it (spec 184), after
    * the other.
    */
-  async hint(tool: string, r: ProcessResult, m: Mechanism): Promise<string | null> {
+  async hint(tool: string | ToolDefinition, r: ProcessResult, m: Mechanism): Promise<string | null> {
     if (r.exitCode === 0) return null;
-    return [await this.#readHint(tool, r) ?? this.#writeHint(tool, r), unlistedHint(tool, r), keychainHint(tool, r, m)].filter(h => h !== null).join(" ") || null;
+    // Of the definition that ran, though its file may have gone since.
+    const d = this.#of(tool);
+    return [await this.#readHint(d, r) ?? this.#writeHint(d, r), unlistedHint(d.name, r), keychainHint(d.name, r, m)].filter(h => h !== null).join(" ") || null;
   }
   /**
    * Spec 177: a failed run whose output names a path the OS sandbox hid from it, home or workspace, gets a hint naming the file and the `reads` entry that
    * gives it back. Only the user adds that entry.
    */
-  async #readHint(tool: string, r: ProcessResult): Promise<string | null> {
-    const d = this.definition(tool), out = r.output, home = this.#o.home, turn = pacer();
+  async #readHint(d: ToolDefinition, r: ProcessResult): Promise<string | null> {
+    const tool = d.name, out = r.output, home = this.#o.home, turn = pacer();
     const named = new Set(HiddenHome.PATHS.filter(h => h !== ".jharness" && h !== HiddenHome.KEYCHAINS && !d.reads.includes("~/" + h) && (out.includes(P.resolve(home, h)) || out.includes("~/" + h))).map(h => "~/" + h));
     try {
       const { policy } = this.#o.runner.sandbox;
@@ -598,9 +655,9 @@ export class BuildOperations {
     return `If this failed reading ${some.join(", ")}: the OS sandbox hides ${it} from ${tool} (credential files under the home and the workspace's deny-listed files read as empty). No api call can change that.`
       + ` Tell the user: if ${tool} needs ${it}, they (not the agent) add "reads": [${some.map(x => `"${x}"`).join(", ")}] to ~/.jharness/tools/${tool}.json, which ${tool} then reads read-only.`;
   }
-  #writeHint(tool: string, r: ProcessResult): string | null {
+  #writeHint(d: ToolDefinition, r: ProcessResult): string | null {
     if (!WRITE_REFUSED.test(r.output)) return null;
-    const { home } = this.#o, where = ["the workspace (except .jharness/)", "a private temp folder ($TMPDIR)", ...this.caches(this.definition(tool)).map(c => P.startsWith(c, home) ? "~/" + P.relativize(home, c) : c)];
+    const tool = d.name, { home } = this.#o, where = ["the workspace (except .jharness/)", "a private temp folder ($TMPDIR)", ...this.caches(d).map(c => P.startsWith(c, home) ? "~/" + P.relativize(home, c) : c)];
     return `If this failed on a refused write: the OS sandbox lets ${tool} write only to ${where.join(", ")}. Other folders, such as a default cache elsewhere in the home, are refused, and no api call can change that. `
       + `Tell the user: the folders and variables come from the tool's definition (jharness tools show ${tool}), and jharness tools reset ${tool} writes the one this JHarness ships.`;
   }
@@ -611,17 +668,17 @@ export class BuildOperations {
    * The detail for permission prompts and saved rules: the tool, where its definition came from and the operation, keyed with the resolved executable so
    * "always" doesn't carry over to another program.
    */
-  detail(tool: string, req: Fields): Fields {
-    const d = this.definition(tool), o = op(d, req), dir = this.dir(d, req), { path } = this.executable(d, dir);
-    return { tool, source: d.source, executable: path, op: `${tool} ${o} (${path})`, ...dir === this.#root ? {} : { folder: this.#o.workspace.relative(dir) } };
+  detail(tool: string | ToolDefinition, req: Fields): Fields {
+    const d = this.#of(tool), o = op(d, req), dir = this.dir(d, req), { path } = this.executable(d, dir);
+    return { tool: d.name, source: d.source, executable: path, op: `${d.name} ${o} (${path})`, ...dir === this.#root ? {} : { folder: this.#o.workspace.relative(dir) } };
   }
   /**
    * What the approval question shows (spec 023): the operation and the fields that change it, such as `maven package · skipTests, profiles dev`; a project's
    * tool says so.
    */
-  summary(tool: string, req: Fields): string {
-    const d = this.definition(tool), o = op(d, req), shown = new Set<string>(), dir = this.dir(d, req);
-    let s = `${tool} ${o}`;
+  summary(tool: string | ToolDefinition, req: Fields): string {
+    const d = this.#of(tool), o = op(d, req), shown = new Set<string>(), dir = this.dir(d, req);
+    let s = `${d.name} ${o}`;
     // Spec 149: an argument built from two or more fields, such as {package}{version}, shows as the tool gets it: zod@^3.
     for (const x of d.operations.get(o)!) {
       const inside = placeholders(x);

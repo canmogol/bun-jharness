@@ -22,29 +22,12 @@ export async function tool(c: Call, name: string | null, request: string | null)
     if (typeof waitFor !== "string" || waitFor === "" || waitFor.length > MAX_WAIT_FOR)
       throw new ApiError(`"waitFor" must be text of 1 to ${MAX_WAIT_FOR} characters that the output will contain`);
   }
-  await builds.check(tool, a);
-  if (background) builds.checkRoom();
-  const asked = await question(builds, tool, a, background), { summary, detail } = asked;
+  const asked = await builds.question(tool, a, background);
   // Spec 165: a tool run in a folder (spec 150) works in it.
-  c.touchFolder(asText(detail["folder"]));
-  return c.run("build", summary, detail, () => c.outside(async () => {
-    // A tool's file may have been loaded anew while the question waited: then the user said yes to another run.
-    const now = await question(builds, tool, a, background);
-    if (now.summary !== summary || now.hash !== asked.hash || detail["executable"] !== now.detail["executable"])
-      throw new ApiError(`tool ${tool} changed while its question waited; nothing was run. Run it again to ask anew`);
-    c.live();
-    return background ? builds.startBackground(tool, a, c.origin.agent, waitFor ?? null) : builds.toJson(tool, await builds.run(tool, a));
-  }));
-}
-async function question(builds: BuildOperations, tool: string, a: Fields, background: boolean): Promise<{ summary: string; detail: Fields; hash: string }> {
-  const { hash } = builds.definition(tool), detail = builds.detail(tool, a), summary = builds.summary(tool, a);
-  if (!background) return { summary, detail, hash };
-  // Spec 093: an operation that serves a port says where the user can open it.
-  const serving = await builds.serving(tool, a);
-  return {
-    summary: `${summary}, in the background${serving === null ? "" : ", " + serving}`,
-    detail: { ...detail, background, ...serving !== null && { serving } }, hash,
-  };
+  c.touchFolder(asText(asked.detail["folder"]));
+  // The question comes along: what starts is what it showed, or nothing does.
+  return c.run("build", asked.summary, asked.detail, () => c.outside(async () => background
+    ? builds.startBackground(tool, a, c.origin.agent, waitFor ?? null, asked) : builds.toJson(asked.def, await builds.run(tool, a, asked))));
 }
 
 /** The defined tools, their operations and fields, and whether each can run here. */

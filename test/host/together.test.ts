@@ -6,7 +6,7 @@ import type { ApiServices } from "../../src/host/apiservices.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { allow, allowAll, Caller } from "../../src/security/permissions.ts";
 import { text } from "../support/files.ts";
-import { Fixture } from "../support/fixture.ts";
+import { Asked, Fixture } from "../support/fixture.ts";
 import { cleanUp } from "../support/help.ts";
 
 let fx: Fixture;
@@ -75,6 +75,36 @@ describe("the one thread", () => {
     }
     return best;
   }
+  test("whatever agent code gives, what is done with it before the gate is bounded", async () => {
+    const no = new Asked(), api = hostApi(fx.services(no)), many = (n: number, f = (i: number) => "src/p" + i): string[] => Array.from({ length: n }, (_, i) => f(i));
+    const call = (method: string, ...args: string[]) => async (): Promise<{ error?: string }> => {
+      const r = JSON.parse(await api(method, args, new Clock(), new AbortController().signal)) as { error?: string };
+      said = r.error ?? "";
+      return {};
+    };
+    let said = "";
+    const git = (request: object) => call("git", JSON.stringify(request)), paths = ["a".repeat(5 << 20), "a/".repeat(2 << 20), "../".repeat(1 << 20), " ".repeat(5 << 20)];
+    const takes = async (what: string, work: () => Promise<{ error?: string }>, says: string, asked: boolean, ms = 60): Promise<void> => {
+      no.ops.length = 0;
+      const longestWait = await longest(work);
+      expect(longestWait, `${what}: ${longestWait.toFixed(0)} ms`).toBeLessThan(ms);
+      expect(said.slice(0, 300), what).toContain(says);
+      expect(no.ops.length > 0, what).toBe(asked);
+    };
+    const tooLong = "; the longest path there is has 4096";
+    for (const p of paths) {
+      for (const [method, ...args] of [["readFile", p], ["writeFile", p, "x"], ["editFile", p, "a", "b"], ["moveFile", "src/App.java", p], ["deleteFolder", p], ["stat", p]] as const)
+        await takes(`${method} ${p.slice(0, 4)}`, call(method, ...args), tooLong, false);
+      for (const r of [{ op: "status", paths: [p] }, { op: "clone", url: "https://example.com/a", dir: p }]) await takes(`git ${r.op} ${p.slice(0, 4)}`, git(r), tooLong, false);
+      await takes("listFiles", call("listFiles", JSON.stringify({ path: p })), tooLong, false);
+    }
+    // As long as a path can be, and as many as a process takes.
+    await takes("a deep path", call("stat", "a/".repeat(2047)), "permission denied", true);
+    await takes("4,000 paths", git({ op: "status", paths: many(4000) }), "permission denied", true);
+    await takes("4,000 deep paths", git({ op: "status", paths: many(4000, i => "a/".repeat(100) + i) }), "permission denied", true);
+    await takes("100,000 paths", git({ op: "status", paths: many(100_000) }), "too many arguments: 100000 (at most 4096)", false);
+    await takes("300,000 fields", call("listFiles", JSON.stringify(Object.fromEntries(many(300_000).map(p => [p, 1])))), "the request has 300000 fields; a call takes up to 1000", false);
+  }, 120_000);
   test("5 MB hold it for no longer than a blink", async () => {
     const api = agent("main", { checkpoints: fx.checkpoints() }), line = "a line with é in it, and some more\n",
       big = line.repeat(Math.ceil((5 << 20) / Buffer.byteLength(line)));

@@ -35,9 +35,9 @@ class Kit {
     kits.push(kit);
     return kit;
   }
-  async call(method: string, request: Fields): Promise<{ value?: any; error?: string }> {
+  async call(method: string, request: Fields, stop = new AbortController()): Promise<{ value?: any; error?: string }> {
     const s = this.fx.services(this.asked, { checkpoints: this.checkpoints, code: this.lsp.code, ...this.walks && { search: this.fx.walk() } });
-    const r = JSON.parse(await hostApi(s)(method, [JSON.stringify(request)], new Clock(), new AbortController().signal)) as { value?: string; error?: string };
+    const r = JSON.parse(await hostApi(s)(method, [JSON.stringify(request)], new Clock(), stop.signal)) as { value?: string; error?: string };
     return r.value === undefined ? { error: r.error! } : { value: JSON.parse(r.value) };
   }
   async ok(request: Fields): Promise<any> { const r = await this.call("code", request); expect(r.error).toBeUndefined(); return r.value; }
@@ -173,6 +173,80 @@ describe("HostApiCodeTest", () => {
     expect((await k.ok({ op: "apply", id })).command.edits).toBe(2);
     expect(order).toEqual(["asked", "applied", "asked", "applied"]);
     expect(k.read("q.fake")).toBe("import x\nan FIXED here\n");
+  });
+  /** An action's edit and its command are two questions, in this order; a no ends it there. */
+  test("an action with an edit and a command: no to the edit asks nothing more, no to the command says what was done", async () => {
+    const k = await Kit.start({ args: ["--edit-and-command"] }), apply = async (): Promise<string> =>
+      (await k.call("code", { op: "apply", id: await k.action("q.fake", "Fix, then command") })).error!;
+    k.write("q.fake", "an ERROR here\n");
+    await k.edited("q.fake");
+    k.deny = "write";
+    k.asked.ops.length = 0;
+    expect(await apply()).toBe("permission denied: test");
+    expect(k.asked.kinds).toEqual(["read", "write"]);
+    expect(k.read("q.fake")).toBe("an ERROR here\n");
+    k.deny = "build";
+    k.asked.ops.length = 0;
+    expect(await apply()).toBe("permission denied: test (the action's edit of 1 file was applied before its command)");
+    expect(k.asked.kinds).toEqual(["read", "write", "build"]);
+    expect([k.read("q.fake"), k.of("code.command")]).toEqual(["an FIXED here\n", []]);
+  });
+  test("a file that changes between the last check and its write keeps what it has", async () => {
+    const k = await Kit.start();
+    k.write("a.fake", "foo\n");
+    k.onSaved("a.fake", () => k.write("a.fake", "foo, and more\n"));
+    expect(await k.fails(k.rename("a.fake"))).toBe("IOException: couldn't write the edit (a.fake changed meanwhile; nothing was written); the files it touched were put back");
+    expect([k.read("a.fake"), k.of("file.changed")]).toEqual(["foo, and more\n", []]);
+  });
+  test("a failed edit leaves a file that another agent went on with, and names it", async () => {
+    const k = await Kit.start();
+    for (const f of ["a.fake", "b.fake", "c.fake"]) k.write(f, "foo\n");
+    // Three files are written in turn. While the third is saved, another agent finishes an edit of the first; then the third can't be written.
+    k.onSaved("c.fake", () => { k.write("a.fake", k.read("a.fake") + "another agent's line\n"); k.write("c.fake", "the user's\n"); });
+    expect(await k.fails(k.rename("a.fake"))).toBe("IOException: couldn't write the edit (c.fake changed meanwhile; nothing was written);"
+      + " the other files it touched were put back; someone else changed these after the edit wrote them, so they were left with both changes: a.fake");
+    expect(["a.fake", "b.fake", "c.fake"].map(f => k.read(f))).toEqual(["bar\nanother agent's line\n", "foo\n", "the user's\n"]);
+  });
+  test("Esc while the files are checked for the last time writes none", async () => {
+    const k = await Kit.start(), { files } = k.fx, write = files.write.bind(files), stop = new AbortController();
+    k.write("a.fake", "foo\n");
+    k.onWrite = () => { files.write = p => { stop.abort(); return write(p); }; };
+    expect((await k.call("code", k.rename("a.fake"), stop)).error).toBe("interrupted");
+    expect([k.read("a.fake"), k.of("checkpoint.saved")]).toEqual(["foo\n", []]);
+  });
+  describe("a plan that a server made", () => {
+    /** Applies a plan as if a server had answered with it. */
+    const applied = async (k: Kit, changes: object[], more: object = {}): Promise<{ value?: any; error?: string }> => {
+      const edit = { op: "apply", server: "fake", title: "t", unchanged: [], note: null, commandName: null, commandTitle: null, by: null, plan: { changes, edits: 1 }, ...more };
+      Object.assign(k.lsp.code, { action: async () => edit, applied: async () => {} });
+      return k.call("code", { op: "apply", id: "a1" });
+    };
+    const change = (path: string, before: string | null, after: string | null): object => ({ path, before, after, edits: 1, movedFrom: null });
+    test("is refused for a file that /undo couldn't bring back, or that is too large to write", async () => {
+      const k = await Kit.start(), big = "x".repeat((10 << 20) + 1), f = k.write("a.fake", big);
+      expect((await applied(k, [change(f, big, "small")])).error).toContain("a.fake is larger than 10485760 bytes, so that undo couldn't bring it back");
+      expect((await applied(k, [change(k.write("b.fake", "b"), "b", big)])).error).toContain("the edit makes b.fake larger than 10485760 bytes");
+      expect(k.asked.ops).toEqual([]);
+    });
+    test("is refused for a path through a link", async () => {
+      const k = await Kit.start();
+      k.write("real/a.fake", "a");
+      symlinkSync("real", k.fx.path("lnk"));
+      expect((await applied(k, [change(k.fx.path("lnk/a.fake"), "a", "b")])).error).toContain("goes through a link; api.code edits only plain workspace paths");
+      expect([k.asked.ops, k.read("real/a.fake")]).toEqual([[], "a"]);
+    });
+  });
+  test("a server's texts are cut, and a command that is too long for a rule isn't offered", async () => {
+    const long = "t".repeat(3 << 20), k = await Kit.start({ args: ["--long-title", "3000000"] });
+    k.write("q.fake", "an ERROR here\n");
+    await k.edited("q.fake");
+    const { actions } = await k.ok({ op: "actions", path: "q.fake", line: 1 }), [first, second] = actions as { id: string; title: string; kind: string }[];
+    expect([first!.title, first!.kind]).toEqual([long.slice(0, 500) + "…", long.slice(0, 500) + "…"]);
+    expect(await k.fails({ op: "apply", id: second!.id })).toContain("offered a command whose name has 3000000 characters (at most 500)");
+    k.fx.events.length = 0;
+    await k.ok({ op: "apply", id: first!.id });
+    for (const e of k.fx.events) expect(JSON.stringify(e.body).length, e.type).toBeLessThan(3000);
+    expect(k.of("code.applied")[0]!["title"]).toBe(long.slice(0, 500) + "…");
   });
   /** AC-05: a command's applyEdit outside the workspace is refused and answered applied: false; a denied build runs nothing. */
   test("aHostileCommandsEditIsRefused", async () => {
