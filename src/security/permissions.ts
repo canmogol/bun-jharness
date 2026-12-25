@@ -57,7 +57,7 @@ export const noPrompter: Prompter = async () => ({ answer: "nobody" });
 export const MODES = ["plan", "ask", "accept-edits", "auto"] as const;
 export type Mode = typeof MODES[number];
 export function modeOf(setting: string): Mode {
-  const m = MODES.find(m => m === setting.toLowerCase());
+  const m = MODES.find(m => m === setting.toLowerCase().replaceAll("_", "-"));
   if (m === undefined) throw new RangeError(`no permission mode "${setting}"; use one of ${MODES.join(", ")}`);
   return m;
 }

@@ -1,10 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { BUILD_FOLDERS, BUILT_IN, DenyList, IGNORE_CASE, isBuildFolder } from "../../src/security/denylist.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { canonical, glob, GlobError } from "../../src/events/glob.ts";
 import * as P from "../../src/events/paths.ts";
 import { Workspace } from "../../src/security/workspace.ts";
-import { all, dir, file, Gen, link, MAC, none, refused, temp } from "../support/help.ts";
+import { all, cleanUp, dir, file, Gen, link, MAC, none, refused, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 const nfc = (s: string): string => s.normalize("NFC"), nfd = (s: string): string => s.normalize("NFD");
 const list = (...globs: string[]): DenyList => new DenyList(globs);

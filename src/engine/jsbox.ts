@@ -64,7 +64,8 @@ function holds(pid: number, text: string): boolean {
 
 const code = positionals[0] === "-" || !positionals[0] ? await Bun.stdin.text() : readFileSync(positionals[0], "utf8");
 const limits = { ...PROFILES.main, cpuMs: Number(f.cpu) * 1000, wallMs: Number(f.wall) * 1000, heap: Number(f.heap) * MB, memory: Number(f.mem) * MB };
-const o: Options = { reuse: f.reuse, bare: f.bare, cgroup: f["no-cgroup"] ? "none" : "scope", spare: true };
+const notices: string[] = [];
+const o: Options = { onNotice: (n) => { notices.push(n); }, reuse: f.reuse, bare: f.bare, cgroup: f["no-cgroup"] ? "none" : "scope", spare: true };
 const t0 = performance.now();
 const e = new Engine(limits, { ...o, owned: f.owned });
 let id = await e.idle();
@@ -93,7 +94,7 @@ const hostPeak = rss("self", "VmHWM");
 const n = f.after && !f.owned ? await e.run(f.after, host) : null;
 console.log(JSON.stringify({
   ...r, value: r.value && r.value.length > 60000 ? r.value.slice(0, 4000) + "..." : r.value, output: r.output.length < 20000 ? r.output : undefined, outputBytes: r.output.length,
-  createMs, stopMs, idleRssMB, hostPeakMB: hostPeak, hostMB: rss("self", "VmRSS"), scan: scan || undefined, next: n ? n.value ?? n.status + ": " + n.error : undefined,
+  createMs, stopMs, idleRssMB, hostPeakMB: hostPeak, hostMB: rss("self", "VmRSS"), scan: scan || undefined, notices: notices.length ? notices : undefined, next: n ? n.value ?? n.status + ": " + n.error : undefined,
 }));
 e.close();
 other?.close();

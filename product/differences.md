@@ -7,11 +7,21 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: slow patterns | Linear time, or the CPU limit | After about a second of backtracking the engine reports "no match", even if there is one | JavaScriptCore gives up without an error |
 | Agent code: errors | GraalJS's wording | JavaScriptCore's wording, the same types | Another engine |
 | Agent code: call over several lines | An error names the first line | It names the line of the call | Another engine |
+| Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
+| Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
+| Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
 | Agent code: nesting | 15,322 calls; syntax tree limit of 100 | About 53,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
 | Agent code: heap limit | Counts live objects | Counts the process's memory above idle, garbage included | It is measured from outside |
 | Hard memory limit | Always | Linux with a systemd user session only | D-302 |
 | `engine.IsolateMemoryProtection` setting | Used | Accepted, no effect | D-301 |
 | File names that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
+| Tool files: `env` | Any name but the listed ones | Names that start with `BUN_`, in any case, are refused too | On Linux the proxy bridge that starts the tool is a Bun program and would obey them; `BUN_BE_BUN` makes it another program |
+| Names that aren't UTF-8 in the workspace: deny-listed files | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, or where a deny-listed link leads, nothing runs until they are renamed | No rule can name them |
+| Names that aren't UTF-8: another program's socket in a process's reach | A process can connect to it | Nothing runs until it is renamed or gone | The same |
+| A process's arguments that aren't valid Unicode | Passed on, changed | Refused | The program would get another text than the one checked |
+| Start-up notice about binding by descriptor | Also for glibc before 2.34, and says so | Only for bubblewrap before 0.8 | Bun hands descriptors on without glibc's help |
+| Messages that quote the system (`cannot start …`, `cannot list …`) | The JDK's words for the reason | Bun's, such as `EACCES: permission denied` | Another runtime |
+| Output of a program that left another holding its pipe (macOS) | Read until the program ends | Read until 0.3 s after it ends, or 5 s while more comes | The host has one thread and can't drain a pipe in one step |
 | Names compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
 | Times in logs | Microseconds or nanoseconds | Milliseconds, in the same format (`2026-01-01T00:00:00.120Z`, no fraction when it is zero) | The clock here gives milliseconds; both versions read both |
 | Numbers and names in a guest's or plugin's event | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
@@ -29,3 +39,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A glob with a range up to `\`, such as `[A-\é]` | Sometimes read as a range up to the character after it | Refused | A deny rule that means something else than it says is worse than none |
 | Secrets file of another user: that user's name | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Only a message; ids are what is compared |
 | `timeouts` above 285,000 years (2^53 ms) | Exact | Rounded by up to a second | They are numbers of milliseconds |
+| Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
+| Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |
+| A glob with an emoji in a range, such as `[😀-😂]` | Refused as an invalid range | Works | Java reads it as two halves |

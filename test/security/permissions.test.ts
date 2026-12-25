@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { EventBus, type Event } from "../../src/events/bus.ts";
@@ -10,7 +10,9 @@ import {
 import { ProjectRules, ruleFor } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
-import { chmod, dir, exists, file, link, mode, temp } from "../support/help.ts";
+import { chmod, cleanUp, dir, exists, file, link, mode, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 let t: string, home: string, ws: string, bus: EventBus, events: Event[], asked: Operation[];
 beforeEach(() => {
@@ -504,3 +506,12 @@ test("agents that ask at the same time keep their own marks (new here)", async (
   expect((await Promise.all([one, two, three, four])).map(d => d.by)).toEqual(["write 1", "write 2", null, "write 4"]);
   expect(ofType("permission.rule_added").map(x => [x.agent, x.body["path"]])).toEqual([["main", "4"], ["sub-2", "2"], ["sub-1", "1"]]);
 });
+
+test("folders on the way to saved approvals are closed to others, whatever they were", () => {
+  const f = ProjectRules.fileFor(home, ws);
+  dir(dirname(f));
+  for (const d of [dirname(f), dirname(dirname(f)), home + "/.jharness"]) chmod(d, 0o777);
+  save("write", "a");
+  expect([dirname(f), dirname(dirname(f)), home + "/.jharness"].map(mode)).toEqual(["700", "700", "700"]);
+});
+test("a mode may be written with an underscore, as in 0.0.4", () => expect(modeOf("ACCEPT_EDITS")).toBe("accept-edits"));

@@ -30,10 +30,13 @@ jobs:
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      - run: scripts/setup.sh --no-original
+      - run: scripts/setup.sh
       - run: . ./env.sh && bun check && ./build.sh
       - run: . ./env.sh && bun test ./test
       - name: Limits and escape attempts on the built engine
+        shell: bash
         run: |
+          set -o pipefail
           python3 test/engine/hostile.py --quick
+          python3 test/engine/escape.py | tail -40
           [ "$RUNNER_OS" != Linux ] || python3 test/engine/hostile.py --quick --no-cgroup

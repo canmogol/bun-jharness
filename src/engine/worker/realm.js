@@ -1,9 +1,12 @@
 // Runs inside the agent's context, before any agent code. `raw(text)` is a function of the worker's own realm: it
 // stays in closures here and no agent code ever holds it, nor an error it threw. Strict code gives no caller, no arguments.
-(function (raw, print, shimText, fnText) {
+(function (rawOutside, printOutside, shimText, fnText) {
   'use strict';
   const G = globalThis, {defineProperty, getOwnPropertyNames, getOwnPropertyDescriptor} = Object, {construct, apply} = Reflect;
-  const Str = String, Err = Error, parse = JSON.parse, stringify = JSON.stringify, floor = Math.floor, evil = G.eval;
+  const Str = String, Err = Error, parse = JSON.parse, stringify = JSON.stringify, floor = Math.floor, whole = Number.isSafeInteger, evil = G.eval;
+  // An error thrown out there, as when the stack runs out in it, leads to all of Bun: only one of this realm's own may get in.
+  const inside = (f) => (text) => { try { return f(text); } catch { throw new RangeError('Maximum call stack size exceeded.'); } };
+  const raw = inside(rawOutside), print = inside(printOutside);
   const isErr = Err.isError ?? ((v) => v instanceof Err);
 
   // What JHarness's engine doesn't offer. ShadowRealm matters most: in Bun a new realm has all of Bun in it.
@@ -65,15 +68,15 @@
   G.api = api;
 
   // Bun's node:vm looks every built-in up through a slow path that the JIT can't optimize, which made a loop with Math.imul
-  // 26 times slower. A lexical binding of the same name is found first, and is fast.
-  const fixed = ['undefined', 'NaN', 'Infinity', 'globalThis', 'eval'], names = [], values = {__proto__: null};
-  for (const k of getOwnPropertyNames(G)) if (!fixed.includes(k)) { names.push(k); values[k] = G[k]; }
+  // 26 times slower. A lexical binding of the same name is found first, and is fast. The worker makes those a run can have.
+  const fixed = ['undefined', 'NaN', 'Infinity', 'globalThis', 'eval', 'fn'], values = {__proto__: null};
+  for (const k of getOwnPropertyNames(G)) if (!fixed.includes(k)) values[k] = G[k];
 
   const describe = (e) => {
     try {
-      if (isErr(e)) return [Str(e), Str(e.stack), typeof e.line === 'number' && e.name === 'SyntaxError' ? e.line : 0];
+      if (isErr(e)) return [Str(e), Str(e.stack), e.name === 'SyntaxError' && whole(e.line) && e.line > 0 ? e.line : 0];
       return [typeof e === 'object' && e !== null ? show(e) : Str(e), '', 0];
     } catch { return ['an error that has no text', '', 0]; }
   };
-  return {names, values, text, describe, define, noImport: () => new TypeError('there is no import() here')};
+  return {values, text, describe, define, noImport: () => new TypeError('there is no import() here')};
 })
