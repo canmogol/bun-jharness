@@ -256,6 +256,7 @@ export function parseExact(text: string): Exact {
       if (out.length > 0) {
         if (c !== ",") odd(c, "was expecting comma to separate Array entries");
         c = next() || eof(" within/between Array entries");
+        if (c === "}") odd(c, "expected a value");
       }
       out.push(value(c, depth));
     }

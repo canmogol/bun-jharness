@@ -1,7 +1,7 @@
 // Spec 176 (D-212): an event's level, the lowest /events choice that shows it. The host stamps it on every event's envelope
 // here, in one place; the terminal and the browser view only compare it with their choice. "none" means shown at every choice:
 // replies and what needs the user.
-import { isObject, parse, parseExact, plain, write, type Exact, type Fields } from "./json.ts";
+import { isObject, Num, parse, parseExact, plain, write, type Exact, type Fields } from "./json.ts";
 
 /** The choices and levels, fewest events first. */
 export const LEVELS = ["none", "steps", "details", "all"] as const;
@@ -12,8 +12,8 @@ const isLevel = (v: unknown): v is Level => (LEVELS as readonly unknown[]).inclu
 export const shows = (choice: string | null, level: string | null): boolean =>
   (isLevel(level) ? LEVELS.indexOf(level) : 3) <= (isLevel(choice) ? LEVELS.indexOf(choice) : 1);
 
-/** As Jackson's asBoolean: also a number that isn't 0 and the text "true". */
-const truthy = (v: unknown): boolean => v === true || typeof v === "number" && v !== 0 && !Number.isNaN(v) || typeof v === "string" && v.trim() === "true";
+/** As Jackson's asBoolean: also a whole number that isn't 0 and the text "true". */
+const truthy = (v: unknown): boolean => v === true || Number.isInteger(v) && v !== 0 || typeof v === "string" && v.trim() === "true";
 const has = (v: unknown): boolean => v !== undefined && v !== null;
 
 type Rule = Level | ((b: Fields) => Level);
@@ -69,6 +69,8 @@ export function stampLine(line: string): string {
     e = parseExact(line);
   } catch { return line; }
   const m = e as Map<string, Exact>, agent = m.get("agent"), type = m.get("type") as string;
-  const level = levelOf(typeof agent === "string" ? agent : "", type, plain(m) as Fields);
+  // A number written as a double is never a yes, also a whole one.
+  const body = Object.fromEntries(Array.from(m, ([k, v]) => [k, v instanceof Num && !v.integral ? 0.5 : plain(v)]));
+  const level = levelOf(typeof agent === "string" ? agent : "", type, body);
   return write(new Map([...m].flatMap(([k, v]): [string, Exact][] => k === "level" ? [] : k === "type" ? [[k, v], ["level", level]] : [[k, v]])));
 }
