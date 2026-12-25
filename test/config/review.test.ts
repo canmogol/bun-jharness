@@ -73,7 +73,7 @@ describe("rules that nothing tested", () => {
   test("secrets of another user are refused, by the file that was opened", () => {
     const { home, f } = secrets();
     expect(Secrets.load(home, none, me).get("K")).toBe("v");
-    expect(refusal(() => Secrets.load(home, none, { uid: me.uid + 1, username: "someone" }))).toBe(`${f} is owned by ${me.username}, not someone`);
+    expect(refusal(() => Secrets.load(home, none, { uid: me.uid + 1, username: "someone" }))).toBe(`${f} is owned by ${LINUX ? me.username : me.uid}, not someone`);
   });
   test("secrets are read through no link and from no pipe or folder", () => {
     const { home, f } = secrets(), says = f + " must be a regular file, not a link or folder", real = file(home + "/real", "K=v\n");
