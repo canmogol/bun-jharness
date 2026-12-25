@@ -13,7 +13,7 @@ import type { GitOperations } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { boxOf, commitFile, gitIn, identity, repository, sh, stub, tryGit } from "../support/git.ts";
 import { GitServer, TOKEN } from "../support/gitserver.ts";
-import { chmod, cleanUp, dir, file, link, temp } from "../support/help.ts";
+import { chmod, cleanUp, dir, file, link, MAC, temp } from "../support/help.ts";
 import { longestWait } from "../support/holds.ts";
 import { processesWith } from "../support/sandbox.ts";
 
@@ -347,6 +347,8 @@ describe("a repository's settings in network operations", () => {
         expect(await ends(g, req)).toEndWith("In .git/config, the user sets it to +refs/heads/*:refs/remotes/origin/*");
       }
     }
+    config(ws, "[remote \"origin\"]\n" + "\tfetch = refs/heads/main:refs/remotes/origin/main\n".repeat(60));
+    expect(await ends(g, FETCH)).toBe("refused: remote.origin has 61 lines of fetch and other settings, more than 60; the user takes some out of .git/config");
     // One line too many beside the usual one.
     for (const usual of ["+refs/heads/*:refs/remotes/origin/*", "refs/heads/*:refs/remotes/origin/*"]) {
       sh(ws, "config", "--replace-all", "remote.origin.fetch", usual);
@@ -453,7 +455,8 @@ describe("a repository's names", () => {
     const t0 = performance.now(), { longest, said } = await switches(from, to, true);
     expect(longest).toBeLessThan(150);
     expect(performance.now() - t0).toBeLessThan(20_000);
-    expect(said).toStartWith("ok ");
+    // A disk that takes D for d would lose them.
+    if (MAC) expect(said).toContain("JHarness project configuration"); else expect(said).toStartWith("ok ");
   });
   test("F6 a check that takes too long refuses", async () => {
     const from = commit(ws, many(10_000, i => `160000 ${LINK}\t\xff/a${i}/x\0`)), to = commit(ws, many(20_000, i => `100644 ${blob}\t\xfe/\xfe/${i}\0`), from);
@@ -475,11 +478,11 @@ describe("a repository's names", () => {
     sh(ws, "add", "b.txt");
     // The listing takes too long, or the time is over before it begins: this thread is held up right then.
     const late = { push(...all: Event[]): number { for (const e of all) { if (seen && !slept && e.type === "process.completed") { slept = true;
-      Bun.sleepSync(1600); }
+      Bun.sleepSync(4100); }
       seen ||= JSON.stringify(e.body).includes("--show-toplevel"); } return 0; } } as unknown as Event[];
     let seen = false, slept = false;
-    for (const o of [{ exe: stub(ws, "diff-tree", "sleep 5") }, { events: late }]) {
-      const said = await ends(await gitIn(ws, { ...o, timeoutMs: 1500 }), { op: "commit", message: "c" });
+    for (const o of [{ exe: stub(ws, "diff-tree", "sleep 9") }, { events: late }]) {
+      const said = await ends(await gitIn(ws, { ...o, timeoutMs: 4000 }), { op: "commit", message: "c" });
       expect(said).toStartWith("ok ");
       expect(said).toContain("This commit's files couldn't all be listed, so it may hold files ");
       file(ws + "/c.txt");

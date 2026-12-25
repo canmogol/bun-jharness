@@ -145,8 +145,8 @@ export function refused(all: readonly Setting[], git: ReadonlySet<string>): stri
   return [...new Set(all.filter(bad).map(shown))];
 }
 
-/** The most fetch lines a remote may have; they go to git one by one. */
-const MAX_SPECS = 100;
+/** The most lines a remote may have of the settings below; they go to git one by one, which takes a hundred in all from its environment. */
+const MAX_LINES = 60;
 /** What a fetch or push may take of a remote's own settings: with these it does what it does by the remote's name. */
 const TAKEN = ["fetch", "tagopt", "prune", "promisor", "partialclonefilter", "serveroption", "skipdefaultupdate", "skipfetchall"];
 /** The settings of a remote for another name, as git reads them from GIT_CONFIG_*. */
@@ -164,7 +164,8 @@ export const ofRemote = (all: readonly Setting[], remote: string, name: string):
  */
 export function checkRemote(all: readonly Setting[], remote: string): void {
   const own = `refs/remotes/${remote}/`, usual = `+refs/heads/*:${own}*`, specs = ofRemote(all, remote, "fetch");
-  if (specs.length > MAX_SPECS) no(`remote.${remote}.fetch has ${specs.length} lines, more than ${MAX_SPECS}; the user takes some out of .git/config`);
+  const lines = copied(all, remote, "").length;
+  if (lines > MAX_LINES) no(`remote.${remote} has ${lines} lines of fetch and other settings, more than ${MAX_LINES}; the user takes some out of .git/config`);
   // The advice is what leaves the others working.
   const remedy = specs.some(s => s === usual || s === usual.slice(1)) ? "the user removes that line; another one brings the branches"
     : `the user sets it to ${usual}`;
