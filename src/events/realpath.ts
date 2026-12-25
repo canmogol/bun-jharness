@@ -75,7 +75,9 @@ export function orAbsolute(p: string): string {
   if (!shown) return a;
   let at = a;
   while (!F.exists(at)) at = P.parent(at) ?? "/";
-  return P.startsWith(real(at), shown.volume) ? ofExisting(a) : a;
+  // Asked of the path as given too: Bun, unlike Java, has already left the volume in the real one.
+  const on = (x: string): boolean => P.startsWith(x.toLowerCase(), shown!.volume.toLowerCase());
+  return on(at) || on(real(at)) ? ofExisting(a) : a;
 }
 /** Without the volume's prefix when the short path is the same file; links are left as they are. */
 export function shorter(absolute: string): string {

@@ -4,11 +4,13 @@ import { userInfo } from "node:os";
 import { dirname } from "node:path";
 import { BUILT_IN, DenyList, IGNORE_CASE } from "../../src/security/denylist.ts";
 import { FilePolicy, saveHint, type PolicyOptions } from "../../src/security/filepolicy.ts";
-import { envHidden } from "../../src/security/hiddenhome.ts";
+import { envHidden, PATHS as HIDDEN } from "../../src/security/hiddenhome.ts";
 import * as P from "../../src/events/paths.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { Workspace } from "../../src/security/workspace.ts";
-import { CALLS, ask, dir, everyCallRefused, exists, file, forAll, type Gen, link, MAC, refusal, refused, SecondPath, temp } from "../support/help.ts";
+import { CALLS, ask, cleanUp, dir, everyCallRefused, exists, file, forAll, type Gen, link, MAC, refusal, refused, SecondPath, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 const OWN = "JHarness's own folder", CONFIG = "project configuration", CREDENTIAL = "credential file or folder";
 const policyOf = (ws: string, o: PolicyOptions = {}): FilePolicy => new FilePolicy(new Workspace(ws), o);
@@ -830,4 +832,17 @@ describe("new here", () => {
     for (const x of ["cfg/gh/hosts.yml", "n", "config.json", "k2"]) refused(() => p.read(x), x, CREDENTIAL);
     expect(p.read("other").display).toBe("other");
   });
+});
+
+describe("rules that no other test would miss", () => {
+  test("the list of hidden places in the home is the original's", () => {
+    expect(HIDDEN.length).toBe(55);
+    expect(new Bun.CryptoHasher("sha256").update(HIDDEN.join("\n")).digest("hex").slice(0, 16)).toBe("de2521ba0c53be7b");
+  });
+  test("git's data is never deleted, not even in a build folder", () => {
+    const ws = temp(), p = policyOf(ws);
+    file(ws + "/node_modules/p/.git/config");
+    for (const x of ["node_modules/p/.git", "node_modules/p/.git/config"]) refused(() => p.delete(x), x, "git's own data");
+  });
+  test("a NUL never reaches the disk", () => refused(() => new Workspace(temp()).resolve("a\0b"), "NUL", "NUL character"));
 });

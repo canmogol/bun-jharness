@@ -4,6 +4,11 @@
 | --- | --- |
 | `AnswerSourceAndEventsTest.takeReturnsTheAnswerOnceThenNothing` | Who answered is part of the answer here, not kept beside it |
 | `DenyListLineBreakTest.theGlobReadingMatchesTheJdksMatcher` | `compare/security` asks the JDK's matcher through the original's classes |
+| `AgentIsolateTest.memoryProtectionSettings` | Memory protection keys guard isolates in one process; there are none here (D-301) |
+| `AgentIsolateTest.limitNames` | The host names the limits itself, so no message of an engine is read |
+| `WatchdogTest.escalatesWhenClosingDoesNotStopTheRun`, `WatchdogTest.stopsEscalatingWhenEngineCloseWorks`, `WatchdogTest.finishedRunsAreNotTouched` | There is nothing to escalate to: a run is stopped by killing its process, which always works |
+| `DescriptorSpawnTest.anUnsupportedPlatformIsNamed` | `Bun.spawn` hands descriptors on by itself on every system we build for; there is no table of platforms |
+| `DescriptorSpawnTest.aChildThatCantBeTrackedIsKilled` | Bun starts and tracks a child in one step |
 | `SessionLogTest.anInterruptedThreadDoesNotCloseTheLog` | There are no threads to interrupt; a write is one call that nothing cuts off |
 | `BodyLogTest.anInterruptedCallerStillGetsItsLineWrittenAndKeepsTheInterrupt` | The same; that a cancelled response is written is in `BodyLogTest` here |
 | `VersionTest.theModulesKeepTheirInternalVersion` | There are no Maven modules |

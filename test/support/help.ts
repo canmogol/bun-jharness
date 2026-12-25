@@ -1,4 +1,4 @@
-import { afterEach, expect } from "bun:test";
+import { expect } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -13,13 +13,24 @@ export { Gen };
 
 export const MAC = process.platform === "darwin";
 const temps: string[] = [];
+/** Removes `d` in the next `cleanUp`. */
+export const goesAfterTheTest = (d: string): void => void temps.push(d);
+/** For each test file's afterEach: a hook made in a file that is only imported holds for the first test file alone. */
+export const cleanUp = (): void => temps.splice(0).forEach(removed);
+/** Also one that a test made unreadable. */
+function removed(d: string): void {
+  try { rmSync(d, { recursive: true, force: true }); }
+  catch {
+    Bun.spawnSync(["/bin/chmod", "-R", "u+rwx", d], { env: {}, stderr: "ignore" });
+    rmSync(d, { recursive: true, force: true });
+  }
+}
 /** A folder of its own, by its real path, gone after the test. */
 export function temp(): string {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "bjh-")));
-  temps.push(d);
+  goesAfterTheTest(d);
   return d;
 }
-afterEach(() => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 export function dir(...parts: string[]): string {
   const d = join(...parts);

@@ -1,6 +1,6 @@
 // Secret lookup (D-042): the environment first, then ~/.jharness/secrets with NAME=value lines. The file is read only if it
 // is a regular file owned by the user with mode 0600. Values are never logged, shown or put in an error message.
-import { constants, lstatSync, readFileSync, type Stats } from "node:fs";
+import { constants, lstatSync, type Stats } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import * as F from "../events/files.ts";
@@ -54,12 +54,7 @@ export function load(home: string, env: Lookup, me: Me = userInfo()): Secrets {
 }
 function checkFile(f: string, s: Stats, me: Me): void {
   if (!s.isFile()) fail(f + " must be a regular file, not a link or folder");
-  if (s.uid !== me.uid) fail(`${f} is owned by ${ownerName(s.uid)}, not ${me.username}`);
+  if (s.uid !== me.uid) fail(`${f} is owned by ${F.userName(s.uid)}, not ${me.username}`);
   const mode = [..."rwxrwxrwx"].map((c, i) => s.mode >> (8 - i) & 1 ? c : "-").join("");
   if (mode !== "rw-------") fail(`${f} has mode ${mode}; secrets must be readable by you only: chmod 600 ${f}`);
-}
-/** A user's name where the system keeps a plain list of them, else the number; only for a message. */
-function ownerName(uid: number): string {
-  try { return readFileSync("/etc/passwd", "utf8").split("\n").map(l => l.split(":")).find(p => p[2] === String(uid))?.[0] ?? String(uid); }
-  catch { return String(uid); }
 }

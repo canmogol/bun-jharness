@@ -2,9 +2,10 @@
 """Step A5: every js block of the recorded replies and the system prompt's example through the engine's parser, and the
 error lines of failing scripts next to JHarness's. Writes results/language.json."""
 import glob, json, os, re, subprocess, sys, tempfile
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../../scripts")
 import jh
 ROOT = jh.ROOT
+os.makedirs(ROOT + "/work/results", exist_ok=True)
 J = ROOT + "/third_party/jharness/"
 FENCE = re.compile(r"(?m)^[ \t]{0,3}```[ \t]*(?:js|javascript)(?![\w])[^\n]*\n(.*?)^[ \t]{0,3}```[ \t]*$", re.S)
 
