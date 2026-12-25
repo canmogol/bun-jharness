@@ -216,7 +216,7 @@ public final class Answers {
         final ChildSandbox.ProxyRoute route;
 
         Net() throws Exception {
-            Path dir = Files.createTempDirectory("jh-capi-");
+            Path dir = Files.createTempDirectory(Path.of(System.getenv("COMPARE_NET")), "j");
             Path general = Files.writeString(dir.resolve("general"), "default deny\nallow site.test\n");
             proxy = EgressProxy.start(
                     () -> new NetworkRules(RulesFile.load(general), RulesFile.empty(dir.resolve("project")), true, List.of()), null, new EventBus("s-net"), () -> Origin.main(1),

@@ -159,6 +159,21 @@ describe("api.git", () => {
     expect((await ran(fx.services(undefined, { checkpoints: fx.checkpoints() }), { op: "restore", paths: ["."] }, c)).error).toMatch(/^interrupted/);
     expect(fx.of("checkpoint.saved").length).toBe(1);
     for (let i = 0; i < 5; i++) expect(text(fx.path(`f${i}.txt`))).toBe("mine\n");
+    // The files are free for the next one.
+    for (let i = 0; i < 5; i++) expect(JSON.parse(await hostApi(fx.services())("writeFile", [`f${i}.txt`, "next"], new Clock(), new AbortController().signal)).error).toBeUndefined();
+  });
+  test("what another agent writes while git restores the file comes after it, and isn't lost", async () => {
+    fx.write("f.txt", "old\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    fx.write("f.txt", "mine\n");
+    const s = fx.services(undefined, { checkpoints: fx.checkpoints() }), writes: (string | Promise<string>)[] = [];
+    fx.bus.subscribe(e => {
+      if (e.type === "checkpoint.saved" && writes.length === 0) writes.push(hostApi(s)("writeFile", ["f.txt", "theirs\n"], new Clock(), new AbortController().signal));
+    });
+    expect((await ran(s, { op: "restore", paths: ["f.txt"] })).error).toBeUndefined();
+    expect(JSON.parse(await writes[0]!).error).toBeUndefined();
+    expect(text(fx.path("f.txt"))).toBe("theirs\n");
   });
 });
 

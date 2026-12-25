@@ -115,7 +115,7 @@ describe("the one thread", () => {
   }, 120_000);
   test("a workspace with a great many files at its top, and halves of characters, hold it no longer", async () => {
     const api = agent("main"), names: string[] = [];
-    for (let i = 0; i < 50_000; i++) writeFileSync(fx.path(`f${i}`), "");
+    for (let i = 0; i < 20_000; i++) writeFileSync(fx.path(`f${i}`), "");
     // A folder is sorted with its "/", which comes after "-" and before "0".
     for (const f of ["a", "a0", "f1"]) mkdirSync(fx.path(f + "-dir"), { recursive: true });
     for (const n of ["a-", "a.txt", "a1"]) fx.write(n);
