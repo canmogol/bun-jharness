@@ -9,8 +9,9 @@
 // load, two short calibration reviews measure how fast this machine answers, and `budget` says how much request text fits in about 3 s. They run only while no review waits, so a
 // review that comes during them waits at most for the one running.
 import { mkdirSync } from "node:fs";
-import type { EventBus, HostType, Origin } from "../events/bus.ts";
+import type { EventBus, Origin } from "../events/bus.ts";
 import { Bell, SYSTEM, within } from "../events/clock.ts";
+import type { HostType } from "../events/eventtypes.ts";
 import * as F from "../events/files.ts";
 import { isObject, parse, write, type Fields } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";

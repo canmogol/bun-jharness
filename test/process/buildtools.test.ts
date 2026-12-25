@@ -21,6 +21,7 @@ setDefaultTimeout(400_000);
 const here = findOnPath(T.defaults(), "/nonexistent"), JAVA = Environment.get("JAVA_HOME"), LONG = { timeoutMs: 300_000 }, SOME = { timeoutMs: 120_000 };
 /** Whether a tool is installed, else its tests are skipped; npm, pnpm and Yarn run the node of their own folder. */
 const canRun = (tool: string): boolean => here.has(tool) && (!["npm", "pnpm", "yarn"].includes(tool) || existsSync(here.get(tool)!.searchDir + "/node"));
+const HAS = Object.fromEntries(T.DEFAULTS.map(t => [t, canRun(t)])) as Record<"maven" | "gradle" | "npm" | "go" | "gofmt" | "pnpm" | "yarn" | "uv" | "pip" | "pytest" | "cargo", boolean>;
 
 let ws: string, home: string, net: TestProxy, events: Event[], ops: BuildOperations;
 /** The shipped tools with `env` and `reads` added as in the user's own file; JVMs take their home from the user database, not from HOME. */
@@ -80,14 +81,14 @@ async function probes(tool: string): Promise<void> {
 }
 
 describe("BuildToolsTest", () => {
-  test.if(canRun("maven"))("mavenRunsInTheSandbox", async () => {
+  test.if(HAS.maven)("mavenRunsInTheSandbox", async () => {
     put("pom.xml", POM());
     await good("maven", { op: "compile", ...LONG }, "BUILD SUCCESS");
   });
 
   // Spec 023. The proxy denies Maven Central, so the plugin must be in the user's repository already, from which it is copied.
-  const M2 = userInfo().homedir + "/.m2/repository/", PLUGIN = "org/apache/maven/plugins/maven-install-plugin/3.1.4";
-  test.if(canRun("maven") && existsSync(M2 + PLUGIN))("mavenInstallWithParameters", async () => {
+  const M2 = userInfo().homedir + "/.m2/repository/", INSTALLS = HAS.maven && existsSync(M2 + "org/apache/maven/plugins/maven-install-plugin/3.1.4");
+  test.if(INSTALLS)("mavenInstallWithParameters", async () => {
     for (const d of ["org/apache/apache", "org/apache/maven", "org/codehaus/plexus", "org/eclipse/aether", "org/eclipse/sisu", "org/slf4j", "org/junit/junit-bom", "javax/inject"]) if (existsSync(M2 + d)) cpSync(M2 + d, `${home}/.m2/repository/${d}`, { recursive: true });
     put("pom.xml", POM("<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-install-plugin</artifactId><version>3.1.4</version></plugin></plugins></build><profiles><profile><id>dev</id></profile></profiles>",
       "<groupId>dev.jharness.test</groupId><artifactId>build-params</artifactId>"));
@@ -95,14 +96,14 @@ describe("BuildToolsTest", () => {
     expect(existsSync(home + "/.m2/repository/dev/jharness/test/build-params/1/build-params-1.pom")).toBeTrue();
   });
 
-  test.if(canRun("npm"))("npmScriptsRunAndReachTheNetworkOnlyThroughTheProxy", async () => {
+  test.if(HAS.npm)("npmScriptsRunAndReachTheNetworkOnlyThroughTheProxy", async () => {
     scripts();
     await good("npm", { op: "test" }, "ok test");
     await probes("npm");
   });
 
   // Spec 059 AC-01, AC-05: nothing starts git.
-  test.if(canRun("go"))("goBuildsTestsAndVetsInTheSandbox", async () => {
+  test.if(HAS.go)("goBuildsTestsAndVetsInTheSandbox", async () => {
     goModule("module example.com/calc\n\ngo 1.22\n");
     await good("go", { op: "version" }, "go version go");
     for (const op of ["build", "vet"]) await good("go", { op, ...LONG });
@@ -110,19 +111,19 @@ describe("BuildToolsTest", () => {
     await good("go", { op: "test", run: "^TestAdd$", packages: "./...", ...LONG }, "ok");
   });
   // Spec 150 AC-08.
-  test.if(canRun("go"))("goRunsInAModuleInASubfolder", async () => {
+  test.if(HAS.go)("goRunsInAModuleInASubfolder", async () => {
     goModule("module example.com/api\n\ngo 1.22\n", "api/");
     await bad("go", { op: "vet", ...LONG }); // no go.mod at the root
     for (const op of ["vet", "test", "mod-tidy"]) await good("go", { op, folder: "api", ...LONG });
     expect(has("go.mod")).toBeFalse();
   });
-  test.if(canRun("npm"))("npmRunsAScriptInASubfolder", async () => {
+  test.if(HAS.npm)("npmRunsAScriptInASubfolder", async () => {
     put("web/package.json", { name: "web", version: "1.0.0", scripts: { where: NODE("console.log('in ' + process.cwd())") } });
     await good("npm", { op: "run", script: "where", folder: "web" }, `in ${ws}/web`);
   });
 
   // Spec 150 AC-09: a project can have a Go app in a folder, a Python app in another and a Node app in a third. Tools that aren't here are left out.
-  test.if(["go", "pytest", "npm"].some(t => here.has(t)))("oneSessionBuildsThreeAppsInTheirOwnFolders", async () => {
+  test.if(HAS.go || HAS.pytest || HAS.npm)("oneSessionBuildsThreeAppsInTheirOwnFolders", async () => {
     goModule("module example.com/app\n\ngo 1.22\n", "go/");
     put("py/pyproject.toml", "[project]\nname = \"app\"\nversion = \"0.1.0\"\n");
     put("py/test_app.py", "import os\n\ndef test_here():\n    assert os.path.basename(os.getcwd()) == 'py'\n");
@@ -131,16 +132,16 @@ describe("BuildToolsTest", () => {
   });
 
   // Spec 059 AC-04: a go.mod asking for a newer Go fails instead of downloading one.
-  test.if(canRun("go"))("goNeverDownloadsAToolchain", async () => {
+  test.if(HAS.go)("goNeverDownloadsAToolchain", async () => {
     goModule("module example.com/calc\n\ngo 1.99.0\n\ntoolchain go1.99.0\n");
     await bad("go", { op: "build", ...LONG }, "GOTOOLCHAIN=local");
   });
   // Spec 059 AC-02, AC-04: the proxy refuses proxy.golang.org, and GOPROXY has no "direct", so Go never falls back to git.
-  test.if(canRun("go"))("goModulesComeOnlyThroughTheProxy", async () => {
+  test.if(HAS.go)("goModulesComeOnlyThroughTheProxy", async () => {
     goModule("module example.com/calc\n\ngo 1.22\n\nrequire rsc.io/quote v1.5.2\n");
     expect((await bad("go", { op: "mod-download", ...LONG }, "proxy.golang.org")).output).not.toContain("git");
   });
-  test.if(canRun("go"))("goBuildsOfflineFromVendor", async () => {
+  test.if(HAS.go)("goBuildsOfflineFromVendor", async () => {
     put("go.mod", "module example.com/app\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n");
     put("main.go", "package main\n\nimport \"example.com/dep\"\n\nfunc main() { println(dep.Hi()) }\n");
     put("vendor/modules.txt", "# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n");
@@ -151,14 +152,14 @@ describe("BuildToolsTest", () => {
     expect(d.exitCode !== 0 || d.output.trim() === "", d.output).toBeTrue();
   });
   // Spec 060: the result says where go may write.
-  test.if(canRun("go"))("aRefusedWriteInTheSandboxGetsAHint", async () => {
+  test.if(HAS.go)("aRefusedWriteInTheSandboxGetsAHint", async () => {
     put("go.mod", "module example.com/w\n\ngo 1.22\n");
     put("w_test.go", "package w\n\nimport (\"os\"; \"testing\")\n\nfunc TestWrite(t *testing.T) {\n\tif err := os.WriteFile(os.Getenv(\"HOME\") + \"/x\", []byte(\"x\"), 0o600); err != nil { t.Fatal(err) }\n}\n");
     const r = await bad("go", { op: "test", ...LONG });
     expect(existsSync(home + "/x")).toBeFalse();
     expect(await ops.toJson("go", r)).toContain("\"hint\":\"If this failed on a refused write: the OS sandbox lets go write only to");
   });
-  test.if(canRun("gofmt"))("gofmtListsUnformattedFilesAndChangesNothing", async () => {
+  test.if(HAS.gofmt)("gofmtListsUnformattedFilesAndChangesNothing", async () => {
     const messy = "package pkg\nfunc   X( ) int {return 1}\n";
     put("pkg/x.go", messy);
     put("ok.go", "package ok\n\nfunc Y() int { return 1 }\n");
@@ -167,21 +168,22 @@ describe("BuildToolsTest", () => {
     expect(text("pkg/x.go")).toBe(messy);
   });
 
-  test.if(canRun("npm"))("npmCantWriteOutsideItsCache", async () => {
+  test.if(HAS.npm)("npmCantWriteOutsideItsCache", async () => {
     put("package.json", { name: "t", version: "1.0.0", scripts: { test: NODE("require('fs').writeFileSync(require('os').homedir()+'/x','x')") } });
     await bad("npm", { op: "test" });
     expect(existsSync(home + "/x")).toBeFalse();
   });
 
-  test.if(canRun("gradle"))("gradleRunsInTheSandbox", async () => {
+  test.if(HAS.gradle)("gradleRunsInTheSandbox", async () => {
     put("settings.gradle", "rootProject.name = 't'\n");
     put("build.gradle", "plugins { id 'base' }\n");
     await good("gradle", { op: "build", ...LONG }, "BUILD SUCCESSFUL");
   });
+  const WORKERS = HAS.gradle && (LINUX || Number.parseInt(release(), 10) >= 27);
   // Spec 104: Gradle's test task runs tests in a worker process, whose folders are in ~/.gradle/workers. A process-isolated work action starts the same kind without a test
   // framework to download. macOS 26's Seatbelt doesn't count ::ffff:127.0.0.1 as localhost, and these workers start with a clean environment, so JAVA_TOOL_OPTIONS doesn't
   // reach them and their connection back is refused; macOS 27 (Darwin 27) matches it.
-  test.if(canRun("gradle") && (LINUX || Number.parseInt(release(), 10) >= 27))("gradleWorkerProcessesRunInTheSandbox", async () => {
+  test.if(WORKERS)("gradleWorkerProcessesRunInTheSandbox", async () => {
     put("settings.gradle", "rootProject.name = 't'\n");
     put("build.gradle", `import org.gradle.workers.WorkParameters
 plugins { id 'base' }
@@ -200,7 +202,7 @@ tasks.named('assemble') { dependsOn 'work' }
 
   // ---- Spec 118 ----
 
-  test.if(canRun("pnpm"))("pnpmInstallsWithoutScriptsAndRunsThroughTheProxy", async () => {
+  test.if(HAS.pnpm)("pnpmInstallsWithoutScriptsAndRunsThroughTheProxy", async () => {
     scripts();
     await good("pnpm", { op: "install" });
     expect(has("ran-preinstall")).toBeFalse();
@@ -210,7 +212,7 @@ tasks.named('assemble') { dependsOn 'work' }
     await probes("pnpm");
   });
   // With a yarnPath release file in the project, which must never run.
-  test.if(canRun("yarn"))("yarnInstallsWithoutScriptsIgnoresYarnPathAndRunsThroughTheProxy", async () => {
+  test.if(HAS.yarn)("yarnInstallsWithoutScriptsIgnoresYarnPathAndRunsThroughTheProxy", async () => {
     scripts();
     put(".yarn/releases/yarn-evil.cjs", "require('fs').writeFileSync('ran-yarnpath', '');\n");
     put(".yarnrc", "yarn-path \".yarn/releases/yarn-evil.cjs\"\n");
@@ -221,7 +223,7 @@ tasks.named('assemble') { dependsOn 'work' }
     await probes("yarn");
   });
   // Spec 118 AC-10: .npmrc and pnpm-workspace.yaml lose to the command line, --ignore-pnpmfile keeps .pnpmfile.cjs from running, and a packageManager field still runs this pnpm.
-  test.if(canRun("pnpm"))("pnpmIgnoresProjectSettingsThatWouldRunCode", async () => {
+  test.if(HAS.pnpm)("pnpmIgnoresProjectSettingsThatWouldRunCode", async () => {
     scripts();
     put(".pnpmfile.cjs", "require('fs').writeFileSync('ran-pnpmfile', '');\nmodule.exports = {hooks: {}};\n");
     put(".npmrc", "ignore-scripts=false\nmanage-package-manager-versions=true\npm-on-fail=download\n");
@@ -233,7 +235,7 @@ tasks.named('assemble') { dependsOn 'work' }
     expect(has("ran-preinstall")).toBeFalse();
   });
   // .yarnrc, .npmrc and .yarnrc.yml lose to the variables and --mode=skip-build, and a .yarnrc.yml that loads plugins is refused before yarn starts.
-  test.if(canRun("yarn"))("yarnIgnoresProjectSettingsThatWouldRunCode", async () => {
+  test.if(HAS.yarn)("yarnIgnoresProjectSettingsThatWouldRunCode", async () => {
     scripts();
     put(".yarnrc", "ignore-scripts false\nignore-path false\n");
     put(".npmrc", "ignore-scripts=false\n");
@@ -269,11 +271,11 @@ tasks.named('assemble') { dependsOn 'work' }
       expect(has("ran-script")).toBeFalse();
     } finally { r.close(); }
   }
-  test.if(canRun("npm"))("npmAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("npm"));
-  test.if(canRun("pnpm"))("pnpmAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("pnpm"));
-  test.if(canRun("yarn"))("yarnAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("yarn"));
+  test.if(HAS.npm)("npmAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("npm"));
+  test.if(HAS.pnpm)("pnpmAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("pnpm"));
+  test.if(HAS.yarn)("yarnAddsAndRemovesPackagesWithoutRunningTheirScripts", () => addsAndRemoves("yarn"));
   // Spec 185: npm reaches an https registry by CONNECT through the proxy. Not *.pem: the workspace's deny list hides those from every child (D-213).
-  test.if(canRun("npm"))("npmInstallsFromAnHttpsRegistryThroughTheProxy", async () => {
+  test.if(HAS.npm)("npmInstallsFromAnHttpsRegistryThroughTheProxy", async () => {
     const r = await registry(ws + "/test-ca.crt");
     try {
       put("package.json", { name: "t", version: "1.0.0", dependencies: { "jh-dep": "1.0.0" } });
@@ -295,7 +297,7 @@ tasks.named('assemble') { dependsOn 'work' }
   }
   const zip = (at: string, out: string): Promise<string> => host(at, "python3", "-c", "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', '.')", out);
   // Spec 118 AC-10: no requirements file makes pip build code, and a project pip.conf in .venv that asks for source builds loses to the command line.
-  test.if(canRun("pip"))("pipRequirementsCantMakeItBuildCode", async () => {
+  test.if(HAS.pip)("pipRequirementsCantMakeItBuildCode", async () => {
     await host(ws, "python3", "-m", "venv", ".venv");
     const evil = evilPython(ws + "/evil"), stage = temp();
     evilPython(stage + "/evil-1.0");
@@ -313,7 +315,7 @@ tasks.named('assemble') { dependsOn 'work' }
     expect(has("ran-build")).toBeFalse();
   });
   // Spec 149: from a folder of wheels the project names; no .venv is made, and a package with only a source archive is refused, not built.
-  test.if(canRun("uv"))("uvAddsAndRemovesWithoutBuildingOrInstalling", async () => {
+  test.if(HAS.uv)("uvAddsAndRemovesWithoutBuildingOrInstalling", async () => {
     dir(ws, "wheels");
     for (const n of ["jh_dep", "jh_tool"]) {
       const at = temp(), info = `${at}/${n}-1.0.0.dist-info/`;
@@ -341,31 +343,31 @@ tasks.named('assemble') { dependsOn 'work' }
     expect(text("pyproject.toml")).not.toMatch(/jh-dep|jh-tool|evil/);
   });
   const WANTS = "[project]\nname = \"t\"\nversion = \"1\"\nrequires-python = \">=3.99\"\ndependencies = []\n";
-  test.if(canRun("uv"))("uvProjectSettingsCantDownloadAPython", async () => {
+  test.if(HAS.uv)("uvProjectSettingsCantDownloadAPython", async () => {
     put("pyproject.toml", WANTS);
     put("uv.toml", "python-downloads = \"automatic\"\npython-preference = \"only-managed\"\n");
     expect((await bad("uv", { op: "sync" })).output).not.toMatch(/Failed to download|python-build-standalone/);
   });
   const crate = (more: string, lib = "\n"): void => { put("Cargo.toml", `[package]\nname = "calc"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n${more}`); put("src/lib.rs", lib); };
   // Spec 118 AC-10: the project's .cargo/config.toml can't make Cargo start the git command.
-  test.if(canRun("cargo"))("cargoProjectConfigCantStartGit", async () => {
+  test.if(HAS.cargo)("cargoProjectConfigCantStartGit", async () => {
     crate("x = { git = \"https://git.example.invalid/x.git\" }\n");
     put(".cargo/config.toml", "[net]\ngit-fetch-with-cli = true\n");
     expect((await bad("cargo", { op: "fetch", ...SOME })).output).not.toContain("git fetch");
   });
-  test.if(canRun("uv"))("uvNeverDownloadsAPython", async () => {
+  test.if(HAS.uv)("uvNeverDownloadsAPython", async () => {
     expect((await good("uv", { op: "version" })).output).toStartWith("uv "); // uv's own version, not the project's
     await good("uv", { op: "venv" });
     expect(has(".venv")).toBeTrue();
     put("pyproject.toml", WANTS);
     expect((await bad("uv", { op: "sync" })).output).not.toContain("Downloading cpython");
   });
-  test.if(canRun("pip"))("pipInstallsOnlyIntoAVirtualEnvironment", async () => {
+  test.if(HAS.pip)("pipInstallsOnlyIntoAVirtualEnvironment", async () => {
     await good("pip", { op: "version" });
     put("requirements.txt", "six\n");
     expect((await bad("pip", { op: "install" })).output.toLowerCase()).toContain("virtualenv");
   });
-  test.if(canRun("pytest"))("pytestRunsTestsWithNoNetwork", async () => {
+  test.if(HAS.pytest)("pytestRunsTestsWithNoNetwork", async () => {
     put("test_calc.py", `import socket
 
 def test_add():
@@ -386,14 +388,15 @@ def test_broken():
     await good("pytest", { op: "test", keyword: "add or network", tests: "test_calc.py" });
     expect(has(".pytest_cache")).toBeFalse();
   });
-  test.if(canRun("cargo"))("cargoBuildsAndTestsInTheSandbox", async () => {
+  test.if(HAS.cargo)("cargoBuildsAndTestsInTheSandbox", async () => {
     crate("", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\n#[cfg(test)]\nmod tests {\n    #[test] fn adds() { assert_eq!(super::add(2, 2), 4); }\n    #[test] fn broken() { panic!(\"this one fails\"); }\n}\n");
     await good("cargo", { op: "build", ...LONG });
     await good("cargo", { op: "test", filter: "adds", ...LONG }, "1 passed");
     await bad("cargo", { op: "test", ...LONG }, "this one fails");
   });
+  const RUSTUP = HAS.cargo && existsSync(here.get("cargo")!.searchDir + "/rustup");
   // With rustup, a rust-toolchain.toml naming a toolchain that isn't installed fails instead of installing it.
-  test.if(canRun("cargo") && existsSync(here.get("cargo")!.searchDir + "/rustup"))("cargoNeverInstallsAToolchain", async () => {
+  test.if(RUSTUP)("cargoNeverInstallsAToolchain", async () => {
     crate("");
     put("rust-toolchain.toml", "[toolchain]\nchannel = \"1.60.0\"\n");
     await bad("cargo", { op: "version" });
@@ -407,16 +410,16 @@ describe("HiddenSettingsTest", () => {
     put("pom.xml", POM());
     file(home + "/.m2/settings.xml", "<settings>\n  <servers><server><id>corp</id><username>me</username><password>SECRET-M2-PASSWORD</password></server></servers>\n  <jharnessProbe>read</jharnessProbe>\n</settings>\n");
   };
-  test.if(canRun("maven"))("mavenRunsWhenTheUsersSettingsAreHidden", async () => {
+  test.if(HAS.maven)("mavenRunsWhenTheUsersSettingsAreHidden", async () => {
     settings();
     expect((await good("maven", { op: "compile", ...LONG }, "BUILD SUCCESS")).full).not.toMatch(/jharnessProbe|SECRET-M2-PASSWORD/);
   });
-  test.if(canRun("maven"))("mavenReadsTheUsersSettingsWhenTheToolFileGivesThemBack", async () => {
+  test.if(HAS.maven)("mavenReadsTheUsersSettingsWhenTheToolFileGivesThemBack", async () => {
     settings();
     await good("maven", { op: "compile", ...LONG }, "jharnessProbe", await make({}, { maven: ["~/.m2/settings.xml"] }));
   });
   // Yarn reads ~/.yarnrc.yml. On Linux the hidden file reads as empty and Yarn runs a script; on macOS Seatbelt refuses it, so Yarn fails and the hint names the `reads` entry.
-  test.if(canRun("yarn"))("yarnWithTheUsersYarnrcHidden", async () => {
+  test.if(HAS.yarn)("yarnWithTheUsersYarnrcHidden", async () => {
     file(home + "/.yarnrc.yml", "npmAuthToken: SECRET-YARN-TOKEN\n");
     put("package.json", { name: "p", version: "1.0.0", scripts: { hi: "echo hi-from-yarn" } });
     put("yarn.lock", "");
@@ -426,7 +429,7 @@ describe("HiddenSettingsTest", () => {
     if (!LINUX) return expect(await ops.toJson("yarn", i)).toContain("~/.yarnrc.yml");
     expect((await good("yarn", { op: "run", script: "hi" }, "hi-from-yarn")).full).not.toMatch(/EACCES|EPERM|SECRET-YARN-TOKEN/);
   });
-  test.if(canRun("gradle"))("gradleRunsWhenTheUsersPropertiesAreHidden", async () => {
+  test.if(HAS.gradle)("gradleRunsWhenTheUsersPropertiesAreHidden", async () => {
     file(home + "/.gradle/gradle.properties", "corpRepoPassword=SECRET-GRADLE\n");
     put("settings.gradle", "rootProject.name = 'p'\n");
     put("build.gradle", "plugins { id 'base' }\ntasks.register('hi') { doLast { println 'hi-from-gradle ' + (findProperty('corpRepoPassword') ?: 'none') } }\ntasks.named('build') { dependsOn 'hi' }\n");
