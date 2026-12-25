@@ -352,7 +352,9 @@ export class EgressProxy {
   async check(host: string, port: number, caller = "main"): Promise<A.Address | null> {
     const ips = await this.#resolve(host).catch(() => []), [pinned] = ips;
     if (!pinned) return this.#blocked(caller, host, port, null, "cannot resolve " + host);
-    if (ips.length > MAX_ADDRESSES) return this.#blocked(caller, host, port, pinned, `${host} has ${ips.length} addresses, more than the ${MAX_ADDRESSES} that are checked`);
+    if (ips.length > MAX_ADDRESSES) {
+      return this.#blocked(caller, host, port, pinned, `${host} has ${ips.length} addresses, more than the ${MAX_ADDRESSES} that are checked`);
+    }
     let ask = false, reason: string | null = null;
     for (const ip of ips) {
       const d = decide(this.#rules, host, port, ip);
@@ -504,9 +506,9 @@ export function lineFor(host: string, port: number): string | null {
   try {
     const { rules, defaultAction } = parse(written, "the new line"), [r] = rules, ip = A.parse(host);
     if (!r || rules.length > 1 || defaultAction !== null || r.port !== port) return null;
-    const same = "range" in r.target ? ip !== null && ip.zone === undefined && r.target.range.bits === ip.bytes.length * 8 && Buffer.compare(r.target.range.base, ip.bytes) === 0
-      : "host" in r.target && r.target.host === name;
-    return same ? written : null;
+    if (!("range" in r.target)) return "host" in r.target && r.target.host === name ? written : null;
+    const { base, bits } = r.target.range;
+    return ip !== null && ip.zone === undefined && bits === ip.bytes.length * 8 && Buffer.compare(base, ip.bytes) === 0 ? written : null;
   } catch { return null; }
 }
 /** Appends a line to the project's rules file (D-047); never through a link, which a project could bring. */

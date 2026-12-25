@@ -26,7 +26,11 @@ export const targetText = (t: Target): string => "host" in t ? t.host : "suffix"
  * The rules of a list by what they name, as a project can bring a file of a million lines and every address of every connection is
  * looked for: each key leads to the first rule with it.
  */
-interface Index { readonly first: ReadonlyMap<string, number>; /** The lengths of the ranges, by the kind of address. */ readonly bits: ReadonlyMap<string, ReadonlySet<number>> }
+interface Index {
+  readonly first: ReadonlyMap<string, number>;
+  /** The lengths of the ranges, by the kind of address. */
+  readonly bits: ReadonlyMap<string, ReadonlySet<number>>;
+}
 const keyOf = (action: Action, port: number, kind: string, name: string): string => `${action} ${port} ${kind} ${name}`;
 const masked = (b: Uint8Array, bits: number): string => b.map((x, i) => x & 0xff00 >> Math.min(8, Math.max(0, bits - 8 * i))).toHex();
 const indexes = new WeakMap<readonly Rule[], Index>();
@@ -51,7 +55,9 @@ export function firstMatch(rules: readonly Rule[], action: Action, host: string,
   let h = host.toLowerCase(), found = Infinity;
   // evil.com. is evil.com to every resolver, so a deny rule covers it; an allow rule still names only what it says.
   if (action === "deny" && h.endsWith(".")) h = h.slice(0, -1);
-  const look = (kind: string, name: string): void => { for (const p of [0, port]) found = Math.min(found, first.get(keyOf(action, p, kind, name)) ?? Infinity); };
+  const look = (kind: string, name: string): void => {
+    for (const p of [0, port]) found = Math.min(found, first.get(keyOf(action, p, kind, name)) ?? Infinity);
+  };
   look("host", h);
   if (!explicit) for (let dot = h.indexOf("."); dot >= 0; dot = h.indexOf(".", dot + 1)) look("suffix", h.slice(dot + 1));
   for (const n of bits.get(`${action} ${bytes.length}`) ?? []) look(`${bytes.length}/${n}`, masked(bytes, n));
