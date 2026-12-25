@@ -41,7 +41,8 @@ export class HeadlessResult {
   };
   result({ stopReason, steps, error }: Outcome, reply: string, exitCode: number): Fields {
     return { type: "result", session: this.session, stopReason, reply, steps, ...error !== null && { error }, exitCode,
-      durationMs: Math.floor(performance.now() - this.#started), usage: this.#usage.json(), filesChanged: [...this.#files], denied: this.#denied, subagents: [...this.#subagents] };
+      durationMs: Math.floor(performance.now() - this.#started), usage: this.#usage.json(), filesChanged: [...this.#files], denied: this.#denied,
+        subagents: [...this.#subagents] };
   }
 }
 /** With --output json or stream-json, a failure before the session opens gives a result object too. */
@@ -148,7 +149,8 @@ function watchCost(s: Session, limit: number): { stopped(): string | null } {
     if (typeof body["costUsd"] === "number") spent += body["costUsd"];
     if (stopped !== null || priced && spent < limit) return;
     stopped = priced ? `spent ${dollars(spent)} of --max-cost ${dollars(limit)}` : `a request from ${agent} had no price, so --max-cost can't count it`;
-    s.bus.publish({ agent: "main", turn: 0 }, "cost.limit_reached", { limitUsd: limit, costUsd: millionths(spent), reason: priced ? "limit" : "unpriced", from: agent });
+    s.bus.publish({ agent: "main", turn: 0 }, "cost.limit_reached", { limitUsd: limit, costUsd: millionths(spent), reason: priced ? "limit" : "unpriced",
+      from: agent });
   });
   return { stopped: () => stopped };
 }

@@ -20,7 +20,8 @@ import { instructionsEvent, type PromptParts, type Session } from "./session.ts"
 import { mcpSecrets, tellShortSecrets } from "./sessionnetwork.ts";
 import { readMemory } from "./systemprompt.ts";
 
-const change = (kind: string, name: string, scope: string, what: ExtensionChange["what"], detail = ""): ExtensionChange => ({ kind, name, scope, what, detail });
+const change = (kind: string, name: string, scope: string, what: ExtensionChange["what"], detail = ""): ExtensionChange => ({ kind, name, scope, what,
+  detail });
 const USER_FILE = "~/.jharness/JHARNESS.md";
 
 // ---- What differs
@@ -45,7 +46,8 @@ export async function extensionChanges(s: Session, kind: string): Promise<Extens
 export const pluginChanges = async (s: Session): Promise<ExtensionChange[]> => await s.plugins?.pending() ?? [];
 /** Without the broken folders that the list of errors names already with the same words. */
 async function pluginNotes(s: Session): Promise<ExtensionChange[]> {
-  return (await pluginChanges(s)).filter(c => c.what !== "broken" || s.plugins!.errors.get(Plugins.path({ scope: c.scope as Scope, name: c.name })) !== c.detail);
+  return (await pluginChanges(s)).filter(c => c.what !== "broken" || s.plugins!.errors.get(Plugins.path({ scope: c.scope as Scope,
+    name: c.name })) !== c.detail);
 }
 /** Hooks load only at the start (spec 034): a file added, changed or removed since is named, with the restart it needs. */
 async function hookChanges(s: Session): Promise<ExtensionChange[]> {
@@ -72,7 +74,8 @@ function* hookFiles(scope: Scope, base: string, into: Map<string, string>): Gene
 }
 function mcpChanges({ mcpSettings: before }: Session, next: McpSettings): ExtensionChange[] {
   return [
-    ...[...next.values()].filter(cfg => !isDeepStrictEqual(before.get(cfg.name), cfg)).map(cfg => change("mcp", cfg.name, "", before.has(cfg.name) ? "changed" : "added")),
+    ...[...next.values()].filter(cfg => !isDeepStrictEqual(before.get(cfg.name), cfg)).map(cfg => change("mcp", cfg.name, "", before.has(cfg.name) ?
+      "changed" : "added")),
     ...[...before.keys()].filter(n => !next.has(n)).map(n => change("mcp", n, "", "removed")),
   ];
 }
@@ -97,7 +100,8 @@ async function toolChanges(s: Session): Promise<{ next: ToolDefinitions | null; 
   return { next, changes: [
     ...[...next.tools.values()].flatMap(d => {
       const old = now.tools.get(d.name);
-      return old === undefined ? change("tools", d.name, d.source, "added") : old.hash !== d.hash || old.source !== d.source ? change("tools", d.name, d.source, "changed") : [];
+      return old === undefined ? change("tools", d.name, d.source, "added") : old.hash !== d.hash || old.source !== d.source ?
+        change("tools", d.name, d.source, "changed") : [];
     }),
     ...newErrors(now, next),
     ...[...now.tools.values()].filter(d => !next.tools.has(d.name) && !next.errors.has(d.name)).map(d => change("tools", d.name, d.source, "removed")),

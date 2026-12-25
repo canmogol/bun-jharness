@@ -34,10 +34,13 @@ interface Option { readonly key: string; readonly names: readonly string[]; read
 const OPTIONS: readonly Option[] = [
   { key: "help", names: ["-h", "--help"] }, { key: "version", names: ["-V", "--version"] }, { key: "cwd", names: ["--cwd"], param: "DIR" },
   { key: "model", names: ["--model"], param: "NAME" }, { key: "agent", names: ["--agent"], param: "NAME" }, { key: "offline", names: ["--offline"] },
-  { key: "logModelBodies", names: ["--log-model-bodies"] }, { key: "noPlugins", names: ["--no-plugins"] }, { key: "prompt", names: ["-p", "--print"], param: "PROMPT" },
+  { key: "logModelBodies", names: ["--log-model-bodies"] }, { key: "noPlugins", names: ["--no-plugins"] },
+    { key: "prompt", names: ["-p", "--print"], param: "PROMPT" },
   { key: "resume", names: ["--resume"], param: "ID", optional: "last" }, { key: "fork", names: ["--fork"], param: "ID", optional: "last" },
-  { key: "output", names: ["--output"], param: "FORMAT" }, { key: "mode", names: ["--mode"], param: "MODE" }, { key: "maxCost", names: ["--max-cost"], param: "USD", number: true },
-  { key: "debug", names: ["--debug"] }, { key: "replay", names: ["--replay"], param: "FILE", hidden: true }, { key: "home", names: ["--home"], param: "DIR", hidden: true },
+  { key: "output", names: ["--output"], param: "FORMAT" }, { key: "mode", names: ["--mode"], param: "MODE" },
+    { key: "maxCost", names: ["--max-cost"], param: "USD", number: true },
+  { key: "debug", names: ["--debug"] }, { key: "replay", names: ["--replay"], param: "FILE", hidden: true },
+    { key: "home", names: ["--home"], param: "DIR", hidden: true },
 ];
 const BY_NAME = new Map(OPTIONS.flatMap(o => o.names.map(n => [n, o] as const)));
 /** The name that a message gives an option: its longest. */
@@ -101,9 +104,9 @@ function parsing(args: readonly string[]): Command {
     } else if (SUBCOMMANDS.includes(arg)) rest = { sub: arg, args: args.slice(i + 1) };
     else unmatched.push({ at: i, arg });
   }
-  if (unmatched.length > 0) throw unknown(unmatched);
   if (got.get("help") === true) return { show: "help" };
   if (got.get("version") === true) return { show: "version" };
+  if (unmatched.length > 0) throw unknown(unmatched);
   const { help: _h, version: _v, offline, logModelBodies, noPlugins, debug, ...given } = Object.fromEntries(got), on = (v: unknown): boolean => v === true;
   const options = { ...given, offline: on(offline), logModelBodies: on(logModelBodies), noPlugins: on(noPlugins), debug: on(debug) } as Options;
   return rest === null ? { run: options } : { ...rest, options };
@@ -113,7 +116,7 @@ function unknown(all: readonly { readonly at: number; readonly arg: string }[]):
   const first = all[0]!, list = all.map(u => `'${u.arg}'`).join(", "), s = all.length === 1 ? "" : "s";
   if (first.arg.startsWith("-")) {
     const start = first.arg.replace(/^--?/, "").slice(0, 2);
-    const like = OPTIONS.filter(o => !o.hidden).flatMap(o => o.names).filter(n => n.replace(/^--?/, "").startsWith(start));
+    const like = OPTIONS.filter(o => !o.hidden).flatMap(o => o.names).filter(n => start !== "" && n.replace(/^--?/, "").startsWith(start));
     return new Wrong(`Unknown option${s}: ${list}`, like.length === 0 ? null : "Possible solutions: " + like.join(", "));
   }
   const like = similar(first.arg).slice(0, 3).map(c => "jharness " + c);
@@ -124,7 +127,7 @@ function unknown(all: readonly { readonly at: number; readonly arg: string }[]):
 function similar(word: string): string[] {
   const pairs = (w: string): Map<string, number> => {
     const m = new Map<string, number>();
-    for (let i = 0; i + 2 < w.length; i++) m.set(w.slice(i, i + 2), (m.get(w.slice(i, i + 2)) ?? 0) + 1);
+    for (let i = 0; i + 2 <= w.length; i++) m.set(w.slice(i, i + 2), (m.get(w.slice(i, i + 2)) ?? 0) + 1);
     return m;
   };
   const dot = (a: Map<string, number>, b: Map<string, number>): number => [...a].reduce((n, [k, v]) => n + v * (b.get(k) ?? 0), 0);

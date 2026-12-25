@@ -62,13 +62,15 @@ export class HookRunner implements Hooks, StopHook {
   #closed = false;
   readonly #bus: EventBus;
 
-  private constructor(private readonly turns: TurnCounter, private readonly services: ApiServices, private readonly make: EngineMaker) { this.#bus = services.bus; }
+  private constructor(private readonly turns: TurnCounter, private readonly services: ApiServices,
+    private readonly make: EngineMaker) { this.#bus = services.bus; }
 
   /**
    * Loads the user's hooks and, in a trusted project, the project's; each is run once to see what it defines.
    * @param services what the hooks' own calls use; from them hooks, planning, subagents, MCP and code are left out
    */
-  static async load({ home, workspace, trusted }: Places, turns: TurnCounter, services: ApiServices, make: EngineMaker, signal?: AbortSignal): Promise<HookRunner> {
+  static async load({ home, workspace, trusted }: Places, turns: TurnCounter, services: ApiServices, make: EngineMaker,
+    signal?: AbortSignal): Promise<HookRunner> {
     const r = new HookRunner(turns, services, make);
     await r.#read("user", home, signal);
     if (trusted && ProjectFolder.loads(home, workspace, "hooks")) await r.#read("project", workspace, signal);
@@ -121,7 +123,8 @@ export class HookRunner implements Hooks, StopHook {
    * Runs fn(input) of each hook that defines it, until `take` gives something. What it gives says how the call went, for the event; `failed` is for a hook that
    * couldn't answer.
    */
-  async #each<T>(fn: HookFunction, input: Fields, take: (h: Hook, answer: Fields) => Outcome<T>, failed: (h: Hook, why: string) => T | null): Promise<T | null> {
+  async #each<T>(fn: HookFunction, input: Fields, take: (h: Hook, answer: Fields) => Outcome<T>,
+    failed: (h: Hook, why: string) => T | null): Promise<T | null> {
     const own = this.hooks.filter(h => h.functions.includes(fn));
     if (own.length === 0) return null;
     const literal = await quoted(input);
@@ -135,7 +138,8 @@ export class HookRunner implements Hooks, StopHook {
         o = isObject(v) ? take(h, v) : OK;
       } catch (e) { o = { outcome: "error", reason: said(e), gives: failed(h, said(e)) }; }
       const { outcome, reason, gives } = o;
-      this.#bus.publish(this.turns.origin(), "hook.ran", { hook: id(h), event: fn, outcome, durationMs: outcome === "error" ? 0 : Math.floor(performance.now() - t0),
+      this.#bus.publish(this.turns.origin(), "hook.ran", { hook: id(h), event: fn, outcome, durationMs: outcome === "error" ?
+        0 : Math.floor(performance.now() - t0),
         ...reason !== undefined && { reason: cut(reason, 2000) } });
       if (gives !== null) return gives;
     }
@@ -154,7 +158,8 @@ export class HookRunner implements Hooks, StopHook {
     const list = this.#calls.get(agent) ?? [];
     this.#calls.set(agent, list);
     if (list.length < MAX_CALLS) list.push({ api, kind, summary, status });
-    const input = { event: "postTool", agent, api, kind, summary, status, ...result !== null && { result: cut(result, RESULT_CHARS) }, ...error !== null && { error } };
+    const input = { event: "postTool", agent, api, kind, summary, status, ...result !== null && { result: cut(result, RESULT_CHARS) }, ...error !== null &&
+      { error } };
     await this.#each("postTool", input, (h, answer) => {
       // Spec 164: {message} goes to the model with the step's result.
       const reason = P.strip(asText(answer["message"]));

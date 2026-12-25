@@ -1,4 +1,5 @@
-// Where a run without a terminal writes. Nothing here waits for a reader that is slow: the run goes on, as Esc and signals must, and `flushed` waits at the end.
+// Where a run without a terminal writes. Nothing here waits for a reader that is slow: the run goes on, as Esc and signals must, and `flushed` waits at the
+// end.
 import type { Writable } from "node:stream";
 
 export interface Output {

@@ -33,7 +33,8 @@ interface Options {
   readonly locate?: ((workspace: string) => Executable | null) | undefined;
 }
 /** The reviewer that the settings name. The local one's model starts to load at once, so that the load overlaps the session's start. */
-export function reviewing({ home, workspace }: Pick<Places, "home" | "workspace">, { settings, key, runner, bodies, bus, origin, locate = modelHelper }: Options): Reviewing {
+export function reviewing({ home, workspace }: Pick<Places, "home" | "workspace">, { settings, key, runner, bodies, bus, origin,
+  locate = modelHelper }: Options): Reviewing {
   const r = settings.reviewer, name = basename(workspace) || workspace, local = isLocal(r);
   let helper: ModelHelper | null = null, missing: string | null = null, reviewer: DecisionReviewer;
   if (local) {
@@ -47,7 +48,8 @@ export function reviewing({ home, workspace }: Pick<Places, "home" | "workspace"
       requestChars: () => helper === null || helper.budget.fixedMs < 0 ? -1 : helper.budget.chars,
     }, bus, origin, name);
   // Spec 206: a reviewer has no profile, so only --log-model-bodies logs what it sends and gets.
-  } else reviewer = systemOneReviewer({ settings: r, apiKey: key, bus, origin, workspace: name, bodies: () => settings.models.allBodiesLogged ? bodies : null });
+  } else reviewer = systemOneReviewer({ settings: r, apiKey: key, bus, origin, workspace: name, bodies: () => settings.models.allBodiesLogged ?
+    bodies : null });
   bus.publish(origin(), "reviewer.ready", { url: r.url, model: r.model, askBelow: r.askBelow, denyBelow: r.denyBelow, timeoutMs: r.timeout, onError: r.onError,
     checks: r.checks, askBelowByKind: Object.fromEntries(r.askBelowByKind), ...local && { missing } });
   helper?.start();

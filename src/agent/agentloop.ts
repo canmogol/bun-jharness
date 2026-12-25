@@ -19,7 +19,8 @@ import { strip } from "../events/paths.ts";
 import type { ApiServices } from "../host/apiservices.ts";
 import { outcome, todo, type Checkpoints, type Restore } from "../host/checkpoints.ts";
 import { runJs } from "../host/hostapi.ts";
-import { assistant, chat, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider, type OnDelta } from "../llm/modelprovider.ts";
+import { assistant, chat, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
+  type OnDelta } from "../llm/modelprovider.ts";
 import { Cancel } from "../process/cancel.ts";
 import { Caller } from "../security/permissions.ts";
 import { all, type Checks, type StepFeedback } from "./checks.ts";
@@ -367,7 +368,8 @@ export class AgentLoop {
    * @returns a line for the user, or null when it failed; the conversation is then unchanged
    */
   async #compact(by: string, inTurn: boolean, reason: "window" | "priceTier" | null): Promise<string | null> {
-    const before = this.#tokensNow(), usage = this.context(), { window } = usage, all = this.#conversation, size = all.length, current = this.turnCounter.current;
+    const before = this.#tokensNow(), usage = this.context(), { window } = usage, all = this.#conversation, size = all.length,
+      current = this.turnCounter.current;
     const half = Math.trunc(window / 2), start = (inTurn ? this.#liveTurns.get(current) : undefined) ?? size;
     let tail = all.slice(start), summarized = all.slice(0, start);
     // D-077: the turn is kept whole under a quarter of the window. Spec 204: under a price tier, when the system prompt, the summary and the turn fit below the
@@ -432,9 +434,11 @@ export class AgentLoop {
   // ---- Undo, rewind and clear, between turns
 
   /** /diff: the last turn's file changes as unified diffs. */
-  lastTurnDiff(): Promise<string> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ? "" : this.checkpoints?.diff(t) ?? ""; }); }
+  lastTurnDiff(): Promise<string> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
+    "" : this.checkpoints?.diff(t) ?? ""; }); }
   /** /undo: restores the last turn's files and removes the turn from the conversation (D-044). */
-  undo(force = false): Promise<Restore> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ? outcome() : this.#rewind(t - 1, force); }); }
+  undo(force = false): Promise<Restore> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
+    outcome() : this.#rewind(t - 1, force); }); }
   /** /rewind N: undoes every turn after turn `n`. */
   rewind(n: number, force = false): Promise<Restore> { return this.#one.run(() => this.#rewind(n, force)); }
   async #rewind(n: number, force: boolean): Promise<Restore> {
@@ -458,7 +462,8 @@ export class AgentLoop {
     return { ...r, turns: undone };
   }
   /**
-   * /clear (spec 064): empties the conversation, so that the model starts fresh. Files stay as they are, and the session and its log go on; undo and rewind stop
+   * /clear (spec 064): empties the conversation, so that the model starts fresh. Files stay as they are, and the session and its log go on; undo and rewind
+   * stop
    * here. `also` forgets what else belonged to the conversation, before a turn that waits can start. Gives the number of messages removed.
    */
   clear(also: () => void = () => {}): Promise<number> {

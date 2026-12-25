@@ -268,7 +268,8 @@ export class Session implements SessionParts {
   });
   async prompt(profile: string | null, agent: AgentDefinition | null): Promise<string> {
     const { context, userMd, tools } = this.promptParts;
-    return SystemPrompt.build(context, (await this.readInstructions(profile)).files, userMd, agent) + tools + await this.functions.prompt() + await this.skills.prompt();
+    return SystemPrompt.build(context, (await this.readInstructions(profile)).files, userMd, agent) + tools + await this.functions.prompt() +
+      await this.skills.prompt();
   }
   readInstructions(profile: string | null): Promise<InstructionFiles.Loaded> {
     return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile));
@@ -409,7 +410,8 @@ export class Session implements SessionParts {
       const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
         (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin, signal));
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin,
+        signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
       if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");
       this.#commands = { runner, stamp };
