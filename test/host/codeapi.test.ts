@@ -359,7 +359,7 @@ describe("HostApiCodeTest", () => {
     finally { chmod(closed, 0o700); }
     expect(note).toContain("the word foo is in: q/latin.fake. Check");
     expect(note).toContain("the list may be incomplete: q/closed, q/big.fake.");
-    const found = (await k.call("grep", { pattern: "foo" })).value;
+    const found = (await k.call("grep", { pattern: "foo", glob: "*.fake" })).value;
     // api.grep's result keeps its shape.
     expect([found.matches.length, Object.keys(found)]).toEqual([2, ["matches", "truncated"]]);
   });
