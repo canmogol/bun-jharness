@@ -2,12 +2,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
 import { Ending, FINISH } from "../../src/cli/ending.ts";
 import { help, parse } from "../../src/cli/options.ts";
-import { Kept, Lines } from "../../src/cli/output.ts";
+import { Kept, Lines, output } from "../../src/cli/output.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -21,6 +22,7 @@ import { ProjectRules } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { js } from "../agent/opened.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
+import { Gen } from "../support/gen.ts";
 import { fair, longestWait } from "../support/holds.ts";
 import { until } from "../support/until.ts";
 import { Cli } from "./help.ts";
@@ -328,6 +330,13 @@ describe("MainTest", () => {
     expect(await c.run()).toBe(2);
     expect(c.err).toContain("the terminal UI isn't in this version yet");
   });
+  test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
+    const c = new Cli(), r = c.replay("hi");
+    for (const [home, ws] of [["/.nofollow" + c.home, c.ws], [c.home, "/.nofollow" + c.ws], ["/.resolve/0" + c.home, c.ws]] as const) {
+      expect(await c.bare(["--home", home, "--cwd", ws, "--replay", r, "-p", "x"]), home + ws).toBe(2);
+      expect(c.err).toContain("use the plain path");
+    }
+  });
   test("a prompt may look like a subcommand, an option of others, or a file", () => {
     for (const p of ["tools", "-x", "@README.md", "", "--nothing"]) expect(parse(["-p", p])).toMatchObject({ run: { prompt: p } });
     expect(parse(["-pfix it"])).toMatchObject({ run: { prompt: "fix it" } });
@@ -405,7 +414,7 @@ describe("LogBodiesTest", () => {
     } finally { await server.stop(true); }
     return { c, bodies: beside(pathFor(c.home, c.ws, c.logged("session.started")[0]!["session"] as string)) };
   };
-  test("the flag logs a run's bodies without the key", async () => {
+  test("theFlagLogsAPrintRunsBodiesAndLogShowsThem", async () => {
     const { c, bodies } = await said("--log-model-bodies");
     expect(mode(bodies)).toBe("600");
     const logged = readFileSync(bodies, "utf8");
@@ -414,7 +423,7 @@ describe("LogBodiesTest", () => {
     expect(c.logged("session.started")).toMatchObject([{ bodyLog: bodies }]);
     expect(c.logged("model.request")[0]).toHaveProperty("bodyId");
   });
-  test("without it nothing is logged", async () => {
+  test("withoutTheFlagNothingIsLogged", async () => {
     const { c, bodies } = await said();
     expect(existsSync(bodies)).toBeFalse();
     expect(write(c.logged())).not.toMatch(/bodyLog|bodyId/);
@@ -638,10 +647,24 @@ describe("a reply of megabytes", () => {
 
 describe("TerminalSafeTest", () => {
   const all = "a\tb\nc\rd\x1b[31m\x07\x7f\x9b\u202e\u2066é😀";
-  test("controls and bidi characters are shown, not sent", () => {
+  test("escapesControlsAndBidi", () => {
     expect(Safe.escape(all)).toBe("a\\tb\\nc\\rd\\e[31m\\x07\\x7f\\x9b\\u202e\\u2066é😀");
-    expect(Safe.text(all)).toBe("a\tb\ncd\\e[31m\\x07\\x7f\\x9b\\u202e\\u2066é😀");
     expect(JSON.parse(Safe.escapeJson(JSON.stringify({ all })))).toEqual({ all });
     expect(Safe.escapeJson(JSON.stringify({ all }))).not.toMatch(/[\0-\x1f\x7f-\x9f\u202e\u2066]/);
   });
+  test("liveTextKeepsLinesAndDropsCarriageReturns", () => { expect(Safe.text(all)).toBe("a\tb\ncd\\e[31m\\x07\\x7f\\x9b\\u202e\\u2066é😀"); });
+  test("streamCatchesCharactersSplitAcrossWrites", async () => {
+    const to = new PassThrough(), out = output(to), said: Buffer[] = [];
+    to.on("data", (b: Buffer) => { said.push(b); });
+    for (const part of ["a\ud83d", "\ude00b", "\ud83d", "", "\ude00", "é"]) out.write(part);
+    await out.flushed();
+    expect(Buffer.concat(said).toString()).toBe("a😀b😀é");
+  });
+});
+describe("TerminalSafePropertiesTest", () => {
+  const g = new Gen(11), any = (): string => Array.from({ length: g.below(30) }, () => String.fromCharCode(g.of([g.below(0x100), g.below(0x10000), 0x2000 + g.below(0x70)]))).join("");
+  const each = (check: (s: string) => void): void => { for (let i = 0; i < 5000; i++) check(any()); };
+  test("escapeLeavesNoControlOrBidi", () => each(s => { expect(Safe.escape(s)).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u); }));
+  test("textLeavesOnlyNewlinesAndTabs", () => each(s => { expect(Safe.text(s).replace(/[\n\t]/g, "")).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u); }));
+  test("escapeJsonKeepsTheValue", () => each(s => { expect(JSON.parse(Safe.escapeJson(write(s)))).toBe(s.toWellFormed() === s ? s : JSON.parse(write(s))); }));
 });

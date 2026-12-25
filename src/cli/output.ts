@@ -11,11 +11,16 @@ export interface Output {
   flushed(): Promise<void>;
 }
 export function output(to: Writable): Output {
+  /** The first half of a character whose second half is still to come: a model may send them apart, and each alone would be written as U+FFFD. */
+  let half = "";
   let gone = false, open = 0, done = Promise.withResolvers<void>();
   // A reader that went away (`jharness -p … | head`) doesn't end the run, as in the original.
   to.on("error", () => { gone = true; done.resolve(); });
   return {
     write(text) {
+      text = half + text;
+      half = /[\ud800-\udbff]$/.exec(text)?.[0] ?? "";
+      if (half !== "") text = text.slice(0, -1);
       if (gone || text === "") return;
       if (open++ === 0) done = Promise.withResolvers();
       to.write(text, () => { if (--open === 0) done.resolve(); });
