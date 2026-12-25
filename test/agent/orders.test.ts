@@ -7,7 +7,7 @@ import { reloadExtensions } from "../../src/agent/extensionreload.ts";
 import { parse as parseState, pathFor } from "../../src/agent/sessionstate.ts";
 import { write, type Fields } from "../../src/events/json.ts";
 import { Cancel } from "../../src/process/cancel.ts";
-import { descendants } from "../../src/process/runner.ts";
+import { descendants, stillRuns } from "../../src/process/runner.ts";
 import type { Prompter } from "../../src/security/permissions.ts";
 import { cleanUp, file } from "../support/help.ts";
 import { Gen } from "../support/gen.ts";
@@ -51,7 +51,8 @@ async function play(seed: number): Promise<void> {
     } finally { asking--; }
   };
   const profile = (model: string): Fields => ({ provider: "openai-compatible", baseUrl: `http://127.0.0.1:${server.port}/v1`, model, retries: 1, retryMaxWait: "1s", contextWindow: g.of([32768, 100_000]) });
-  const before = new Set(descendants(process.pid).map(p => p.pid)), left = (): number[] => descendants(process.pid).map(p => p.pid).filter(p => !before.has(p));
+  // On macOS the list names the program that makes it, which is over by the time it is read.
+  const before = new Set(descendants(process.pid).map(p => p.pid)), left = (): number[] => descendants(process.pid).filter(p => !before.has(p.pid) && stillRuns(p)).map(p => p.pid);
   const s = await open({ provider: null, prompter, settings: write({ model: "a", models: { a: profile("a"), b: profile("b") }, agent: { maxSteps: 5 } }), before: p => {
     file(jh(p.home, "functions/greeting.js"), "function greeting() { return 'hi'; }");
     file(jh(p.home, "hooks/note.js"), "function postTool(c) { return c.api === 'readFile' ? {message: 'seen'} : null; }");
