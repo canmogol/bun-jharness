@@ -1,12 +1,13 @@
 // jharness -p: options, what goes to stdout and stderr, exit codes, and what a signal or a crash leaves.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
 import { Ending, FINISH } from "../../src/cli/ending.ts";
 import { help, parse } from "../../src/cli/options.ts";
+import { Kept, Lines } from "../../src/cli/output.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -20,6 +21,7 @@ import { ProjectRules } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { js } from "../agent/opened.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { until } from "../support/until.ts";
 import { Cli } from "./help.ts";
 
@@ -425,7 +427,7 @@ describe("MainEndingTest", () => {
   class Running implements AsyncDisposable {
     readonly c = new Cli();
     readonly temps = new Set<string>();
-    readonly #before = new Set(readdirSync(TEMP));
+    readonly #before = new Set(sessionFolders());
     #p!: Bun.Subprocess<"ignore", "pipe", "pipe">;
     said = "";
     #reading!: Promise<void>;
@@ -440,7 +442,7 @@ describe("MainEndingTest", () => {
     get exited(): boolean { return this.#p.exitCode !== null; }
     event(type: string, n = 1): Promise<void> { return until(`${n} ${type}`, () => this.said.split(`"type":"${type}"`).length > n || this.exited); }
     /** The session's own temp folder: the one its log names. */
-    get temp(): string { return /"tmp":"([^"]*)\/tmp"/.exec(this.said)?.[1] ?? readdirSync(TEMP).filter(f => f.startsWith("jharness-") && !this.#before.has(f)).map(f => join(TEMP, f))[0] ?? ""; }
+    get temp(): string { return /"tmp":"([^"]*)\/tmp"/.exec(this.said)?.[1] ?? sessionFolders().find(f => !this.#before.has(f) && heldBy(f, this.pid)) ?? ""; }
     signal(name: "SIGHUP" | "SIGTERM" | "SIGINT"): void { process.kill(this.pid, name); }
     /** Its exit code, once it ended by itself. */
     async code(ms = 30_000): Promise<number> {
@@ -451,6 +453,14 @@ describe("MainEndingTest", () => {
     async [Symbol.asyncDispose](): Promise<void> { this.#p.kill("SIGKILL"); await this.#p.exited; }
   }
   const TEMP = MAC ? process.env["TMPDIR"] ?? "/tmp" : "/tmp", SOON = FINISH - 2000;
+  /** Every session's temp folder, also of other programs than these tests'. */
+  const sessionFolders = (): string[] => readdirSync(TEMP).filter(f => /^jharness-\w{6}$/.test(f)).map(f => join(TEMP, f));
+  /** Whether a process has the proxy's socket in this folder; with no pid, whether any has. macOS doesn't say, and there nobody else runs sessions beside the tests. */
+  function heldBy(folder: string, pid?: number): boolean {
+    if (MAC) return pid !== undefined;
+    const socket = readFileSync("/proc/net/unix", "utf8").split("\n").find(l => l.includes(folder + "/"))?.trim().split(/\s+/)[6];
+    return socket !== undefined && (pid === undefined || readdirSync(`/proc/${pid}/fd`).some(fd => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === `socket:[${socket}]`; } catch { return false; } }));
+  }
   const signals = [["SIGHUP", 129, 1], ["SIGHUP", 129, 3], ["SIGTERM", 143, 1], ["SIGINT", 130, 1]] as const;
   test("aSignalEndsTheSessionInOrder", async () => {
     for (const [name, code, times] of signals) {
@@ -485,11 +495,12 @@ describe("MainEndingTest", () => {
     const r0 = new Running();
     // The saved rules are read when the temp folder is there.
     file(ProjectRules.fileFor(r0.c.home, r0.c.ws), "not JSON");
-    const before = readdirSync(TEMP).filter(f => f.startsWith("jharness-"));
+    const before = sessionFolders();
     await using r = r0.start();
     expect(await r.code()).not.toBe(0);
     expect(r.said).toContain("permissions.json");
-    expect(readdirSync(TEMP).filter(f => f.startsWith("jharness-") && !before.includes(f) && statSync(join(TEMP, f)).uid === process.getuid!())).toEqual([]);
+    // Another program's session that opens just now has its socket in a moment.
+    await until("only folders of sessions that are open", () => sessionFolders().every(f => before.includes(f) || heldBy(f)));
   });
   test("aSignalStopsARunningCommand", async () => {
     const r0 = new Running();
@@ -602,6 +613,25 @@ describe("CrashReportTest", () => {
     const c = new Cli();
     expect(await c.run("-p", "x")).toBe(2);
     expect(reports(c)).toEqual([]);
+  });
+});
+
+describe("a reply of megabytes", () => {
+  test("leaves the thread to others, whatever the format, and comes out whole", async () => {
+    for (const reply of ["word \x1b[31m ".repeat(300_000), js("/*" + "y\n".repeat(300_000) + "*/ 1"), "```js\n".repeat(200_000)]) for (const format of ["text", "json", "stream-json"]) {
+      const c = new Cli(), r = c.replay(reply, "A summary.", "Done.", "Done."), { longest, took } = await longestWait(() => c.run("--replay", r, "--output", format, "--debug", "-p", "x"));
+      expect(longest, `${format} of ${reply.slice(0, 12)}`).toBeLessThan(fair(took));
+      if (format === "text") expect(c.out.length).toBeGreaterThan(reply.length);
+      else for (const l of c.out.trim().split("\n")) JSON.parse(l);
+    }
+  }, 60_000);
+  test("lines keep their order around a large one", async () => {
+    const kept = new Kept(), lines = new Lines(kept), all = [{ n: 1 }, { n: 2, big: "\x9b".repeat(1_000_000) }, { n: 3 }, { n: 4, big: "x".repeat(200_000) }, { n: 5 }];
+    for (const v of all) lines.add(v);
+    await lines.done();
+    lines.add({ n: 6 });
+    expect(kept.text.trim().split("\n").map(l => JSON.parse(l) as Fields)).toEqual([...all, { n: 6 }]);
+    expect(kept.text).not.toContain("\x9b");
   });
 });
 

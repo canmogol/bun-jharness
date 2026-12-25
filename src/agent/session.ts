@@ -7,7 +7,8 @@
 //   at a time (`#reloads`).
 // - The system prompt is made of the instruction files, the user's file and the tools; /model and a reload change it, one after the other (`#prompt`).
 // - The slash commands are loaded one load at a time (`#commandLoads`), when a file of theirs changed.
-// - Closing runs once. It ends the turns first, so that nothing starts anything on what is being closed.
+// - Models are switched one after the other (`#switches`), as a switch asks its server first.
+// - Closing runs once. It ends the turns first, so that nothing starts anything on what is being closed, and waits for a reload and a switch under way.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ModelProfile, ModelProfiles } from "../config/modelprofiles.ts";
 import type { McpSettings } from "../config/mcpsettings.ts";
@@ -268,7 +269,8 @@ export class Session implements SessionParts {
   });
   async prompt(profile: string | null, agent: AgentDefinition | null): Promise<string> {
     const { context, userMd, tools } = this.promptParts;
-    return SystemPrompt.build(context, (await this.readInstructions(profile)).files, userMd, agent) + tools + await this.functions.prompt() + await this.skills.prompt();
+    return SystemPrompt.build(context, (await this.readInstructions(profile)).files, userMd, agent) + tools + await this.functions.prompt() +
+      await this.skills.prompt();
   }
   readInstructions(profile: string | null): Promise<InstructionFiles.Loaded> {
     return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile));
@@ -330,6 +332,7 @@ export class Session implements SessionParts {
    */
   switchModel(name: string, now = false): Promise<boolean> {
     return this.#switches.run(async () => {
+      if (this.#closing) throw new Error("the session is closed");
       const p = this.models.resolve(name), provider = this.owns(create(p, this.bus, this.turns.origin, n => this.secrets.get(n),
         { bodies: this.#made.bodies, clock: this.clock, offline: this.offline }));
       const notice = await provider.discoverContext();
@@ -409,7 +412,8 @@ export class Session implements SessionParts {
       const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
         (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin, signal));
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin,
+        signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
       if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");
       this.#commands = { runner, stamp };
@@ -496,6 +500,8 @@ export class Session implements SessionParts {
     await close(() => this.mcp.close());
     this.loop.engine.close();
     for (const p of this.#providers) await close(() => p.close());
+    // A switch under way asks its server about the context window, which ended with its provider; what it says of that comes before the log goes.
+    await within(SYSTEM, END_MS, this.#switches.run(() => {}));
     await close(() => Promise.all([runner.end(), this.dictationRunner.end()]));
     await close(() => { stopProxy(proxy.address); return proxy.close(); });
     await close(() => temp.close());

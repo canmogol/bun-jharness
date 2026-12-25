@@ -1,5 +1,5 @@
 // Token use and cost (spec 049), added up from model.completed events.
-import type { Fields } from "../events/json.ts";
+import { double, Num, type Fields } from "../events/json.ts";
 import { asCount } from "../net/jsonfields.ts";
 
 /** One agent's numbers, or all of them. */
@@ -22,7 +22,7 @@ export class Tally {
   }
   json(): Fields {
     return { requests: this.requests, inputTokens: this.input, outputTokens: this.output, cacheReadTokens: this.cacheRead, cacheWriteTokens: this.cacheWrite,
-      ...this.requests > this.unpriced && { costUsd: millionths(this.cost) }, unpricedRequests: this.unpriced };
+      ...this.requests > this.unpriced && { costUsd: new Num(double(millionths(this.cost)), false) }, unpricedRequests: this.unpriced };
   }
 }
 /** Dollars to six places, as they go into JSON. */

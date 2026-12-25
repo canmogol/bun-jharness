@@ -120,7 +120,8 @@ export async function openSession(o: SessionOptions): Promise<Session> {
 
 async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.check();
-  const { home, settings, trusted = false, agent = null, resume = null, prompter = null, clock = SYSTEM, interactive = false } = o, engineOptions = o.engine ?? {};
+  const { home, settings, trusted = false, agent = null, resume = null, prompter = null, clock = SYSTEM, interactive = false } = o,
+    engineOptions = o.engine ?? {};
   const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny } } = settings;
   const secrets = loadSecrets(home, o.env ?? Environment.get), lookup: Lookup = n => secrets.get(n), tokens = gitTokens(settings, secrets);
   const knownForges = forges(settings), key = reviewerKey(settings, secrets), first = o.provider ? null : settings.models.resolve(o.profile ?? null);
@@ -154,7 +155,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const theme = Themes.resolve(home, settings.ui.theme), branch = new BranchWatch(workspace, bus, origin), { head } = branch;
   opening.keep(() => branch.close());
   publish("session.started", {
-    workspace, provider: provider.provider, model: provider.model, trusted, offline: settings.offline, customAgent: agent?.name ?? "default", theme: theme.theme.name,
+    workspace, provider: provider.provider, model: provider.model, trusted, offline: settings.offline, customAgent: agent?.name ?? "default",
+      theme: theme.theme.name,
     ...provider.cacheTtl !== null && { promptCacheTtl: provider.cacheTtl }, ...(first as ModelProfile | null)?.logBodies && { bodyLog: bodies.path },
     // Spec 121: so that the browser view can show a user's theme; checked #rrggbb values only.
     ...theme.theme.palette && { themeColors: theme.theme.colorsJson() }, ...agent && { agentSource: agent.source },
@@ -181,7 +183,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     if (box.mechanism === "bubblewrap") await proxy.serveUnix(socket);
     return box.withProxy(new ProxyRoute(proxy.address.port, socket, user, password), selfBridgeCommand()).withCallers(c => proxy.credentialsFor(c).password);
   }
-  publish("sandbox.os", { mechanism: sandbox.mechanism, available: sandbox.available, tmp: sandbox.policy.tmp, ...!sandbox.available && { reason: sandbox.reason } });
+  publish("sandbox.os", { mechanism: sandbox.mechanism, available: sandbox.available, tmp: sandbox.policy.tmp, ...!sandbox.available &&
+    { reason: sandbox.reason } });
   // Spec 201: too old to bind by descriptor.
   const binds = await sandbox.descriptorBindNotice();
   if (binds !== null) notice(binds);
@@ -210,7 +213,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
 
   // ---- Who decides. A custom agent's mode only makes the session stricter (spec 069).
   const startMode = stricter(modeOf(settings.permissions.mode), agent?.mode ? modeOf(agent.mode) : undefined);
-  const permissions = o.gate ? null : new PermissionEngine(startMode, ProjectRules.load(home, workspace), Unattended.guard(prompter ?? noPrompter), bus, origin);
+  const permissions = o.gate ? null : new PermissionEngine(startMode, ProjectRules.load(home, workspace), Unattended.guard(prompter ?? noPrompter), bus,
+    origin);
   const gate = o.gate ?? permissions!;
   const reviewing = permissions && settings.reviewer.enabled ? makeReviewing(at, { settings, key, runner, bodies, bus, origin, locate: o.modelHelper }) : null;
   if (reviewing) {
@@ -233,8 +237,10 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
 
   const s = new Session({
-    ...at, settings, secrets, bus, log, bodies, turns, clock, interactive, profile: first?.name ?? null, agent, permissions, startMode, ws, files, proxy, temp, childTmp,
-    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, folders, mcp, lsp, reviewing, theme, resumed: resume, contextNotice,
+    ...at, settings, secrets, bus, log, bodies, turns, clock, interactive, profile: first?.name ?? null, agent, permissions, startMode, ws, files, proxy, temp,
+      childTmp,
+    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, folders, mcp, lsp, reviewing, theme, resumed: resume,
+      contextNotice,
     branch, serverWrites, engineOptions,
     pluginsOff: !o.plugins ? "plugins are off for this session (--no-plugins, or a -p run)"
       : !settings.plugins.enabled ? 'plugins are off in settings ("plugins": {"enabled": false})' : null,
@@ -297,7 +303,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     publish("tools.updates", { missing, differ, updated });
   }
   const forkedFrom = resume === null ? null : resume.fork ? resume.state.session : resume.state.forkedFrom;
-  loop.stateSink = now => save({ ...now, session: id, workspace, profile: s.profile, model: loop.provider.model, forkedFrom, updated: instant(Date.now()) }, home, workspace);
+  loop.stateSink = now => save({ ...now, session: id, workspace, profile: s.profile, model: loop.provider.model, forkedFrom, updated: instant(Date.now()) },
+    home, workspace);
   // A fork has a state of its own from the start, so that it can be resumed before its first turn ends.
   if (resume?.fork) await loop.saveState();
 

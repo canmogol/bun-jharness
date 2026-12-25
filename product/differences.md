@@ -189,7 +189,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A command's file that asks for the commands while they load | Waits for itself | An error that says so | It would never end |
 | A saved session's state that names another workspace | Opened when found by its id | Refused | Its conversation is about other files |
 | Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
-| Command line: several mistakes at once | At times names the one the parser finds last | Names the first that isn't an option, else the first wrong value | Another parser |
 | Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
 | The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |
 | Subagents: a hook that asks something during a background subagent's or a plugin's call | Asked in the terminal at once, as if by main | Held with that agent's own questions, named after it | Nobody watches those calls |
@@ -205,3 +204,4 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins: events for one run | Up to 200, however long | Up to 200, and no more once they pass 1 MB; the rest go to the next run | One message to the engine has a limit |
 | Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
 | Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
+| The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |

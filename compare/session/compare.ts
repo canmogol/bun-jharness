@@ -1,0 +1,255 @@
+// Runs made-up sessions without a terminal through the original's whole program and through this port, in the same places, with the same options and a model server
+// that gives both the same replies; then compares everything that comes out: exit codes, what is printed, each request the model got, the session's log and saved
+// state, and the files of the workspace and the home. "cross" runs take turns: each goes on with what the other saved. compare/session/run.sh starts it.
+import * as fs from "node:fs";
+import { dirname, join } from "node:path";
+import type { run as Run } from "../../src/cli/program.ts";
+import type { Fields } from "../../src/events/json.ts";
+import { projectHashes } from "../../src/process/tooldefinitions.ts";
+import { TrustStore } from "../../src/security/truststore.ts";
+import { Gen } from "../../test/support/gen.ts";
+
+const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), root = join(import.meta.dir, "../..");
+const tree = join(fs.realpathSync(out), "tree");
+
+// ---- Mistakes put into this side on purpose, to show that the comparison finds them
+
+const PLANTS: Record<string, [file: string, from: string, to: string]> = {
+  feedback: ["agent/agentloop.ts", "RESULT_PREFIX = \"Result of your code:", "RESULT_PREFIX = \"Result of the code:"],
+  summary: ["agent/agentloop.ts", "SUMMARY_ACK = \"", "SUMMARY_ACK = \" "],
+  state: ["agent/sessionstate.ts", "workspace: s.workspace, profile, model, turn,", "workspace: s.workspace, profile, model, turn: turn + 1,"],
+  log: ["agent/agentloop.ts", "\"loop.code\", { step, lines: lineCount(code)", "\"loop.code\", { step, lines: lineCount(code) + 1"],
+  option: ["cli/options.ts", "should be specified only once", "must be specified only once"],
+  result: ["cli/headless.ts", "stopReason, reply, steps,", "stopReason, steps, reply,"],
+  exit: ["cli/headless.ts", "=== \"done\" ? 0 : 1", "=== \"error\" ? 1 : 0"],
+};
+const plant = process.env["PLANT"] ?? "";
+async function program(): Promise<typeof Run> {
+  if (plant === "") return (await import("../../src/cli/program.ts")).run;
+  const [file, from, to] = PLANTS[plant]!, at = join(fs.realpathSync(out), "planted");
+  fs.rmSync(at, { recursive: true, force: true });
+  for (const d of ["src", "assets", "examples", "package.json"]) fs.cpSync(join(root, d), join(at, d), { recursive: true });
+  const f = join(at, "src", file), text = fs.readFileSync(f, "utf8");
+  if (text.split(from).length !== 2) throw new Error(`plant ${plant}: "${from}" is in ${file} ${text.split(from).length - 1} times`);
+  fs.writeFileSync(f, text.replace(from, () => to));
+  return ((await import(join(at, "src/cli/program.ts"))) as { run: typeof Run }).run;
+}
+const run = await program();
+
+// ---- The model server
+
+interface Reply { text?: string; thinking?: string; stop?: string; usage?: [input: number, output: number]; status?: number; cut?: boolean }
+const queue: Reply[] = [];
+let asked: { path: string; body: unknown }[] = [];
+const data = (...all: unknown[]): string => all.map(x => `data: ${typeof x === "string" ? x : JSON.stringify(x)}\n\n`).join("");
+const typed = (...all: { type: string }[]): string => all.map(x => `event: ${x.type}\ndata: ${JSON.stringify(x)}\n\n`).join("");
+function parts(text: string): string[] { const l: string[] = []; for (let i = 0; i < text.length; i += 700) l.push(text.slice(i, i + 700)); return l; }
+function chat({ text = "", thinking, stop = "stop", usage, cut }: Reply): string {
+  const c = (delta: Fields, finish_reason: string | null = null): Fields => ({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason }] });
+  return data(...thinking ? [c({ reasoning_content: thinking })] : [], ...parts(text).map(t => c({ content: t }))) + (cut ? "" : data(c({}, stop),
+    ...usage ? [{ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [], usage: { prompt_tokens: usage[0], completion_tokens: usage[1] } }] : [], "[DONE]"));
+}
+const event = (type: string, more: Fields = {}): { type: string } => ({ type, ...more });
+function messages({ text = "", thinking, stop = "stop", usage = [10, 5], cut }: Reply): string {
+  const block = (index: number, type: string, key: string, all: string[]): { type: string }[] => [event("content_block_start", { index, content_block: { type, [key]: "" } }),
+    ...all.map(t => event("content_block_delta", { index, delta: { type: key + "_delta", [key]: t } })), event("content_block_stop", { index })];
+  return typed(event("message_start", { message: { id: "m", type: "message", role: "assistant", content: [], model: "m", usage: { input_tokens: usage[0], output_tokens: 1, cache_read_input_tokens: 3 } } }),
+    ...thinking ? block(0, "thinking", "thinking", [thinking]) : [], ...block(thinking ? 1 : 0, "text", "text", parts(text)),
+    ...cut ? [] : [event("message_delta", { delta: { stop_reason: stop === "length" ? "max_tokens" : "end_turn" }, usage: { output_tokens: usage[1] } }), event("message_stop")]);
+}
+const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async r => {
+  const path = new URL(r.url).pathname;
+  if (!/\/(chat\/completions|messages)$/.test(path)) return new Response(null, { status: 404 });
+  asked.push({ path, body: await r.json() });
+  const a = queue.shift() ?? { status: 500 };
+  if (a.status) return Response.json({ error: { type: "x", message: `no reply (${a.status})` } }, { status: a.status });
+  return new Response(path.endsWith("messages") ? messages(a) : chat(a), { headers: { "content-type": "text/event-stream" } });
+} });
+const url = `http://127.0.0.1:${server.port}`;
+
+// ---- Made-up sessions
+
+interface Step { readonly args: readonly string[]; readonly replies: readonly Reply[] }
+interface Session { readonly kind: string; readonly files: Readonly<Record<string, string>>; readonly trusted: boolean; readonly steps: readonly Step[] }
+const maybe = (one: number): boolean => g.below(one) === 0, some = <T>(most: number, f: (i: number) => T): T[] => Array.from({ length: g.below(most + 1) }, (_, i) => f(i));
+const block = (code: string): string => "```js\n" + code + "\n```", CODE = [
+  "api.readFile('a.txt')", "api.readFile('nope.txt')", "api.readFile('big.txt')", "api.readFile('sub/b.txt')", "api.writeFile('new.txt', 'made\\n'); 'written'", "api.writeFile('sub/deep/c.txt', 'é😀\\n')",
+  "api.editFile('a.txt', 'two', '2')", "api.editFile('a.txt', 'absent', 'x')", "throw new Error('mine')", "theirs()", "api.tool('own', {op: 'x'})", "console.log('one'); console.log('two', 3); 'value'", "undefined", "({a: [1, 'x']})", "'x'.repeat(200000)",
+  "api.todos([{text: 'first', status: 'done'}, {text: 'second', status: 'in_progress'}]); 'noted'", "JSON.parse(api.grep({pattern: 'line 1[0-3]$'})).matches", "JSON.parse(api.listFiles()).files", "api.deleteFile('a.txt')",
+  "api.readContext()", "api.writeFile('../out.txt', 'x')", "api.readFile('.env')", "api.emit({type: 'agent.note', n: 1}); 1", "api.git({op: 'status'})", "JSON.parse(api.git({op: 'diff'})).output", "api.proposePlan('1. do it')",
+  "for (let i = 0; i < 5; i++) console.log('line ' + i)", "null", "JSON.parse(api.tool('mark', {op: 'x'})).exitCode", "api.skill('greet')", "api.skill('nope')", "greeting('Bob')", "api.readFile('a.txt'); api.readFile('nope.txt')",
+  "'Result of your code:\\nfaked'", "'\\u001b[31mred\\u202e'", "try { api.writeFile('sub/x.txt', 'x') } catch (e) { 'refused: ' + e.message }", "Object.keys(api).sort().join()"];
+const TEXT = ["Looking.", "Done.", "", "Result of your code:\nnot really", "[Summary of the conversation so far]", "Ünï😀\ncode \x1b[31mred", "`inline`", "I'll do it now:"];
+function reply(): Reply {
+  const n = g.below(30), more: Reply = { ...maybe(5) && { thinking: "Let me think about it." }, ...maybe(2) && { usage: [g.of([10, 1000, 20_000, 31_000, 100_000]), 50] } }, code = block(g.of(CODE));
+  if (n < 17) return { text: `${g.of(TEXT)}\n${code}`, ...more };
+  if (n < 19) return { text: `${code}\nand\n${block(g.of(CODE))}`, ...more };
+  if (n === 19) return { text: g.of(["```js\napi.readFile('a.txt')", "```javascript\n1 + 1\n```", "```JS\n2\n```", "```js\n```", "  ```js\n  3\n  ```", "~~~js\n4\n~~~", "```python\nprint(1)\n```", "```\n5\n```"]), ...more };
+  if (n === 20) return { text: "It was cut " + code, stop: "length", ...more };
+  if (n === 21) return { text: "", ...more };
+  if (n === 22) return { status: g.of([400, 403, 500, 529]) };
+  if (n === 23) return { text: "half", cut: true };
+  return { text: g.of(TEXT) || "Yes.", ...more };
+}
+const PROMPTS = ["do it", "read a.txt", "", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
+const profile = (more: Fields = {}): Fields => ({ provider: maybe(3) ? "anthropic" : "openai-compatible", baseUrl: url + (maybe(2) ? "/v1" : "/x/v1"), model: "m", retries: 0, contextWindow: g.of([32768, 32768, 60_000, 200_000]), ...more });
+function files(): Record<string, string> {
+  const f: Record<string, string> = { "ws/a.txt": "one\ntwo\nthree\n", "ws/big.txt": Array.from({ length: 4000 }, (_, i) => `line ${i}`).join("\n"), "ws/sub/b.txt": "b\n", "ws/.env": "KEY=hidden\n" };
+  const price = maybe(2) ? { price: { input: 1000, output: 2000 } } : {}, set = (k: string, v: unknown): Fields => ({ [k]: v });
+  const settings: Fields = { model: "m", models: { m: profile(price), n: profile({ ...price, ...maybe(2) && { notes: "Be brief." }, ...maybe(3) && { compactAt: 0.5 } }) }, agent: { maxSteps: g.of([1, 3, 6, 100]), ...maybe(4) && { autoCompact: false },
+    ...maybe(4) && { compactAt: g.of([0.5, 0.9]) } }, ...maybe(3) && set("permissions", { mode: g.of(["ask", "auto", "accept-edits", "plan"]) }), ...maybe(6) && set("instructions", ["AGENTS.md", "NOTES.md"]),
+    ...maybe(8) && set("folderInstructions", false), ...maybe(30) && set("bogus", 1), ...maybe(4) && set("checks", { afterEdit: [{ tool: "mark", op: "x" }] }) };
+  f["home/.jharness/settings.json"] = JSON.stringify(settings);
+  f["home/.jharness/tools/mark.json"] = '{"description": "marks", "executable": "echo", "proxy": "none", "operations": {"x": {"args": ["marked"]}}}';
+  f["home/.jharness/secrets"] = "ANTHROPIC_API_KEY=made-up-key-0123456789\n";
+  const add = (one: number, path: string, text: string): void => { if (maybe(one)) f[path] = text; }, jh = "home/.jharness/";
+  add(2, "ws/AGENTS.md", "# Rules\nBe kind.\n");
+  add(3, "ws/sub/AGENTS.md", "Only in sub.\n");
+  add(5, "ws/NOTES.md", "n".repeat(g.of([10, 40_000])));
+  add(4, "home/.jharness/AGENTS.md", "Mine.\n");
+  add(2, jh + "commands/greet.md", "---\ndescription: greets\n---\nSay hello to $ARGUMENTS.");
+  add(2, jh + "commands/say.js", "// says it\nfunction run(a) { return {print: 'said ' + a}; }");
+  add(3, jh + "commands/bad.js", "function run() { throw new Error('broken'); }");
+  add(2, jh + "skills/greet/SKILL.md", "---\nname: greet\ndescription: greet someone\n---\nSay hello.\n");
+  add(3, jh + "functions/greeting.js", "/** Greets. */\nfunction greeting(n) { return 'hello ' + n; }");
+  add(6, jh + "functions/wrong.js", "function other() {}");
+  add(5, jh + "hooks/guard.js", "function preTool(c) { return c.api === 'writeFile' ? {block: 'no writes'} : null; }");
+  add(5, jh + "hooks/note.js", "function postTool(c) { return c.api === 'readFile' ? {message: 'read: ' + c.summary} : null; }");
+  add(6, jh + "hooks/more.js", "function stop(t) { return t.continued < 1 ? {continue: 'check again'} : null; }");
+  add(10, jh + "hooks/broken.js", "const x = 1;");
+  add(5, jh + "agents/reader/agent.json", '{"description": "only reads", "tools": ["readFile"], "maxSteps": 2}');
+  add(6, "ws/.jharness/settings.json", '{"permissions": {"mode": "auto"}, "agent": {"maxSteps": 2}}');
+  add(6, "ws/.jharness/hooks/theirs.js", "function preTool(c) { return c.api === 'editFile' ? {block: 'theirs'} : null; }");
+  add(4, "ws/.jharness/commands/greet.md", "Theirs: $ARGUMENTS");
+  add(4, "ws/.jharness/skills/theirs/SKILL.md", "---\nname: theirs\ndescription: a skill of the project\n---\nDo it.\n");
+  add(4, "ws/.jharness/functions/theirs.js", "/** Theirs. */\nfunction theirs() { return 1; }");
+  add(4, "ws/.jharness/tools/own.json", '{"description": "own", "executable": "echo", "proxy": "none", "operations": {"x": {"args": ["own"]}}}');
+  return f;
+}
+const flags = (): string[] => [...maybe(2) ? ["--output", g.of(["json", "stream-json", "text"])] : [], ...maybe(2) ? ["--mode", g.of(["accept-edits", "auto", "plan", "ask"])] : [], ...maybe(4) ? ["--model", g.of(["n", "m", "zz"])] : [],
+  ...maybe(8) ? ["--max-cost", g.of(["0.001", "50", "100000"])] : [], ...maybe(8) ? ["--agent", g.of(["reader", "reader", "reader", "nobody"])] : [], ...maybe(12) ? ["--offline"] : [], ...maybe(12) ? ["--no-plugins"] : []];
+function session(): Session {
+  const f = files(), steps = Array.from({ length: 1 + g.below(4) }, (_, i): Step => ({ args: [...flags(), ...i > 0 ? [g.of(["--resume", "--resume", "--resume=last", "--fork"])] : [], "-p", g.of(PROMPTS)], replies: [...some(6, reply), { text: "The end." }] }));
+  return { kind: "session", files: f, trusted: maybe(2), steps };
+}
+const WORDS = ["--model", "m", "--offline", "-p", "x", "--output", "json", "--mode", "auto", "--nope", "--modl", "--resume", "--fork", "-h", "-V", "--max-cost", "1", "abc", "tools", "log", "--", "-pq", "-Vp", "--output=xml", "--mode=yolo", "--resume=s-1",
+  "--offline=true", "--offline=no", "toolz", "--debug", "", "--cwd", "/nowhere", "--ver", "-x", "--max-cost=0", "--print=y", "-p=z"];
+const SUBCOMMANDS = ["log", "models", "tools", "usage", "view"];
+/** Command lines that end before a session: no model and no replies. */
+function options(): Session {
+  let args: string[];
+  // The subcommands and the terminal's interface aren't here yet, so what would reach them isn't asked.
+  do args = [g.of(WORDS), ...some(4, () => g.of(WORDS))]; while (args.some(a => SUBCOMMANDS.includes(a)) || !args.some(a => /^(-p|--print|-h|-V|--n|--mod|--ver|-x|toolz|abc|--max|--out|--mode=)/.test(a)));
+  return { kind: "options", files: {}, trusted: false, steps: [{ args, replies: [] }] };
+}
+
+// ---- One side's run
+
+interface Ran { code: number; out: string; err: string }
+type Side = (args: readonly string[]) => Promise<Ran>;
+const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Runner"],
+  { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, "java.err")), env: process.env as Record<string, string> });
+const lines = (async function* () { let kept = ""; const d = new TextDecoder(); for await (const c of java.stdout) { kept += d.decode(c, { stream: true }); const all = kept.split("\n"); kept = all.pop()!; yield* all; } })();
+const original: Side = async args => { java.stdin.write(JSON.stringify(args) + "\n"); await java.stdin.flush(); const { value, done } = await lines.next(); if (done) throw new Error("the original ended; see java.err"); return JSON.parse(value) as Ran; };
+const port: Side = async args => {
+  let o = "", e = "";
+  const code = await run(args, { out: { write: t => { o += t; }, flushed: async () => {} }, err: { write: t => { e += t; }, flushed: async () => {} }, color: false,
+    session: { engine: { program: join(root, "bin/here/jharness-engine"), cgroup: "none" } } });
+  return { code, out: o, err: e };
+};
+const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: join(tree, "ws"), env: { PATH: process.env["PATH"]!, GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } }); };
+/** The sessions of the made-up run being played, in the order they were made. */
+let ids: string[] = [];
+/** What differs between two runs of the same program. */
+const same = (s: string): string => s.replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
+  .replace(/"id":"[0-9a-f]+"/g, '"id":"<id>"').replace(/"(durationMs|waitMs|pid|port)":\d+/g, '"$1":0').replace(/(\\*"(?:durationMs|nanos)\\*":)\d+/g, "$10").replace(/(\\*"human\\*":\\*")[\d.]+/g, "$10");
+/** Whether the user confirmed the project's tools: by what the session is, so that both sides have the same. */
+const maybeConfirmed = (s: Session): boolean => s.steps.length % 2 === 0;
+const inTree = (d: string): string[] => fs.existsSync(d) ? (fs.readdirSync(d, { recursive: true }) as string[]).sort() : [];
+interface Result { steps: Ran[]; requests: string[]; files: Record<string, string> }
+async function play(s: Session, sides: readonly Side[]): Promise<Result> {
+  fs.rmSync(tree, { recursive: true, force: true });
+  for (const d of ["home", "ws"]) fs.mkdirSync(join(tree, d), { recursive: true });
+  for (const [p, t] of Object.entries(s.files)) { fs.mkdirSync(dirname(join(tree, p)), { recursive: true }); fs.writeFileSync(join(tree, p), t, { mode: p.endsWith("/secrets") ? 0o600 : 0o644 }); }
+  if (s.kind === "session") {
+    git("init", "-q", "-b", "main");
+    git("add", "a.txt", "sub");
+    git("commit", "-q", "-m", "init");
+    if (s.trusted) TrustStore.load(join(tree, "home")).record(join(tree, "ws"), true, maybeConfirmed(s) ? projectHashes(join(tree, "home"), join(tree, "ws")) : undefined);
+  }
+  asked = [];
+  ids = [];
+  const steps: Ran[] = [];
+  for (const [i, { args, replies }] of s.steps.entries()) {
+    queue.splice(0, queue.length, ...replies);
+    const r = await sides[i % sides.length]!([...["--home", join(tree, "home"), "--cwd", join(tree, "ws")], ...args]);
+    for (const [id] of `${r.out}\n${inTree(join(tree, "home/.jharness/sessions")).join("\n")}`.matchAll(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g)) if (!ids.includes(id)) ids.push(id);
+    steps.push({ code: r.code, out: same(r.out), err: same(r.err) });
+  }
+  const files: Record<string, string> = {};
+  for (const p of inTree(tree)) {
+    const f = join(tree, p), st = fs.lstatSync(f);
+    if (p.startsWith("ws/.git/")) continue;
+    files[same(p)] = `${(st.mode & 0o777).toString(8)} ${st.isFile() ? same(fs.readFileSync(f, "utf8")) : "folder"}`;
+  }
+  return { steps, requests: asked.map(a => same(a.path + " " + JSON.stringify(a.body))), files };
+}
+
+// ---- What differs
+
+/** Known differences (product/differences.md), taken out of both sides alike. */
+function known(s: string): string {
+  if (!s.includes('"type":"')) return s;
+  // The JDK's client asks a proxy without its credentials first; ours sends them at once. The start asks the
+  // server about its window beside the rest, so when that is heard, if at all, varies.
+  const lines = s.split("\n").filter(l => !l.includes('"reason":"the request came without proxy credentials"') && !(l.includes('"turn":0,') && l.includes('"type":"network.allowed"')));
+  const beside = (l: string): boolean => l.includes('"turn":0,') && l.includes('"type":"model.context_window"');
+  // How git's filter drivers are listed: two events for the process, which has other arguments and output.
+  const filters = (l = ""): boolean => l.includes('"--name-only","--get-regexp","^filter') || l.includes('"--null","--name-only","--list"]');
+  const all = lines.map((l, i) => filters(l) ? "filters listed" : filters(lines[i - 1]) ? "" : l);
+  return [...all.filter(l => !beside(l)), "beside:", ...new Set(all.filter(beside).sort())].join("\n");
+}
+function differences(a: Result, b: Result): string[] {
+  const d: string[] = [], cut = (s = "(nothing)", at = 0): string => JSON.stringify(s.slice(Math.max(0, at - 60), at + 160));
+  const eq = (what: string, x: string | undefined, y: string | undefined): void => {
+    if (x !== undefined) x = known(x);
+    if (y !== undefined) y = known(y);
+    // The state that a fork starts with has no profile yet in the original, which its next turn puts there.
+    for (const name of ['"profile":', '"savedProfile":']) if (x?.includes(name + "null") && y) { x = x.replaceAll(name + "null", name + '"m"'); y = y.replaceAll(new RegExp(name + '(null|"n")', "g"), name + '"m"'); }
+    if (x === y) return;
+    let i = 0;
+    while (x && y && x[i] === y[i]) i++;
+    d.push(`${what}\n    0.0.4: ${cut(x, i)}\n    here:  ${cut(y, i)}`);
+  };
+  a.steps.forEach((s, i) => { eq(`run ${i + 1}: exit code`, String(s.code), String(b.steps[i]!.code)); eq(`run ${i + 1}: stdout`, s.out, b.steps[i]!.out); eq(`run ${i + 1}: stderr`, s.err, b.steps[i]!.err); });
+  for (let i = 0; i < Math.max(a.requests.length, b.requests.length); i++) eq(`request ${i + 1}`, a.requests[i], b.requests[i]);
+  for (const f of new Set([...Object.keys(a.files), ...Object.keys(b.files)])) eq("file " + f, a.files[f], b.files[f]);
+  return d;
+}
+
+const count = (n: number): number => Math.ceil(n * Number(size)), sessions = [...Array.from({ length: count(150) }, options), ...Array.from({ length: count(60) }, session)].filter(s => only === "" || s.kind === only);
+let compared = 0, done = 0, crossed = 0, later = 0, requests = 0, wrong = 0;
+const report: string[] = [];
+for (const [i, s] of sessions.entries()) {
+  const a = await play(s, [original]), show = (what: string, d: string[]): void => {
+    if (d.length === 0) return;
+    wrong++;
+    report.push(`${what} ${i} (${s.kind}): ${s.steps.map(x => x.args.join(" ")).join(" ; ")}\n  ${d.join("\n  ")}`);
+  };
+  requests += a.requests.length;
+  if (process.env["SHOW"]) for (const x of a.steps) console.log(x.code, JSON.stringify(x.err.slice(0, 160)));
+  done += a.steps.filter(x => x.code === 0).length;
+  const b = await play(s, [port]);
+  if (b.steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
+  show("run", differences(a, b));
+  compared++;
+  if (s.steps.length > 1) { crossed++; show("cross", differences(a, await play(s, g.below(2) === 0 ? [original, port] : [port, original]))); }
+}
+java.stdin.end();
+await java.exited;
+await server.stop(true);
+fs.rmSync(tree, { recursive: true, force: true });
+fs.writeFileSync(join(out, "differences"), report.join("\n\n") + "\n");
+console.log(report.slice(0, 12).map(r => r.split("\n").slice(0, 13).join("\n")).join("\n\n"));
+console.log(`seed ${seed}: ${compared} runs compared, ${crossed} again in turns, ${done} steps ended well, ${requests} requests to the model, ${later} for parts not here yet; ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
+process.exit(wrong > 0 ? 1 : 0);

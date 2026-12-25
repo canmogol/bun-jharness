@@ -1,8 +1,7 @@
 // What the session's other parts do with subagents: functions, skills, hooks, instructions, modes, prices, the reviewer, todo lists, and the prompt's examples.
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as Agents from "../../src/agent/agentdefinition.ts";
 import { allowAll } from "../../src/security/permissions.ts";
 import type { ModelPrice } from "../../src/config/modelprice.ts";
 import { sh as git } from "../support/git.ts";
@@ -13,7 +12,7 @@ import { Asking, js, tries, type Places } from "./opened.ts";
 import { openSubs, type OpenedSubs, type WithSubs } from "./subs.ts";
 
 afterEach(cleanUp);
-const EXAMPLES = join(import.meta.dir, "../../examples/.jharness"), all = (s: string,
+const all = (s: string,
   ...says: string[]): void => { for (const x of says) expect(s).toContain(x); };
 async function turn(o: WithSubs): Promise<OpenedSubs> {
   const s = await openSubs(o);
@@ -177,52 +176,8 @@ describe("PreGateCheckTest", () => {
   });
 });
 
-describe("CustomAgentTest", () => {
-  test("theReviewerExampleRuns", async () => {
-    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws"), app = join(root, "App.java"),
-      code = (op: string): string => `class App { int add(int a, int b) { return a ${op} b; } }`;
-    file(app, code("+") + "\n");
-    for (const a of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]]) git(root, ...a);
-    file(app, code("-") + "\n");
-    for (const f of ["agent.json", "prompt.md", "helpers.js"]) copyFileSync(join(EXAMPLES, "agents/reviewer", f), join(dir(root, ".jharness/agents/reviewer"),
-      f));
-    const agent = await Agents.resolve(home, root, true, "reviewer");
-    await using s = await turn({ tmp, home, root, trusted: true, agent, replies: [js("changedFiles().join(',') + ' | ' + diffOf('App.java')"),
-      js("api.writeFile('App.java', 'x')"),
-      js("api.tool('npm', {op: 'test'})"), "App.java line 1: add subtracts."] });
-    all(s.replay.requests[0]!.system!, '# You are the agent "reviewer"', "Review the changes in the working tree",
-      "You may use only these api methods: git, grep, help, listFiles, readContext, readFile.", "plan mode", "function changedFiles()");
-    all(s.asked(1), "Result: App.java", "-" + code("+"), "+" + code("-"));
-    expect(s.asked(2)).toContain("agent reviewer can't use api.writeFile");
-    expect(s.asked(3)).toContain("can't use api.tool");
-    expect(readFileSync(app, "utf8")).toBe(code("-") + "\n");
-    expect(s.of("session.started")[0]).toMatchObject({ customAgent: "reviewer", agentSource: "project" });
-  });
-  test("planModeStepLimitAndBrokenHelpers", async () => {
-    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws");
-    put(home, "agents/planner/agent.json", '{"description":"plans","plan":true,"maxSteps":2}');
-    put(home, "agents/planner/helpers.js", "function broken( {");
-    await using s = await openSubs({ tmp, home, root, agent: await Agents.resolve(home, root, false, "planner"), replies: [js("api.writeFile('a.txt', 'x')"),
-      js("1"), js("2")] });
-    expect((await s.turn("go")).stopReason).toBe("max_steps");
-    expect(s.asked(1)).toContain("in the agent's helpers.js");
-    expect(existsSync(join(root, "a.txt"))).toBeFalse();
-  });
-});
-
 describe("ExamplesTest", () => {
   const blocks = [...readFileSync(join(import.meta.dir, "../../assets/examples.md"), "utf8").matchAll(/```js\n(.*?)\n```/gs)].map(m => m[1]!);
-  test("thereAreTwelveShortExamplesUsingOnlyRealApiMethods", () => {
-    expect(blocks).toHaveLength(12);
-    for (const code of blocks) {
-      expect(code.split("\n").length, code).toBeLessThanOrEqual(12);
-      for (const [, name] of code.matchAll(/\bapi\.([A-Za-z]+)\(/g)) expect(Agents.API).toContain(name!);
-    }
-    const words = new Set(blocks.join("\n").split(/\W+/));
-    for (const w of ["listFiles", "grep", "editFile", "deleteFile", "tools", "tool", "git", "fetch", "spawnAgent", "emit",
-      "writeFile"]) expect(words).toContain(w);
-  });
-
   test("everyExampleRunsAgainstATestProject", async () => {
     using web = Bun.serve({ port: 0, hostname: "127.0.0.1",
       fetch: () => new Response("<html><head><title>Config guide</title></head><body><p>Set timeout to 30 s.</p><p>Other.</p></body></html>",

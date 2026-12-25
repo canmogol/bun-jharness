@@ -1,3 +1,4 @@
+import { Breath } from "../events/slices.ts";
 import { appendFileSync } from "node:fs";
 import type { CacheTtl } from "../config/modelprofiles.ts";
 import { DEFAULT_SUMMARY_TOKENS } from "../config/modelprofiles.ts";
@@ -76,7 +77,9 @@ export class ReplayProvider extends ModelProvider {
     for (const t of withEnds(thinking)) publish("model.thinking_delta", { text: t });
     // Line by line, so that who reads it sees more than one delta, as with a real model.
     const pause = Math.min(Math.max(n("deltaMs"), 0), MAX_DELTA_MS);
+    const breath = new Breath();
     for (const [i, t] of withEnds(text).entries()) {
+      await breath.take();
       if (i > 0) try { await sleep(SYSTEM, pause, o.cut.signal); } catch (e) { fail(e as ModelException); }
       publish("model.delta", { text: t });
       onDelta(t);

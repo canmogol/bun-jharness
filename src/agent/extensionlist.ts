@@ -96,7 +96,8 @@ export async function extensionNames(s: Session, kind: string): Promise<string[]
 
 /** One extension, or null when there is none with that name. */
 export async function extension(s: Session, kind: string, name: string): Promise<ExtensionDetail | null> {
-  const short = (prefix: string): string => name.replace(new RegExp(`^/?${prefix}-`), ""), base = (scope: Scope): string => scope === "user" ? s.home : s.workspace;
+  const short = (prefix: string): string => name.replace(new RegExp(`^/?${prefix}-`), ""), base = (scope: Scope): string => scope === "user" ?
+    s.home : s.workspace;
   const detail = (title: string, description: string, path: string, files: readonly ExtensionFile[], tools: ExtensionDetail["tools"] = []): ExtensionDetail =>
     ({ title, description, path, files, tools });
   switch (kind) {
@@ -106,7 +107,8 @@ export async function extension(s: Session, kind: string, name: string): Promise
     }
     case "commands": {
       const c = (await s.commands()).commands.get(short("c"));
-      return c ? detail("/c-" + c.name, c.description || `(${c.kind})`, shown(c.source, "commands") + c.file, filesIn(base(c.source), c.source, "commands", null, [c.file], c.kind)) : null;
+      return c ? detail("/c-" + c.name, c.description || `(${c.kind})`, shown(c.source, "commands") + c.file,
+        filesIn(base(c.source), c.source, "commands", null, [c.file], c.kind)) : null;
     }
     case "agents": {
       const f = (await find(s.home, s.workspace, s.trusted)).find(f => f.name === name && !f.ignored);

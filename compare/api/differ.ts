@@ -27,7 +27,8 @@ for (const [i, a] of own.entries()) {
   changes += a.filter((l: string) => /^! .* (file\.changed|folder\.deleted|code\.applied) /.test(l)).length;
   if (q.expect) {
     expected++;
-    const wrong = [["java", b], ["bun", a]].flatMap(([side, lines]) => (lines as string[]).some(l => new RegExp(q.expect[side as string].replace(/[(){}[\]]/g, "\\$&")).test(l)) ? []
+    const wrong = [["java", b], ["bun", a]].flatMap(([side, lines]) => (lines as string[]).some(l => new RegExp(q.expect[side as string].replace(/[(){}[\]]/g,
+      "\\$&")).test(l)) ? []
       : [`${side as string} doesn't say ${q.expect[side as string]}: ${JSON.stringify((lines as string[]).filter(l => l.startsWith("= "))).slice(0, 500)}`]);
     if (wrong.length > 0) {
       unexpected++;

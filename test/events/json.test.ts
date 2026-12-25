@@ -1,9 +1,18 @@
 // Jackson's ways, which 0.0.4's files and messages have; compare/events asks Jackson itself.
 import { describe, expect, test } from "bun:test";
 import { double, parse, parseExact, parseObject, plain, utf8, write, writing } from "../../src/events/json.ts";
+import { Gen } from "../support/gen.ts";
 import { atOnce, CHUNK } from "../../src/events/slices.ts";
 
 describe("Json", () => {
+  test("control characters are written with capitals, after any number of backslashes", () => {
+    const short: Record<string, string> = { "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" }, parts = ["\\", "u001b", "\x1b", "\x0b", "\x1a", "\0", "a", '"', "\n", "\x1f", "😀", "u001"];
+    const plainly = (s: string): string => `"${s.replace(/["\\\0-\x1f]/g, c => short[c] ?? "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))}"`, g = new Gen(5);
+    for (let i = 0; i < 3000; i++) {
+      const s = Array.from({ length: g.below(12) }, () => g.of(parts)).join("");
+      expect(write(s)).toBe(plainly(s));
+    }
+  });
   test("reads the first value and ignores what follows", () => {
     expect(parse('{"a":1} trailing')).toEqual({ a: 1 });
     expect(parse('1 "x"')).toBe(1);

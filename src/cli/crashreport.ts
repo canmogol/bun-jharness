@@ -1,4 +1,5 @@
-// Local crash reports (spec 021 AC-08): a text file for each crash in ~/.jharness/crash/, folder 0700 and file 0600, never sent anywhere. Of the events only the
+// Local crash reports (spec 021 AC-08): a text file for each crash in ~/.jharness/crash/, folder 0700 and file 0600, never sent anywhere. Of the events only
+// the
 // time, turn and type of the last ones go in, never a body.
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { arch, release, type } from "node:os";
@@ -30,9 +31,11 @@ function recent(log: string | null): string[] {
   }).slice(-RECENT);
 }
 /** The error, its stack and what caused it. */
-export const trace = (e: unknown): string => e instanceof Error ? `${stack(e)}\n${e.cause === undefined ? "" : "Caused by: " + trace(e.cause)}` : String(e) + "\n";
+export const trace = (e: unknown): string => e instanceof Error ? `${stack(e)}\n${e.cause === undefined ? "" : "Caused by: " + trace(e.cause)}` : String(e) +
+  "\n";
 /** Bun leaves the name and message out of a stack at times. */
-const stack = (e: Error): string => { const said = `${e.name}: ${e.message}`, s = e.stack ?? ""; return s.startsWith(e.name) ? s : s === "" ? said : `${said}\n${s}`; };
+const stack = (e: Error): string => { const said = `${e.name}: ${e.message}`, s = e.stack ?? ""; return s.startsWith(e.name) ? s : s === "" ?
+  said : `${said}\n${s}`; };
 /** TypeError: message, on one line. */
 export function summary(e: unknown): string {
   if (!(e instanceof Error)) return String(e).split("\n", 1)[0]!;

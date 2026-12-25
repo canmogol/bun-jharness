@@ -29,11 +29,13 @@ export const ENVELOPE = ["id", "ts", "session", "agent", "turn", "source", "type
 export const toJson = ({ id, ts, session, agent, turn, source, type, level, body }: Event): Fields =>
   ({ id, ts, session, agent, turn, source, type, level, ...body });
 /** The event as its line in the log. */
-export function toLine(e: Event): string {
+export const toLine = (e: Event): string => write(exact(e));
+/** What that line says, for `writing`. */
+export function exact(e: Event): ReadonlyMap<string, unknown> {
   // A Map, as an object would put a body's field named "1" before the envelope.
   const all = new Map<string, unknown>([...ENVELOPE.map((k): [string, unknown] => [k, e[k]]), ...Object.entries(e.body)]);
   if (e.source === "host") for (const [k, v] of all) if (DOUBLES.has(k) && typeof v === "number") all.set(k, new Num(double(v), false));
-  return write(all);
+  return all;
 }
 
 /** A session id (D-070): s-, the UTC start time to the second, and 4 random hex characters, such as s-2026-11-24T105226Z-18a9. */

@@ -49,7 +49,8 @@ export async function main(args: readonly string[]): Promise<never> {
 const colors = (): boolean => (process.stdout.isTTY ?? false) && !Environment.get("NO_COLOR") && Environment.get("TERM") !== "dumb";
 
 /** A failure of the user's files, settings or disk, which has a message for them; anything else is a mistake of ours. */
-const isTheirs = (e: unknown): e is Error => e instanceof ConfigError || e instanceof Error && (e.constructor === Error || typeof (e as { code?: unknown }).code === "string");
+const isTheirs = (e: unknown): e is Error => e instanceof ConfigError || e instanceof Error &&
+  (e.constructor === Error || typeof (e as { code?: unknown }).code === "string");
 
 export async function run(args: readonly string[], p: Program): Promise<number> {
   const { out, err, color = colors() } = p, c = parse(args);
@@ -95,7 +96,7 @@ class Main {
       if (e instanceof Ended) return ending?.code || 1;
       if (!isTheirs(e)) return this.#crashed(e);
       say(Safe.text(e.message));
-      if (this.o.debug) this.p.err.write(Safe.text(Crash.trace(e)));
+      if (this.o.debug && !(e instanceof ConfigError)) this.p.err.write(Safe.text(Crash.trace(e)));
       if (format !== "text") this.p.out.write(jsonLine(startFailed(e.message)));
       return ending?.code || 2;
     } finally {
@@ -126,11 +127,13 @@ class Main {
     this.#session = s;
     try {
       if (ignored.length > 0) s.bus.publish(ofMain(0), "settings.ignored", { keys: ignored, reason });
-      if (changed.length > 0) s.bus.publish(ofMain(0), "tools.project_ignored", { reason: "headless runs can't ask about changed project tools", tools: changed });
+      if (changed.length > 0) s.bus.publish(ofMain(0), "tools.project_ignored", { reason: "headless runs can't ask about changed project tools",
+        tools: changed });
       opened = true;
       try {
         await p.afterOpen?.(s, (e, where) => this.#beside(e, where));
-        return await headless(s, { prompt, format, debug: o.debug, maxCost: o.maxCost ?? null, out: p.out, err: p.err, before, ended: () => ending?.code ?? 0 });
+        return await headless(s, { prompt, format, debug: o.debug, maxCost: o.maxCost ?? null, out: p.out, err: p.err, before,
+          ended: () => ending?.code ?? 0 });
       } catch (e) {
         if (e instanceof ConfigError || typeof (e as { code?: unknown }).code === "string") throw e;
         return this.#crashed(e);
@@ -142,10 +145,14 @@ class Main {
     const { resume, fork } = this.o;
     return resume === undefined && fork === undefined ? null : { state: await find(this.#home, workspace, resume ?? fork!), fork: fork !== undefined };
   }
-  /** The user's, the project's and the command line's settings (D-043), and the custom agent, whose model profile counts unless --model names another (D-032). */
+  /**
+   * The user's, the project's and the command line's settings (D-043), and the custom agent, whose model profile counts unless --model names another (D-032).
+   */
   async #settings(workspace: string, trusted: boolean): Promise<{ agent: AgentDefinition | null; layered: Layered }> {
-    const { o } = this, agent = o.agent === undefined ? null : await agentNamed(this.#home, workspace, trusted, o.agent), model = o.model ?? agent?.model ?? undefined;
-    const layered = layers(this.#home, workspace, trusted, { ...model !== undefined && { model }, ...o.offline && { offline: true }, ...o.mode !== undefined && { permissions: { mode: o.mode } } });
+    const { o } = this, agent = o.agent === undefined ? null : await agentNamed(this.#home, workspace, trusted, o.agent),
+      model = o.model ?? agent?.model ?? undefined;
+    const layered = layers(this.#home, workspace, trusted, { ...model !== undefined && { model }, ...o.offline && { offline: true }, ...o.mode !== undefined &&
+      { permissions: { mode: o.mode } } });
     // Spec 206 (D-235): every profile's requests and responses, and the reviewer's, go to the body log in this run.
     return { agent, layered: o.logModelBodies ? { ...layered, settings: { ...layered.settings, models: layered.settings.models.logAllBodies() } } : layered };
   }
