@@ -115,7 +115,7 @@ export function withoutUserInfo(url: string): string {
     at = url.lastIndexOf("@", slash < 0 ? url.length : slash);
   return at >= start ? url.slice(0, start) + url.slice(at + 1) : url;
 }
-export const basic = (token: string): string => Buffer.from("x-access-token:" + token).toString("base64");
+export const basic = (token: string): string => Buffer.from(`x-access-token:${token}`).toString("base64");
 
 /** Result as the JSON string api.git returns; with `hint`, how the user fixes the failure (spec 134). */
 export const toJson = (r: ProcessResult, hint: string | null = null): string =>
