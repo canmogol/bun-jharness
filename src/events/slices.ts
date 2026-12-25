@@ -99,3 +99,12 @@ export class Meter {
     return true;
   }
 }
+/** For a loop that awaits what may be there already: `take` gives others a turn, and timers with them, once a slice is over. */
+export class Breath {
+  #since = performance.now();
+  async take(): Promise<void> {
+    if (performance.now() - this.#since <= SLICE_MS) return;
+    await new Promise<void>(r => { setImmediate(r); });
+    this.#since = performance.now();
+  }
+}

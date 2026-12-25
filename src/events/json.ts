@@ -159,6 +159,10 @@ export const utf8 = (s: string): Buffer => Buffer.from(s.isWellFormed() ? s : s.
 const VALUES = "(JSON String, Number, Array, Object or token 'null', 'true' or 'false')";
 /** As Character.isJavaIdentifierStart and isJavaIdentifierPart, for one UTF-16 unit. */
 const START = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}]$/u, PART = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Mn}\p{Mc}\p{Nd}\p{Cf}\0-\x08\x0e-\x1b\x7f-\x9f]$/u;
+/** What next() passes over; a pattern takes a tenth of the time of a loop where megabytes of it come. */
+const SPACE = /[ \n\r\t]*/y;
+/** The longest name that is read character by character, as one with escaped surrogates is, in one go; Jackson reads none over 50,000. */
+const MAX_SLOW_NAME = 80_000;
 const NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
 
 /** The first JSON value in a text, by Jackson's rules and with its messages (ReaderBasedJsonParser 2.23). */
@@ -188,7 +192,10 @@ export function* parsing(text: string): Generator<void, Exact> {
       const c = text[i++];
       if (c === undefined) return "";
       if (c > " ") return c === "/" ? odd(c, "maybe a (non-standard) comment? (not recognized as one since Feature 'ALLOW_COMMENTS' not enabled for parser)") : c;
-      if (c !== " " && c !== "\n" && c !== "\r" && c !== "\t")
+      if (c === " " || c === "\n" || c === "\r" || c === "\t") {
+        const after = text[i];
+        if (after !== undefined && after <= " ") { SPACE.lastIndex = i; SPACE.exec(text); i = SPACE.lastIndex; }
+      } else
         fail(`Illegal character (${show(c)}): only regular white space (\\r, \\n, \\t) is allowed between tokens${
           c === "\x1e" ? " (consider enabling `JsonReadFeature.ALLOW_RS_CONTROL_CHAR` to allow use of Record Separators (\\u001E))" : ""}`);
     }
@@ -265,6 +272,7 @@ export function* parsing(text: string): Generator<void, Exact> {
         }
       }
       out += c;
+      if (name && out.length > MAX_SLOW_NAME) fail(`a name with escaped surrogates is over ${MAX_SLOW_NAME} characters`);
     }
   }
   function escape(): string {

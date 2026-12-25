@@ -132,3 +132,34 @@ export const macAt = {
     return names;
   },
 };
+
+let usage: ReturnType<typeof openUsage> | null = null;
+function openUsage() {
+  const { symbols: c } = dlopen("/usr/lib/libSystem.B.dylib", {
+    proc_listpids: { args: ["u32", "u32", "ptr", "i32"], returns: "i32" },
+    proc_pid_rusage: { args: ["i32", "i32", "ptr"], returns: "i32" },
+    mach_timebase_info: { args: ["ptr"], returns: "i32" },
+  });
+  const t = new Uint32Array(2);
+  c.mach_timebase_info(ptr(t));
+  return { c, nanos: t[0]! / t[1]! };
+}
+/** What macOS says of other processes, without starting one. */
+export const macProcess = {
+  /** The processes that `pid` started and that still run. */
+  children(pid: number): number[] {
+    const PROC_PPID_ONLY = 6, { c } = usage ??= openUsage();
+    for (let room = 256; ; room *= 4) {
+      const pids = new Int32Array(room), n = Math.max(0, c.proc_listpids(PROC_PPID_ONLY, pid, ptr(pids), pids.byteLength)) / 4;
+      if (n < room || room > 100_000) return [...pids.subarray(0, n)].filter(p => p > 0);
+    }
+  },
+  /** Bytes resident and CPU time in milliseconds, or null when there is no such process. */
+  usage(pid: number): { resident: number; cpu: number } | null {
+    // struct rusage_info_v0: uint8_t ri_uuid[16], then uint64_t: user and system time in units of the machine's clock, and as the 7th
+    // the resident size.
+    const { c, nanos } = usage ??= openUsage(), info = new BigUint64Array(14);
+    if (c.proc_pid_rusage(pid, 0, ptr(info)) !== 0) return null;
+    return { resident: Number(info[8]), cpu: Number(info[2]! + info[3]!) * nanos / 1e6 };
+  },
+};
