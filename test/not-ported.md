@@ -15,3 +15,4 @@
 | `SessionViewerTest.everyPageFileIsInTheNativeResourceList` | The page's files are imports, so a missing one fails the build |
 | `ModelHelperTest.theStartingThreadLivesAsLongAsTheHelper` | bubblewrap's `--die-with-parent` follows the thread that started it, and there is one thread, which lives as long as the program |
 | `LocalReviewerTest.theScriptShortensTheSameWay` | `scripts/helper-cases.py` measures the model with the original and isn't here; `compare/net` compares the shortening with the original's |
+| `ApiContractTest.nativeMetadataListsEveryHostMethod` | Nothing is found by reflection, so there is no list for a native build |
