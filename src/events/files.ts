@@ -1,5 +1,7 @@
 // The few java.nio.file.Files calls the module needs. The checks never throw, as in Java.
-import { lstatSync, readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const stat = (p: string, follow: boolean): BigIntStats | null => {
   try { return (follow ? statSync : lstatSync)(p, { bigint: true }); }
@@ -21,6 +23,13 @@ export function fileKey(p: string): string | null {
   return s && `${s.dev}:${s.ino}`;
 }
 export const isNotFound = (e: unknown): boolean => (e as NodeJS.ErrnoException | null)?.code === "ENOENT";
+/** The name a folder keeps for the entry that `name` finds in it: another case of it where the file system ignores case. */
+export function nameOnDisk(dir: string, name: string): string {
+  const names = readdirSync(dir), key = (n: string): string => { const s = stat(join(dir, n), false); return s ? `${s.dev}:${s.ino}` : ""; };
+  return names.includes(name) ? name : names.find(n => n.toLowerCase() === name.toLowerCase() && key(n) === key(name)) ?? name;
+}
+/** Java's java.io.tmpdir: /tmp whatever TMPDIR says, but on macOS the user's own, as TMPDIR names it there. */
+export const tempFolder = (): string => process.platform === "darwin" ? tmpdir() : "/tmp";
 
 const REASONS: Record<string, string> = {
   EACCES: "Permission denied", EBADF: "Bad file descriptor", EDQUOT: "Disk quota exceeded", EEXIST: "File exists", EFBIG: "File too large", EIO: "Input/output error",

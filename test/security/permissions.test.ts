@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { EventBus, type Event } from "../../src/events/bus.ts";
@@ -10,7 +10,9 @@ import {
 import { ProjectRules, ruleFor } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
-import { chmod, dir, exists, file, link, mode, temp } from "../support/help.ts";
+import { chmod, cleanUp, dir, exists, file, link, mode, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 let t: string, home: string, ws: string, bus: EventBus, events: Event[], asked: Operation[];
 beforeEach(() => {
