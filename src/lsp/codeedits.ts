@@ -181,7 +181,8 @@ export class CodeEdits {
       throw new Failed(label(config) + " doesn't list a file's symbols (documentSymbolProvider); give line and column instead");
     const r = await ask(srv, "textDocument/documentSymbol", { textDocument: { uri: uri(file) } }), names = new Set<string>();
     const found = await inSlices(symbols(r, file, symbol, names)), [start] = found;
-    if (start === undefined) {
+    // Not by its start, which a careless server may leave out.
+    if (found.length === 0) {
       const known = names.size === 0 ? "" : ` (its symbols: ${[...names].join(", ")})`;
       throw new Failed(`no symbol ${symbol} in ${rel}${known}; give line and column instead${loaded ? "" : this.#notLoaded(srv)}`);
     }
