@@ -88,3 +88,19 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A model's stream that breaks off | "broke: IOException closed", whatever happened | The reason, such as "Connection reset" | It says more |
 | An error without a message, over 4 KB | Shown whole | Its first 4 KB | It goes into the log and onto the screen |
 | A model server's list of over 10,000 models or loaded instances | Searched to its end | The first 10,000 are | One thread |
+| MCP and language servers: one that doesn't read what it is sent | The call, the step or the request waits for ever | It ends at its time limit | No fault may hang a turn |
+| An MCP server's list of tools | Up to 50 pages of 8 MB each | The first 10,000 tools; over 8 MB in all, the server isn't available and says why | Nothing may fill the memory |
+| MCP and language servers: an error's text over 64 KB | Whole | Its first 64 KB | It goes into the log and to the model |
+| An MCP server's error whose message is a number with the server's secret in it, such as `7.3519024` | Shown | `***` | Security |
+| MCP: what is wrong with an answer that isn't HTTP | Java's words | JHarness's own client's | Another client |
+| MCP: the end of the session while a server starts | It goes on until its time limit | It ends at once | No process is left behind |
+| A language server with `network: true` that sends the proxy's password back | Shown | `***` | Security: an MCP server's was hidden already |
+| A language server that publishes without end | Every diagnostic is kept | 10,000 for a file, and of files that aren't open the latest 10,000 files or 100,000 diagnostics at most; a message is read to its first 64 KB, a source or a code has 200 characters | Nothing may fill the memory |
+| A language server that asks by itself to edit files, again and again | `code.refused` each time | For its first 100 | Nothing may fill the log |
+| A language server that asks for more than 10 edits during a command | The later ones are refused in their turn | At once | They needn't wait in memory while the user is asked |
+| `api.code`: a URI over 12 KB from a server, or a path over 4,096 bytes | Looked at, however long that takes | Refused: "isn't a file: URI", "File name too long" | One thread; there is no such file |
+| `api.code` rename: a name over 1,000 characters | In the title, and searched for | "the symbol", and the note says to search for the old name | One thread |
+| `api.code`: a server's column near 2^31 | Wraps when the line's start is added: refused with a misleading reason | The line's end, as for any column past it | They are JavaScript numbers |
+| `api.code` actions: the diagnostics of one action; the lines when a name has many symbols in a file | All of them | The first 100; the first 20 and how many more | Neither the model nor one thread has use for a million |
+| `api.code`: a language server that doesn't take the text after an edit of its command within `request` | The command waits for ever | The edit stays applied, and the command's later ones are refused | They would be made for the text before, and garble the file |
+| `api.code`: a language server that sends another edit of the same file before it has the text that the one before left, without a version | Applied to the new text, whatever it was made for | Refused, and `code.refused` says so. With the right version, or for other files, it is applied | It would garble the file without a word |
