@@ -30,6 +30,17 @@ describe("agents side by side", () => {
       expect([undone.done, text(fx.path("f.txt")).startsWith("one\n")]).toEqual([true, true]);
     }
   }, 60_000);
+  test("/undo knows whole files that two agents write at once as the agents' own", async () => {
+    const checkpoints = fx.checkpoints(), a = agent("main", { checkpoints }), b = agent("sub-1", { checkpoints });
+    for (let i = 0; i < 40; i++) {
+      // The one is recorded in many turns of the event loop, in which the other would get in.
+      const long = "long\n".repeat(400_000);
+      fx.write("f.txt", "before");
+      const all = await Promise.all([a("writeFile", "f.txt", long), b("writeFile", "f.txt", i % 2 === 0 ? "short" : long + i)]);
+      expect(all.map(r => r.error)).toEqual([undefined, undefined]);
+      expect([(await checkpoints.restore(0, false)).done, text(fx.path("f.txt"))]).toEqual([true, "before"]);
+    }
+  }, 60_000);
   test("two moves to one name don't lose a file", async () => {
     const a = agent("main", { checkpoints: fx.checkpoints() }), b = agent("sub-1", { checkpoints: fx.checkpoints() });
     for (let i = 0; i < 30; i++) {

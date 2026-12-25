@@ -71,8 +71,8 @@ export class Call {
     summary = shown(summary);
     const ended = async (status: Status, result: string | null, error: string | null, more: Fields = {}): Promise<void> => {
       this.publish("api.call", { api, status, summary, ...more });
-      // Not in the name of a run that is over; the event says how the call ended. These hooks only watch: one that fails changes nothing that was done.
-      if (hooks && !this.signal.aborted) await this.asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
+      // These hooks only watch: one that fails changes nothing that was done, and none runs in the name of a run that is over.
+      if (hooks) await this.asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
     };
     if (hooks) {
       // Before the gate, so that a blocked call asks nobody (spec 034).

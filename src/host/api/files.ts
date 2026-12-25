@@ -197,21 +197,34 @@ export async function grep(c: Call, query: string | null): Promise<Answer> {
   });
 }
 
-const MAX_CONTEXT = 200;
-/** The first names in the workspace that aren't hidden, a folder's with a "/". The root may have any number, so only those that could be among them are asked about. */
-async function first(c: Call, most: number): Promise<string[]> {
-  const out: string[] = [], turn = pacer();
-  for (const n of await readdir(c.root)) {
+const MAX_CONTEXT = 200, RUN = 1000;
+/** All names in order. A folder may have any number, so they are sorted in runs, and merged only as far as someone asks. */
+async function* inOrder(names: readonly string[]): AsyncGenerator<string> {
+  const runs: string[][] = [], turn = pacer();
+  for (let i = 0; i < names.length; i += RUN) {
     await turn();
-    // The "/" only moves a name back.
-    if (out.length === most && n > out.at(-1)! || c.s.files.hidden(n)) continue;
-    const shown = F.isDirectory(P.resolve(c.root, n)) ? n + "/" : n;
-    let at = out.length;
-    while (at > 0 && out[at - 1]! > shown) at--;
-    out.splice(at, 0, shown);
-    if (out.length > most) out.pop();
+    // Backwards, as the next one is taken off the end.
+    runs.push(names.slice(i, i + RUN).sort().reverse());
   }
-  return out;
+  for (;;) {
+    await turn();
+    let least: string[] | null = null;
+    for (const r of runs) if (r.length > 0 && (least === null || r.at(-1)! < least.at(-1)!)) least = r;
+    if (least === null) return;
+    yield least.pop()!;
+  }
+}
+/** The first names in the workspace that aren't hidden, a folder's with a "/". */
+async function first(c: Call, most: number): Promise<string[]> {
+  const out: string[] = [];
+  for await (const n of inOrder(await readdir(c.root))) {
+    // The "/" moves a name back, past "a-b" for "a", and never forward.
+    if (out.length >= most && n > out[most - 1]!) break;
+    if (c.s.files.hidden(n)) continue;
+    out.push(F.isDirectory(P.resolve(c.root, n)) ? n + "/" : n);
+    out.sort();
+  }
+  return out.slice(0, most);
 }
 /** The names that Java gives systems and processors. */
 const OS: Record<string, string> = { linux: "Linux", darwin: "Mac OS X" }, ARCH: Record<string, string> = { x64: "amd64", arm64: "aarch64" };
