@@ -13,3 +13,4 @@
 | `BodyLogTest.anInterruptedCallerStillGetsItsLineWrittenAndKeepsTheInterrupt` | The same; that a cancelled response is written is in `BodyLogTest` here |
 | `VersionTest.theModulesKeepTheirInternalVersion` | There are no Maven modules |
 | `SessionViewerTest.everyPageFileIsInTheNativeResourceList` | The page's files are imports, so a missing one fails the build |
+| `ModelHelperTest.theStartingThreadLivesAsLongAsTheHelper` | bubblewrap's `--die-with-parent` follows the thread that started it, and there is one thread, which lives as long as the program |
