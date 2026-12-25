@@ -82,8 +82,16 @@ function make(s: Step): void {
     case "hard": fs.linkSync(join(base, s.to!), p); break;
     case "fifo": exec(base, ["/usr/bin/mkfifo", p]); break;
     case "rm": wipe(p); break;
-    // As Java moves: no folder that may not be written.
-    case "mv": if (fs.lstatSync(p).isDirectory()) fs.accessSync(p, fs.constants.W_OK); fs.renameSync(p, join(base, s.to!)); break;
+    // As Java moves: no folder that may not be written, and one replaces a file.
+    case "mv": {
+      const to = join(base, s.to!), old = fs.lstatSync(to, { throwIfNoEntry: false });
+      if (fs.lstatSync(p).isDirectory()) {
+        fs.accessSync(p, fs.constants.W_OK);
+        if (old && !old.isDirectory()) fs.unlinkSync(to);
+      }
+      fs.renameSync(p, to);
+      break;
+    }
     case "chmod": fs.chmodSync(p, [...s.bits!].reduce((n, c, i) => c === "-" ? n : n | 1 << 8 - i, 0)); break;
     case "git": exec(ws, [GIT.path, ...s.args!]); break;
   }

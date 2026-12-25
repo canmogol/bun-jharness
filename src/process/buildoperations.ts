@@ -274,8 +274,11 @@ export class BuildOperations {
     const o = op(d, req), values = await this.#values(d, o, req), dir = this.dir(d, req), argv = this.#argv(d, o, values, null, []), exe = this.executable(d,
       dir);
     this.#timeout(req);
-    const serves = d.serves.get(o) ?? null, port = typeof serves !== "string" ? serves : values.has(serves) ? Number(values.get(serves)) : null;
-    return { def: d, exe, dir, values, argv, port };
+    return { def: d, exe, dir, values, argv, port: this.#portOf(d, o, values) };
+  }
+  #portOf(d: ToolDefinition, o: string, values: ReadonlyMap<string, unknown>): number | null {
+    const serves = d.serves.get(o) ?? null;
+    return typeof serves !== "string" ? serves : values.has(serves) ? Number(values.get(serves)) : null;
   }
   /**
    * Checks a request as `check` does and gives what its question shows. The definition, the program, the folder and the arguments come along: a file may be
@@ -572,8 +575,8 @@ export class BuildOperations {
   }
   /** Spec 093, 096: the port a request's operation serves: fixed, or its port field's value or default; null if none. */
   async port(tool: string, req: Fields): Promise<number | null> {
-    const d = this.definition(tool), s = d.serves.get(op(d, req)) ?? null;
-    return typeof s !== "string" ? s : (await this.#plan(d, req)).port;
+    const d = this.definition(tool), o = op(d, req);
+    return this.#portOf(d, o, typeof d.serves.get(o) === "string" ? await this.#values(d, o, req) : new Map());
   }
   /**
    * Spec 093: what the approval question adds for an operation that serves a port in the background, or null. On macOS, Seatbelt can't keep a server that
