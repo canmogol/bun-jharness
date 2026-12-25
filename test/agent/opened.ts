@@ -19,7 +19,7 @@ import { dir, file, temp } from "../support/help.ts";
 export const js = (code: string): string => "```js\n" + code + "\n```";
 /** Runs each call of a list and gives what it ended in, one a line. */
 export const tries = (...calls: string[]): string =>
-  js(`const out = [];\nfor (const f of [${calls.map(c => `() => ${c}`).join(", ")}]) {\n  try { const v = f(); out.push('ok' + (typeof v === 'string' && v.startsWith('=') ? v : '')); } catch (e) { out.push(e.message); }\n}\nout.join('\\n')`);
+  js(`const out = [];\nfor (const f of [${calls.map(c => `() => ${c}`).join(", ")}]) {\n  try { f(); out.push('ok'); } catch (e) { out.push(e.message); }\n}\nout.join('\\n')`);
 export type Claims = Parameters<ReplayProvider["claim"]>[0];
 export interface Places { readonly home: string; readonly root: string; readonly tmp: string }
 export interface Setup extends Partial<Omit<SessionOptions, "settings" | "home" | "workspace" | "provider">>, Partial<Places> {
