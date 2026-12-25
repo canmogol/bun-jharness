@@ -8,7 +8,7 @@ import type { BodyLog, Exchange } from "../events/bodylog.ts";
 import { NONE as NOT_LOGGED, MAX_BODY } from "../events/bodylog.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
 import { SYSTEM, type HostClock } from "../events/clock.ts";
-import { JsonError, parse, writing, type Fields } from "../events/json.ts";
+import { JsonError, parse, parseExact, write, writing, type Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
 import { inSlices } from "../events/slices.ts";
 import { ConnError, header, type Header } from "../net/conn.ts";
@@ -42,6 +42,8 @@ class Stalled extends Error {}
 export const SWITCHED = "stopped waiting to retry: switched to another model";
 /** The most of an error's body that is read for its message. */
 const ERROR_HEAD = 4096;
+/** An error body that has no message, as the user reads it: with its numbers as they came, and only its start when it is long. */
+export const shown = (text: string): string => text.length <= ERROR_HEAD ? write(parseExact(text)) : text.slice(0, ERROR_HEAD) + "…";
 
 export abstract class HttpProvider extends ModelProvider {
   readonly #http: HttpClient = client();
@@ -51,6 +53,9 @@ export abstract class HttpProvider extends ModelProvider {
   readonly #offline: boolean;
   #cut = new AbortController();
   #cancelled = false;
+  #closed = false;
+  /** Cuts off the question for the model's context, which is no part of a call: one may be under way. */
+  #asking: AbortController | null = null;
   /** Spec 171: ends the retry wait that is under way; its answer says whether the request goes on. */
   #endWait: ((goOn: boolean) => void) | null = null;
   #pausing = false;
@@ -86,8 +91,8 @@ export abstract class HttpProvider extends ModelProvider {
   abstract body(req: ChatRequest): Fields;
   /** Reads the event stream; `delta` gets each part of the reply, `thinking` each part of the thinking. */
   abstract parse(body: AsyncIterable<Uint8Array>, delta: OnDelta, thinking: OnDelta, req: ChatRequest): Promise<ChatReply>;
-  /** The message from an error body. */
-  abstract errorMessage(body: unknown): string;
+  /** The message from an error body, whose text is `text`. */
+  abstract errorMessage(body: unknown, text: string): string;
   /** Asks the server for the model's context. */
   protected abstract probe(o: Probe.Asking): Promise<Probe.Found | null>;
   /** What the user reads of the context window: what the server reported and the profile sets, or that nothing is known. */
@@ -115,6 +120,7 @@ export abstract class HttpProvider extends ModelProvider {
     this.#cancelled = true;
     this.#endWait?.(false);
     this.#cut.abort(new Cancelled("cancelled"));
+    this.#asking?.abort(new Cancelled("cancelled"));
   }
   override get retrying(): boolean { return this.#pausing && !this.#abandoned && !this.#cancelled; }
   override abandonRetry(): boolean {
@@ -123,8 +129,13 @@ export abstract class HttpProvider extends ModelProvider {
     this.#endWait?.(false);
     return true;
   }
-  /** Spec 169: a call in flight fails, and none should be. */
-  override close(): void { this.#cut.abort(new ConnError("closed")); }
+  /** Spec 169: a call in flight fails, and none should be. Nothing is sent any more. */
+  override close(): void {
+    this.#closed = true;
+    this.#endWait?.(true);
+    this.#cut.abort(new ConnError("closed"));
+    this.#asking?.abort(new Cancelled("closed"));
+  }
 
   /** Spec 171: the host and port of baseUrl, which names the server to the user; never the path or a user part. */
   get #server(): string {
@@ -156,7 +167,7 @@ export abstract class HttpProvider extends ModelProvider {
         tried = n;
         if (this.#cancelled) throw new ModelException("interrupted");
         const gaveUp = n > 1 ? ` (gave up after ${n} attempts)` : "";
-        if (!f.retryable || n >= attempts) throw new ModelException(f.message + gaveUp);
+        if (!f.retryable || n >= attempts || this.#closed) throw new ModelException(f.message + gaveUp);
         if (f.retryAfter !== null && f.retryAfter > retryMaxWait)
           throw new ModelException(`${f.message}; the server asks to wait ${seconds(f.retryAfter)}, longer than retryMaxWait (${seconds(retryMaxWait)})${gaveUp}`);
         const waitMs = f.retryAfter ?? backoff(n, retryMaxWait);
@@ -174,6 +185,7 @@ export abstract class HttpProvider extends ModelProvider {
           throw new ModelException(SWITCHED);
         }
         if (!waited) throw new ModelException("interrupted");
+        if (this.#closed) throw new ModelException(f.message);
       }
     } catch (e) {
       // Spec 171: with the last failed request's reason and how many attempts were made, so that the user reads what failed.
@@ -230,7 +242,7 @@ export abstract class HttpProvider extends ModelProvider {
 
   async #exchange(r: HttpRequest, ex: Exchange, id: Fields, req: ChatRequest, onDelta: OnDelta, attempt: number, cut: AbortController): Promise<ChatReply> {
     const { provider, model } = this, { baseUrl, responseTimeout } = this.profile, sent = performance.now();
-    if (this.#cancelled) throw new ModelException("interrupted");
+    if (this.#closed) cut.abort(new ConnError("closed"));
     let resp: HttpResponse;
     const stop = SYSTEM.after(responseTimeout, () => cut.abort(new TimedOut("request timed out")));
     try { resp = await this.#http.send(r, cut.signal); }
@@ -245,7 +257,7 @@ export abstract class HttpProvider extends ModelProvider {
     } finally { stop(); }
     const { status, headers } = resp;
     ex.received(status, headers);
-    this.#publish("model.response", { ...responded(resp), provider, model, attempt, status, durationMs: Math.trunc(performance.now() - sent), ...id });
+    this.#publish("model.response", { provider, model, attempt, status, durationMs: Math.trunc(performance.now() - sent), ...responded(resp), ...id });
     const watched = watch(resp.body, responseTimeout, cut);
     if (this.#offline && status === 403 && header(headers, DENIED.toLowerCase()) === "denied") {
       resp.body.close();
@@ -256,13 +268,14 @@ export abstract class HttpProvider extends ModelProvider {
     let streamed = false;
     const each = (type: "model.delta" | "model.thinking_delta", on: OnDelta): OnDelta => text => {
       if (text === "") return;
+      cut.signal.throwIfAborted();
       streamed = true;
       this.#publish(type, { text });
       on(text);
     };
     try { return await this.parse(ex.capture(watched), each("model.delta", onDelta), each("model.thinking_delta", () => {}), req); }
     catch (e) {
-      if (this.#cancelled && (e instanceof Cancelled || e instanceof ConnError)) throw new ModelException("interrupted");
+      if (this.#cancelled && (e instanceof Cancelled || e instanceof ConnError || e instanceof Stalled)) throw new ModelException("interrupted");
       // Not sent again, as a request that timed out isn't.
       if (e instanceof Stalled) throw new Failure(`no data from ${provider} at ${baseUrl} for ${seconds(responseTimeout)} (responseTimeout); the stream stalled`, "stalled", false);
       if (e instanceof ModelException && e.retryable && !streamed && !this.#cancelled) throw new Failure(e.message, "stream error", true);
@@ -283,7 +296,7 @@ export abstract class HttpProvider extends ModelProvider {
       text = Buffer.concat(parts).toString();
     } catch (e) { if (!(e instanceof ConnError || e instanceof Stalled || e instanceof Cancelled)) throw e; }
     let message: string;
-    try { message = this.errorMessage(parse(text)); }
+    try { message = this.errorMessage(parse(text), text); }
     catch (e) {
       if (!(e instanceof JsonError)) throw e;
       message = text.length > 300 ? text.slice(0, 300) + "…" : text;
@@ -304,13 +317,13 @@ export abstract class HttpProvider extends ModelProvider {
     catch (e) { if (!(e instanceof ModelException)) throw e; key = null; }
     // Without a key Anthropic isn't asked, and the first request says that it is missing.
     if (key === null && p.provider === ANTHROPIC) return null;
-    this.#cancelled = false;
-    const cut = this.#cut = new AbortController();
     let found = Probe.reported(p);
     if (found === undefined) {
-      found = await this.probe({ http: this.#http, profile: p, key, signal: cut.signal, bodies: this.#bodies, agent: this.origin().agent });
+      const { signal } = this.#asking = new AbortController();
+      if (this.#closed) this.#asking.abort(new Cancelled("closed"));
+      found = await this.probe({ http: this.#http, profile: p, key, signal, bodies: this.#bodies, agent: this.origin().agent });
       // What a cancelled lookup didn't say isn't what the server says.
-      if (!this.#cancelled) Probe.remember(p, found);
+      if (!signal.aborted) Probe.remember(p, found);
     }
     const window = Probe.window(p, found);
     this.#publish("model.context_window", {
@@ -329,6 +342,8 @@ async function* watch(body: Body, ms: number, cut: AbortController): AsyncGenera
       let b: Buffer | null;
       try { b = await body.read(); }
       finally { stop(); }
+      // What came before it was cut off is still there to be read.
+      cut.signal.throwIfAborted();
       if (b === null) return;
       yield b;
     }
@@ -353,7 +368,7 @@ const tunnelStatus = (e: Error): string | null => e.message.startsWith(TUNNEL_FA
  */
 export const retryableIo = (e: Error): boolean => !(e instanceof TimedOut) && (tunnelStatus(e)?.startsWith("5") ?? true);
 /** What the original's messages call an error; the user and scripts know these names. */
-const javaName = (e: ConnError | TimedOut): string => e instanceof TimedOut ? "HttpTimeoutException" : e.message === CONNECT_TIMED_OUT ? "HttpConnectTimeoutException"
+export const javaName = (e: ConnError | TimedOut): string => e instanceof TimedOut ? "HttpTimeoutException" : e.message === CONNECT_TIMED_OUT ? "HttpConnectTimeoutException"
   : e.kind === "refused" ? "ConnectException" : e.kind === "tls" ? "SSLHandshakeException" : "IOException";
 /**
  * Spec 163: the egress proxy's 502 when it couldn't reach the server (`jharness egress proxy: cannot reach HOST:PORT: REASON`)

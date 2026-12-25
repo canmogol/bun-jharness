@@ -62,7 +62,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | An error answer whose body stalls, when bodies aren't logged | Waits without a limit | Its status is reported after `responseTimeout` | No fault may hang a turn |
 | Esc during the question for a model's context size | "The server didn't say" is kept for the session | Asked again the next time | It wasn't the server's answer |
 | `retry-after` with a date that doesn't exist, such as 30 Feb, or `NaN` milliseconds | The nearest date; no wait | JHarness's own back-off | The header says nothing usable |
-| Token counts whose sum passes 2^31 | Negative | The sum | Java's numbers wrap |
+| Token counts and context sizes past 2^31, or whose sum is | Wrap, often to a negative number, when written as whole numbers | The largest such number; the sum | A negative count would switch compaction and prices off |
 | `api.readBytes`: charsets | All 173 of the JDK | 137: those whose characters stand alone in one or two bytes, EUC-JP, GB18030 and the UTFs. The others, such as ISO-2022-JP, Big5-HKSCS, EUC-TW and IBM's mixed ones, are "unknown charset" | Bun has no such decoders, and the JDK's code for each would have to be ported; the bytes can still be read as base64 |
 | A new file in a new folder, while another process swaps the folder above for a link | An empty folder may be made where the link leads | Nothing is made there | Security: the folder is made inside the open one, which Java can't |
 | Errors of file calls and checkpoints | At times a Java class in front (`java.nio.file.AccessDeniedException: a.txt`), `null` for a folder that isn't empty | The same without the class, `d: Directory not empty` | Another runtime |
@@ -73,3 +73,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A copy in the checkpoint folder that became a FIFO, a link or too large | A FIFO is waited on for ever, a link followed | An error that says so | One thread: nothing else would run |
 | `api.readFile` by lines: a line over 1 MB | Read to its end, so bad bytes in it are the error | The error that it is too long, or the lines before it, at once | Its end may be terabytes away |
 | Linux without `/proc` | No file can be opened | The same, with a message that says to mount `/proc` | Names in an open folder are reached through it |
+| A model's stream that breaks off | "broke: IOException closed", whatever happened | The reason, such as "Connection reset" | It says more |
+| An error without a message, over 4 KB | Shown whole | Its first 4 KB | It goes into the log and onto the screen |
+| A model server's list of over 10,000 models or loaded instances | Searched to its end | The first 10,000 are | One thread |

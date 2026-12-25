@@ -4,12 +4,15 @@ import { EventBus, main, type Event } from "../../src/events/bus.ts";
 import { parse } from "../../src/events/json.ts";
 import { ConnError } from "../../src/net/conn.ts";
 import { TimedOut } from "../../src/net/httpclient.ts";
-import { backoff, retryableIo, retryableStatus, retryAfter, unreachable } from "../../src/llm/httpprovider.ts";
+import { backoff, javaName, retryableIo, retryableStatus, retryAfter, unreachable } from "../../src/llm/httpprovider.ts";
 import { completed, MAX_CHARS } from "../../src/llm/modelevents.ts";
 import { chat, ModelException, reply, user } from "../../src/llm/modelprovider.ts";
 import { ReplayProvider } from "../../src/llm/replay.ts";
+import { asCount } from "../../src/net/jsonfields.ts";
 import * as Sse from "../../src/llm/sse.ts";
 import { ThinkSplitter } from "../../src/llm/thinksplitter.ts";
+import { longestWait } from "../support/holds.ts";
+import { Kit, OPENAI, REQ } from "./help.ts";
 
 async function* parts<T>(...all: T[]): AsyncGenerator<T> { yield* all; }
 const bytes = (...all: string[]): AsyncGenerator<Uint8Array> => parts(...all.map(s => Buffer.from(s)));
@@ -17,7 +20,7 @@ const price = (input: number, output: number, cacheRead: number, cacheWrite: num
   ({ input, output, cacheRead, cacheWrite, cacheWrite1h: 0, tiers: [], ...more });
 
 describe("SseTest", () => {
-  const lines = (...text: string[]): Promise<string[]> => Array.fromAsync(Sse.lines(parts(...text)));
+  const lines = (...text: string[]): Promise<string[]> => Array.fromAsync(Sse.lines(parts(...text))).then(l => l.flat());
   test("linesEndAtLfCrOrCrlf", async () => {
     expect(await lines("a\nb\r\nc\r\rd")).toEqual(["a", "b", "c", "", "d"]);
     expect(await lines("last")).toEqual(["last"]);
@@ -42,6 +45,23 @@ describe("SseTest", () => {
     expect(read).toBeLessThan(4 * Sse.MAX_LINE);
     const half = "data: " + "z".repeat(Sse.MAX_LINE / 2) + "\n";
     expect(Sse.read(bytes(half, half, "\n"), () => true)).rejects.toThrow("longer than");
+  });
+});
+
+describe("a server that sends a lot", () => {
+  const read = (text: string, on: (data: string) => unknown = () => {}): Promise<boolean> => Sse.read(bytes(...text.match(/[^]{1,65536}/g)!), async (_, d) => { on(d); return true; });
+  test("many small events leave the thread free", async () => {
+    let n = 0;
+    const { longest, turns } = await longestWait(() => read('data: {"a":1}\n\n'.repeat(400_000), () => { n++; }));
+    expect(n).toBe(400_000);
+    expect(turns).toBeGreaterThan(5);
+    expect(longest).toBeLessThan(100);
+  });
+  test("one large event leaves it free too", async () => {
+    const p = new Kit().provider(OPENAI, "http://127.0.0.1:1"), event = `data: {"choices":[${"{},".repeat(1_300_000)}{}]}\n\ndata: [DONE]\n\n`;
+    const { longest, turns } = await longestWait(() => p.parse(bytes(...event.match(/[^]{1,65536}/g)!), () => {}, () => {}, REQ));
+    expect(turns).toBeGreaterThan(5);
+    expect(longest).toBeLessThan(150);
   });
 });
 
@@ -111,6 +131,12 @@ describe("RetryRulesTest", () => {
     expect(at(null, null)).toBeNull();
     expect(at(null, "soon")).toBeNull();
   });
+  test("a connection that isn't made in time is tried again, under its own name", () => {
+    expect(javaName(new ConnError("HTTP connect timed out"))).toBe("HttpConnectTimeoutException");
+    expect(javaName(new TimedOut("request timed out"))).toBe("HttpTimeoutException");
+  });
+  test("counts that are too large are the largest", () =>
+    expect([3e9, 1e400, -3e9, 3_000_000_000, 7.5, "12", null].map(asCount)).toEqual([2 ** 31 - 1, 2 ** 31 - 1, -(2 ** 31), 2 ** 31 - 1, 7, 12, 0]));
   test("backoffDoublesUpToTheMaximum", () => {
     const within = (n: number, low: number, high: number): void => { expect(n).toBeGreaterThanOrEqual(low); expect(n).toBeLessThanOrEqual(high); };
     for (let i = 0; i < 50; i++) {

@@ -3,8 +3,8 @@
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, type ModelProfile } from "../config/modelprofiles.ts";
 import { SECOND } from "../config/units.ts";
 import { NONE as NOT_LOGGED, type BodyLog } from "../events/bodylog.ts";
-import { JsonError, parse, write } from "../events/json.ts";
-import { strip, withoutSlashes } from "../events/paths.ts";
+import { JsonError, parseInSlices, write } from "../events/json.ts";
+import { withoutSlashes } from "../events/paths.ts";
 import { ConnError, type Header } from "../net/conn.ts";
 import { Cancelled, limited, TimedOut, type HttpClient } from "../net/httpclient.ts";
 import { asInt, asText, at, items } from "../net/jsonfields.ts";
@@ -14,6 +14,8 @@ export interface Found { readonly server: string; readonly tokens: number }
 export const DEADLINE = 2 * SECOND;
 /** The most of an answer that is read. */
 const MAX_ANSWER = 4_000_000;
+/** The most models of a list that are looked at. */
+const MAX_MODELS = 10_000;
 
 export interface Asking {
   readonly http: HttpClient;
@@ -52,7 +54,7 @@ export async function probe(a: Asking): Promise<Found | null> {
   const ask = async (url: string, read: (j: unknown) => Found | null, body: string | null = null): Promise<Found | null> => usable(read(await send({ ...a, signal: done.signal }, {
     url, body, headers: [["accept", "application/json"], ...a.key === null ? [] : [["authorization", "Bearer " + a.key] as const], ...body === null ? [] : [["content-type", "application/json"] as const]],
   })));
-  const mine = (list: unknown, ...names: string[]): unknown => items(list).find(m => names.some(n => asText(at(m, n)) === model));
+  const mine = (list: unknown, ...names: string[]): unknown => items(list).slice(0, MAX_MODELS).find(m => names.some(n => asText(at(m, n)) === model));
   if (a.signal?.aborted) return null;
   a.signal?.addEventListener("abort", stop, { once: true });
   const asks = [
@@ -65,7 +67,7 @@ export async function probe(a: Asking): Promise<Found | null> {
     ask(base + "/props", j => found("llama.cpp", Math.max(0, asInt(at(j, "default_generation_settings", "n_ctx"))) || asInt(at(j, "n_ctx")))),
     // LM Studio 0.4 and later: the context of a loaded instance.
     ask(base + "/api/v1/models", j => {
-      const n = items(at(mine(at(j, "models"), "key"), "loaded_instances")).map(i => asInt(at(i, "config", "context_length")));
+      const n = items(at(mine(at(j, "models"), "key"), "loaded_instances")).slice(0, MAX_MODELS).map(i => asInt(at(i, "config", "context_length")));
       return found("LM Studio", n.find(x => x > 0) ?? 0);
     }),
     // Older LM Studio: the context it loaded the model with.
@@ -73,8 +75,9 @@ export async function probe(a: Asking): Promise<Found | null> {
     // Ollama: /api/ps for a loaded model's context, else a num_ctx parameter from /api/show.
     ask(base + "/api/ps", j => found("Ollama", asInt(at(mine(at(j, "models"), "name", "model"), "context_length")))),
     ask(base + "/api/show", j => {
-      const set = asText(at(j, "parameters")).split("\n").map(l => strip(l).split(/[ \t\v\f\r]+/)).find(w => w.length === 2 && w[0] === "num_ctx");
-      return found("Ollama", set && /^\+?\d+$/.test(set[1]!) && Number(set[1]) < 2 ** 31 ? Number(set[1]) : 0);
+      // The first line that says it, looked for in one go, as a hostile answer may have millions.
+      const set = /(?:^|\n)[^\S\n]*num_ctx[ \t\v\f\r]+(\S+)[^\S\n]*(?=\n|$)/.exec(asText(at(j, "parameters")))?.[1] ?? "";
+      return found("Ollama", /^\+?\d+$/.test(set) && Number(set) < 2 ** 31 ? Number(set) : 0);
     }, write({ model })),
   ];
   try {
@@ -111,7 +114,7 @@ async function send(a: Asking, { url, headers, body }: { url: string; headers: H
     });
     ex.bytes(bytes);
     await ex.ended("complete");
-    return status === 200 && !truncated ? parse(bytes.toString()) : null;
+    return status === 200 && !truncated ? await parseInSlices(bytes.toString(), a.signal) : null;
   } catch (e) {
     await ex.ended(e instanceof Cancelled ? "cancelled" : "error", (e as Error).message);
     if (e instanceof ConnError || e instanceof TimedOut || e instanceof Cancelled || e instanceof JsonError || e instanceof RangeError) return null;

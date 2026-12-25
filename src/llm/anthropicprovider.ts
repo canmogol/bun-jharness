@@ -1,9 +1,9 @@
 import type { CacheTtl } from "../config/modelprofiles.ts";
-import { JsonError, parse as parseJson, write, type Fields } from "../events/json.ts";
+import { JsonError, parseInSlices, type Fields } from "../events/json.ts";
 import type { Header } from "../net/conn.ts";
-import { asInt, asText, at } from "../net/jsonfields.ts";
+import { asCount, asText, at } from "../net/jsonfields.ts";
 import * as Probe from "./contextprobe.ts";
-import { HttpProvider } from "./httpprovider.ts";
+import { HttpProvider, shown } from "./httpprovider.ts";
 import { ModelException, reply, type ChatReply, type ChatRequest, type OnDelta } from "./modelprovider.ts";
 import * as Sse from "./sse.ts";
 
@@ -37,19 +37,19 @@ export class AnthropicProvider extends HttpProvider {
     let hour: number | null = null;
     const split = (usage: unknown): void => {
       const h = at(usage, "cache_creation", "ephemeral_1h_input_tokens");
-      if (set(h) || set(at(usage, "cache_creation", "ephemeral_5m_input_tokens"))) hour = asInt(h);
+      if (set(h) || set(at(usage, "cache_creation", "ephemeral_5m_input_tokens"))) hour = asCount(h);
     };
-    const stopped = await Sse.read(body, (event, data) => {
+    const stopped = await Sse.read(body, async (event, data) => {
       let j: unknown;
-      try { j = parseJson(data); }
+      try { j = await parseInSlices(data); }
       catch (e) { throw e instanceof JsonError ? new ModelException("bad stream event from Anthropic: " + e.message) : e; }
       switch (asText(at(j, "type"), event ?? "")) {
         case "message_start": {
           const usage = at(j, "message", "usage"), by = at(j, "message", "model");
           this.answeredBy = set(by) ? asText(by) : null;
-          input = asInt(at(usage, "input_tokens"));
-          read = asInt(at(usage, "cache_read_input_tokens"));
-          written = asInt(at(usage, "cache_creation_input_tokens"));
+          input = asCount(at(usage, "input_tokens"));
+          read = asCount(at(usage, "cache_read_input_tokens"));
+          written = asCount(at(usage, "cache_creation_input_tokens"));
           split(usage);
           break;
         }
@@ -60,9 +60,9 @@ export class AnthropicProvider extends HttpProvider {
           break;
         }
         case "message_delta": {
-          const why = at(j, "delta", "stop_reason"), usage = at(j, "usage"), now = (name: string, before: number): number => set(at(usage, name)) ? asInt(at(usage, name)) : before;
+          const why = at(j, "delta", "stop_reason"), usage = at(j, "usage"), now = (name: string, before: number): number => set(at(usage, name)) ? asCount(at(usage, name)) : before;
           if (set(why)) stopReason = asText(why);
-          if (at(usage, "output_tokens") !== undefined) outputTokens = asInt(at(usage, "output_tokens"));
+          if (at(usage, "output_tokens") !== undefined) outputTokens = asCount(at(usage, "output_tokens"));
           // Spec 168: these counts are cumulative; input or cache counts here replace message_start's (a request whose server
           // tools ran the model more than once read more input).
           input = now("input_tokens", input);
@@ -72,7 +72,7 @@ export class AnthropicProvider extends HttpProvider {
           break;
         }
         case "message_stop": return false;
-        case "error": throw new ModelException("Anthropic error: " + this.errorMessage(j), RETRYABLE_ERRORS.includes(asText(at(j, "error", "type"))));
+        case "error": throw new ModelException("Anthropic error: " + this.errorMessage(j, data), RETRYABLE_ERRORS.includes(asText(at(j, "error", "type"))));
         // Others, such as ping, content_block_start and content_block_stop, say nothing that is needed; new types may appear.
       }
       return true;
@@ -85,9 +85,9 @@ export class AnthropicProvider extends HttpProvider {
       cacheWrite1hTokens: hour !== null && hour >= 0 ? hour : this.ttl(req) === "1h" ? written : 0,
     });
   }
-  errorMessage(body: unknown): string {
+  errorMessage(body: unknown, text: string): string {
     const type = asText(at(body, "error", "type")), m = asText(at(body, "error", "message"));
-    return m === "" ? write(body) : type === "" ? m : `${type}: ${m}`;
+    return m === "" ? shown(text) : type === "" ? m : `${type}: ${m}`;
   }
 
   protected probe(a: Probe.Asking): Promise<Probe.Found | null> { return Probe.anthropic(a); }

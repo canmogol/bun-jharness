@@ -1,8 +1,8 @@
-import { JsonError, parse as parseJson, write, type Fields } from "../events/json.ts";
+import { JsonError, parseInSlices, type Fields } from "../events/json.ts";
 import type { Header } from "../net/conn.ts";
-import { asInt, asText, at, str } from "../net/jsonfields.ts";
+import { asCount, asText, at, str } from "../net/jsonfields.ts";
 import * as Probe from "./contextprobe.ts";
-import { HttpProvider } from "./httpprovider.ts";
+import { HttpProvider, shown } from "./httpprovider.ts";
 import { ModelException, reply, type ChatReply, type ChatRequest, type OnDelta } from "./modelprovider.ts";
 import * as Sse from "./sse.ts";
 import { ThinkSplitter } from "./thinksplitter.ts";
@@ -31,12 +31,12 @@ export class OpenAiCompatibleProvider extends HttpProvider {
     const think = (t: string): void => { thinking += t; thinkingDelta(t); };
     // A leading <think>…</think> in the content is thinking, not reply (D-046).
     const split = new ThinkSplitter(t => { text += t; delta(t); }, think);
-    const done = await Sse.read(body, (_, data) => {
+    const done = await Sse.read(body, async (_, data) => {
       if (data === "[DONE]") return false;
       let j: unknown;
-      try { j = parseJson(data); }
+      try { j = await parseInSlices(data); }
       catch (e) { throw e instanceof JsonError ? new ModelException(`bad stream chunk from ${baseUrl}: ${e.message}`) : e; }
-      if (at(j, "error") !== undefined) throw new ModelException("openai-compatible error: " + this.errorMessage(j));
+      if (at(j, "error") !== undefined) throw new ModelException("openai-compatible error: " + this.errorMessage(j, data));
       const choice = at(j, "choices", 0), why = at(choice, "finish_reason");
       for (const field of REASONING_FIELDS) {
         const t = str(at(choice, "delta", field));
@@ -51,14 +51,14 @@ export class OpenAiCompatibleProvider extends HttpProvider {
     // Spec 163: retryable, so that a stream that ended before any text is sent again; text the user saw never is.
     if (!done && stop === null) throw new ModelException(`the stream from ${baseUrl} ended before the reply was complete`, true);
     return reply({
-      text, thinking, stopReason: stop ?? "stop", inputTokens: asInt(at(usage, "prompt_tokens")), outputTokens: asInt(at(usage, "completion_tokens")),
+      text, thinking, stopReason: stop ?? "stop", inputTokens: asCount(at(usage, "prompt_tokens")), outputTokens: asCount(at(usage, "completion_tokens")),
       // Already part of prompt_tokens (OpenAI, vLLM and LM Studio report it; spec 040).
-      cacheReadTokens: asInt(at(usage, "prompt_tokens_details", "cached_tokens")),
+      cacheReadTokens: asCount(at(usage, "prompt_tokens_details", "cached_tokens")),
     });
   }
-  errorMessage(body: unknown): string {
+  errorMessage(body: unknown, text: string): string {
     const e = at(body, "error");
-    return typeof e === "string" ? e : asText(at(e, "message")) || write(body);
+    return typeof e === "string" ? e : asText(at(e, "message")) || shown(text);
   }
 
   protected probe(a: Probe.Asking): Promise<Probe.Found | null> { return Probe.probe(a); }

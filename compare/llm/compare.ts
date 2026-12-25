@@ -39,7 +39,7 @@ const requestOf = (): ChatRequest => ({ system: g.of([null, "", "You write JS.",
 const providerOf = (s: Fields): HttpProvider => create(settings(write(s), "test").models.resolve("p"), new EventBus("s-compare"), () => main(1), () => "k");
 
 /** Values a field may have besides the right one. */
-const odd = (): unknown => g.of([null, true, false, 0, 7, -3, 12.75, 4294967301, "12", " 7 ", "x", "", [], {}, [1], { a: 1 }, "1e3", "+5", "1.5", ".5", "\u00a07"]);
+const odd = (): unknown => g.of([null, true, false, 0, 7, -3, 12.75, 500000000.5, "12", " 7 ", "x", "", [], {}, [1], { a: 1 }, "1e3", "+5", "1.5", ".5", "\u00a07"]);
 /** A JSON value with some of its parts taken out or changed. */
 function bent(v: unknown, rate: number): unknown {
   if (g.below(rate) === 0) return odd();
@@ -143,7 +143,7 @@ for (let i = 0; i < 300 * k; i++) {
 }
 for (let i = 0; i < 1500 * k; i++) {
   const s = settingsOf(g.of([ANTHROPIC, OPENAI])), t = write(bent({ type: "error", error: { type: "api_error", message: text(), code: 5 } }, 5));
-  await ask({ kind: "error", settings: s, text: t }, () => providerOf(s).errorMessage(parse(t)));
+  await ask({ kind: "error", settings: s, text: t }, () => providerOf(s).errorMessage(parse(t), t));
 }
 writeFileSync(join(out, "questions.json"), JSON.stringify(questions));
 writeFileSync(join(out, "what"), questions.map(q => JSON.stringify(q) + "\n").join(""));

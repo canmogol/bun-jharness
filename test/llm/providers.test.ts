@@ -6,7 +6,8 @@ import * as Secrets from "../../src/config/secrets.ts";
 import { BodyLog, REDACTED } from "../../src/events/bodylog.ts";
 import { toLine } from "../../src/events/bus.ts";
 import { parse, type Fields } from "../../src/events/json.ts";
-import { forgetReported } from "../../src/llm/contextprobe.ts";
+import { forgetReported, reported } from "../../src/llm/contextprobe.ts";
+import type { HttpProvider } from "../../src/llm/httpprovider.ts";
 import { assistant, chat, ModelException, user, type ModelProvider } from "../../src/llm/modelprovider.ts";
 import { ChaosServer, json as answer, refusedUrl, sse as stream } from "../support/chaosserver.ts";
 import { proxied } from "../support/proxied.ts";
@@ -22,7 +23,7 @@ beforeEach(() => { stub = new StubModel(); kit = new Kit(); forgetReported(); })
 afterEach(() => stub[Symbol.dispose]());
 const nothing = (): void => {};
 const claude = (profile: Fields = {}, key: string | null = "key", o = {}): ModelProvider => kit.provider(ANTHROPIC, stub.baseUrl, profile, key, o);
-const openAi = (profile: Fields = {}): ModelProvider => kit.provider(OPENAI, stub.baseUrl, profile);
+const openAi = (profile: Fields = {}): HttpProvider => kit.provider(OPENAI, stub.baseUrl, profile);
 const sent = (i = 0): any => parse(stub.requests[i]!.body);
 const THREE = chat("You write JS.", [user("read a"), assistant("ok"), user("result")]);
 const usage = (u: string): string => S.ANTHROPIC_OK.replace('"usage":{"input_tokens":25,"output_tokens":1}', `"usage":{${u}}`);
@@ -405,6 +406,107 @@ describe("ModelChaosTest", () => {
     p.cancel();
     expect(await reading).toBe("interrupted");
     await until("the connections to end", () => server.open === 0);
+  });
+});
+
+describe("what ends a call, and what doesn't", () => {
+  const REAL = { waiter: null }, OFFLINE = { offline: true };
+  const on = (type: string, f: () => void): void => kit.bus.subscribe(e => { if (e.type === type) f(); });
+  const errors = (): unknown[] => kit.of("model.error").map(b => b["message"]);
+  test("esc before the request is sent", async () => {
+    const p = claude();
+    on("model.request", () => p.cancel());
+    expect(await fails(p)).toBe("interrupted");
+    expect(stub.requests).toEqual([]);
+    expect(errors()).toEqual(["interrupted"]);
+  });
+  test("esc when the answer's head came with the whole reply, one without text", async () => {
+    stub.enqueue(sse(S.ANTHROPIC_OK.replaceAll("content_block_delta", "future_event")));
+    const p = claude();
+    on("model.response", () => p.cancel());
+    expect(await fails(p)).toBe("interrupted");
+    expect(kit.types).toEqual(["model.request", "model.response", "model.error"]);
+  });
+  test("esc in the middle of what came at once", async () => {
+    stub.enqueue(sse(S.ANTHROPIC_OK));
+    const p = claude();
+    on("model.delta", () => p.cancel());
+    expect(await fails(p)).toBe("interrupted");
+    expect(kit.deltas).toEqual(["Hello"]);
+  });
+  test("esc during an error's body isn't the server's failure", async () => {
+    stub.enqueue({ ...json(503, "{"), holdMs: 10_000 }, sse(S.ANTHROPIC_OK));
+    const p = claude(), ended = fails(p);
+    await until("the answer", () => kit.of("model.response").length > 0);
+    p.cancel();
+    expect(await ended).toBe("interrupted");
+    expect(kit.of("model.retry")).toEqual([]);
+  });
+  test("a wait that was given up says nothing about the next call", async () => {
+    stub.enqueue(json(503, "{}"), json(503, "{}"), sse(S.ANTHROPIC_OK));
+    const p = claude({}, "key", REAL), first = fails(p);
+    await until("the wait", () => p.retrying);
+    p.abandonRetry();
+    await first;
+    const next = p.stream(REQ, nothing);
+    await until("the next wait", () => p.retrying);
+    expect((await next).text).toBe("Hello, world");
+  });
+  test("a closed provider sends nothing more", async () => {
+    const server = await ChaosServer.start();
+    try {
+      server.enqueue({ kind: "silent", ms: 60_000 }, stream(S.ANTHROPIC_OK));
+      const p = kit.provider(ANTHROPIC, server.url), ended = fails(p);
+      await until("the request", () => server.requests.length === 1);
+      p.close();
+      expect(await ended).toEndWith("IOException closed");
+      expect(await fails(p)).toEndWith("IOException closed");
+      expect(server.requests).toHaveLength(1);
+      expect(errors()).toHaveLength(2);
+      expect(kit.waited).toEqual([]);
+    } finally { await server.close(); }
+    stub.enqueue(json(503, "{}", { "retry-after": "30" }), sse(S.ANTHROPIC_OK));
+    const p = claude({}, "key", REAL), waiting = fails(p);
+    await until("the wait", () => p.retrying);
+    p.close();
+    expect(await waiting).toContain("HTTP 503");
+    expect(stub.requests).toHaveLength(1);
+  });
+  test("asking for the context doesn't get in a call's way, nor a call in its", async () => {
+    const server = await ChaosServer.start();
+    try {
+      server.enqueue({ kind: "stall", type: "text/event-stream", prefix: S.chunk("half"), ms: 60_000 });
+      const p = kit.provider(OPENAI, server.url), reading = fails(p);
+      await until("some text", () => kit.deltas.length === 1);
+      await p.discoverContext();
+      p.cancel();
+      expect(await reading).toBe("interrupted");
+    } finally { await server.close(); }
+    // Esc and at once the question: the call still ends as one that was interrupted.
+    stub.enqueue(hanging(S.chunk("half"), 10_000));
+    const p = openAi(), reading = fails(p);
+    await until("more text", () => kit.deltas.length === 2);
+    p.cancel();
+    const asked = p.discoverContext();
+    expect(await reading).toBe("interrupted");
+    await asked;
+    // A question that Esc cut off says nothing of the server, also when a call follows at once.
+    forgetReported();
+    stub.enqueue(sse(S.OPENAI_OK));
+    const cut = p.discoverContext();
+    p.cancel();
+    await p.stream(REQ, nothing);
+    await cut;
+    expect(reported(p.profile)).toBeUndefined();
+  });
+  test("offline, a model that the rules refuse is named as such, and not asked again", async () => {
+    for (const url of ["https://model.invalid", "http://model.invalid"]) {
+      const at = url + "/v1", p = kit.provider(OPENAI, url, {}, "key", OFFLINE);
+      expect(await fails(p)).toBe(`offline mode doesn't allow openai-compatible at ${at}`);
+      expect(kit.first("model.error")["reason"]).toBe("offline");
+      expect(await fails(kit.provider(OPENAI, url))).not.toContain("offline");
+    }
+    expect(kit.waited).toEqual([]);
   });
 });
 
