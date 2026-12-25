@@ -18,6 +18,8 @@ export class TestProxy {
   readonly #stub = createServer(c => c.once("data", () => c.end(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\nConnection: close\r\n\r\n${BODY}`)).on("error", () => {}));
   readonly #servers: Server[] = [];
   readonly #bus: EventBus;
+  /** HOST:PORT of other servers on 127.0.0.1 that it lets through, by any name. */
+  readonly hosts = new Set<string>();
   port = 0;
   stubPort = 0;
   sandbox!: ChildSandbox;
@@ -56,7 +58,7 @@ export class TestProxy {
         return void c.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\n\r\n");
       }
       const url = new URL(method === "CONNECT" ? "http://" + to : to!), port = Number(url.port);
-      if (port !== this.stubPort) {
+      if (port !== this.stubPort && !this.hosts.has(url.host)) {
         this.#bus.publish(main, "network.blocked", { host: url.hostname, port, reason: "test" });
         return void c.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
       }
