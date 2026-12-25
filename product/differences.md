@@ -7,6 +7,9 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: slow patterns | Linear time, or the CPU limit | After about a second of backtracking the engine reports "no match", even if there is one | JavaScriptCore gives up without an error |
 | Agent code: errors | GraalJS's wording | JavaScriptCore's wording, the same types | Another engine |
 | Agent code: call over several lines | An error names the first line | It names the line of the call | Another engine |
+| Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
+| Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
+| Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
 | Agent code: nesting | 15,322 calls; syntax tree limit of 100 | About 53,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
 | Agent code: heap limit | Counts live objects | Counts the process's memory above idle, garbage included | It is measured from outside |
 | Hard memory limit | Always | Linux with a systemd user session only | D-302 |
@@ -29,3 +32,5 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A glob with a range up to `\`, such as `[A-\é]` | Sometimes read as a range up to the character after it | Refused | A deny rule that means something else than it says is worse than none |
 | Secrets file of another user: that user's name | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Only a message; ids are what is compared |
 | `timeouts` above 285,000 years (2^53 ms) | Exact | Rounded by up to a second | They are numbers of milliseconds |
+| Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
+| Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |

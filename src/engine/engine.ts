@@ -334,8 +334,10 @@ export class Engine {
 
   /** For measurements: the idle worker, once it is ready. */
   async idle(): Promise<{ pid: number; pids: number[]; idleMB: number }> {
-    const w = this.#next ??= new Worker(this.limits, this.#o);
-    await w.ready;
+    let w = this.#next ??= new Worker(this.limits, this.#o);
+    // The first may have failed for want of systemd; the second then does without.
+    try { await w.ready; }
+    catch { w = this.#next = new Worker(this.limits, this.#o); await w.ready; }
     return { pid: w.pid, pids: w.pids, idleMB: w.idleMB };
   }
 

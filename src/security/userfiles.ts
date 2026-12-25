@@ -9,11 +9,6 @@ import * as F from "../events/files.ts";
 /** The refusal for a file or folder others can write, the same for every kind. */
 export const OTHERS_CAN_WRITE = "others can write it or its folder; run chmod o-w on them";
 
-/** A user's name, only for a message: ids are what is compared. */
-function userName(uid: number): string {
-  try { return Bun.spawnSync(["/usr/bin/id", "-un", String(uid)], { env: {}, stderr: "ignore" }).stdout.toString().trim() || String(uid); }
-  catch { return String(uid); }
-}
 /** Throws with the reason when another user than `me` could have changed `paths`: files and the folders they are in. */
 export function check(paths: readonly string[], me: number = process.getuid!()): void {
   for (const given of paths) {
@@ -23,7 +18,7 @@ export function check(paths: readonly string[], me: number = process.getuid!()):
     const p = F.isLink(given) ? F.toRealPath(given) : given, s = lstatSync(p);
     if (s.mode & 0o002) throw new Error(OTHERS_CAN_WRITE);
     if (s.uid !== me && s.uid !== 0)
-      throw new Error(`${basename(p)} belongs to ${userName(s.uid)}, not you; only files you or root own load: run chown on it`);
+      throw new Error(`${basename(p)} belongs to ${F.userName(s.uid)}, not you; only files you or root own load: run chown on it`);
   }
 }
 /** What a folder of user files looks like for change detection: its mode, as rwxr-xr-x, so a chmod reloads it. */

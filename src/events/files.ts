@@ -1,5 +1,5 @@
 // The few java.nio.file.Files calls the module needs. The checks never throw, as in Java.
-import { lstatSync, realpathSync, statSync, type BigIntStats } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 
 const stat = (p: string, follow: boolean): BigIntStats | null => {
   try { return (follow ? statSync : lstatSync)(p, { bigint: true }); }
@@ -29,3 +29,8 @@ const REASONS: Record<string, string> = {
 };
 /** What went wrong with a file, in the system's words, as Java's messages have it. */
 export const reason = (e: unknown): string => REASONS[(e as NodeJS.ErrnoException | null)?.code ?? ""] ?? (e as Error).message;
+/** A user's name where the system keeps a plain list of them, else the number; only for a message. */
+export function userName(uid: number): string {
+  try { return readFileSync("/etc/passwd", "utf8").split("\n").map(l => l.split(":")).find(p => p[2] === String(uid))?.[0] ?? String(uid); }
+  catch { return String(uid); }
+}

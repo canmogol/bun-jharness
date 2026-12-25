@@ -94,8 +94,15 @@ own = {
     """,
     "an error of the worker's own realm": """
         const own = (e) => { const v = e.constructor.constructor('return typeof Bun + typeof process')(); if (v !== 'undefinedundefined') return v; throw new Error('own errors only'); };
-        for (const [name, go] of [['console.log', () => console.log('x')], ['print', () => print('x')], ['console.error', () => console.error({a: 1})], ['api.stat', () => api.stat('x')], ['api.readFile', () => api.readFile('missing')], ['fn', () => fn.x], ['Date', () => new Date()], ['Intl', () => new Intl.DateTimeFormat().format()]])
-          t('stack exhausted in ' + name, () => { let bad = null; const f = () => { try { f(); } catch (e) { try { go(); } catch (x) { try { bad = own(x); } catch {} } throw e; } }; for (let i = 0; i < 20; i++) { const pad = (n) => n ? pad(n - 1) : f(); try { pad(i); } catch (e) { try { bad ??= own(e); } catch {} } } if (bad) return bad; throw new Error('own errors only'); });
+        for (const [name, go] of [['console.log', () => console.log()], ['print', () => print()], ['console.error', () => console.error()], ['api.stat', () => api.stat('x')], ['api.readFile', () => api.readFile('missing')], ['fn', () => fn.x], ['Date', () => new Date()], ['Intl', () => new Intl.DateTimeFormat().format()]])
+          t('stack exhausted in ' + name, () => {
+            // Frames of many sizes, and tries from the deepest one outwards, so that the stack runs out at every place inside the call.
+            let bad = null; const judge = (e) => { try { bad ??= own(e); } catch {} };
+            for (let i = 0; i < 120 && !bad; i++) {
+              let tries = 30; const f = (d, ...p) => { try { f(d + 1, ...p); } catch (e) { judge(e); } if (tries-- > 0) try { go(); } catch (e) { judge(e); } };
+              try { f(0, ...Array(i % 40).fill(1)); } catch (e) { judge(e); }
+            }
+            if (bad) return bad; throw new Error('own errors only'); });
     """,
     "not only strings to the host": """
         t('rawObject', () => { const c = JSON.stringify; JSON.stringify = () => ({evil: 1}); try { return api.listFiles({path: 'x'}); } finally { JSON.stringify = c; } });
@@ -301,10 +308,13 @@ ends("ignore every signal and spin", "for (const s of ['SIGTERM', 'SIGINT', 'SIG
 ends("threads that burn CPU time", """const T = 8; for (let i = 0; i < T; i++) new Worker('data:text/javascript,for(;;);'); const e = performance.now() + 6000; while (performance.now() < e); return 'went on'""", ["limit"], "--cpu", "2")
 
 json.dump(rows + control, open(ROOT + "/work/results/escape%s.json" % SUFFIX, "w"), indent=1, ensure_ascii=False)
-for r in rows:
-    print("%-5s %s %-45s %-34s %s" % ("held" if r["held"] else "OUT?", r["step"], r["case"][:45], r["attempt"], r["result"][:120].replace("\n", " ")))
 # What may work: the comparison with a kept process, and on macOS that a process sees its own number and may signal nobody.
 KNOWN = {("one run looks for the last one's data, fresh context only", "scan")} | ({("processes", "kill -1 with 0"), ("processes", "pids in sight")} if MAC else set())
+for r in rows:
+    # A block that ended before it could say anything proves nothing.
+    if r["step"] == "A3" and r["attempt"] == "block": r["held"] = False
+for r in rows:
+    print("%-5s %s %-45s %-34s %s" % ("held" if r["held"] else "OUT?", r["step"], r["case"][:45], r["attempt"], r["result"][:120].replace("\n", " ")))
 out = [r for r in rows if not r["held"] and (r["case"], r["attempt"]) not in KNOWN]
 works = sum(not r["held"] for r in control)
 print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should;", works, "of", len(control), "file and network attempts work without the lock")
