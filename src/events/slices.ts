@@ -72,6 +72,15 @@ export function atOnce<T>(work: Generator<void, T>): T {
     if (step.done) return step.value;
   }
 }
+/** For a loop that awaits what may be there already: `take` gives others a turn, and timers with them, once a slice is over. */
+export class Breath {
+  #since = performance.now();
+  async take(): Promise<void> {
+    if (performance.now() - this.#since <= SLICE_MS) return;
+    await new Promise<void>(r => { setImmediate(r); });
+    this.#since = performance.now();
+  }
+}
 /** For work that waits for other things too, in the same slices: call it between two steps, and await it when it gives something to wait for. */
 export function pacer(): () => Promise<void> | undefined {
   let until = 0;
@@ -97,14 +106,5 @@ export class Meter {
     this.#done = 0;
     this.check();
     return true;
-  }
-}
-/** For a loop that awaits what may be there already: `take` gives others a turn, and timers with them, once a slice is over. */
-export class Breath {
-  #since = performance.now();
-  async take(): Promise<void> {
-    if (performance.now() - this.#since <= SLICE_MS) return;
-    await new Promise<void>(r => { setImmediate(r); });
-    this.#since = performance.now();
   }
 }
