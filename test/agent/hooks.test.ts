@@ -12,7 +12,7 @@ import { Cancel } from "../../src/process/cancel.ts";
 import type { Prompter } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { Fixture } from "../support/fixture.ts";
-import { sh as git } from "../support/git.ts";
+import { commitFile, sh as git } from "../support/git.ts";
 import { chmod, cleanUp, dir, exists, file, link } from "../support/help.ts";
 import { put } from "./help.ts";
 import { js, open, tries, type Opened, type Setup } from "./opened.ts";
@@ -136,7 +136,7 @@ describe("HookTest", () => {
   test("theExampleGuardHookWorks", async () => {
     await using s = await run({}, [tries("api.writeFile('package-lock.json', '{}')", "api.git({op: 'push', remote: 'origin', ref: 'main'})",
       "api.writeFile('a.txt', 'new')", "api.writeFile('web/package.json', '{}')"), "Done.", "I can't run tests here."], { before: f => {
-      git(f.root, "branch", "-f", "main");
+      commitFile(f.root, "README.md");
       git(f.root, "remote", "add", "origin", "https://example.com/x.git");
       copyFileSync(join(import.meta.dir, "../../examples/.jharness/hooks/guard.js"), join(dir(f.home, ".jharness/hooks"), "guard.js"));
     } });
