@@ -160,6 +160,24 @@ describe("ProxyRetryTest", () => {
 });
 
 describe("the port's own", () => {
+  // As build.sh builds jharness, whose main module hands the hidden argument over.
+  test.if(LINUX)("a built program is its own bridge", async () => {
+    const src = import.meta.dir + "/../../src/process/bridge.ts", program = b.base + "/bin/jharness", build = Bun.spawn([process.execPath, "build", "--compile", "--bytecode",
+      "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--disallow-code-generation-from-strings=strict", "--outfile", program,
+      file(b.tmp + "/main.ts", `import { FLAG, run, selfBridgeCommand } from "${src}";
+if (process.argv[2] === FLAG) void run(process.argv.slice(3)).then(code => process.exit(code));
+else console.log(JSON.stringify(selfBridgeCommand()));`)], { cwd: b.tmp, env: { PATH: "/usr/bin:/bin", HOME: b.tmp }, stdio: ["ignore", "ignore", "inherit"] });
+    expect(await build.exited).toBe(0);
+    const self = Bun.spawn([program], { cwd: "/", env: {}, stdio: ["ignore", "pipe", "inherit"] }), command = JSON.parse(await new Response(self.stdout).text()) as string[];
+    expect(command).toEqual([program, "__proxy-bridge"]);
+    // Neither file of the project's folder is read, by the bridge or into the tool's environment.
+    file(b.ws + "/.env.local", "FROM_FILE=1\n");
+    file(b.ws + "/bunfig.toml", "preload = [\"./evil.ts\"]\n");
+    file(b.ws + "/evil.ts", "console.log('EVIL')");
+    const run = runner(net.sandbox.withProxy(net.sandbox.route()!, command));
+    expect((await run.run(script(b.ws, `curl -sS -x http://127.0.0.1:${net.port} ${net.target}; env | grep FROM_FILE`), [], b.ws, 30_000, { grants: NETWORK })).output).toBe(BODY);
+  });
+
   // Spec 093: the port on this computer leads through a socket and the bridge to the server, and closes with it.
   test("a served port reaches the server in the sandbox, and closes with it", async () => {
     const port = 20_000 + Math.floor(Math.random() * 10_000), grant = grants({ network: true, serves: port });

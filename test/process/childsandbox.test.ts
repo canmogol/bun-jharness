@@ -810,8 +810,9 @@ describe("ChildSandboxTest", () => {
   // A path under /tmp or a runtime folder that a project's tool file or the model names gets no bind back into the run (a Kerberos
   // ticket in /tmp, a registry login in /run/user/UID); one the user's own tool file names still does. (Which values are whose is
   // asked in the build tools' tests.)
-  test.if(LINUX && existsSync(`/run/user/${process.getuid?.()}`))("aProjectsValuesGetNoBindBackUnderTmpOrARuntimeFolder", async () => {
-    const s = await sandbox(policyOf(b)), own = mkdtempSync("/tmp/krb5cc_jh_test"), runtime = mkdtempSync(`/run/user/${process.getuid!()}/jh-test-`);
+  const runtimeFolder = `/run/user/${process.getuid!()}`, HAS_ONE = LINUX && existsSync(runtimeFolder);
+  test.if(HAS_ONE)("aProjectsValuesGetNoBindBackUnderTmpOrARuntimeFolder", async () => {
+    const s = await sandbox(policyOf(b)), own = mkdtempSync("/tmp/krb5cc_jh_test"), runtime = mkdtempSync(runtimeFolder + "/jh-test-");
     try {
       for (const f of [file(own + "/x", "FOUND\n"), file(runtime + "/x", "FOUND\n")]) {
         lacks(await output(s, "cat \"$1\" 2>&1", { grants: grants({ confined: { args: [f], env: [] } }) }, [f]), "FOUND");

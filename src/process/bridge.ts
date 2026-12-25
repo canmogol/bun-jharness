@@ -10,7 +10,9 @@
 // Spec 093 (D-126): with --serve, it also listens on that Unix socket, which the host's PortForward connects to, and connects
 // each connection to the server's port inside the sandbox.
 //
-// It imports nothing of JHarness, so that it starts fast and, run from its source, needs only this folder in the sandbox.
+// The program's main module hands its arguments to `run` when the first is FLAG, before it does anything else. This file imports
+// nothing of JHarness, so that it starts fast and, run from its source,
+// needs only this folder in the sandbox.
 import { readFileSync } from "node:fs";
 import { connect, createServer, type ListenOptions, type Server, type Socket } from "node:net";
 import { constants } from "node:os";
@@ -22,9 +24,12 @@ export const MAX_HEAD = 16 * 1024;
 /** Exit codes when the bridge itself fails, and when the tool can't be started. */
 const FAILED = 125, NOT_STARTED = 127;
 
-/** How this program starts itself as the bridge: the built program with FLAG, or Bun with this file. */
+/**
+ * How this program starts itself as the bridge: the built program with FLAG, or Bun with this file. (In a program built with
+ * bytecode, import.meta still names the source.)
+ */
 export const selfBridgeCommand = (): string[] =>
-  import.meta.dir.startsWith("/$bunfs/") ? [process.execPath, FLAG] : [process.execPath, "--no-env-file", import.meta.path];
+  Bun.main.startsWith("/$bunfs/") ? [process.execPath, FLAG] : [process.execPath, "--no-env-file", import.meta.path];
 
 /** Copies both ways until both sides are done; an error on one ends both. */
 export function join(a: Socket, b: Socket): void {
@@ -145,4 +150,5 @@ export async function run(args: readonly string[]): Promise<number> {
   } catch (e) { return fail(`jharness: cannot start ${argv[0]}: ${(e as Error).message}`, NOT_STARTED); }
 }
 
-if (import.meta.main) process.exit(await run(process.argv.slice(2)));
+// Without a top-level await, which a program built with bytecode can't have.
+if (import.meta.main) void run(process.argv.slice(2)).then(code => process.exit(code));

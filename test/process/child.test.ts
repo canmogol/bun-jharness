@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { closeSync, constants, openSync, readdirSync, readSync } from "node:fs";
 import { open } from "../../src/process/readsdescriptors.ts";
-import { Child, descendants } from "../../src/process/runner.ts";
+import { Child, descendants, probe } from "../../src/process/runner.ts";
 import { dir, file, temp } from "../support/help.ts";
 import { LINUX, until } from "../support/sandbox.ts";
 
@@ -90,6 +90,13 @@ describe("DescriptorSpawnTest", () => {
     await p.killTree(false);
     expect(await read(p.stdout)).toBe(""); // the sleep is gone too, or it would hold the pipe
     await until("the sleep's end", () => { try { return !process.kill(sleep!, 0); } catch { return true; } });
+  });
+
+  // What the child wrote is kept once it ended, and a grandchild holding the pipe doesn't hold the reader.
+  test("outputEndsWhenTheChildEnds", async () => {
+    const t0 = performance.now(), p = await probe(["/bin/bash", "-c", "(sleep 3; echo late) & echo early"], "/", 10_000);
+    expect(p).toEqual({ exitCode: 0, output: "early\n" });
+    expect(performance.now() - t0).toBeLessThan(1500);
   });
 
   test("destroyClosesTheStreams", async () => {

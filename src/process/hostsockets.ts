@@ -35,7 +35,8 @@ export const runtimeFolders = (): string[] => [RUN, VAR_RUN].filter(F.isRealDire
 export function parse(listing: string): string[] {
   const out: string[] = [];
   for (const line of listing.split("\n")) {
-    const path = /^\s*(?:\S+\s+){7}(\/[^]*?)\s*$/.exec(line)?.[1];
+    // Only ASCII spaces: a name may end in another.
+    const path = /^[ \t\v\f\r]*(?:[^ \t\v\f\r]+[ \t\v\f\r]+){7}(\/[^]*?)[ \t\v\f\r]*$/.exec(line)?.[1];
     if (path === undefined) continue;
     try { out.push(P.normalize(P.of(path))); }
     catch { /* not a path Bun can name */ }
