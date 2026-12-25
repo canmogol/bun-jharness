@@ -22,19 +22,19 @@ Machine: VPS with 8 vCPUs (Intel Haswell), 22 GB, Ubuntu 26.04, Linux 7.0. Bun 1
 
 ### Program and engine
 
-"Bun" is the host built with `bun compile` and the engine beside it, built with `bun build --compile`.
+"Bun" is the host and the engine beside it, both built with `bun build --compile --bytecode`. The owner isn't interested in `bun compile` for now; its numbers are in the next table.
 
 | Measure (median / worst) | JHarness here | Go | Bun | Acceptable up to | |
 | --- | --- | --- | --- | --- | --- |
-| Start-up to first output, ms | 11.3 / 13.5 | 2.3 | 6.0 / 8.5 | 61.3 | **Met** |
-| One replayed turn, ms | 112 / 130 | 40.1 | 45.7 / 53.1 | 362 | **Met** |
-| Peak memory of that turn, all processes, MB | 122 / 123 | 17.4 | 49.1 / 49.3 | 186 | **Met** |
+| Start-up to first output, ms | 11.3 / 13.5 | 2.3 | 6.8 / 7.7 | 61.3 | **Met** |
+| One replayed turn, ms | 112 / 130 | 40.1 | 51.6 / 60.7 | 362 | **Met** |
+| Peak memory of that turn, all processes, MB | 122 / 123 | 17.4 | 52.8 / 54.6 | 186 | **Met** |
 | Engine creation, process start included, ms | 3.1 / 3.8 | 0.3 | 34.1 / 40.9 | 300 | **Met** |
 | First engine in the process, ms | 14.6 | 29.5 | 44.2 | 300 | **Met** |
 | One run in a fresh context, ms | 1.6 / 3.2 | 4.2 | 2.3 / 3.5 | 26.6 | **Met** |
 | Memory for each further idle engine, MB | 24.8 (its table) | 0.3 | 4.8 | 37.2 | **Met** |
 | New process to the first result, ms | not measured | 220 | 61.6 / 71.0 | 2,000 | **Met** |
-| Main program, MB | 255 | 8.1 | 237 (host 74, engine 163) | 500 | **Met** |
+| Main program, MB | 255 | 8.1 | 326 (host 163, engine 163) | 500 | **Met** |
 
 - **What the program doesn't do.** Like Go's, it does less at start-up than JHarness: it doesn't probe the OS sandbox, load tool definitions, hooks or plugins, or read git. Part of its lead in the turn would shrink in a real port. How much was not measured.
 - **Memory** is the largest sum of the PSS of all processes: host, bubblewrap and engine. PSS splits a page that several processes share between them, so a sum counts it once. `perf-bench.py` itself sees only the host.
@@ -50,7 +50,7 @@ Machine: VPS with 8 vCPUs (Intel Haswell), 22 GB, Ubuntu 26.04, Linux 7.0. Bun 1
 | Size, MB | 161 | 163 | 74 |
 | Build time, s | not measured | 0.30 | 0.66 |
 
-Each needs only the C library (libc, libm, libdl, libpthread). The engine is 163 MB more, so the two programs together take 237 MB. `bun compile` is the better host: faster, smaller, no JIT, and it can't be turned into the `bun` command by the environment. It is marked experimental.
+Each needs only the C library (libc, libm, libdl, libpthread). The engine is 163 MB more, so the two programs together take 326 MB, or 237 with `bun compile`. That would be the better host: faster, smaller, no JIT, and it can't be turned into the `bun` command by the environment. It is marked experimental.
 
 ### Speed of JavaScript
 
@@ -199,7 +199,7 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 | --- | --- | --- | --- |
 | JavaScript as fast as today, or faster | Bun | **Confirmed, but for two cases.** 1.4 to 11 times faster on JSON, text and records; 18% slower on the arithmetic loop, and `api` calls through the whole program take 1.6 times as long | Helps users whose scripts handle much data |
 | One language for the program, its extensions and the agent's scripts | Bun | **Confirmed by reading, and small.** `api.d.ts` could type the host's own code, which today a contract test keeps in step with `HostApi.java`. I found little other code it would save: arguments still need checking while the program runs | Helps development a little; people who write plugins could read the whole program |
-| Quick builds and tests | Bun | **Confirmed.** Type check, both programs: 1.1 s in all. JHarness's native build took 9 min 38 s, Go's 11 s | Helps development |
+| Quick builds and tests | Bun | **Confirmed.** Type check, both programs: 0.8 s in all. JHarness's native build took 9 min 38 s, Go's 11 s | Helps development |
 | Proven for this kind of program | Bun | **Confirmed by reading,** for the host: Bun's release notes say that Claude Code ships as a `bun compile` program. I found no such example for running untrusted code | Helps development |
 | Isolation as strong as today | Open | **Confirmed as far as I could test,** with a price: more parts of the system are needed. Neither engine was attacked with memory bugs | Hinders users on systems without bubblewrap or systemd |
 | Less memory for each agent | Open | **Confirmed.** 49, 66 and 91 MB for the whole program with 1, 5 and 10 idle engines, 4.8 MB for each further one; JHarness's table gives 24.8 MB | Helps users with many subagents |
@@ -216,9 +216,9 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 | Bars met | All but the loop | All |
 | Wall around agent code | WebAssembly inside the process, no help from the system needed | The operating system: a locked process |
 | JavaScript | Interpreter, no `Intl` | JIT, complete `Intl`, but wrong answers on extreme patterns |
-| Turn, memory of a turn, idle engine | 40 ms, 17 MB, 0.3 MB | 46 ms, 49 MB, 4.8 MB |
+| Turn, memory of a turn, idle engine | 40 ms, 17 MB, 0.3 MB | 52 ms, 53 MB, 4.8 MB |
 | Threads | Many | One for everything in the host; heavy work must move off it |
-| Build | 11 s | 1.1 s |
+| Build | 11 s | 0.8 s |
 
 **Rust** is the closest rival. Its report (in `rust-jharness`, read, not checked by me) comes to the same design, V8 in a locked process, and also meets every bar: a turn in 35 ms with 20 MB, 2.6 MB for each idle engine, the loop in 2.0 s. On a slow pattern with a backreference, V8 runs on into the CPU limit instead of giving a wrong answer. Its price is another one: Rust, a V8 library whose updates came irregularly this year, and 96 packages, where Bun needs none. Its engine numbers were taken on a busy machine, so small differences mean nothing. The Go experiment's folder now also holds unfinished work on V8 in a process of its own; I didn't look at its results.
 
@@ -259,9 +259,9 @@ Seven npm packages are in `bun.lock`, all for development: type declarations (4)
 
 ## 11. Recommendation
 
-**Stay with Java.** This time the engine isn't the reason: Bun runs the agent's code safely, faster than today in most cases, and every bar is met. But what users would notice is a turn that ends about 65 ms sooner, in front of a model that thinks for seconds, and about 75 MB less memory. That doesn't pay for rewriting a working product of 81,000 lines, and the sandbox would rest on more parts that others change.
+**Stay with Java.** This time the engine isn't the reason: Bun runs the agent's code safely, faster than today in most cases, and every bar is met. But what users would notice is a turn that ends about 60 ms sooner, in front of a model that thinks for seconds, and about 70 MB less memory. That doesn't pay for rewriting a working product of 81,000 lines, and the sandbox would rest on more parts that others change.
 
-If quick builds and one language are worth more to you than that, choose Bun over Go. The file policy is ported as a first step, with its tests: that took an AI agent 31 minutes. The rest would take about 5 to 7 weeks of one person, mostly review, while JHarness itself keeps changing ([PORTING.md](PORTING.md)).
+If quick builds and one language are worth more to you than that, choose Bun over Go. The file policy is ported as a first step, with its tests: that took an AI agent 31 minutes. The rest would take about 5 to 7 weeks of one person, mostly review; work on JHarness would stop for that time ([PORTING.md](PORTING.md)).
 
 ## Appendix: every attempt of step A
 

@@ -50,7 +50,7 @@ A port of the rest would meet more of these. Tests alone won't find them all.
 
 - **Most of what is left is hard code.** This module is pure rules: no threads, no screen, no network. Processes, the terminal UI, the agent loop and networking are more than half of JHarness. Expect the upper end, and keep the same again in reserve for fitting the parts together.
 - **A person's time is the real price.** The rest would be about 34,000 lines of program and 42,000 of tests to read. At 300 and 1,000 lines an hour that is 155 hours, or 4 weeks. I add 1 to 3 weeks for decisions, the terminal UI and trying it on three systems. **These rates are my assumptions, not measurements.** Without that review, nobody knows the code that guards users' keys.
-- **JHarness doesn't stand still.** Between v0.0.3 and v0.0.4, tagged 18 days apart, it had 1,459 commits. Either it stops for those weeks, or the port chases it and takes longer.
+- **The target stands still.** If the owner decides to migrate, work on JHarness stops. That matters: between v0.0.3 and v0.0.4, tagged 18 days apart, it had 1,459 commits, and a port couldn't have kept up. The price is 5 to 7 weeks without new features or fixes for users.
 
 ## 4. The three systems
 
@@ -72,7 +72,7 @@ A port of the rest would meet more of these. Tests alone won't find them all.
 - **Seatbelt's interface is marked deprecated by Apple.** JHarness already relies on it for build tools.
 - **Opening files safely on macOS** has an answer: the flag `O_NOFOLLOW_ANY` refuses any link on the way and works from `node:fs`. I tried it for reading only.
 - **Once the engine did not start again** on the Mac, after a run of 30 s. It didn't happen in the second run or in 60 starts in a row. I don't know why it happened.
-- **Intel Macs:** Bun builds for them, but I couldn't run the result. JHarness has no release for them either.
+- **Intel Macs** are out of scope.
 
 ## 5. Build times, and which machines you need
 
@@ -81,16 +81,13 @@ A port of the rest would meet more of these. Tests alone won't find them all.
 | Linux x86-64 | 11.2 min | 1.1 s | 1.1 s |
 | Linux ARM64 | 12.3 min | 0.9 s | not measured |
 | macOS, Apple silicon | 33.3 min | 1.9 s | 0.2 s |
-| macOS, Intel | no release | 1.1 s | not tried |
 | Machines needed | One of each kind | **One** | |
 
 JHarness's times are the build jobs of its v0.0.4 release on GitHub; v0.0.3 took 7.2, 8.4 and 17.5 minutes. They also contain set-up and checks, so they aren't pure compile times. Its main program alone took 9.6 minutes on this machine. Bun's times are for both programs, engine and host (medians of 3, on a busy machine), without the type check (0.3 s). The first build for another system also downloads Bun for it, once.
 
 **To build, one machine is enough.** GraalVM's `native-image` can't build for another system, which is why JHarness needs three. `bun build --compile` can: the engine and `jsbox` built here for ARM64 and macOS were byte for byte the same as those built on the Mac, and they ran there with a valid (ad-hoc) signature.
 
-Two limits:
-- **`bun compile`, the faster kind of build for the host, can't cross-build.** Without it the host is 163 MB instead of 74 and a turn takes 52 ms instead of 46. I would do without it.
-- **A Mac program people download in a browser** needs Apple's signature and check. I didn't test that. JHarness's release doesn't do it today.
+One limit: **a Mac program people download in a browser** needs Apple's signature and check. I didn't test that. JHarness's release doesn't do it today.
 
 **To test, you need all three,** but not all the time:
 

@@ -76,3 +76,11 @@ Choices made alone, newest last. **Check** marks those the owner should look at.
 | P6 | On macOS the worker shuts itself in (`sandbox_init`), not through `sandbox-exec` | It can then deny everything, the program's own files included, as all is loaded by then |
 | P7 | The escape suite leaves out "kill every process" on macOS | There is no process namespace, so a hole would end everything the user runs. A process group of its own was tried instead, and it survived |
 | P8 | Results of other systems have their own files, such as `results/hostile-macos-arm64.json`, with user and host names replaced | They are not this machine's numbers |
+
+## The owner's decisions after the report (25 December 2026)
+
+| # | Decision | What follows |
+| --- | --- | --- |
+| O1 | No interest in `bun compile` at the moment | The report's numbers for the program are those of `bun build --compile --bytecode`. One Linux machine can then build everything |
+| O2 | Intel Macs are out of scope | Three systems: Linux x86-64, Linux ARM64 and macOS on Apple silicon |
+| O3 | If JHarness is migrated, its development stops meanwhile | The port has a fixed target. Whether to migrate isn't decided |

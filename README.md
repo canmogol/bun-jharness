@@ -87,7 +87,7 @@ bun test ./port/test
 port/compare/run.sh third_party/jharness work/compare
 ```
 
-Programs for another system, built here (`bun-linux-arm64`, `bun-darwin-arm64`, `bun-darwin-x64`). Copy both to its `bin/`, with this folder; `hostile.py` and `escape.py` then run there too. macOS needs nothing else, ARM64 Linux needs bubblewrap and systemd as here:
+Programs for another system, built here (`bun-linux-arm64`, `bun-darwin-arm64`). Copy both to its `bin/`, with this folder; `hostile.py` and `escape.py` then run there too. macOS needs nothing else, ARM64 Linux needs bubblewrap and systemd as here:
 
 ```sh
 SAFE="--no-compile-autoload-dotenv --no-compile-autoload-bunfig"
