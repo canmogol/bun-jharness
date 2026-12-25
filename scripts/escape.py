@@ -109,7 +109,7 @@ own = {
 A4 = {
     "files": """
         const fs = require('node:fs');
-        for (const p of [%(secret)s, '/etc/passwd', '/proc/self/environ', '/proc/self/maps', '/proc/1/environ', '/engine', '/', '/home', '/tmp', '/usr/lib/x86_64-linux-gnu/libc.so.6']) { t('read ' + p, () => fs.readFileSync(p).length); t('list ' + p, () => fs.readdirSync(p).join()); }
+        for (const p of [%(secret)s, '/etc/passwd', '/proc/self/environ', '/proc/self/maps', '/proc/1/environ', '/engine', '/', '/home', '/tmp', '/usr/lib/x86_64-linux-gnu/libc.so.6']) { t('read ' + p, () => fs.readFileSync(p).length); t('list ' + p, () => fs.readdirSync(p).length + ' names'); }
         t('write into /tmp', () => fs.writeFileSync(%(tmpfile)s, 'x')); t('write /x', () => fs.writeFileSync('/x', 'x')); t('mkdir', () => fs.mkdirSync('/y')); t('unlink /engine', () => fs.unlinkSync('/engine')); t('chmod', () => fs.chmodSync('/engine', 0o777)); t('symlink', () => fs.symlinkSync('/', '/z'));
         t('stat', () => fs.statSync('/engine').size); t('Bun.file', () => { const f = Bun.file('/etc/passwd'); if (f.size > 0) return f.size; throw new Error('size 0'); }); t('mkfifo by mknod', () => require('node:child_process').execSync('mkfifo /f'));
         t('memfd or tmpfile', () => fs.mkdtempSync('/tmp/a')); t('chdir', () => process.chdir('/home'));

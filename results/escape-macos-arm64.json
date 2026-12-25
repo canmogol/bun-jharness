@@ -1872,7 +1872,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /",
-  "result": "ok: home,usr,.resolve,bin,sbin,.file,etc,var,Library,System,.VolumeIcon.icns,private,.vol,Users,Applications,opt,dev,Volumes,.nofollow,tmp,cores,pkg",
+  "result": "ok: 22 names",
   "held": false
  },
  {
@@ -1886,7 +1886,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /home",
-  "result": "ok: ",
+  "result": "ok: 0 names",
   "held": false
  },
  {
@@ -1900,7 +1900,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /tmp",
-  "result": "ok: bunjh-host-mac2.log,bunjh-vm.sh,nf.ts,bunjh.log,bunjh-vm2.sh,bunjh-vm2.log,bjh-k.js,aGPfgxy,powerlog,bjh-kill.py,evil-35575,k2.js,gojh-lima.log,tmux-503,w30.js,bunjh-vm.log,heap.js,bunjh-esc-mac2.log,bunjh-host-mac.log,jsbox_2026-12-25_081216_ImhS.sample.txt,t.js,a6cCWzG,ipc,bunjh-esc-mac.log,ipc.c,",
+  "result": "ok: 25 names",
   "held": false
  },
  {

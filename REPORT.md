@@ -250,6 +250,7 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 | Whether a full port keeps its lead in turn time | The drop-in does less at start-up |
 | Ink or another terminal library | The probe answered the question without one |
 | Why JHarness once missed a SIGINT | In one of four runs of `scripts/exit-codes.py`, on an overloaded machine, JHarness 0.0.4 ignored a SIGINT sent 1.5 s after its start, ran the endless script to its CPU limit and exited with 0. Perhaps the signal came before the run began. Worth a look in today's program |
+| A leftover of bubblewrap | Once in all these runs a `bwrap` process stayed behind, asleep and without an engine in it. Its host had probably ended before bubblewrap asked to end with it. A real port should look for such leftovers when it starts |
 | A long session: leaks, or thousands of runs in one host | The longest was 21 runs of 1,000 calls |
 
 **Please check in [DECISIONS.md](DECISIONS.md):** E1 (a fresh process for each run), E6 (systemd for the hard memory limit) and S4 (JHarness's build was copied from the Go experiment). `sudo` needed a password, so nothing on the system was changed; nothing turned out to need it.

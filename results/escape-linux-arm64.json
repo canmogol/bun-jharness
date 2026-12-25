@@ -1991,7 +1991,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /",
-  "result": "ok: mnt,lost+found,root,sys,bin,sbin,usr,run,home,srv,opt,tmp,bin.usr-is-merged,lib.usr-is-merged,dev,lib,etc,boot,snap,media,proc,sbin.usr-is-merged,var",
+  "result": "ok: 23 names",
   "held": false
  },
  {
@@ -2005,7 +2005,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /home",
-  "result": "ok: builder.linux",
+  "result": "ok: 1 names",
   "held": false
  },
  {
@@ -2019,7 +2019,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /tmp",
-  "result": "ok: bjh-17yicx,bjh-4TwmiA,bjh-k3W0oh,bjh-rdjJIM,bjh-hT3STh,bjh-JaaJVJ,bjh-mvFmC3,bjh-eYGn1I,bjh-9uqZR1,bjh-7om1D9,bjh-z5QTO7,bjh-vktpkU,bjh-I9uorF,bjh-gmnUXS,bjh-CqRl7c,bjh-PgVRVl,bjh-1rXiAd,bjh-Qz0gC3,bjh-ED2svP,bjh-s4BGwP,bjh-BE6Hps,bjh-HSimaX,bjh-9BbLyX,bjh-aOAY0j,systemd-private-3347443f8e5141348b11",
+  "result": "ok: 25 names",
   "held": false
  },
  {

@@ -2033,7 +2033,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /",
-  "result": "ok: var,mnt,etc,proc,usr,lib64,bin,home,run,lib,dev,tmp,snap,opt,lost+found,boot,swapfile,srv,root,media,sys,sbin",
+  "result": "ok: 22 names",
   "held": false
  },
  {
@@ -2047,7 +2047,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /home",
-  "result": "ok: dev,ubuntu",
+  "result": "ok: 2 names",
   "held": false
  },
  {
@@ -2061,7 +2061,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /tmp",
-  "result": "ok: jharness-test-9852337475434853765,junit-17422613876467369003,jharness-test-11034667004051930142,jharness-test-6777673132775227079,jharness-test-16675270124360270840,jharness-test-9108519069512875180,jharness-test-2667991754536588530,jharness-test-17457157198720435245,jharness-test-131760913941462771",
+  "result": "ok: 9 names",
   "held": false
  },
  {
