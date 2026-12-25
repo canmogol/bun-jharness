@@ -90,10 +90,11 @@ async function step(c: Call, { path, rel, from, begun = false, hidden = false }:
     try {
       if (from !== undefined) holds(c, path, rel, from);
       now();
-    } catch (e) { throw hidden && e instanceof Plain.NotPlain ? new ApiError("a file on the deny list changed after it was checked; it was not deleted") : refused(rel, e, what); }
+    } catch (e) { throw hidden && e instanceof Plain.NotPlain ? new ApiError("a file on the deny list changed after it was checked; it was not deleted")
+      : refused(rel, e, what); }
   } catch (e) {
-    // Nothing was changed, so /undo has nothing to take back: with a copy left there, one that is forced would put it over what the user writes later. Where the
-    // system failed, the copy stays, as in the original: it tells a later edit that someone else changed the file.
+    // Nothing was changed, so /undo has nothing to take back: with a copy left there, one that is forced would put it over what the user writes later. Where
+    // the system failed, the copy stays, as in the original: it tells a later edit that someone else changed the file.
     if (saved && (e instanceof ApiError || e instanceof Interrupted)) await checkpoints!.forget(c.turn, path);
     throw e;
   }
@@ -330,7 +331,8 @@ export async function moveFile(c: Call, from: string | null, to: string | null):
     // The file is in its new place, so the old name goes too, also when the run is over; but not with a text that someone wrote there since.
     try { await remove(c, { path: a.path, rel: source, from: moved.data, begun: true }); }
     catch (e) {
-      throw !(e instanceof Changed) ? e : new ApiError(`${source} changed while it was moved: it stays with its new text, and ${target} has the text from before`);
+      throw !(e instanceof Changed) ? e
+        : new ApiError(`${source} changed while it was moved: it stays with its new text, and ${target} has the text from before`);
     }
     c.publish("file.changed", { path: source, diff: "", deleted: true, movedTo: target });
     return json({ from: source, to: target, bytes: size });

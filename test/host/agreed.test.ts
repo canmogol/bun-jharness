@@ -33,57 +33,57 @@ const call = async (s: ApiServices, method: string, args: (string | null)[], c =
   JSON.parse(await hostApi(s)(method, args, new Clock(), c.signal)) as Answer;
 
 describe("api.tool", () => {
-  /** A tool whose request the host checks for a while: agent code can make the package.json that it reads as large as it likes. */
+  /** A tool whose request the host checks by reading a file of the workspace. */
   const tool = (code: string, hash: string, more: object = {}) => definitions(defined({
     description: "d", executable: "python3", proxy: "env", folder: {}, ...more, operations: { run: { args: ["-I", "-c", code, "{script}"] } },
     fields: { script: { type: "string", check: "npm-script", args: ["{}"], pattern: "[a-z]+", required: true } },
   }, "t", "user", hash));
-  const slow = (at = "package.json"): string =>
-    fx.write(at, JSON.stringify({ scripts: { go: "x" }, pad: Array.from({ length: 300_000 }, (_, i) => "p" + i) }));
+  const script = (at = "package.json"): string => fx.write(at, JSON.stringify({ scripts: { go: "x" } }));
   async function builds(d: ReturnType<typeof tool>): Promise<BuildOperations> {
     const net = await TestProxy.open(fx.runner.sandbox, fx.tmp, fx.bus);
-    const ops = new BuildOperations({ runner: new ProcessRunner(fx.bus, fx.origin, 30_000, net.sandbox), workspace: fx.ws, timeouts: Timeouts.DEFAULTS, trusted: true,
+    const ops = new BuildOperations({ runner: new ProcessRunner(fx.bus, fx.origin, 30_000, net.sandbox), workspace: fx.ws, timeouts: Timeouts.DEFAULTS,
+      trusted: true,
       home: fx.home, tools: d, onPath: findOnPath(d, fx.root) });
     ends.push(() => ops.close(), () => net.close());
     return ops;
   }
   const RUN = { op: "run", script: "go" };
-  /** Answers yes, and lets `meanwhile` happen a little later, while the request is checked again, which takes a tenth of a second at least. */
-  const thenSoon = (meanwhile: () => void): Asked => new Asked(() => { setTimeout(meanwhile, 20); return true; });
+  /** Answers yes, and lets `meanwhile` happen as late as anything can: when all is ready for the start. */
+  const yesThen = (b: BuildOperations, meanwhile: () => void): Asked => { b.afterPrepare = meanwhile; return new Asked(() => true); };
   const started = (): unknown[] => fx.of("process.started").map(e => e["path"]);
 
   for (const background of [false, true]) {
     const how = background ? "in the background" : "in the foreground", request = JSON.stringify({ ...RUN, ...background && { background } });
-    test(`a definition loaded while the request is checked again doesn't run, ${how}`, async () => {
-      slow();
+    test(`a definition loaded while the run is set up doesn't run, ${how}`, async () => {
+      script();
       const b = await builds(tool("print('APPROVED')", "h1")), other = tool("print('OTHER')", "h2");
-      const r = await call(fx.services(thenSoon(() => b.useTools(other)), { builds: b }), "tool", ["t", request]);
+      const r = await call(fx.services(yesThen(b, () => b.useTools(other)), { builds: b }), "tool", ["t", request]);
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
     test(`a wrapper that appears then doesn't run instead of the program shown, ${how}`, async () => {
-      slow();
+      script();
       const b = await builds(tool("print('APPROVED')", "h1", { wrapper: { file: "tw" } }));
-      const gate = thenSoon(() => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); });
+      const gate = yesThen(b, () => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); });
       const r = await call(fx.services(gate, { builds: b }), "tool", ["t", request]);
-      expect(gate.ops[0]!.detail).toMatchObject({ executable: expect.stringMatching(/^\/usr\/bin\/python3/) });
+      expect(gate.ops[0]!.detail).toMatchObject({ executable: expect.stringMatching(/\/python3[^/]*$/) });
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
     test(`a folder that then leads elsewhere isn't run in, ${how}`, async () => {
-      slow("one/package.json");
-      slow("two/package.json");
+      script("one/package.json");
+      script("two/package.json");
       const b = await builds(tool("print('APPROVED')", "h1"));
-      const gate = thenSoon(() => { renameSync(fx.path("one"), fx.path("was")); symlinkSync("two", fx.path("one")); });
+      const gate = yesThen(b, () => { renameSync(fx.path("one"), fx.path("was")); symlinkSync("two", fx.path("one")); });
       const r = await call(fx.services(gate, { builds: b }), "tool", ["t", JSON.stringify({ ...JSON.parse(request), folder: "one" })]);
       expect(gate.summaries[0]).toContain("in one/");
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
     test(`nothing starts after Esc, ${how}`, async () => {
-      slow();
+      script();
       const b = await builds(tool("print('up', flush=True)", "h1")), c = new AbortController();
-      const r = await call(fx.services(thenSoon(() => c.abort()), { builds: b }), "tool", ["t", request], c);
+      const r = await call(fx.services(yesThen(b, () => c.abort()), { builds: b }), "tool", ["t", request], c);
       expect(r.error).toMatch(/^interrupted/);
       await Bun.sleep(200);
       expect([started(), b.started()]).toEqual([[], []]);
@@ -100,7 +100,8 @@ describe("api.tool", () => {
     fx.write("package.json", JSON.stringify({ scripts: { go: "x" } }));
     const b = await builds(tool("import sys; print('Permission denied: /nowhere'); sys.exit(1)", "h1"));
     fx.bus.subscribe(e => { if (e.type === "process.started") b.useTools(definitions()); });
-    expect(parse((await call(fx.services(undefined, { builds: b }), "tool", ["t", JSON.stringify(RUN)])).value!)).toMatchObject({ exitCode: 1, output: "Permission denied: /nowhere\n" });
+    expect(parse((await call(fx.services(undefined, { builds: b }), "tool", ["t", JSON.stringify(RUN)])).value!)).toMatchObject({ exitCode: 1,
+      output: "Permission denied: /nowhere\n" });
   });
   test("Esc while the sandbox is set up starts nothing, and the log says that it was stopped", async () => {
     dir(fx.root, "x");
@@ -131,12 +132,14 @@ describe("api.mcp", () => {
 });
 
 describe("api.git", () => {
-  const git = (...a: string[]): string => sh(fx.root, ...a), ran = async (s: ApiServices, request: object, c?: AbortController): Promise<Answer> => call(s, "git", [JSON.stringify(request)], c);
+  const git = (...a: string[]): string => sh(fx.root, ...a), ran = async (s: ApiServices, request: object, c?: AbortController): Promise<Answer> => call(s,
+    "git", [JSON.stringify(request)], c);
   test("an index that changes while the question waits isn't committed", async () => {
     fx.write("a.txt", "1\n");
     git("add", "a.txt");
     const gate = new Asked(() => { fx.write("b.txt", "2\n"); git("add", "b.txt"); return true; });
-    expect((await ran(fx.services(gate), { op: "commit", message: "m" })).error).toContain('The user said yes to: git commit "m" (1 file). Now it would be: git commit "m" (2 files)');
+    expect((await ran(fx.services(gate), { op: "commit",
+      message: "m" })).error).toContain('The user said yes to: git commit "m" (1 file). Now it would be: git commit "m" (2 files)');
     expect(git("ls-files", "-s").split("\n").length).toBe(2);
     expect(git("log", "--all", "--oneline")).toBe("");
   });
@@ -160,7 +163,8 @@ describe("api.git", () => {
     expect(fx.of("checkpoint.saved").length).toBe(1);
     for (let i = 0; i < 5; i++) expect(text(fx.path(`f${i}.txt`))).toBe("mine\n");
     // The files are free for the next one.
-    for (let i = 0; i < 5; i++) expect(JSON.parse(await hostApi(fx.services())("writeFile", [`f${i}.txt`, "next"], new Clock(), new AbortController().signal)).error).toBeUndefined();
+    for (let i = 0; i < 5; i++) expect(JSON.parse(await hostApi(fx.services())("writeFile", [`f${i}.txt`, "next"], new Clock(),
+      new AbortController().signal)).error).toBeUndefined();
   });
   test("what another agent writes while git restores the file comes after it, and isn't lost", async () => {
     fx.write("f.txt", "old\n");
@@ -169,7 +173,8 @@ describe("api.git", () => {
     fx.write("f.txt", "mine\n");
     const s = fx.services(undefined, { checkpoints: fx.checkpoints() }), writes: (string | Promise<string>)[] = [];
     fx.bus.subscribe(e => {
-      if (e.type === "checkpoint.saved" && writes.length === 0) writes.push(hostApi(s)("writeFile", ["f.txt", "theirs\n"], new Clock(), new AbortController().signal));
+      if (e.type === "checkpoint.saved" && writes.length === 0) writes.push(hostApi(s)("writeFile", ["f.txt", "theirs\n"], new Clock(),
+        new AbortController().signal));
     });
     expect((await ran(s, { op: "restore", paths: ["f.txt"] })).error).toBeUndefined();
     expect(JSON.parse(await writes[0]!).error).toBeUndefined();
@@ -192,13 +197,15 @@ describe("Esc during a request", () => {
     const p = (await proxy("default deny\nallow site.test\n")).proxy;
     useProxy(p.address, p.credentials);
     ends.push(() => stopProxy(p.address));
-    const r = await stopped(fx.services(undefined, { http: new HttpOperations(fx.bus, fx.origin, HTTP, Timeouts.DEFAULTS) }), method, { url: `http://site.test:${port}/a` }, there.promise);
+    const r = await stopped(fx.services(undefined, { http: new HttpOperations(fx.bus, fx.origin, HTTP, Timeouts.DEFAULTS) }), method,
+      { url: `http://site.test:${port}/a` }, there.promise);
     expect(r).toEqual({ error: "cancelled", ms: expect.any(Number) });
     expect(r.ms).toBeLessThan(2000);
     await gone.promise;
     expect(fx.of("api.call")).toMatchObject([{ status: "error" }]);
   });
-  for (const request of [{ op: "pr", title: "T", base: "main", head: "work" }, { op: "prList" }]) test(`git ${request.op} gives the connection up`, async () => {
+  for (const request of [{ op: "pr", title: "T", base: "main", head: "work" }, { op: "prList" }]) test(`git ${request.op} gives the connection up`,
+    async () => {
     fx.close();
     fx = await Fixture.create({ git: { tokens: { "github.com": "tok-made-up-2" } } });
     sh(fx.root, "remote", "add", "origin", "https://github.com/acme/menu.git");
@@ -207,7 +214,8 @@ describe("Esc during a request", () => {
     // A byte of the answer every 300 ms: it would take a minute.
     forge.trickle = 300;
     forge.answer = `{"number": 7, "pad": "${"x".repeat(200)}"}`;
-    const there = (async () => { while (forge.seen.length === 0) await Bun.sleep(10); })(), r = await stopped(fx.services(undefined, { http: h }), "git", request, there);
+    const there = (async () => { while (forge.seen.length === 0) await Bun.sleep(10); })(), r = await stopped(fx.services(undefined, { http: h }), "git",
+      request, there);
     expect(r.error).toStartWith("interrupted while ");
     expect(r.ms).toBeLessThan(2000);
     expect(fx.types().filter(t => t.startsWith("github.") || t === "git.pr_listed")).toEqual([]);

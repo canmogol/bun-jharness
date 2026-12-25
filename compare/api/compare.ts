@@ -47,7 +47,8 @@ const SITE = "http://site.test:" + fs.readFileSync(join(given, "port"), "utf8");
 const out = fs.realpathSync(given), base = join(out, "tree"), ws = join(base, "ws");
 interface Step { do: string; at?: string; text?: string; size?: number; n?: number; to?: string; bits?: string; latin1?: true; args?: string[] }
 interface Session {
-  kind: string; base: string; agent: string; home: string; make: Step[]; mounts: string[]; deny: string[]; gate: { allow: boolean; by?: string; then?: Step[] }[]; hooks?: (string | null)[];
+  kind: string; base: string; agent: string; home: string; make: Step[]; mounts: string[]; deny: string[]; gate: { allow: boolean; by?: string;
+    then?: Step[] }[]; hooks?: (string | null)[];
   /** What someone else does right after a file was saved for /undo, which is right before it is changed. */
   onSaved?: Record<string, Step[]>;
   /** The MCP servers' settings. */
@@ -81,8 +82,16 @@ function make(s: Step): void {
     case "hard": fs.linkSync(join(base, s.to!), p); break;
     case "fifo": exec(base, ["/usr/bin/mkfifo", p]); break;
     case "rm": wipe(p); break;
-    // As Java moves: no folder that may not be written.
-    case "mv": if (fs.lstatSync(p).isDirectory()) fs.accessSync(p, fs.constants.W_OK); fs.renameSync(p, join(base, s.to!)); break;
+    // As Java moves: no folder that may not be written, and one replaces a file.
+    case "mv": {
+      const to = join(base, s.to!), old = fs.lstatSync(to, { throwIfNoEntry: false });
+      if (fs.lstatSync(p).isDirectory()) {
+        fs.accessSync(p, fs.constants.W_OK);
+        if (old && !old.isDirectory()) fs.unlinkSync(to);
+      }
+      fs.renameSync(p, to);
+      break;
+    }
     case "chmod": fs.chmodSync(p, [...s.bits!].reduce((n, c, i) => c === "-" ? n : n | 1 << 8 - i, 0)); break;
     case "git": exec(ws, [GIT.path, ...s.args!]); break;
   }
@@ -299,7 +308,8 @@ const CALLS: Record<string, Record<string, Make>> = {
     processes: () => [], processOutput: () => [request({ id: () => g.of(["p1", " "]), from: () => g.below(9) }, ["id"])], stopProcess: () =>
       [maybe(g.of(["p1", ""]))],
     http: () => [chance(2) ? JSON.stringify({ url: g.of(PAGES), method: g.of(["GET", "HEAD", "POST", "PUT", "DELETE"]), headers: { "X-A": "1" } }) : request({
-      url: () => g.of([...PAGES, "https://example.com/a", "file:///etc/passwd", "https://u:p@e.com/", "nope"]), method: () => g.of(["GET", "get", "POST", "TRACE"]),
+      url: () => g.of([...PAGES, "https://example.com/a", "file:///etc/passwd", "https://u:p@e.com/", "nope"]), method: () => g.of(["GET", "get", "POST",
+        "TRACE"]),
       headers: () => g.of<unknown>([{}, { "X-A": "1" }, { Host: "evil" }, { "X A": "1" }]), body: () => g.of(["{}", "", "é"]), timeoutMs: () =>
         g.of([20_000, 0, 1e9]) }, ["url"])],
     fetch: () => [request({ url: () => g.of([...PAGES, "https://example.com/a", "ftp://x/"]), timeoutMs: () => 20_000 }, ["url"])],
@@ -346,10 +356,12 @@ const swap = (): Step[] => {
 };
 const say = "import sys; print('said', *sys.argv[1:])";
 /** A tool file: programs in Python, one of which reaches the server. */
-const TOOLS = (name: string, proxy: string, saying = say, more: object = {}): Step => ({ do: "file", at: `home/.jharness/tools/${name}.json`, text: JSON.stringify({
+const TOOLS = (name: string, proxy: string, saying = say, more: object = {}): Step => ({ do: "file", at: `home/.jharness/tools/${name}.json`,
+  text: JSON.stringify({
   description: "Python", executable: "python3", proxy, folder: {}, operations: {
     version: { args: ["--version"] }, say: { args: ["-I", "-c", saying, "{word}"] }, fail: { args: ["-I", "-c", "import sys; print('no'); sys.exit(3)"] },
-    cwd: { args: ["-I", "-c", "import os; print(os.path.basename(os.getcwd()))"] }, serve: { args: ["-I", "-c", "import time; print('ready', flush=True); time.sleep(60)"] },
+    cwd: { args: ["-I", "-c", "import os; print(os.path.basename(os.getcwd()))"] }, serve: { args: ["-I", "-c",
+      "import time; print('ready', flush=True); time.sleep(60)"] },
     get: { args: ["-I", "-c", `import urllib.request as r; print(r.urlopen('${SITE}/a', timeout=5).read())`] },
   }, fields: { word: { type: "string", pattern: "[a-z -]{1,6}", description: "A word" } }, ...more }) });
 const MCP_SERVER: Step = { do: "file", at: "ws/fake_mcp_server.py", text: fs.readFileSync(join(import.meta.dir, "../../test/mcp/fake_mcp_server.py"), "utf8") };
@@ -409,7 +421,8 @@ async function sessions(kind: string, n: number): Promise<void> {
         ...chance(kind === "git" ? 1e9 : 5) && { then: swap() } })),
       ...chance(4) && { hooks: some(1 + g.below(4), () => chance(5) ? "guard: not that" : null) }, ...chance(8) && { precheck: true }, has, ...chance(4)
         && { walks: true },
-      ...kind === "services" && { mcp: mcpText() }, ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args, files: ["*.fake"], settle: "100ms",
+      ...kind === "services" && { mcp: mcpText() }, ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args,
+        files: ["*.fake"], settle: "100ms",
         wait: "2s" } } }) },
       calls: some(kind === "code" ? 6 : 8, () => { const name = g.of(names); return [name, ...calls[name]!()]; }),
     };
@@ -432,7 +445,8 @@ async function purpose(n: number): Promise<void> {
   const git = (...args: string[]): Step => ({ do: "git", args }), file = (at: string, text: string): Step => ({ do: "file", at, text }), J = JSON.stringify;
   const repository = [git("init", "-q", "-b", "main"), git("config", "user.email", "t@example.invalid"), git("config", "user.name", "T")];
   const changed = "= {\"error\":\"tool py changed while its question waited", yes = (...then: Step[]): Session["gate"] => [{ allow: true, then }];
-  const lsp = (...more: string[]): Partial<Session> => ({ servers: J({ languageServers: { fake: { command: "python3", files: ["*.fake"], settle: "100ms", wait: "2s",
+  const lsp = (...more: string[]): Partial<Session> => ({ servers: J({ languageServers: { fake: { command: "python3", files: ["*.fake"], settle: "100ms",
+    wait: "2s",
     args: ["-I", join(ws, "fake_lsp_server.py"), ...more] } } }) });
   const fake = [file("ws/fake_lsp_server.py", SERVER), ...["a", "b", "c"].map(f => file(`ws/${f}.fake`, "foo\n"))];
   for (let i = 0; i < Math.ceil(n * k); i++) {
@@ -447,19 +461,25 @@ async function purpose(n: number): Promise<void> {
       { has: ["builds"], make: [TOOLS("py", "none"), { do: "dir", at: "ws/one" }, { do: "dir", at: "ws/two" }],
         gate: yes({ do: "mv", at: "ws/one", to: "ws/was" }, { do: "link", at: "ws/one", to: "two" }), calls: [say("one")],
         expect: { java: "\\\\\"output\\\\\":\\\\\"two", bun: changed } },
-      { has: ["mcp"], make: [MCP_SERVER], mcp: mcpText(), gate: yes({ do: "mcp", text: mcpText("--tools", "1") }), calls: [["mcp", J({ server: "fs", tool: "echo", input: { text: word } })]],
+      { has: ["mcp"], make: [MCP_SERVER], mcp: mcpText(), gate: yes({ do: "mcp", text: mcpText("--tools", "1") }), calls: [["mcp", J({ server: "fs",
+        tool: "echo", input: { text: word } })]],
         expect: { java: "= {\"value\":", bun: "the MCP server fs changed while its question waited; nothing was called" } },
-      { has: ["git"], make: [...repository, ...names.map(f => file("ws/" + f, word)), git("add", "-A")], gate: yes(file("ws/" + other, "late"), git("add", "-A")),
-        calls: [["git", J({ op: "commit", message: "m" })]], expect: { java: "files? changed", bun: "nothing was done: what it would do changed since the question" } },
-      { has: ["git", "checkpoints"], make: [...repository, file("ws/a.txt", "old\n"), git("add", "-A"), git("commit", "-q", "-m", "x"), file("ws/a.txt", "mine\n")],
+      { has: ["git"], make: [...repository, ...names.map(f => file("ws/" + f, word)), git("add", "-A")], gate: yes(file("ws/" + other, "late"), git("add",
+        "-A")),
+        calls: [["git", J({ op: "commit", message: "m" })]], expect: { java: "files? changed",
+          bun: "nothing was done: what it would do changed since the question" } },
+      { has: ["git", "checkpoints"], make: [...repository, file("ws/a.txt", "old\n"), git("add", "-A"), git("commit", "-q", "-m", "x"), file("ws/a.txt",
+        "mine\n")],
         gate: yes(file("ws/a.txt", "someone's work\n")), calls: [["git", J({ op: "restore", paths: ["a.txt"] })]],
         expect: { java: "\\\\\"exitCode\\\\\":0", bun: "nothing was done: what it would do changed since the question" } },
-      { has: ["checkpoints"], make: [file("ws/a.txt", "one two\n")], onSaved: { "a.txt": [file("ws/a.txt", "one two three\n")] }, calls: [["editFile", "a.txt", "one", word]],
+      { has: ["checkpoints"], make: [file("ws/a.txt", "one two\n")], onSaved: { "a.txt": [file("ws/a.txt", "one two three\n")] }, calls: [["editFile", "a.txt",
+        "one", word]],
         expect: { java: "replacements", bun: "a.txt changed meanwhile; nothing was written" } },
       { has: ["checkpoints"], make: [file("ws/a.txt", "one\n")], onSaved: { "a.txt": [file("ws/a.txt", "late\n")] }, calls: [["moveFile", "a.txt", "b.txt"]],
         expect: { java: "= {\"value\":", bun: "a.txt changed while it was moved: it stays with its new text" } },
       // The third file can't be written, and the first has another agent's line by then: the original puts its own old text over that.
-      { has: ["checkpoints"], make: fake, ...lsp(), onSaved: { "c.fake": [file("ws/a.fake", `bar\nanother's ${word}\n`), { do: "rm", at: "ws/c.fake" }, { do: "dir", at: "ws/c.fake" }] },
+      { has: ["checkpoints"], make: fake, ...lsp(), onSaved: { "c.fake": [file("ws/a.fake", `bar\nanother's ${word}\n`), { do: "rm", at: "ws/c.fake" },
+        { do: "dir", at: "ws/c.fake" }] },
         calls: [["code", J({ op: "rename", path: "a.fake", line: 1, column: 1, newName: "bar" })]],
         expect: { java: "the files it touched were put back", bun: "were left with both changes: a.fake" } },
     ];

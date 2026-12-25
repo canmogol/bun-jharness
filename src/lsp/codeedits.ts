@@ -258,7 +258,8 @@ export class CodeEdits {
     for (const a of all.slice(0, MAX_ACTIONS)) {
       const command = at(a, "command"), bare = typeof command === "string", title = titled(asText(at(a, "title"), "(untitled)"));
       actions.push({
-        id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : titled(asText(at(a, "kind"), "")), preferred: asBool(at(a, "isPreferred")),
+        id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : titled(asText(at(a, "kind"), "")), preferred: asBool(at(a,
+          "isPreferred")),
         diagnostics: await inSlices(shown(items(at(a, "diagnostics")), MAX_SHOWN)), edit: !bare && has(a, "edit"), command: bare || command instanceof Map,
         ...has(a, "disabled") && { disabled: titled(asText(at(a, "disabled", "reason"), "disabled")) },
       });

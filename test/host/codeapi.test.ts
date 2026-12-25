@@ -217,7 +217,8 @@ describe("HostApiCodeTest", () => {
   describe("a plan that a server made", () => {
     /** Applies a plan as if a server had answered with it. */
     const applied = async (k: Kit, changes: object[], more: object = {}): Promise<{ value?: any; error?: string }> => {
-      const edit = { op: "apply", server: "fake", title: "t", unchanged: [], note: null, commandName: null, commandTitle: null, by: null, plan: { changes, edits: 1 }, ...more };
+      const edit = { op: "apply", server: "fake", title: "t", unchanged: [], note: null, commandName: null, commandTitle: null, by: null, plan: { changes,
+        edits: 1 }, ...more };
       Object.assign(k.lsp.code, { action: async () => edit, applied: async () => {} });
       return k.call("code", { op: "apply", id: "a1" });
     };
