@@ -4,8 +4,8 @@ import type { Duplex } from "node:stream";
 
 /** What stopped a connection, in the system's words as Java's messages have them. */
 export class ConnError extends Error {
-  /** @param kind refused: nothing was connected, so nothing was sent. timeout: a wait ended. */
-  constructor(message: string, readonly kind: "refused" | "timeout" | "io" = "io") { super(message); this.name = "ConnError"; }
+  /** @param kind refused: nothing was connected, so nothing was sent. denied: the proxy refused the host. timeout: a wait ended. */
+  constructor(message: string, readonly kind: "refused" | "denied" | "timeout" | "tls" | "io" = "io") { super(message); this.name = "ConnError"; }
 }
 const SAYS: Record<string, string> = {
   ECONNREFUSED: "Connection refused", ECONNRESET: "Connection reset", EPIPE: "Broken pipe", EHOSTUNREACH: "No route to host", ENETUNREACH: "Network is unreachable", ETIMEDOUT: "Connection timed out",
@@ -23,6 +23,7 @@ const HELD = 64 * 1024;
 export class Conn {
   readonly #s: Duplex;
   readonly #held: Buffer[] = [];
+  readonly #take: (b: Buffer) => void;
   #size = 0;
   #ended = false;
   #error: ConnError | null = null;
@@ -35,12 +36,13 @@ export class Conn {
   constructor(s: Duplex) {
     this.#s = s;
     const wake = (): void => this.#wake();
-    s.on("data", (b: Buffer) => {
+    this.#take = b => {
       if (b.length === 0) return;
       this.#held.push(b);
       if ((this.#size += b.length) >= HELD) s.pause();
       wake();
-    });
+    };
+    s.on("data", this.#take);
     s.on("end", () => { this.#ended = true; wake(); });
     // Always listened for, also when no one waits: an error no one listens for would end the program.
     s.on("error", e => { this.#error ??= connError(e); wake(); });
@@ -90,6 +92,11 @@ export class Conn {
   /** Says that no more comes from this side; the other may go on. */
   end(): void { if (!this.#s.destroyed && !this.#s.writableEnded) this.#s.end(); }
   destroy(): void { this.#s.destroy(); }
+  /** Leaves what comes next to another reader. Throws when something came already that would be lost. */
+  release(): void {
+    if (this.#size > 0) throw new ConnError("unexpected bytes from the proxy");
+    this.#s.off("data", this.#take);
+  }
 }
 
 /** The most bytes of a request's or an answer's head. */

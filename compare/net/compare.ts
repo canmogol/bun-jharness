@@ -2,6 +2,7 @@
 // pages, git hosts' answers and action reviews. compare/net/run.sh runs both sides and compares them.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import entities from "../../assets/entities.json" with { type: "json" };
 import { ConfigError } from "../../src/config/check.ts";
 import * as Uri from "../../src/config/uri.ts";
 import * as A from "../../src/net/address.ts";
@@ -9,7 +10,15 @@ import { ConnError, contentLength, parseHead } from "../../src/net/conn.ts";
 import * as Proxy from "../../src/net/egressproxy.ts";
 import * as Rules from "../../src/net/networkrules.ts";
 import * as Editor from "../../src/net/ruleseditor.ts";
+import * as Http from "../../src/net/httpoperations.ts";
+import { pageText } from "../../src/net/pagetext.ts";
+import { resolveUrl } from "../../src/net/weburl.ts";
+import { DEFAULTS as TIMEOUTS } from "../../src/config/timeouts.ts";
+import { EventBus, main } from "../../src/events/bus.ts";
+import { write, type Fields } from "../../src/events/json.ts";
+import { strip } from "../../src/events/paths.ts";
 import { Gen } from "../../test/support/gen.ts";
+import { pages } from "./pages.ts";
 
 const [out = "", seed = "1", size = "1"] = process.argv.slice(2), g = new Gen(Number(seed)), k = Number(size);
 mkdirSync(out, { recursive: true });
@@ -125,6 +134,80 @@ times(8000, () => {
   ask({ kind: "summary", text: r }, () => `${Proxy.requestSummary(r)} ${Proxy.summaryHost(r)}`);
   const head = mutate(["GET / HTTP/1.1", ...some(["A: b", "A:b", "a : b", " folded", "\tfolded", "nocolon", ": x", "Proxy-Authorization: x", "proxy-authorization: y", "X: \t v \t", "X-é: 1", "X: é\x01", "", "a(b: c", "x:"], 0, 4)].join("\r\n"), ["\r", "\n", "\r\n", ":", " ", "\0"], 1).replace(/(\r\n)+$/, "").replace(/\r\n\r\n[^]*/, "") || "x";
   ask({ kind: "head", text: head + "\r\n\r\nbody" }, () => { try { const h = parseHead(head); return h.start + h.headers.map(([a, b]) => ` | ${a}=${b}`).join(""); } catch (e) { if (e instanceof ConnError) return "bad: " + e.message; throw e; } });
+});
+
+// --- pages
+
+const NAMES_OF_ENTITIES = entities.all.split(" ").filter((_, i) => i % 2 === 0);
+const BASES = ["https://docs.example.com/guide/start.html", "http://h.test", "https://h.test/a/b/", "http://h.test:8080/x?q=1#f", "https://[::1]/a"];
+const TAGS = ("a a a b i em strong code p p div div span h1 h2 h3 ul ol li li dl dt dd table table tr td th tbody thead tfoot caption colgroup col pre br hr img blockquote section article main aside nav header footer form button select option optgroup input textarea "
+  + "script style title head body html template svg math iframe noscript noframes noembed frameset frame object applet marquee video audio picture source ruby rt rp rb rtc nobr font u s big small tt center address details summary figure figcaption plaintext xmp listing image base link meta "
+  + "label canvas embed progress meter output datalist x-y mi mo mtext annotation-xml foreignObject desc font wbr keygen isindex menu dir hgroup search dialog fieldset legend abbr time").split(" ");
+const LINKS = ["/docs", "../api/index.html", "x", "?q=1", "#top", "", "https://other.example/x", "//cdn.test/y", "mailto:a@b.c", "javascript:evil()", "JavaScript:x", "tel:+1", "http:x", "http:/x", "http://", "https://h.test/a b", "a/./b/../c", "../../../../x", "./", ".", "..", "a?b?c#d#e", " /sp ", "\tx\ny",
+  "ftp://f/x", "file:///etc", "data:text/plain,x", "HTTP://UP.test/X", "https://u:p@h.test/x", "http://h.test:99999/", "http://h.test:x/", "é", "a&amp;b", "url:http://u.test/", "http://[::1]:80/x", "http://[zz]/", "x:y", "1x:y", "/a/../../b", "//", "///x", "http:///x", "?", "a#", "/%2e%2e/x", "http://a b/x"];
+const attribute = (): string => {
+  const quote = g.of(['"', '"', "'", ""]), value = g.of([g.of(LINKS), g.of(LINKS), "hidden", "true", "TRUE", " true ", "display: none", "color:red;DISPLAY:none", "language-java", "x language-c language-d", "Diagram", "&amp;x", "a&copy=1", "&notit;", "text/html", "5", ""]);
+  return g.of([" ", "  ", "\n", "/", ""]) + g.of(["href", "href", "href", "hidden", "aria-hidden", "style", "class", "alt", "alt", "src", "type", "encoding", "color", "HREF", "x", "=", "a\"b"]) + g.of(["=", "=", "=", " = ", "", ""]) + quote + (quote === "" ? value.replace(/ /g, "") : value) + g.of([quote, quote, quote, quote, quote, ""]);
+};
+const reference = (): string => g.of(["&amp;", "&lt;", "&nbsp;", "&#65;", "&#x41;", "&#0;", "&#128;", "&#x110000;", "&#xD800;", "&#99999999999;", "&", "&;", "&#;", "&#x;", "&notit;", "&not", "&ampx", "&NotEqualTilde;", "&Tab;", "&NewLine;", "&#10", "&#32;", "&zwnj;", "&shy;", "&" + g.of(NAMES_OF_ENTITIES) + g.of([";", "", "x", "1"])]);
+const words = (): string => g.of(["one", "two words", " lead", "trail ", " ", "\n", "  \n  ", "\t", "\u00a0", "a\u200bb", "x\u00ady", "é", "€", "😀", "\0", "\u3000", "\u2028", "\f", "\r\n", "\u000b", "`", "*", "[", reference(), reference(), "a < b", "<", "</", "< p>", "1.", "#"]);
+const markup = (): string => g.of(["<!-- c -->", "<!-->", "<!--->", "<!-- a -- b --!>", "<!x>", "<?php x ?>", "<?xml version='1'?>", "<?", "<!DOCTYPE html>", "<!doctype>", "<![CDATA[ c<b>d ]]>", "<![CDATA[x", "</>", "</ x>", "<!--", "<!DOCTYPE html PUBLIC \"-//W3C//DTD\" \"x\">", "<!DOCTYPE HTML PUBLIC 'html'>",
+  "<script>a<b</script>", "<script><!--<script></script>--></script>", "<script><!-- </script>", "<style>p{}</style>", "<title>T &amp; <b>x</title>", "<textarea>\nx</textarea>", "<base href='https://base.test/d/'>", "<base href=x>", "<svg><title>s</title><p>out", "<math><mi>x</mi></math>", "<svg/>", "<svg><script/>x</script></svg>"]);
+const tag = (): string => {
+  const name = g.of(TAGS), cased = g.below(9) === 0 ? name.toUpperCase() : name;
+  return g.below(3) === 0 ? `</${cased}${g.of(["", "", "", " ", " x"])}>` : `<${cased}${some([0], 0, g.below(3)).map(attribute).join("")}${g.of(["", "", "", "", "/", " "])}${g.of([">", ">", ">", ">", ">", ">", ">", ""])}`;
+};
+const soup = (n: number): string => Array.from({ length: n }, () => [tag, tag, tag, words, words, words, markup][g.below(g.below(4) ? 6 : 7)]!()).join("");
+/** Closes what it opens, mostly. */
+function page(depth: number): string {
+  if (depth === 0 || g.below(5) === 0) return words();
+  const name = g.of(TAGS), inside = some([0], 0, 4).map(() => page(depth - 1)).join("");
+  return `<${name}${g.below(3) ? "" : attribute()}>${inside}${g.below(12) ? `</${name}>` : ""}`;
+}
+const html = (i: number): string => {
+  if (i % 4 === 0) return mutate(g.of(pages), [...some(TAGS, 2, 2).map(t => `<${t}>`), `</${g.of(TAGS)}>`, "<", ">", "&", '"', " ", "\n", "/", "=", "<!--"], 8);
+  if (i % 4 === 1) return g.of(["", "<!DOCTYPE html>", "<html>", "<!DOCTYPE html><html><head><title>x</title></head><body>"]) + page(6);
+  return g.of(["", "", "<!DOCTYPE html>", "<body>", "<table>", "<!DOCTYPE html><p>", "<svg>", "<math>", "<select>", "<frameset>", "<template>"]) + soup(1 + g.below(g.below(4) ? 12 : 60));
+};
+for (let i = 0; i < 60_000 * k; i++) {
+  const text = html(i), base = g.of(BASES), { title, text: read } = await pageText(text, base);
+  ask({ kind: "page", text, base }, () => `${title} ~ ${read}`);
+}
+for (const name of NAMES_OF_ENTITIES) {
+  const text = `<p title="&${name}=">&${name};x &${name}x &${name.slice(0, -1)} <a href="?a&${name};&${name}b&${name}">l</a>`, { title, text: read } = await pageText(text, BASES[0]!);
+  ask({ kind: "page", text, base: BASES[0] }, () => `${title} ~ ${read}`);
+}
+times(20_000, () => {
+  const text = mutate(g.of(LINKS), ["/", "..", ".", ":", "#", "?", "@", "//", " ", "\\", "[", "x"], g.below(3)), base = mutate(g.of(BASES), ["/", "..", "?", "#", ":"], g.below(3) ? 0 : 2);
+  ask({ kind: "link", text, base }, () => resolveUrl(base, text));
+});
+
+// --- api.http and api.fetch
+
+const ops = new Http.HttpOperations(new EventBus("s"), () => main(1), { maxResponseBytes: 1 << 20, maxChars: 1000, logHeaders: false, logBodies: false, redactSecrets: true }, TIMEOUTS);
+const shown = (r: Http.Request): string => `${Http.kindOf(r)} ${Http.summaryOf(r)} ${write(Http.detailOf(r))} ${r.headers.map(([n, v]) => `${n}=${v};`).join("")} ${r.body} ${r.timeout}`;
+times(20_000, () => {
+  const request: Record<string, unknown> = {}, maybe = (name: string, values: unknown[], n = 3): void => { if (g.below(n)) request[name] = g.of(values); };
+  maybe("method", ["GET", "get", "POST", "Put", "DELETE", "HEAD", "PATCH", "TRACE", "", 1, null]);
+  if (g.below(20)) request["url"] = g.below(3) ? "https://API.example.com/x?y#z" : g.of([url(), url(), ` ${url()} `, "", 5, null, "http://" + "a".repeat(9000)]);
+  maybe("body", ["x", "é", "", {}, null, 1], 2);
+  maybe("timeoutMs", [1, 1000, 0, -1, 120000, 120001, 1.5, "5", null], 2);
+  if (g.below(2)) request["headers"] = g.below(8) === 0 ? g.of([[], "x", null, 1]) : Object.fromEntries(some([0], 0, 3).map(() => [g.of(["Accept", "accept", "X-A", "Host", "TE", "Proxy-X", "a b", "", "X:", "x".repeat(101), "Expect", "é"]), g.of(["v", "", "a\r\nb", "\0", 1, null])]));
+  if (g.below(20) === 0) request["extra"] = 1;
+  ask({ kind: "request", request }, () => shown(ops.check(request)));
+  ask({ kind: "fetch", request: Object.fromEntries(Object.entries(request).filter(([n]) => n === "url" || n === "timeoutMs" || g.below(9) === 0)) }, () => shown(ops.checkFetch(questions.at(-1)!["request"] as Fields)));
+  let text = url();
+  while (!Uri.parse(text)) text = url();
+  const to = g.of(["", " "]) + url();
+  ask({ kind: "redirect", text, to }, () => { try { return Http.absolute(Uri.resolve(Uri.read(text), Uri.read(strip(to)))).url; } catch { return "bad redirect"; } });
+});
+times(10_000, () => {
+  const text = Array.from({ length: g.below(12) }, () => String.fromCharCode(g.of([0xff, 0xfe, 0xef, 0xbb, 0xbf, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x41, 0x20, 0, 0xed, 0xa0, 0xc0, g.below(256)]))).join("");
+  const type = g.of(["", "text/html", "text/plain; charset=", "text/plain;CHARSET=", 'x; charset="', "x;a=b; charset = "]) + g.of(["utf-8", "UTF-8", "utf8", "iso-8859-1", "ISO-8859-1", "latin1", "us-ascii", "ascii", "windows-1252", "cp1252", "utf-16", "UTF-16BE", "utf-16le", "iso-8859-15", "iso-8859-2", "koi8-r", "nope", "", "windows-1251"]) + g.of(["", '"', ";x"]);
+  // Bytes that the charset doesn't have, and how many characters stand for them, differ on purpose.
+  ask({ kind: "decode", text, type }, () => Http.decode(Uint8Array.from(text, c => c.charCodeAt(0)), type).replace(/[\x80-\x9f\ufffd]+/g, "\ufffd").replace(/^[^]*\ufffd[^]*$/, a => /utf-16/i.test(type) ? "malformed" : a));
+  const name = mutate(g.of(["text/html", "application/json; charset=x", "image/svg+xml", "application/xml", "application/javascript", "application/octet-stream", "", "X-Api-Key", "Cookie", "WWW-Authenticate", "X-Session-Id", "Private-Token", "Accept"]), [" ", ";", "K", "/", "+json"], 1);
+  ask({ kind: "type", text: name }, () => `${Http.isText(name)} ${Http.isSecret(name)}`);
 });
 
 rmSync(tmp, { force: true });
