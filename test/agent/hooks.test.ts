@@ -136,6 +136,7 @@ describe("HookTest", () => {
   test("theExampleGuardHookWorks", async () => {
     await using s = await run({}, [tries("api.writeFile('package-lock.json', '{}')", "api.git({op: 'push', remote: 'origin', ref: 'main'})",
       "api.writeFile('a.txt', 'new')", "api.writeFile('web/package.json', '{}')"), "Done.", "I can't run tests here."], { before: f => {
+      git(f.root, "branch", "-f", "main");
       git(f.root, "remote", "add", "origin", "https://example.com/x.git");
       copyFileSync(join(import.meta.dir, "../../examples/.jharness/hooks/guard.js"), join(dir(f.home, ".jharness/hooks"), "guard.js"));
     } });
