@@ -265,7 +265,7 @@ for (let i = 0; i < 4000 * k; i++) {
     const ms = g.of([g.below(200), g.below(100_000), 50 * g.below(100)]);
     await ask({ kind: "seconds", ms }, () => seconds(ms) + count(ms, "x"));
     const file = g.of(["/w/pom.xml", "/w/a/pom.xml", "/w/A.java", "/elsewhere/pom.xml", "/w"]);
-    const message = (): string => str(g.of(["", " ", "\n"]) + some([() => text(2), () => "words ".repeat(g.below(70)),
+    const message = (): string => str(g.of(["", " ", "\n"]) + some([() => text(2), () => "words ".repeat(g.below(70)), () => "z".repeat(298 + g.below(5)),
       () => `Plugin ${g.of(["a:b:1", "a:b", "a:b:1:c:d:e", "$x:b:1"])} or one of its dependencies could not be resolved`,
       () => "Missing artifact " + g.of(["g:a:jar:1", "g", "g:é:1"]),
         () => `Non-resolvable ${g.of(["parent", "import", "x"])} POM for${"\u2003".repeat(g.below(3))} it could not be resolved: ${g.of(["a:b:1", "a"])}`,
@@ -325,10 +325,25 @@ const shownPlan = (p: Plan): string => `edits ${p.edits}` + p.changes.map(c =>
   };
   const options = (): string => g.below(3) ? ""
     : `,"options":${fields({ overwrite: () => g.of(["true", "false", '"true"', "1"]), ignoreIfExists: () => g.of(["true", "false"]) }, 4)}`;
+  /** An edit that mostly works: of files that are there by then, renamed once or more, with edits of different lines in any order. */
+  const working = (): string => {
+    const names = Object.keys(files), at = (f: string): string => str(root + "/" + f.split("/").map(encodeURIComponent).join("/")),
+      pick = (): number => g.below(names.length);
+    return `{"documentChanges":[${Array.from({ length: 1 + g.below(5) }, (_, n): string => {
+      const kind = g.below(5), i = pick(), f = names[i]!, to = `${g.of(["", "dir/", "new/"])}n${n}.txt`;
+      if (kind === 0) { names.push(to); return `{"kind":"create","uri":${at(to)}}`; }
+      if (kind < 3) { names[i] = to; return `{"kind":"rename","oldUri":${at(f)},"newUri":${at(to)}}`; }
+      const lines = [0, 1, 2, 3, 5, 8].slice(0, 1 + g.below(6)).sort(() => g.below(3) - 1);
+      const change = (line: number): string => { const c = g.below(4), pos = (character: number): string => `{"line":${line},"character":${character}}`;
+        return `{"range":{"start":${pos(c)},"end":${pos(c + g.below(3))}},"newText":${str(text(2))}}`; };
+      return `{"textDocument":{"uri":${at(f)},"version":null},"edits":[${lines.slice(0, f.startsWith("n") || f === "b.txt" ? 1 : 6).map(change).join()}]}`;
+    }).join()}]}`;
+  };
   for (let i = 0; i < 9000 * k; i++) {
     // A column that large wraps there, once the line's start is added.
-    const edit = (g.below(4) ? `{"documentChanges":${g.below(40) ? list(4, document) : value(1)}}` : g.below(20)
-      ? `{"changes":${g.below(30) ? `{${Array.from({ length: g.below(4) }, () => `${u()}:${edits()}`).join()}}` : value(1)}}` : value(2)).replaceAll("2147483647", "99");
+    const edit = i % 3 === 0 ? working() : (g.below(4) ? `{"documentChanges":${g.below(40) ? list(4, document) : value(1)}}` : g.below(20)
+      ? `{"changes":${g.below(30) ? `{${Array.from({ length: g.below(4) }, () => `${u()}:${edits()}`).join()}}` : value(1)}}`
+        : value(2)).replaceAll("2147483647", "99");
     const sent = Object.entries(files).filter(() => g.below(6) === 0).map(([file, t]) => ({ file, version: 1 + g.below(2), text: g.below(8) ? t : t + "x" })),
       old = some(Object.keys(files), 0, 3).join();
     const limits = g.of([[50, 5000, 4 << 20], [50, 5000, 4 << 20], [2, 6, 900], [1, 3, 20]]) as [number, number, number];
