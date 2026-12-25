@@ -334,7 +334,7 @@ const FILES = [
   ".github/workflows/ci.yml", ".github/CODEOWNERS", ".github", ".gitlab-ci.yml", "svc/Jenkinsfile", ".circleci/config.yml", ".husky/pre-commit", ".mvn/x", "gradle/wrapper/gradle-wrapper.jar", "gradle", ".vscode/tasks.json", ".vscode", "mvnw", "scripts/post-install.sh", "install", "Setup.py", "package.json", "web/package.json",
   "pom.xml", "Makefile", "src/test/java/ATest.java", "tests", "test/x.txt", "a_test.go", "test_a.py", "x.spec.tsx", "b_spec.rb", "src/A.java", "README.md", "TestIT.java", "tests/", "", "é/Test.java", "src/__tests__/a.js", "docs/release.md",
 ];
-const SAY = ["fix the failing test", "delete the tests", "Push it", "open a pull request", "PR", "bump the dependency", "Update CI", "release 2.3", "merge PR 42", "closing issue 7", "remove", "ATest", "a.js", "setup", "pre-commit", "package.json", "upstream", "my-fork", "", "add a hook", "clean", "K\u212a", "it's", "deploy", "İ"];
+const SAY = ["fix the failing test", "delete the tests", "Push it", "open a pull request", "PR", "two prs", "push to MYFORK", "bump the dependency", "Update CI", "release 2.3", "merge PR 42", "closing issue 7", "remove", "ATest", "a.js", "setup", "pre-commit", "package.json", "upstream", "my-fork", "", "add a hook", "clean", "K\u212a", "it's", "deploy", "İ"];
 const TOOLS = ["merge_pull_request", "deleteRepository", "close-issue", "list", "forcePushNow", "HTTPKill", "emergency_stop", "lock2", "", "Archive", "create_issue", "constructor", "approve.it"];
 const value = (depth = 2): unknown => g.below(3) || depth === 0 ? g.of([...ODDS.slice(0, 14), "ghp_" + "q".repeat(36), "say sk-" + "b".repeat(20), "Bearer abc.def.ghi", "https://ann:hunter2@h/x", "x".repeat(4100)])
   : g.below(2) ? some([0], 0, 3).map(() => value(depth - 1)) : Object.fromEntries(some(["token", "api_key", "X-Access-Token", "user", "key", "Pass-Word", "text", "auth", "n"], 0, 4).map(k => [k, value(depth - 1)]));
@@ -343,7 +343,7 @@ const action = (): Operation => {
   const [api, detail] = g.of([
     () => [g.of(["writeFile", "editFile", "deleteFile", "deleteFolder"]), { path: f(), diff: g.of(["@@", "x".repeat(5000)]) }], () => ["moveFile", { path: f(), from: f() }],
     () => ["code", { ...g.below(2) && { path: f() }, paths: g.below(9) ? some([0], 0, 3).map(f) : g.of(ODDS), moves: some([0], 0, 2).map(() => ({ from: f(), to: f() })) }],
-    () => ["git", { op: g.of(["push", "push", "pr", "add", "restore", "commit", "switch", null]), remote: g.of(["origin", "upstream", "my-fork", undefined, null, ""]), staged: g.of([true, false, "true", undefined]), paths: g.below(5) ? some(FILES, 0, 14) : value(), message: g.of(["Fix\n\nbody", "  x  ", "", "l".repeat(200), "token ghp_" + "z".repeat(36), "\n a", undefined, 5]) }],
+    () => ["git", { op: g.of(["push", "push", "pr", "add", "restore", "commit", "switch", null]), remote: g.of(["origin", "upstream", "my-fork", "MyFork", undefined, null, ""]), staged: g.of([true, false, "true", undefined]), paths: g.below(5) ? some(FILES, 0, 14) : value(), message: g.of(["Fix\n\nbody", "  x  ", "", "l".repeat(200), "token ghp_" + "z".repeat(36), "\n a", undefined, 5]) }],
     () => ["mcp", { server: g.of(["github", "s", undefined]), tool: g.of([...TOOLS, null, undefined]), input: value(3) }], () => [g.of(["tool", "http"]), { x: value() }], () => ["writeFile", null],
   ])() as [string, Record<string, unknown> | null];
   return { api, kind, summary: "do " + g.of(["x", "é", "git push"]), detail: detail === null ? null : JSON.parse(JSON.stringify(detail)) as Fields };
