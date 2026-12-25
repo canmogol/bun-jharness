@@ -34,6 +34,8 @@ const ODD = ["", " ", "\n", "x\u001b[31my", "a\u202eb", "\u00a0", "\ud83d\ude00"
   "[Background subagents that finished since your last turn]", "\u0085", "\t"];
 const WORDS = ["read a.txt", "write it", "done", "the task", "sub-1", "failed", "plan", "x".repeat(300), "a line\nand another", ...ODD];
 const text = (most = 4): string => some(most, () => g.of(WORDS)).join(g.of(["", " ", "\n"]));
+/** The agent whose question has waited longest. */
+const HELD = "$held";
 const NAMES = ["sub-1", "sub-2", "sub-3", "sub-4", "sub-5"], AGENTS = ["reader", "writer", "planner", "loose", "tools", "big", "broken", "nope"];
 const block = (calls: readonly Call[]): string => "```js\n" + JSON.stringify(calls) + "\n```";
 /** What an agent changes has its own name in it, `$me`: which of two that work at the same time comes first is chance. */
@@ -51,7 +53,8 @@ const work = (): Call => one(2) ? ["writeFile", g.of(["$me.txt", "b-$me.txt"]), 
 ])();
 const request = (background: boolean): Fields => {
   // Half of them as they should be.
-  if (one(2)) return { task: g.of(WORDS) + " x", ...background && { background }, ...one(3) && { agent: g.of(["reader", "writer", "planner", "loose"]) } };
+  if (one(2)) return { task: g.of(WORDS) + " x", ...background && { background }, ...one(4) && { mode: g.of(["plan", "ask", "accept-edits", "auto"]) },
+    ...one(3) && { agent: g.of(["reader", "writer", "planner", "loose"]) } };
   const r: Fields = { task: one(12) ? g.of([undefined, null, "", " ", "x".repeat(20_001)]) : g.of(WORDS) + " " + text(2) };
   if (background) r["background"] = true; else if (one(6)) r["background"] = g.of([false, null, "yes", 1]);
   if (one(2)) r["agent"] = one(10) ? null : g.of(AGENTS);
@@ -72,6 +75,7 @@ function turn(q: Question): void {
   calls.push(g.of<() => Call>([() => ["spawnAgent", JSON.stringify(request(true))], () => ["spawnAgent", JSON.stringify(request(true))], messages])());
   q.main.push(block(calls), "ok " + text(1));
   q.steps.push(["turn", text(2)]);
+  if (one(3)) q.steps.push(["web", HELD, g.of(["ONCE", "ALWAYS", "DENY"])]);
 }
 const reply = (): string => one(3) ? text() : one(4) ? block([["writeFile", "$me.txt", "x".repeat(g.below(40))]]) : one(20)
   ? "x".repeat(g.below(4000)) + "\ud83d\ude00end" : one(5) ? block([...some(2, work), ["spin"]]) : block([work(), ...some(2, work)]);
@@ -140,7 +144,9 @@ function pluginsQuestion(): Question {
     () => q.steps.push(["events", [guest(), guest()]]), () => q.steps.push(["events", ["{\"type\":\"custom.a\"}"]]), () => q.steps.push(["events",
       ["{\"type\":\"custom.a\"}", guest()]]), () => { q.main.push(block([work(), work()]), "ok"); q.steps.push(["turn", text(1)]); },
       () => q.steps.push(["pick", g.of(PLUGINS), g.of(["run", "send", "nope"])]),
-    () => q.steps.push(["pick", g.of(PLUGINS), "run"]), () => q.steps.push(["toggle", g.of([...PLUGINS, "nope"]), one(2)]), () => q.steps.push(["files", one(4)
+    () => q.steps.push(["pick", g.of(PLUGINS), "run"]), () => q.steps.push(["web", HELD, g.of(["ONCE", "DENY"])]), () => q.steps.push(["web", HELD, "DENY"]),
+    () => { const p = g.of(PLUGINS); q.steps.push(["toggle", p, false], ["toggle", p, true]); }, () => q.steps.push(["toggle", g.of([...PLUGINS, "nope"]),
+      one(2)]), () => q.steps.push(["files", one(4)
       ? { [`home/.jharness/plugins/${g.of(PLUGINS)}`]: null } : pluginFiles(g.of(PLUGINS))]),
     () => q.steps.push(["reload"]), () => q.steps.push(["reload"]), () => q.steps.push(["answer", "plugin-" + g.of(PLUGINS)]), () => q.steps.push(["web",
       "plugin-" + g.of(PLUGINS), g.of(["ONCE", "ALWAYS", "DENY"])]),
@@ -244,7 +250,8 @@ async function answer(q: Question, at: string): Promise<string[]> {
       if (performance.now() > end) throw new Error("it doesn't settle");
     }
   };
-  const step = async ([kind, a, b]: readonly any[]): Promise<unknown> => {
+  const step = async ([kind, named, b]: readonly any[]): Promise<unknown> => {
+    const a = named === HELD ? s.held()[0] ?? "sub-1" : named;
     switch (kind) {
       case "turn": {
         // A run just before it, so that the turn's events wait for one run whenever each of them comes.

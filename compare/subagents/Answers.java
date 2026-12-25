@@ -155,7 +155,8 @@ public final class Answers {
     }
 
     String step(JsonNode c) throws Exception {
-        String a = c.path(1).asText(null);
+        String named = c.path(1).asText(null);
+        String a = !"$held".equals(named) ? named : s.heldQuestions().isEmpty() ? "sub-1" : s.heldQuestions().firstEntry().getKey();
         String b = c.path(2).asText(null);
         return switch (c.get(0).asText()) {
             case "turn" -> {
