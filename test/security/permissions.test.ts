@@ -9,6 +9,7 @@ import {
 } from "../../src/security/permissions.ts";
 import { ProjectRules, ruleFor } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
+import { userName } from "../../src/events/files.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
 import { chmod, cleanUp, dir, exists, file, link, mode, temp } from "../support/help.ts";
 
@@ -472,7 +473,7 @@ describe("UserFilesTest", () => {
     chmod(d, 0o777);
     expect(() => check(), "the folder counts").toThrow();
     chmod(d, 0o755);
-    const name = Bun.spawnSync(["id", "-un"]).stdout.toString().trim();
+    const name = userName(me);
     if (me !== 0) expect(() => check(me + 1)).toThrow(`functions belongs to ${name}, not you; only files you or root own load: run chown on it`);
     UserFiles.check([d, d + "/missing.js"]);
     expect([UserFiles.mode(f), UserFiles.mode(d), UserFiles.mode(d + "/missing.js")]).toEqual(["rw-r--r--", "rwxr-xr-x", "?"]);
