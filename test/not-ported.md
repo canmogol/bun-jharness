@@ -4,3 +4,7 @@
 | --- | --- |
 | `AnswerSourceAndEventsTest.takeReturnsTheAnswerOnceThenNothing` | Who answered is part of the answer here, not kept beside it |
 | `DenyListLineBreakTest.theGlobReadingMatchesTheJdksMatcher` | `compare/security` asks the JDK's matcher through the original's classes |
+| `SessionLogTest.anInterruptedThreadDoesNotCloseTheLog` | There are no threads to interrupt; a write is one call that nothing cuts off |
+| `BodyLogTest.anInterruptedCallerStillGetsItsLineWrittenAndKeepsTheInterrupt` | The same; that a cancelled response is written is in `BodyLogTest` here |
+| `VersionTest.theModulesKeepTheirInternalVersion` | There are no Maven modules |
+| `SessionViewerTest.everyPageFileIsInTheNativeResourceList` | The page's files are imports, so a missing one fails the build |

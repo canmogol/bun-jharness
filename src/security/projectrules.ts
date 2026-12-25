@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { Fields, Kind, Operation } from "./operation.ts";
 import { projectFolder } from "../events/sessionlog.ts";
 import { readJson, writeJson } from "../events/privatefile.ts";
-import * as RealPath from "../events/realpath.ts";
 
 /** The field a rule's key is in: the path for writes and deletes, else the git operation, "<tool> <op>" or "<METHOD> <host>". */
 const FIELD: Partial<Record<Kind, "path" | "op">> =
@@ -36,7 +35,7 @@ export class ProjectRules {
   private constructor(file: string) { this.#file = file; }
 
   static fileFor(home: string, workspace: string): string {
-    return join(home, ".jharness", "projects", projectFolder(RealPath.of(workspace)), "permissions.json");
+    return join(home, ".jharness", "projects", projectFolder(workspace), "permissions.json");
   }
   static load(home: string, workspace: string): ProjectRules {
     const r = new ProjectRules(ProjectRules.fileFor(home, workspace)), root = readJson(r.#file);
