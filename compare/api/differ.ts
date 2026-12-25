@@ -18,13 +18,23 @@ if (own.length === 0 || java.length !== own.length || questions.length !== own.l
   `${java.length} sessions from Java, ${own.length} from Bun, ${questions.length} questions`);
 const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return JSON.stringify(a.slice(Math.max(0,
   i - 160), i + 240)); };
-let calls = 0, differ = 0, refused = 0, changes = 0;
+let expected = 0, unexpected = 0, calls = 0, differ = 0, refused = 0, changes = 0;
 const kinds = new Map<string, number>();
 for (const [i, a] of own.entries()) {
   const q = questions[i], b = java[i]!;
   calls += q.calls.length;
   refused += a.filter((l: string) => l.startsWith('= {"error"')).length;
   changes += a.filter((l: string) => /^! .* (file\.changed|folder\.deleted|code\.applied) /.test(l)).length;
+  if (q.expect) {
+    expected++;
+    const wrong = [["java", b], ["bun", a]].flatMap(([side, lines]) => (lines as string[]).some(l => new RegExp(q.expect[side as string].replace(/[(){}[\]]/g, "\\$&")).test(l)) ? []
+      : [`${side as string} doesn't say ${q.expect[side as string]}: ${JSON.stringify((lines as string[]).filter(l => l.startsWith("= "))).slice(0, 500)}`]);
+    if (wrong.length > 0) {
+      unexpected++;
+      console.log(`? session ${i} (purpose): ${JSON.stringify(q.calls).slice(0, 200)}\n  ${wrong.join("\n  ")}`);
+    }
+    continue;
+  }
   const at = a.findIndex((l: string, j: number) => l !== b[j]);
   if (at < 0 && a.length === b.length) continue;
   differ++;
@@ -35,5 +45,6 @@ for (const [i, a] of own.entries()) {
     `? session ${i} (${q.kind}), call ${done}: ${JSON.stringify(call).slice(0, 400)}\n  java ${near(b[line], a[line])}\n  bun  ${near(a[line], b[line])}`);
 }
 if (kinds.size > 0) console.log([...kinds].map(([name, n]) => `${name} ${n}`).join(", "));
-console.log(`${calls} calls (${refused} end in an error, ${changes} changes of files); ${own.length - differ} of ${own.length} sessions are the same`);
-process.exit(differ === 0 ? 0 : 1);
+const alike = own.length - expected, onPurpose = expected > 0 ? `; ${expected - unexpected} of ${expected} in which both must differ do, as expected` : "";
+console.log(`${calls} calls (${refused} end in an error, ${changes} changes of files); ${alike - differ} of ${alike} sessions are the same${onPurpose}`);
+process.exit(differ + unexpected === 0 ? 0 : 1);

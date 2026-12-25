@@ -1,5 +1,6 @@
 // Todo lists and plan mode (spec 036, D-075), and what else the api asks of a session (Planning). Each agent has its own todo list. Plan mode is the session's
 // permission mode `plan`: /plan turns it on and off, and the main agent's api.proposePlan asks the user to leave it and carry out the plan.
+import { Cancel, Interrupted } from "../events/cancel.ts";
 import { main, type EventBus } from "../events/bus.ts";
 import { parseInSlices, parseObject, write, type Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
@@ -46,8 +47,11 @@ const there = <T>(store: T | undefined, otherwise: string): T => { if (store ===
 const CHANGED = "the files changed while the user read the question, so nothing was done; ask again";
 /** The request with the scope the question named, so that the second check can't choose another. */
 const as = (json: string | null, asked: Fields): string => write({ ...parseObject(json ?? ""), scope: asText(asked["scope"]) });
+/** Throws once the run that asked is over: a yes that comes later, or a check that took long, changes nothing any more. */
+function live(): void { if (Cancel.cancelled()) throw new Interrupted("interrupted"); }
 /** Refuses a change that the files' new state would make in another scope than the question named. */
 function keepsTo<T extends { readonly scope: string }>(c: T, asked: Fields): T {
+  live();
   if (c.scope !== asText(asked["scope"])) throw new Error(CHANGED);
   return c;
 }
@@ -183,6 +187,7 @@ export class PlanState implements Planning {
     this.bus.publish(main(0), "plan.proposed", { plan: text });
     const { answer, by } = await this.prompter?.({ api: "proposePlan", kind: "session", summary: "leave plan mode and carry out this plan",
       detail: { plan: text } }) ?? { answer: "deny" };
+    live();
     const approved = answer === "once" || answer === "always";
     // Spec 120: who answered the plan.
     this.bus.publish(main(0), "plan.decided", { approved, by });
@@ -206,6 +211,7 @@ export class PlanState implements Planning {
   }
   async applyMount(json: string | null, asked: Fields): Promise<string> {
     const { path } = await this.mountRequest(json) as { path: string };
+    live();
     if (path !== asText(asked["path"])) throw new Error(CHANGED);
     const { scope, said } = await this.stores.mounts!.add(path, asText(asked["scope"]) as Scope, "agent");
     return write({ path, scope, result: said });

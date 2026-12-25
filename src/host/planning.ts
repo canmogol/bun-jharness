@@ -5,6 +5,9 @@
 // question's `summary` and its detail. The second makes the change after the user's yes. `asked` is the detail the question showed.
 // The files may have changed while it waited, so the request is checked again, but the change keeps to the `scope` and `path` the
 // user said yes to: it is never made for more projects, or to another file.
+//
+// A run can end while any of these waits, by Esc or by a limit. Nobody then waits for the answer, but the promise goes on. So whoever implements them asks
+// `Cancel.cancelled()` (src/events/cancel.ts) after each wait and right before a change: after a question of its own, as proposePlan's, and in every `apply`.
 import type { Fields } from "../events/json.ts";
 import type { PermissionGate } from "../security/permissions.ts";
 
