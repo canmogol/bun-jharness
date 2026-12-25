@@ -25,6 +25,10 @@ export async function refusal(p: Promise<unknown> | (() => unknown)): Promise<st
   throw new Error("it wasn't refused");
 }
 /** Runs scripts in real engines, whose api calls `host` answers. */
-export const runs = (host: Host = () => JSON.stringify({ error: "no api here" }), cpuMs?: number): RunScript => (name, js) =>
-  new AgentEngine("command-" + name, { name: "subagent", values: {}, limits: { ...PROFILES.subagent, ...cpuMs !== undefined && { cpuMs } } }, new EventBus("s-run"), () => main(1), { program: ENGINE, cgroup: "none" }).run(js, host);
+export const runs = (host: Host = () => JSON.stringify({ error: "no api here" }), cpuMs?: number): RunScript => async (name, js) => {
+  const limits = { ...PROFILES.subagent, ...cpuMs !== undefined && { cpuMs } };
+  const e = new AgentEngine("command-" + name, { name: "subagent", values: {}, limits }, new EventBus("s-run"), () => main(1), { program: ENGINE, cgroup: "none" });
+  try { return await e.run(js, host); }
+  finally { e.close(); }
+};
 export const gate = defaultGate;
