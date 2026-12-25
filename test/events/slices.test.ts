@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { expect, test } from "bun:test";
 import { atOnce, inSlices } from "../../src/events/slices.ts";
 import { longestWait } from "../support/holds.ts";
@@ -54,4 +55,13 @@ test("work that is given up ends at its next pause, and closes what it holds", a
   expect([steps < 10_000, closed]).toEqual([true, 1]);
   await expect(inSlices(holding(), stop.signal)).rejects.toThrow("Esc");
   expect(atOnce(work(1))).toBe(1);
+});
+test("work goes on as the caller that started it, whoever shares its slice", async () => {
+  const caller = new AsyncLocalStorage<string>();
+  function* seen(): Generator<void, string[]> {
+    const by = new Set<string>();
+    for (let i = 0, until = performance.now() + 30; i < 100 || performance.now() < until; i++) { by.add(caller.getStore()!); yield; }
+    return [...by];
+  }
+  expect(await Promise.all(["one", "two", "three"].map(c => caller.run(c, () => inSlices(seen()))))).toEqual([["one"], ["two"], ["three"]]);
 });

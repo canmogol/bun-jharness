@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** How long work may hold the one thread before the prompt gets a turn. */
 const SLICE_MS = 10;
 /** About how many characters such work handles between two places where it may pause; far less than a slice's worth. */
@@ -38,7 +40,9 @@ function nextTurn(): void {
  */
 export function inSlices<T>(work: Generator<void, T>, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const run = (end: number): boolean => {
+    // Who the work is for goes with it: the turn that runs it may have begun for another caller.
+    const own = AsyncLocalStorage.snapshot();
+    const run = (end: number): boolean => own(() => {
       try {
         do {
           if (signal?.aborted) {
@@ -56,7 +60,7 @@ export function inSlices<T>(work: Generator<void, T>, signal?: AbortSignal): Pro
         reject(e);
         return true;
       }
-    };
+    });
     if (sliceEnd === 0) beginSlice();
     if (waiting.length > 0 || performance.now() >= sliceEnd || !run(sliceEnd)) waiting.push(run);
   });
