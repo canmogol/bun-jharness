@@ -18,3 +18,5 @@
 | `ApiContractTest.nativeMetadataListsEveryHostMethod` | Nothing is found by reflection, so there is no list for a native build |
 | `WriteHookTest.aPathWithoutAHooksFolderIsRefused` | A hook is written by its name into a home or a workspace, never by a path |
 | `HomeWorkspaceTest.theHandOverToTheScreenLosesNoNotice` | Thirty rounds of a race between threads; taking the kept notices and listening is one step here, which `HomeWorkspaceTest` checks once |
+| `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file, unchanged, and the contract lost no field |
+| `SecuritySuiteTest.idsAreUniqueAndEverySuiteHasCases` | The cases are tests, not a list that a program runs |

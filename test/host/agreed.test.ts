@@ -6,7 +6,7 @@ import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { McpServers, type Server } from "../../src/mcp/mcpservers.ts";
-import { BuildOperations } from "../../src/process/buildoperations.ts";
+import { BuildOperations, findOnPath } from "../../src/process/buildoperations.ts";
 import { ProcessRunner } from "../../src/process/runner.ts";
 import { DEFAULTS as HTTP } from "../../src/config/httpsettings.ts";
 import { parse } from "../../src/events/json.ts";
@@ -20,9 +20,8 @@ import { sh } from "../support/git.ts";
 import { answer as mcpAnswer, stdio } from "../mcp/help.ts";
 import { Asked, Fixture } from "../support/fixture.ts";
 import { cleanUp, dir } from "../support/help.ts";
-import { PYTHON } from "../support/sandbox.ts";
 import { TestProxy } from "../support/testproxy.ts";
-import { defined, definitions, found } from "../support/tools.ts";
+import { defined, definitions } from "../support/tools.ts";
 
 setDefaultTimeout(60_000);
 let fx: Fixture;
@@ -44,13 +43,13 @@ describe("api.tool", () => {
   async function builds(d: ReturnType<typeof tool>): Promise<BuildOperations> {
     const net = await TestProxy.open(fx.runner.sandbox, fx.tmp, fx.bus);
     const ops = new BuildOperations({ runner: new ProcessRunner(fx.bus, fx.origin, 30_000, net.sandbox), workspace: fx.ws, timeouts: Timeouts.DEFAULTS, trusted: true,
-      home: fx.home, tools: d, onPath: found({ t: PYTHON }) });
+      home: fx.home, tools: d, onPath: findOnPath(d, fx.root) });
     ends.push(() => ops.close(), () => net.close());
     return ops;
   }
   const RUN = { op: "run", script: "go" };
-  /** Answers yes, and lets `meanwhile` happen as soon as the host does something else, which is while the request is checked again. */
-  const thenSoon = (meanwhile: () => void): Asked => new Asked(() => { setTimeout(meanwhile, 0); return true; });
+  /** Answers yes, and lets `meanwhile` happen a little later, while the request is checked again, which takes a tenth of a second at least. */
+  const thenSoon = (meanwhile: () => void): Asked => new Asked(() => { setTimeout(meanwhile, 20); return true; });
   const started = (): unknown[] => fx.of("process.started").map(e => e["path"]);
 
   for (const background of [false, true]) {
@@ -67,7 +66,7 @@ describe("api.tool", () => {
       const b = await builds(tool("print('APPROVED')", "h1", { wrapper: { file: "tw" } }));
       const gate = thenSoon(() => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); });
       const r = await call(fx.services(gate, { builds: b }), "tool", ["t", request]);
-      expect(gate.ops[0]!.detail).toMatchObject({ executable: PYTHON });
+      expect(gate.ops[0]!.detail).toMatchObject({ executable: expect.stringMatching(/^\/usr\/bin\/python3/) });
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
@@ -113,7 +112,7 @@ describe("api.tool", () => {
     const r = await call(fx.services(new Asked(() => true), { builds: b }), "tool", ["t", JSON.stringify(RUN)], c);
     expect(r.error).toMatch(/^interrupted/);
     expect(await Bun.file(marker).exists()).toBe(false);
-    expect(fx.of("process.completed")).toMatchObject([{ cancelled: true }]);
+    expect(fx.of("process.completed")).toMatchObject([{ cancelled: true, error: "interrupted while running python3" }]);
   });
 });
 
@@ -160,6 +159,21 @@ describe("api.git", () => {
     expect((await ran(fx.services(undefined, { checkpoints: fx.checkpoints() }), { op: "restore", paths: ["."] }, c)).error).toMatch(/^interrupted/);
     expect(fx.of("checkpoint.saved").length).toBe(1);
     for (let i = 0; i < 5; i++) expect(text(fx.path(`f${i}.txt`))).toBe("mine\n");
+    // The files are free for the next one.
+    for (let i = 0; i < 5; i++) expect(JSON.parse(await hostApi(fx.services())("writeFile", [`f${i}.txt`, "next"], new Clock(), new AbortController().signal)).error).toBeUndefined();
+  });
+  test("what another agent writes while git restores the file comes after it, and isn't lost", async () => {
+    fx.write("f.txt", "old\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    fx.write("f.txt", "mine\n");
+    const s = fx.services(undefined, { checkpoints: fx.checkpoints() }), writes: (string | Promise<string>)[] = [];
+    fx.bus.subscribe(e => {
+      if (e.type === "checkpoint.saved" && writes.length === 0) writes.push(hostApi(s)("writeFile", ["f.txt", "theirs\n"], new Clock(), new AbortController().signal));
+    });
+    expect((await ran(s, { op: "restore", paths: ["f.txt"] })).error).toBeUndefined();
+    expect(JSON.parse(await writes[0]!).error).toBeUndefined();
+    expect(text(fx.path("f.txt"))).toBe("theirs\n");
   });
 });
 

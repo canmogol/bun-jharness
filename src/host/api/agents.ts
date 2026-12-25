@@ -37,7 +37,7 @@ export async function proposePlan(c: Call, plan: string | null): Promise<Answer>
   const p = c.s.planning;
   if (!p) throw new ApiError("proposePlan is not available here (only the main agent plans)");
   if (plan === null || P.isBlank(plan)) throw new ApiError("proposePlan needs the plan as text");
-  return c.run("session", "propose a plan", {}, () => c.outside(() => p.proposePlan(c.origin.agent, plan)));
+  return c.run("session", "propose a plan", {}, () => c.asking(() => p.proposePlan(c.origin.agent, plan)));
 }
 /** A method or type in full, or the user's commands. */
 export async function help(c: Call, name: string | null): Promise<Answer> {

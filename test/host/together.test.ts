@@ -1,6 +1,6 @@
 // Several agents, and the prompt, share the host's one thread: what one call may do while another waits, and for how long it may hold the thread.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
@@ -19,19 +19,27 @@ const agent = (name: string, more: Partial<ApiServices> = {}) => {
 };
 
 describe("agents side by side", () => {
-  test("two edits of one file both count, or the later one says that it didn't", async () => {
+  test("two edits of one file both count, and /undo knows both as the agents' own", async () => {
     const checkpoints = fx.checkpoints(), a = agent("main", { checkpoints }), b = agent("sub-1", { checkpoints });
-    let refused = 0;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 40; i++) {
       // Long enough that each edit is worked out in several turns of the event loop.
       fx.write("f.txt", "one\n" + "line\n".repeat(i % 2 === 0 ? 5 : 150_000) + "two\n");
       const [x, y] = await Promise.all([a("editFile", "f.txt", "one", "ONE"), b("editFile", "f.txt", "two", "TWO")]), now = text(fx.path("f.txt"));
-      for (const [r, word] of [[x, "ONE"], [y, "TWO"]] as const) {
-        expect(now.includes(word), `${i} ${word} ${r.error}`).toBe(r.error === undefined);
-        if (r.error !== undefined) { refused++; expect(r.error).toBe("f.txt changed meanwhile; nothing was written"); }
-      }
+      expect([x.error, y.error, now.includes("ONE"), now.includes("TWO")]).toEqual([undefined, undefined, true, true]);
+      const undone = await checkpoints.restore(0, false);
+      expect([undone.done, text(fx.path("f.txt")).startsWith("one\n")]).toEqual([true, true]);
     }
-    expect(refused).toBeGreaterThan(0);
+  }, 60_000);
+  test("/undo knows whole files that two agents write at once as the agents' own", async () => {
+    const checkpoints = fx.checkpoints(), a = agent("main", { checkpoints }), b = agent("sub-1", { checkpoints });
+    for (let i = 0; i < 40; i++) {
+      // The one is recorded in many turns of the event loop, in which the other would get in.
+      const long = "long\n".repeat(400_000);
+      fx.write("f.txt", "before");
+      const all = await Promise.all([a("writeFile", "f.txt", long), b("writeFile", "f.txt", i % 2 === 0 ? "short" : long + i)]);
+      expect(all.map(r => r.error)).toEqual([undefined, undefined]);
+      expect([(await checkpoints.restore(0, false)).done, text(fx.path("f.txt"))]).toEqual([true, "before"]);
+    }
   }, 60_000);
   test("two moves to one name don't lose a file", async () => {
     const a = agent("main", { checkpoints: fx.checkpoints() }), b = agent("sub-1", { checkpoints: fx.checkpoints() });
@@ -105,6 +113,22 @@ describe("the one thread", () => {
     await takes("100,000 paths", git({ op: "status", paths: many(100_000) }), "too many arguments: 100000 (at most 4096)", false);
     await takes("300,000 fields", call("listFiles", JSON.stringify(Object.fromEntries(many(300_000).map(p => [p, 1])))), "the request has 300000 fields; a call takes up to 1000", false);
   }, 120_000);
+  test("a workspace with a great many files at its top, and halves of characters, hold it no longer", async () => {
+    const api = agent("main"), names: string[] = [];
+    for (let i = 0; i < 20_000; i++) writeFileSync(fx.path(`f${i}`), "");
+    // A folder is sorted with its "/", which comes after "-" and before "0".
+    for (const f of ["a", "a0", "f1"]) mkdirSync(fx.path(f + "-dir"), { recursive: true });
+    for (const n of ["a-", "a.txt", "a1"]) fx.write(n);
+    mkdirSync(fx.path("a"));
+    for (const n of readdirSync(fx.root)) if (n !== ".git") names.push(statSync(fx.path(n)).isDirectory() ? n + "/" : n);
+    let files: string[] = [];
+    const context = await longest(async () => { const r = await api("readContext"); files = (JSON.parse(r.value!) as { files: string[] }).files; return r; });
+    expect(files).toEqual(names.sort().slice(0, 200));
+    expect(files.indexOf("a-dir/")).toBeLessThan(files.indexOf("a/"));
+    expect(context, `readContext: ${context.toFixed(0)} ms`).toBeLessThan(60);
+    const halves = await longest(() => api("writeFile", "h.txt", "\ud800".repeat(1 << 20)));
+    expect(halves, `halves: ${halves.toFixed(0)} ms`).toBeLessThan(60);
+  }, 60_000);
   test("5 MB hold it for no longer than a blink", async () => {
     const api = agent("main", { checkpoints: fx.checkpoints() }), line = "a line with é in it, and some more\n",
       big = line.repeat(Math.ceil((5 << 20) / Buffer.byteLength(line)));

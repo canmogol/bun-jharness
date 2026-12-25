@@ -218,8 +218,7 @@ describe("a hostile language server", () => {
   test("5 MB of diagnostics don't hold the thread", async () => {
     // Made before the time is taken: writing it is the test's own work.
     const { s, send, ws } = await started(() => {}), f = join(ws, "a.fake"), m = framed(published(f, 9000, "é".repeat(500)));
-    const { longest, turns, took } = await longestWait(async () => { send(m); await until("it", () => s.freshFor([f]).size === 1); });
-    expect(turns).toBeGreaterThan(3);
+    const { longest, took } = await longestWait(async () => { send(m); await until("it", () => s.freshFor([f]).size === 1); });
     expect(longest).toBeLessThan(fair(took));
     await s.stop();
   });

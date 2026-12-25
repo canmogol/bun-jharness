@@ -480,7 +480,6 @@ export class BuildOperations {
   }
   /** The request worked out again right before its run, with the definition that the question was made of. */
   #again(tool: string, req: Fields, agreed: Agreed | null): Promise<Plan> {
-    if (agreed) this.#stillDefined(agreed.def, agreed);
     return this.#plan(agreed?.def ?? this.definition(tool), req);
   }
   /** Refuses a definition that isn't in use any more, by what its file says. */

@@ -11,6 +11,10 @@ import dev.jharness.events.Json;
 import dev.jharness.events.Origin;
 import dev.jharness.lsp.LanguageServers;
 import dev.jharness.mcp.McpServers;
+import dev.jharness.net.EgressProxy;
+import dev.jharness.net.NetworkRules;
+import dev.jharness.net.RulesFile;
+import dev.jharness.net.http.HttpClients;
 import dev.jharness.net.http.HttpOperations;
 import dev.jharness.process.BuildOperations;
 import dev.jharness.process.ChildSandbox;
@@ -29,6 +33,7 @@ import dev.jharness.security.Workspace;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -78,6 +83,9 @@ public final class Answers {
     final Path ws;
     final Path home;
     final List<String> said = new ArrayList<>();
+    BuildOperations builds;
+    McpServers mcp;
+    volatile boolean over;
     int asked;
     int hooked;
 
@@ -146,6 +154,9 @@ public final class Answers {
                 s.get("args").forEach(a -> cmd.add(a.asText()));
                 exec(ws, cmd);
             }
+            case "tools", "mcp" -> {
+                // By the gate.
+            }
             default -> throw new IllegalArgumentException(s.toString());
         }
     }
@@ -198,6 +209,28 @@ public final class Answers {
         }
     }
 
+    // ---- The network: one proxy of the original's own for all sessions, to the server that run.sh started ----
+
+    static final class Net {
+        final EgressProxy proxy;
+        final ChildSandbox.ProxyRoute route;
+
+        Net() throws Exception {
+            Path dir = Files.createTempDirectory(Path.of(System.getenv("COMPARE_NET")), "j");
+            Path general = Files.writeString(dir.resolve("general"), "default deny\nallow site.test\n");
+            proxy = EgressProxy.start(
+                    () -> new NetworkRules(RulesFile.load(general), RulesFile.empty(dir.resolve("project")), true, List.of()), null, new EventBus("s-net"), () -> Origin.main(1),
+                    dir.resolve("project"),
+                    h -> new InetAddress[] {h.equals("site.test") ? InetAddress.getLoopbackAddress() : InetAddress.ofLiteral("93.184.216.34")});
+            proxy.serveUnix(dir.resolve("s"));
+            var c = proxy.credentials();
+            route = new ChildSandbox.ProxyRoute(proxy.address().getPort(), dir.resolve("s"), c.getUserName(), new String(c.getPassword()));
+            HttpClients.useProxy(proxy.address(), proxy.credentials());
+        }
+    }
+
+    static Net net;
+
     // ---- What the agent loop would give ----
 
     final class Gate implements PermissionGate {
@@ -207,6 +240,18 @@ public final class Answers {
             JsonNode a = all.get(asked++ % all.size());
             said.add("asked " + Caller.current() + " " + op.api() + " " + op.kind().wire() + " " + op.summary() + " " + (op.detail() == null ? "null" : Json.write(op.detail())));
             tried(a.path("then"));
+            try {
+                for (JsonNode s : a.path("then")) {
+                    if (s.get("do").asText().equals("tools")) {
+                        ToolDefinitions defs = ToolDefinitions.load(home, ws, false);
+                        builds.useTools(defs);
+                    } else if (s.get("do").asText().equals("mcp")) {
+                        mcp.reload(mcpSettings(q.get("mcp").asText()), mcpSettings(s.get("text").asText()));
+                    }
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
             String by = a.path("by").asText(null);
             return a.get("allow").asBoolean() ? by == null ? Decision.allow("yes") : new Decision(true, "yes", by) : by == null ? Decision.deny("no") : new Decision(false, "no", by);
         }
@@ -276,20 +321,8 @@ public final class Answers {
         @Override public String message(ObjectNode request) { throw new IllegalArgumentException("no idle agent " + request.path("agent").asText()); }
     }
 
-    static McpServers mcp(EventBus bus, Origin o) throws Exception {
-        var ctor = McpServers.class.getDeclaredConstructor(EventBus.class, java.util.function.Supplier.class);
-        ctor.setAccessible(true);
-        McpServers m = ctor.newInstance(bus, (java.util.function.Supplier<Origin>) () -> o);
-        var tools = Json.array();
-        tools.addObject().put("name", "read").put("description", "Reads");
-        tools.addObject().put("name", "write");
-        var f = McpServers.class.getDeclaredField("servers");
-        f.setAccessible(true);
-        Map<String, McpServers.Server> all = new java.util.LinkedHashMap<>();
-        all.put("fs", new McpServers.Server("fs", "stdio", null, tools, null, Duration.ofSeconds(5), null));
-        all.put("gone", new McpServers.Server("gone", "http", null, Json.array(), "it is gone", Duration.ofSeconds(5), null));
-        f.set(m, all);
-        return m;
+    static dev.jharness.config.McpSettings mcpSettings(String text) throws Exception {
+        return Settings.parse(text, "test").mcp();
     }
 
     // ---- One session ----
@@ -311,19 +344,31 @@ public final class Answers {
         Workspace w = new Workspace(ws);
         FilePolicy files = new FilePolicy(w, mounts, deny, home);
         ChildSandbox box = BOXES.computeIfAbsent(home, h -> ChildSandbox.detect(ChildSandbox.Policy.forSession(ws, base.resolve("tmp"), h)));
-        ProcessRunner runner = new ProcessRunner(bus, () -> origin, 30_000, box);
+        if (net == null) {
+            net = new Net();
+        }
+        ProcessRunner runner = new ProcessRunner(bus, () -> origin, 30_000, box.withProxy(net.route, ChildSandbox.selfBridgeCommand()));
         List<String> has = new ArrayList<>();
         q.get("has").forEach(h -> has.add(h.asText()));
         Checkpoints cp = has.contains("checkpoints") ? new Checkpoints(home.resolve(".jharness/checkpoints/s"), ws, bus, () -> origin) : null;
-        BuildOperations builds = null;
         if (has.contains("builds")) {
             ToolDefinitions defs = ToolDefinitions.load(home, ws, false);
             builds = new BuildOperations(runner, w, Timeouts.defaults(), true, defs, BuildOperations.findOnPath(defs, ws), home, null, false);
         }
         LanguageServers lsp = !q.has("servers") ? null : new LanguageServers(
                 Settings.parse(q.get("servers").asText(), "test").languageServers(), runner, ws, home, true, bus, () -> origin, files::readsPlain);
+        if (has.contains("mcp")) {
+            mcp = McpServers.start(mcpSettings(q.get("mcp").asText()), runner, ws, home, n -> null, bus, () -> origin);
+        }
+        // What someone else does right after a file was saved for /undo, which is right before it is changed.
         bus.subscribe(e -> {
-            if (!e.type().startsWith("process.") && !e.type().startsWith("lsp.")) {
+            if (e.type().equals("checkpoint.saved") && q.path("onSaved").has(e.body().get("path").asText())) {
+                tried(q.get("onSaved").get(e.body().get("path").asText()));
+            }
+        });
+        bus.subscribe(e -> {
+            boolean tool = e.type().startsWith("process.") && e.body().path("executable").asText().matches("python3|tw");
+            if (!over && (tool && !e.body().toString().contains("fake_") || !e.type().startsWith("process.") && !e.type().startsWith("lsp.") && !e.type().startsWith("mcp.stopped") && !e.type().startsWith("mcp.connected"))) {
                 said.add("! " + e.agent() + " " + e.turn() + " " + e.source() + " " + e.type() + " " + Json.write(e.body()));
             }
         });
@@ -333,7 +378,7 @@ public final class Answers {
                 has.contains("git") ? new GitOperations(runner, Executables.resolve("git", ws).orElseThrow(), w, Duration.ofSeconds(30)) : null,
                 cp, builds, has.contains("http") ? new HttpOperations(bus, () -> origin, HttpSettings.defaults(), Timeouts.defaults()) : null,
                 has.contains("subagents") ? new Others() : null, q.has("hooks") ? new Watching() : null, has.contains("planning") ? new Plans() : null,
-                has.contains("mcp") ? mcp(bus, origin) : null, lsp == null ? null : lsp.code());
+                mcp, lsp == null ? null : lsp.code());
         HostApi api = new HostApi(s, new RunClock());
         for (JsonNode c : q.get("calls")) {
             Method m = METHODS.get(c.get(0).asText());
@@ -343,8 +388,16 @@ public final class Answers {
             }
             said.add("= " + answer(api, m, a, bus, origin));
         }
+        // How a server ends that is closed and stopped at once is a race of its own, on both sides.
+        over = true;
         if (lsp != null) {
             lsp.close();
+        }
+        if (mcp != null) {
+            mcp.close();
+        }
+        if (builds != null) {
+            builds.close();
         }
         snapshot("after");
         if (cp != null) {

@@ -33,7 +33,8 @@ export const METHODS: ReadonlyMap<string, Method> = new Map(Object.entries({
 export const hostApi = (s: ApiServices): Host => async (name, args, clock, signal) => {
   const method = METHODS.get(name);
   if (!method) return json({ error: "there is no such api method" });
-  const c = new Call(s, name, clock, signal), given = Array.from({ length: method.length - 1 }, (_, i) => args[i] ?? null);
+  const c = new Call(s, name, clock, signal), given = Array.from({ length: method.length - 1 }, (_, i) => args[i]?.toWellFormed() ?? null);
+  // Half a character, which only an engine that agent code has taken over sends, is nowhere a text.
   // What the call starts, down to each process, ends with the run.
   return json(await Cancel.by(signal, () => c.answer(() => method(c, ...given))));
 };

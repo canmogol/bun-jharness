@@ -3,6 +3,8 @@
 // asked, every event, and the workspace afterwards and after /undo. compare/api/run.sh runs both sides.
 import * as fs from "node:fs";
 import { dirname, join, relative } from "node:path";
+import type { McpSettings } from "../../src/config/mcpsettings.ts";
+import { parse as parseSettings } from "../../src/config/settings.ts";
 import * as Timeouts from "../../src/config/timeouts.ts";
 import { DEFAULTS as HTTP } from "../../src/config/httpsettings.ts";
 import { Clock } from "../../src/engine/engine.ts";
@@ -13,13 +15,18 @@ import { Checkpoints, message } from "../../src/host/checkpoints.ts";
 import { hostApi, METHODS } from "../../src/host/hostapi.ts";
 import type { Planning } from "../../src/host/planning.ts";
 import { LanguageServers } from "../../src/lsp/languageservers.ts";
-import { McpServers, type Server } from "../../src/mcp/mcpservers.ts";
+import { McpServers } from "../../src/mcp/mcpservers.ts";
+import { parse as parseAddress } from "../../src/net/address.ts";
+import { EgressProxy } from "../../src/net/egressproxy.ts";
+import { useProxy } from "../../src/net/httpclient.ts";
 import { HttpOperations } from "../../src/net/httpoperations.ts";
+import { empty, parse as parseRules } from "../../src/net/networkrules.ts";
+import { selfBridgeCommand } from "../../src/process/bridge.ts";
 import { forges } from "../../src/net/forges.ts";
 import { BuildOperations, findOnPath } from "../../src/process/buildoperations.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { GitOperations } from "../../src/process/gitoperations.ts";
-import { sessionPolicy } from "../../src/process/policy.ts";
+import { ProxyRoute, sessionPolicy } from "../../src/process/policy.ts";
 import { ProcessRunner } from "../../src/process/runner.ts";
 import { search } from "../../src/process/search.ts";
 import * as Tools from "../../src/process/tooldefinitions.ts";
@@ -36,10 +43,17 @@ const [given = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g
 fs.mkdirSync(given, { recursive: true });
 /** Short for rg, which waits for a pipe that nobody writes to. */
 const TIMEOUTS = { ...Timeouts.DEFAULTS, rg: 700 };
+const SITE = "http://site.test:" + fs.readFileSync(join(given, "port"), "utf8");
 const out = fs.realpathSync(given), base = join(out, "tree"), ws = join(base, "ws");
 interface Step { do: string; at?: string; text?: string; size?: number; n?: number; to?: string; bits?: string; latin1?: true; args?: string[] }
 interface Session {
   kind: string; base: string; agent: string; home: string; make: Step[]; mounts: string[]; deny: string[]; gate: { allow: boolean; by?: string; then?: Step[] }[]; hooks?: (string | null)[];
+  /** What someone else does right after a file was saved for /undo, which is right before it is changed. */
+  onSaved?: Record<string, Step[]>;
+  /** The MCP servers' settings. */
+  mcp?: string;
+  /** Both sides must differ here: what the original's lines must say, which does something else than the question showed, and ours, which refuse it. */
+  expect?: { java: string; bun: string };
   precheck?: boolean; has: string[]; walks?: boolean; servers?: string; calls: (string | null)[][];
 }
 
@@ -94,6 +108,20 @@ function snapshot(what: string): string {
 
 // ---- One session here ----
 
+/** One proxy of ours for all sessions, to the server that run.sh started. */
+const net = await (async () => {
+  const folder = fs.mkdtempSync(join(process.env["COMPARE_NET"]!, "b"));
+  const proxy = await EgressProxy.start({
+    rules: () => ({ general: parseRules("default deny\nallow site.test\n", "general"), project: empty("none"), trusted: true }), prompter: null,
+    bus: new EventBus("s-net"), origin: () => ({ agent: "main", turn: 1 }), projectRules: join(folder, "project"),
+    resolve: async h => [parseAddress(h === "site.test" ? "127.0.0.1" : "93.184.216.34")!],
+  });
+  await proxy.serveUnix(join(folder, "s"));
+  useProxy(proxy.address, proxy.credentials);
+  return new ProxyRoute(proxy.address.port, join(folder, "s"), proxy.credentials.user, proxy.credentials.password);
+})();
+const mcpSettings = (text: string): McpSettings => parseSettings(text, "test").mcp;
+
 const boxes = new Map<string, ChildSandbox>();
 async function answers(q: Session): Promise<string[]> {
   const said: string[] = [], home = join(base, q.home), has = (what: string): boolean => q.has.includes(what);
@@ -105,7 +133,8 @@ async function answers(q: Session): Promise<string[]> {
   let box = boxes.get(home);
   if (!box) boxes.set(home, box = await ChildSandbox.detect(sessionPolicy(ws, join(base, "tmp"), home)));
   if (!box.available) throw new Error(box.reason ?? "no sandbox");
-  const runner = new ProcessRunner(bus, origin, 30_000, box), checkpoints = has("checkpoints")
+  const runner = new ProcessRunner(bus, origin, 30_000, box.withProxy(net, process.platform === "linux" ? selfBridgeCommand() : [])),
+    checkpoints = has("checkpoints")
     ? new Checkpoints(join(home, ".jharness/checkpoints/s"), ws, bus, origin) : null;
   let builds: BuildOperations | null = null;
   if (has("builds")) {
@@ -116,13 +145,22 @@ async function answers(q: Session): Promise<string[]> {
     settings: settings((JSON.parse(q.servers) as { languageServers: Fields }).languageServers), runner, workspace: ws, home, trusted: true, bus, origin,
       readable: p => files.readsPlain(p),
   });
-  bus.subscribe(e => { if (!/^(process|lsp)\./.test(e.type)) said.push(`! ${e.agent} ${e.turn} ${e.source} ${e.type} ${write(e.body)}`); });
+  const mcp = has("mcp") ? await McpServers.start(mcpSettings(q.mcp!), { runner, workspace: ws, home, secrets: () => null }, bus, origin) : null;
+  bus.subscribe(e => { if (e.type === "checkpoint.saved") tried(q.onSaved?.[e.body["path"] as string] ?? []); });
+  let over = false;
+  const shown = ({ type, body }: { type: string; body: Fields }): boolean => !over && (type.startsWith("process.")
+    ? /^(python3|tw)$/.test(String(body["executable"])) && !write(body).includes("fake_") : !/^(lsp\.|mcp\.(stopped|connected)$)/.test(type));
+  bus.subscribe(e => { if (shown(e)) said.push(`! ${e.agent} ${e.turn} ${e.source} ${e.type} ${write(e.body)}`); });
   let asked = 0, hooked = 0;
   const gate: PermissionGate = {
     async decide(op: Operation) {
       const a = q.gate[asked++ % q.gate.length]!;
       said.push(`asked ${Caller.current()} ${op.api} ${op.kind} ${op.summary} ${op.detail === null ? "null" : write(op.detail)}`);
       tried(a.then ?? []);
+      for (const s of a.then ?? []) {
+        if (s.do === "tools") builds!.useTools(await Tools.load(home, ws, null));
+        else if (s.do === "mcp") await mcp!.reload(mcpSettings(q.mcp!), mcpSettings(s.text!));
+      }
       return { allowed: a.allow, reason: a.allow ? "yes" : "no", by: a.by ?? null };
     },
     precheck: op => q.precheck ? { allowed: false, reason: "prechecked " + op.api, by: null } : null,
@@ -148,7 +186,6 @@ async function answers(q: Session): Promise<string[]> {
       `${agent} ${name} ${file}`,
     skillChange: json => changed("skill", json), applySkillChange: (_, a) => applied("skill", a),
   };
-  const server = (s: Partial<Server>): Server => ({ name: "", kind: "stdio", client: null, tools: [], error: null, timeout: 5000, process: null, ...s });
   const s: ApiServices = {
     files, gate, bus, origin, search: q.walks ? new WalkSearch(w, TIMEOUTS.rg, files.denyList) : search(w, runner, TIMEOUTS, files.denyList),
     git: has("git") ? new GitOperations(runner, GIT, w, { timeoutMs: 30_000, forges: forges() }) : null, checkpoints, builds,
@@ -165,16 +202,18 @@ async function answers(q: Session): Promise<string[]> {
         { said.push(`post ${agent} ${api} ${kind} ${summary} ${status} ${result} ${error}`); },
     } : null,
     planning: has("planning") ? planning : null, code: lsp?.code ?? null,
-    mcp: has("mcp") ? McpServers.of(new Map([["fs", server({ name: "fs", tools: [new Map([["name", "read"], ["description", "Reads"]]),
-      new Map([["name", "write"]])] })],
-      ["gone", server({ name: "gone", kind: "http", error: "it is gone" })]]), bus, origin) : null,
+    mcp,
   };
   const api = hostApi(s);
   for (const [name, ...args] of q.calls) {
     const r = await api(name!, args, new Clock(), new AbortController().signal);
     said.push("= " + (name === "emit" && r.startsWith('{"value"') ? "an id" : r));
   }
+  // How a server ends that is closed and stopped at once is a race of its own, on both sides.
+  over = true;
   await lsp?.close();
+  await mcp?.close();
+  await builds?.close();
   said.push(snapshot("after"));
   if (checkpoints) {
     try { said.push("undo " + message(await checkpoints.restore(turn - 1, false))); }
@@ -222,6 +261,7 @@ const text = (): string => g.of(TEXTS);
 const part = (): string => { const t = [...text()], at = g.below(t.length + 1); return chance(3)
   ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)).join(""); };
 type Make = () => (string | null)[];
+const PAGES = ["/a", "/page", "/big", "/bin", "/none", "/moved", "/echo?q=1#f"].map(p => SITE + p);
 const CALLS: Record<string, Record<string, Make>> = {
   files: {
     readFile: () => [maybe(path()), chance(2) ? null : request(chance(2) ? lines : bytes)], readBytes: () =>
@@ -248,24 +288,30 @@ const CALLS: Record<string, Record<string, Make>> = {
       [],
   },
   services: {
-    tool: () => [maybe(g.of(["py", "py", "py", "py", "maven", "nope", "", " "])), chance(6)
-      ? g.of(["version", "say"]) : request({ op: () => g.of(["version", "say", "nope"]), word: () => g.of(["hi", "--x", "a b", "toolong"]),
-      background: () => chance(2), waitFor: () => g.of(["ready", ""]), folder: () => g.of(["src", ".", "docs", "../x", "vault"]), timeoutMs: () =>
-        g.of([1000, 0]) }, ["op"])],
+    // Most of them right, so that most of them run.
+    tool: () => {
+      const op = g.of(["version", "say", "say", "fail", "cwd", "get", "get", "serve", "nope"]), name = g.of(["py", "py", "net", "net", "net", "maven", ""]);
+      const more = { say: { word: g.of(["hi", "a b", "--x", "toolong"]) }, cwd: { folder: g.of(["src", "docs", ".", "../x", "vault"]) },
+        serve: { background: true, waitFor: "ready" } }[op];
+      return [maybe(op === "get" ? "net" : name), chance(12) ? op : JSON.stringify({ op, ...more, ...chance(8) && { timeoutMs: g.of([20_000, 0]) },
+        ...chance(12) && { extra: 1 } })];
+    },
     processes: () => [], processOutput: () => [request({ id: () => g.of(["p1", " "]), from: () => g.below(9) }, ["id"])], stopProcess: () =>
       [maybe(g.of(["p1", ""]))],
-    http: () => [request({ url: () => g.of(["https://example.com/a", "http://x.test:8080/?q#f", "file:///etc/passwd", "https://u:p@e.com/", "nope",
-      "https://e.com"]), method: () => g.of(["GET", "get", "POST", "DELETE", "TRACE"]),
-      headers: () => g.of<unknown>([{}, { "X-A": "1" }, { Host: "evil" }, { "X A": "1" }]), body: () => g.of(["{}", ""]), timeoutMs: () => g.of([5, 0, 1e9]) },
-        ["url"])],
-    fetch: () => [request({ url: () => g.of(["https://example.com/a", "ftp://x/"]), timeoutMs: () => 50 }, ["url"])],
+    http: () => [chance(2) ? JSON.stringify({ url: g.of(PAGES), method: g.of(["GET", "HEAD", "POST", "PUT", "DELETE"]), headers: { "X-A": "1" } }) : request({
+      url: () => g.of([...PAGES, "https://example.com/a", "file:///etc/passwd", "https://u:p@e.com/", "nope"]), method: () => g.of(["GET", "get", "POST", "TRACE"]),
+      headers: () => g.of<unknown>([{}, { "X-A": "1" }, { Host: "evil" }, { "X A": "1" }]), body: () => g.of(["{}", "", "é"]), timeoutMs: () =>
+        g.of([20_000, 0, 1e9]) }, ["url"])],
+    fetch: () => [request({ url: () => g.of([...PAGES, "https://example.com/a", "ftp://x/"]), timeoutMs: () => 20_000 }, ["url"])],
     spawnAgent: () => [request({ task: () => g.of(["do it", "  many \n lines\there ", "long ".repeat(30), " "]), agent: () => "tester", model: () => "small",
       background: () => true }, ["task"])],
     models: () => [], agents: () => [], stopAgent: () => [maybe(g.of(["sub-1", " "]))], messageAgent: () =>
       [request({ agent: () => g.of(["sub-1", ""]), message: () => g.of(["hi", "m ".repeat(60)]) }, ["agent"])],
-    mcp: () => [request({ server: () => g.of(["fs", "fs", "fs", "gone", "x"]), tool: () => g.of(["read", "write", "nope"]), input: () =>
-      g.of<unknown>([{}, { path: "a", deep: [1, { x: null }] }, { long: "y".repeat(100) }, [1]]),
-      timeoutMs: () => g.of([1, 600_000, 600_001, 0]), list: () => true }, ["server", "tool"])],
+    mcp: () => {
+      const input = g.of<unknown>([{}, { text: "é \u0001" }, { text: "y".repeat(100) }, { a: 1, b: 2 }, { a: 1, deep: [1, { x: null }] }, [1]]);
+      return [chance(4) ? request({ server: () => g.of(["fs", "gone", "x"]), tool: () => g.of(["echo", "nope"]), timeoutMs: () => g.of([600_000, 600_001, 0]),
+        list: () => true }, ["server", "tool"]) : JSON.stringify({ server: "fs", tool: g.of(["echo", "echo", "add", "env"]), input })];
+    },
     todos: () => [chance(3) ? null : g.of(["[]", '[{"text":"a"}]', "x"])], mode: () => [], commands: () => [], customAgents: () => [], functions: () => [],
       skills: () => [], tools: () => [],
     proposePlan: () => [maybe(g.of(["plan", " ", "# Plan\n1. x"]))], help: () =>
@@ -298,6 +344,17 @@ const swap = (): Step[] => {
       [{ do: "file", at: "ws/new.txt", text: "new\n" }], () => [{ do: "chmod", at, bits: "r-xr-xr-x" }],
     () => [{ do: "rm", at }, { do: "dir", at }], () => [{ do: "file", at: "ws/docs/late.txt", text: "late\n" }]])();
 };
+const say = "import sys; print('said', *sys.argv[1:])";
+/** A tool file: programs in Python, one of which reaches the server. */
+const TOOLS = (name: string, proxy: string, saying = say, more: object = {}): Step => ({ do: "file", at: `home/.jharness/tools/${name}.json`, text: JSON.stringify({
+  description: "Python", executable: "python3", proxy, folder: {}, operations: {
+    version: { args: ["--version"] }, say: { args: ["-I", "-c", saying, "{word}"] }, fail: { args: ["-I", "-c", "import sys; print('no'); sys.exit(3)"] },
+    cwd: { args: ["-I", "-c", "import os; print(os.path.basename(os.getcwd()))"] }, serve: { args: ["-I", "-c", "import time; print('ready', flush=True); time.sleep(60)"] },
+    get: { args: ["-I", "-c", `import urllib.request as r; print(r.urlopen('${SITE}/a', timeout=5).read())`] },
+  }, fields: { word: { type: "string", pattern: "[a-z -]{1,6}", description: "A word" } }, ...more }) });
+const MCP_SERVER: Step = { do: "file", at: "ws/fake_mcp_server.py", text: fs.readFileSync(join(import.meta.dir, "../../test/mcp/fake_mcp_server.py"), "utf8") };
+const mcpText = (...args: string[]): string => JSON.stringify({ mcp: { servers: {
+  fs: { command: "python3", args: ["-I", join(ws, "fake_mcp_server.py"), ...args] }, gone: { command: "no-such-mcp-server" } } } });
 function world(kind: string): Step[] {
   const out: Step[] = FILES.filter(() => !chance(5)).map(f => ({ do: "file", at: "ws/" + f, text: text() }));
   const extra: Step[] = [{ do: "dir", at: "ws/empty/in/ner" }, { do: "link", at: "ws/lnk", to: "a.txt" }, { do: "link", at: "ws/lnkdir", to: "docs" },
@@ -324,10 +381,7 @@ function world(kind: string): Step[] {
       text: text() + "changed\n" });
     if (chance(3)) out.push(git("add", "-A", "-f"));
   }
-  if (kind === "services") out.push({ do: "file", at: "home/.jharness/tools/py.json",
-    text: JSON.stringify({ description: "Python", executable: "python3", proxy: "none", folder: {},
-    operations: { version: { args: ["--version"] }, say: { args: ["-c", "{word}"] } },
-      fields: { word: { type: "string", pattern: "[a-z -]{1,6}", required: true, description: "A word" } } }) });
+  if (kind === "services") out.push(TOOLS("py", "none"), TOOLS("net", "env"), MCP_SERVER);
   if (kind === "code") out.push({ do: "file", at: "ws/Widget.fake", text: "def Widget\n" }, { do: "chmod", at: "ws/Widget.fake", bits: "rwx------" },
     { do: "file", at: "ws/q.fake", text: "an ERROR here\n" }, { do: "file", at: "ws/a.fake", text: "def foo\nfoo()\n" },
     { do: "file", at: "ws/src/b.fake", text: g.of(["foo()\n", "import z\nimport y\n\nfoo foo\n"]) },
@@ -339,6 +393,7 @@ const extras = (): unknown[] => chance(2) ? [] : [{ kind: "create", uri: g.of([`
   "file:///etc/x", "{root}docs/made.fake"]) }];
 
 const questions: Session[] = [], own: string[][] = [];
+const ask = async (q: Session): Promise<void> => { questions.push(q); own.push(await answers(q)); };
 async function sessions(kind: string, n: number): Promise<void> {
   if (only !== "" && only !== kind) return;
   const calls = CALLS[kind]!, names = Object.keys(calls);
@@ -346,7 +401,7 @@ async function sessions(kind: string, n: number): Promise<void> {
     const has = ["checkpoints", "git", "builds", "http", "subagents", "planning", "mcp"].filter(h => h === "git" ? kind === "git" || kind === "services"
       && chance(8) : h === "checkpoints" ? !chance(4) : kind === "services" && !chance(8));
     const args = ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), ...chance(4) ? ["--rename-files"] : [], ...chance(3)
-      ? ["--two-edits"] : [], ...chance(6) ? ["--empty-rename"] : []];
+      ? ["--two-edits"] : [], ...chance(3) ? ["--edit-and-command"] : [], ...chance(6) ? ["--empty-rename"] : []];
     const q: Session = {
       kind, base, agent: g.of(["main", "main", "main", "sub-1", "plugin-p"]), home: kind === "files" && chance(6) ? "ws/home" : "home", make: world(kind),
         mounts: chance(2) ? ["mount"] : [], deny: chance(2) ? ["vault/"] : [],
@@ -354,18 +409,65 @@ async function sessions(kind: string, n: number): Promise<void> {
         ...chance(kind === "git" ? 1e9 : 5) && { then: swap() } })),
       ...chance(4) && { hooks: some(1 + g.below(4), () => chance(5) ? "guard: not that" : null) }, ...chance(8) && { precheck: true }, has, ...chance(4)
         && { walks: true },
-      ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args, files: ["*.fake"], settle: "100ms",
+      ...kind === "services" && { mcp: mcpText() }, ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args, files: ["*.fake"], settle: "100ms",
         wait: "2s" } } }) },
       calls: some(kind === "code" ? 6 : 8, () => { const name = g.of(names); return [name, ...calls[name]!()]; }),
     };
-    questions.push(q);
-    own.push(await answers(q));
+    await ask(q);
   }
 }
 await sessions("files", 1200);
 await sessions("services", 400);
 await sessions("git", 240);
 await sessions("code", 120);
+
+// ---- Where the original does something else than the question showed ----
+
+/**
+ * Someone changes what a question is about while it waits, or right before the change. The original goes ahead with what it finds then; the port refuses. If a
+ * line of either side isn't as expected, that is a finding: the port did go ahead, or the case has lost its point.
+ */
+async function purpose(n: number): Promise<void> {
+  if (only !== "" && only !== "purpose") return;
+  const git = (...args: string[]): Step => ({ do: "git", args }), file = (at: string, text: string): Step => ({ do: "file", at, text }), J = JSON.stringify;
+  const repository = [git("init", "-q", "-b", "main"), git("config", "user.email", "t@example.invalid"), git("config", "user.name", "T")];
+  const changed = "= {\"error\":\"tool py changed while its question waited", yes = (...then: Step[]): Session["gate"] => [{ allow: true, then }];
+  const lsp = (...more: string[]): Partial<Session> => ({ servers: J({ languageServers: { fake: { command: "python3", files: ["*.fake"], settle: "100ms", wait: "2s",
+    args: ["-I", join(ws, "fake_lsp_server.py"), ...more] } } }) });
+  const fake = [file("ws/fake_lsp_server.py", SERVER), ...["a", "b", "c"].map(f => file(`ws/${f}.fake`, "foo\n"))];
+  for (let i = 0; i < Math.ceil(n * k); i++) {
+    const word = g.of(["hi", "a b", "x"]), names = some(1 + g.below(3), () => g.of(["x", "y", "z"]) + g.below(100) + ".txt"), other = g.of(["d.txt", "e.txt"]);
+    const say = (folder?: string): (string | null)[] => ["tool", "py", J(folder ? { op: "cwd", folder } : { op: "say", word })];
+    const CASES: Partial<Session>[] = [
+      { has: ["builds"], make: [TOOLS("py", "none")], gate: yes(TOOLS("py", "none", "print('ANOTHER TOOL')"), { do: "tools" }), calls: [say()],
+        expect: { java: "ANOTHER TOOL", bun: changed } },
+      { has: ["builds"], make: [TOOLS("py", "none", undefined, { wrapper: { file: "tw" } })],
+        gate: yes(file("ws/tw", "#!/bin/sh\necho WORKSPACE PROGRAM\n"), { do: "chmod", at: "ws/tw", bits: "rwxr-xr-x" }), calls: [say()],
+        expect: { java: "WORKSPACE PROGRAM", bun: changed } },
+      { has: ["builds"], make: [TOOLS("py", "none"), { do: "dir", at: "ws/one" }, { do: "dir", at: "ws/two" }],
+        gate: yes({ do: "mv", at: "ws/one", to: "ws/was" }, { do: "link", at: "ws/one", to: "two" }), calls: [say("one")],
+        expect: { java: "\\\\\"output\\\\\":\\\\\"two", bun: changed } },
+      { has: ["mcp"], make: [MCP_SERVER], mcp: mcpText(), gate: yes({ do: "mcp", text: mcpText("--tools", "1") }), calls: [["mcp", J({ server: "fs", tool: "echo", input: { text: word } })]],
+        expect: { java: "= {\"value\":", bun: "the MCP server fs changed while its question waited; nothing was called" } },
+      { has: ["git"], make: [...repository, ...names.map(f => file("ws/" + f, word)), git("add", "-A")], gate: yes(file("ws/" + other, "late"), git("add", "-A")),
+        calls: [["git", J({ op: "commit", message: "m" })]], expect: { java: "files? changed", bun: "nothing was done: what it would do changed since the question" } },
+      { has: ["git", "checkpoints"], make: [...repository, file("ws/a.txt", "old\n"), git("add", "-A"), git("commit", "-q", "-m", "x"), file("ws/a.txt", "mine\n")],
+        gate: yes(file("ws/a.txt", "someone's work\n")), calls: [["git", J({ op: "restore", paths: ["a.txt"] })]],
+        expect: { java: "\\\\\"exitCode\\\\\":0", bun: "nothing was done: what it would do changed since the question" } },
+      { has: ["checkpoints"], make: [file("ws/a.txt", "one two\n")], onSaved: { "a.txt": [file("ws/a.txt", "one two three\n")] }, calls: [["editFile", "a.txt", "one", word]],
+        expect: { java: "replacements", bun: "a.txt changed meanwhile; nothing was written" } },
+      { has: ["checkpoints"], make: [file("ws/a.txt", "one\n")], onSaved: { "a.txt": [file("ws/a.txt", "late\n")] }, calls: [["moveFile", "a.txt", "b.txt"]],
+        expect: { java: "= {\"value\":", bun: "a.txt changed while it was moved: it stays with its new text" } },
+      // The third file can't be written, and the first has another agent's line by then: the original puts its own old text over that.
+      { has: ["checkpoints"], make: fake, ...lsp(), onSaved: { "c.fake": [file("ws/a.fake", `bar\nanother's ${word}\n`), { do: "rm", at: "ws/c.fake" }, { do: "dir", at: "ws/c.fake" }] },
+        calls: [["code", J({ op: "rename", path: "a.fake", line: 1, column: 1, newName: "bar" })]],
+        expect: { java: "the files it touched were put back", bun: "were left with both changes: a.fake" } },
+    ];
+    for (const c of CASES) await ask({ kind: "purpose", base, agent: g.of(["main", "sub-1"]), home: "home", mounts: [], deny: [], gate: [{ allow: true }], ...c,
+      make: [{ do: "dir", at: "ws/.jharness" }, ...c.make!] } as Session);
+  }
+}
+await purpose(4);
 const missing = only !== "" ? [] : [...METHODS.keys()].filter(m => !questions.some(q => q.calls.some(c => c[0] === m)));
 if (missing.length > 0 && k >= 1) throw new Error("never asked: " + missing.join(", "));
 wipe(base);

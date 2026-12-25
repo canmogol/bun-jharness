@@ -8,6 +8,7 @@
 // Unlike in Java, one thread serves every agent, so a decision is a promise, and what Java keeps per thread (the caller, the
 // unattended mark) follows each chain of calls through AsyncLocalStorage.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Cancel } from "../events/cancel.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
 import type { HostType } from "../events/eventtypes.ts";
 import { changesState, yesNoOnly, type Operation } from "./operation.ts";
@@ -166,6 +167,8 @@ export class PermissionEngine implements PermissionGate {
   async #ask(op: Operation): Promise<Decision> {
     this.#publish("permission.asked", { api: op.api, kind: op.kind, summary: op.summary });
     const { answer, by = null } = await this.#prompter(op);
+    // Nobody waits for the answer any more, so an "always" saves no rule: the question it was given to went with its run.
+    if (Cancel.cancelled()) return deny("interrupted: " + op.summary);
     switch (answer) {
       case "always": {
         // Spec 128 (D-167): a question that takes yes or no saves no rule, whoever answered "always".

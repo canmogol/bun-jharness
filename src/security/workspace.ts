@@ -12,7 +12,8 @@ export class PathError extends Error {}
 const MAX_PATH = 4096;
 /** Refuses a path that names nothing on any system before anything is worked out of it: agent code can make it megabytes long. */
 export function checkLength(path: string): void {
-  if (path.length > MAX_PATH) throw new PathError(`the path has ${path.length} characters; the longest path there is has ${MAX_PATH}`);
+  const bytes = Buffer.byteLength(path);
+  if (bytes > MAX_PATH) throw new PathError(`the path has ${bytes} bytes; the longest path there is has ${MAX_PATH}`);
 }
 
 export class Workspace {
