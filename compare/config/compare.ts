@@ -140,8 +140,20 @@ for (const [name, section] of Object.entries(FULL)) times(1500, () => {
   ask({ kind: "settings", text }, () => show(S.parse(text, "s")));
 });
 
+// Whole numbers at each limit and beyond what an int and a long hold; thresholds that meet.
+const LIMITS: [string, string, number[]][] = [["agent", "maxSteps", [1, 500]], ["agent", "autoTurns", [0, 100]], ["agent", "subagentsPerTurn", [1, 1000]], ["plugins", "apiCallsPerRun", [0, 100]], ["plugins", "failuresToDisable", [1, 10]],
+  ["processes", "max", [0, 16]], ["processes", "outputChars", [1000, 2000000]], ["checks", "maxContinues", [0, 5]], ["ui", "pluginRows", [0, 3]], ["http", "maxChars", [1000, 1000000]], ["timeouts", "outputChars", [1, 150000]],
+  ["files", "checkpointDays", [0, 3650]], ["web", "port", [1024, 65535]], ["reviewer", "timeoutMs", [500, 60000]]];
+const PROFILE_LIMITS: [string, number[]][] = [["maxTokens", [1, 32767]], ["retries", [0, 10]], ["contextWindow", [2048, 10000000]], ["summaryTokens", [512, 16384, 32768]]];
+times(4000, () => {
+  const number = (at: number[]): string => String(BigInt(g.of(at) + g.below(3) - 1) + g.of([0n, 0n, 0n, 1n << 32n, 1n << 64n, -(1n << 32n), 1n << 31n])) + g.of(["", "", "", ".0", ".5", "e0"]);
+  const [section, key, at] = g.of(LIMITS), [own, limits] = g.of(PROFILE_LIMITS), share = (): string => g.of(["0.1", "0.15", "0.2", "0.5", "0.6", "1", "0"]);
+  const text = g.of([`{"${section}":{"${key}":${number(at)}}}`, `{"models":{"m":{"provider":"openai-compatible","baseUrl":"http://h","model":"q","${own}":${number(limits)}}}}`,
+    `{"reviewer":{"model":"${g.of(["local", "x"])}","askBelow":${share()},"denyBelow":${share()}${g.of(["", `,"askBelowByKind":{"mcp":${share()},"build":${share()}}`])}}}`]);
+  ask({ kind: "settings", text }, () => show(S.parse(text, "s")));
+});
 times(6000, () => {
-  const glob = Array.from({ length: 1 + g.below(6) }, () => g.of(["a", "b", "-", "!", "^", "[", "]", "[", "]", "{", "}", ",", "*", "**", "?", "\\", "/", "&&", "\t", "é", "😀", "\n", ".", "[a-c]", "[!b]", "{a,b}", "$", "("])).join("");
+  const glob = Array.from({ length: 1 + g.below(6) }, () => g.of(["a", "b", "a-[", "-", "!", "^", "[", "]", "[", "]", "{", "}", ",", "*", "**", "?", "\\", "/", "&&", "\t", "é", "😀", "\n", ".", "[a-c]", "[!b]", "{a,b}", "$", "("])).join("");
   const text = JSON.stringify({ checks: { afterEdit: [{ tool: "go", op: "vet", paths: [glob] }] } });
   ask({ kind: "settings", what: "glob", text }, () => show(S.parse(text, "s")));
 });
@@ -166,7 +178,7 @@ times(8000, () => {
 });
 
 const HOSTS = ["github.com", "GitHub.com", "git.test:8443", "h", "a.b.c", "-x", "x-", "a..b", "a_b.c", "1.2.3.4", "1.2.3", "256.1.1.1", "01.2.3.4", "[::1]", "[::1%eth0]", "[1:2:3:4:5:6:7:8]", "[::1.2.3.4]", "[1::2::3]", "[1:2]", "[12345::]", "[::", "x:443", "x:0443", "x:", "x:abc",
-  "x:99999", "x:99999999999", "é.example", "e%41", "%zz", "a.1b", "1b", "a.", "x.y.", "u@h", "u:p@h", "@h", "u@@h", "", "a b", "h\\", "~h", "h;x", "h,x", "[::1]x", "[::1]:80"];
+  "x:99999", "x:99999999999", "é.example", "e%41", "%zz", "a.1b", "1b", "a.", "x.y.", "u@h", "u:p@h", "@h", "u@@h", "", "a b", "h\\", "~h", "h;x", "h,x", "[::1]x", "[::1]:80", "[1:2:3:4:5:6:7::8]", "[1:2:3:4:5:6::1.2.3.4]", "[1:2:3:4:5:6:1.2.3.4]"];
 const NAMES = ["a", "A", "acme", "Acme", "x", "X", "x.git", "x.GIT", ".git", "menu.stream", "", ".", "..", "~jane", "~", "~~j", "ja~ne", "%61", "a b", "é", "a?b", "a#b", "n".repeat(100), "n".repeat(101), "sub", "a;b", "a|b", "_", "-"];
 const some = (from: readonly string[], min: number, max: number): string[] => Array.from({ length: min + g.below(max - min + 1) }, () => g.of(from));
 times(12_000, () => {
@@ -174,7 +186,8 @@ times(12_000, () => {
   ask({ kind: "key", text }, () => { const key = Credentials.parseKey(text); return `${show(key)} ${Credentials.text(key)} ${J.doubleText(Credentials.rank(key)).slice(0, 1)}`; });
 });
 times(16_000, () => {
-  const text = g.of(["https://", "https://", "https://", "https://", "HTTPS://", "http://", "ssh://", "https:", "https:/", "//", "", "1s://", "a+b.c-d://", ":", "é://"]) + [g.of(HOSTS), ...some(NAMES, 0, 4)].join("/")
+  const text = g.below(3) === 0 ? "https://" + [g.of(["github.com", "GitHub.com:443", "git.test:8443", "a.b.c", "h"]), ...some(["a", "A", "acme", "x", "x.git", "menu.stream", "~jane"], 0, 3)].join("/")
+    : g.of(["https://", "https://", "https://", "https://", "HTTPS://", "http://", "ssh://", "https:", "https:/", "//", "", "1s://", "a+b.c-d://", ":", "é://"]) + [g.of(HOSTS), ...some(NAMES, 0, 4)].join("/")
     + g.of(["", "", "", "/", "//", ".git", ".git/", "?q=1", "?a b", "#f", "#", "?", "#%", "?[x]", "[", "\u00a0", "€", "\u007f"]);
   ask({ kind: "uri", text }, () => { const u = Uri.parse(text); return u ? `${u.scheme} ${u.userInfo} ${u.host} ${u.port} ${u.path}` : "not one"; });
   const keys = ["github.com", "github.com/a", "github.com/a/x", "github.com/acme", "github.com/acme/menu.stream", "git.test:8443/a/x", "a.b.c/~jane", "h/a"].filter(() => g.below(2) === 0);

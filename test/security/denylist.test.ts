@@ -228,7 +228,7 @@ describe("DenyListFolderTest", () => {
   test("oddGlobs", () => {
     for (const g of ["", "/", "//", "./", ".//", ".", "/.", "..", "../vault", "a/../vault", "x{/,y}"]) denies(g);
     for (const g of ["**", "**/", "/**", "./**", "*", "*/", "/*", "**/*", "**/**"]) denies(g, ...PATHS);
-    for (const g of ["vault\\", "[a/b]", "{a,{b,c}}", "{a"]) expect(() => list(g), g).toThrow(GlobError);
+    for (const g of ["vault\\", "[a/b]", "{a,{b,c}}", "{a", "[]", "[!]", "[\t-[a-c]", "[A-\\]"]) expect(() => list(g), g).toThrow(GlobError);
     const escaped = list("a/\\*x/", "/\\[b\\]", "q\\\\/");
     for (const p of ["a/*x/f", "[b]/f", "d/q\\/f"]) denied(escaped, p);
     open(escaped, "a/yx/f");
