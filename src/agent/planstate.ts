@@ -144,8 +144,7 @@ export class PlanState implements Planning {
   }
   /**
    * Spec 091: the user changes an agent's todo list (/todos AGENT add TEXT, done N, remove N). The list changes at once, and the agent is told with its next
-   * code
-   * result, or at its next turn. Says what changed, for the user.
+   * code result, or at its next turn. Says what changed, for the user.
    */
   userTodo(agent: string, action: string, arg: string | null): string {
     const now = [...this.list(agent)], given = strip(arg ?? "");

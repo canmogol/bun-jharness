@@ -89,8 +89,7 @@ export class MountStore {
 
   /**
    * Adds a mount now and saves it in `scope`, and only there. When it can't be saved there, it lasts this session and the words say why: the folder is
-   * readable,
-   * and nothing is saved for more projects than the user agreed to.
+   * readable, and nothing is saved for more projects than the user agreed to.
    */
   add(real: string, scope: Scope, by: "user" | "agent"): Promise<Added> {
     return this.#changes.run(async () => {

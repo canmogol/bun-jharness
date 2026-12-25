@@ -1,6 +1,5 @@
 // Spec 167 (D-203): a rule written in an instruction file, turned into a hook the host enforces. This finds the rules, writes the model's prompt, reads its
-// reply
-// and runs the drafted hook against the reply's test cases; the session publishes the events and writes the file only after the user's yes.
+// reply and runs the drafted hook against the reply's test cases; the session publishes the events and writes the file only after the user's yes.
 //
 // Instruction files are a stranger's and may have a megabyte in one line, so the original's patterns are taken apart where they would go over it again and
 // again.
@@ -204,8 +203,7 @@ export function kindOf(api: string, detail: Fields): string {
 
 /**
  * Runs the drafted hook as the hook runner would: loads it (it must define preTool), then calls preTool once for each case, each in a fresh context. A case
- * that
- * hits a sandbox limit ends the run; the rest are skipped. An Error says why the hook doesn't load.
+ * that hits a sandbox limit ends the run; the rest are skipped. An Error says why the hook doesn't load.
  * @param run runs code in the hook's engine, with every api call refused
  */
 export async function test(source: string, cases: readonly Case[], run: (js: string) => Promise<RunResult>): Promise<CaseResult[]> {
