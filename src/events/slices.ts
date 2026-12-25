@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** How long work may hold the one thread before the prompt gets a turn. */
 const SLICE_MS = 10;
 /** About how many characters such work handles between two places where it may pause; far less than a slice's worth. */
@@ -10,17 +12,58 @@ export function chunkEnd(text: string, from: number): number {
   return end >= text.length ? text.length : text.codePointAt(end - 1)! > 0xffff ? end - 1 : end;
 }
 
-/** Runs work that says with `yield` where it may pause, in slices, so that the prompt stays live; throws the signal's reason when it aborts first. */
-export async function inSlices<T>(work: Generator<void, T>, signal?: AbortSignal): Promise<T> {
-  signal?.throwIfAborted();
-  for (let until = performance.now() + SLICE_MS; ;) {
-    const step = work.next();
-    if (step.done) return step.value;
-    if (performance.now() < until) continue;
-    await new Promise<void>(r => { setImmediate(r); });
-    signal?.throwIfAborted();
-    until = performance.now() + SLICE_MS;
+/** The least that one of several pieces of work gets in a turn, so that there is more work than changing over. */
+const SHARE_MS = 1;
+/** Work that waits for its next turn, in order. Each runs until about `end` and says whether it is over. */
+const waiting: ((end: number) => boolean)[] = [];
+/** When this turn of the event loop's slice ends, or 0 when nothing has run in it yet. */
+let sliceEnd = 0;
+
+function beginSlice(): void {
+  sliceEnd = performance.now() + SLICE_MS;
+  setImmediate(nextTurn);
+}
+function nextTurn(): void {
+  sliceEnd = 0;
+  if (waiting.length === 0) return;
+  beginSlice();
+  for (let now = performance.now(); waiting.length > 0 && now < sliceEnd; now = performance.now()) {
+    const run = waiting.shift()!;
+    if (!run(Math.min(sliceEnd, now + Math.max(SHARE_MS, (sliceEnd - now) / (waiting.length + 1))))) waiting.push(run);
   }
+}
+
+/**
+ * Runs work that says with `yield` where it may pause, in slices, so that the prompt stays live. All such work shares one slice in
+ * each turn of the event loop. The first begins before this returns, when the turn has time left and nothing else waits.
+ * Work that `signal` gives up ends at its next pause, closing what it holds, with the signal's reason.
+ */
+export function inSlices<T>(work: Generator<void, T>, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    // Who the work is for goes with it: the turn that runs it may have begun for another caller.
+    const own = AsyncLocalStorage.snapshot();
+    const run = (end: number): boolean => own(() => {
+      try {
+        do {
+          if (signal?.aborted) {
+            work.return(undefined as never);
+            throw signal.reason;
+          }
+          const step = work.next();
+          if (step.done) {
+            resolve(step.value);
+            return true;
+          }
+        } while (performance.now() < end);
+        return false;
+      } catch (e) {
+        reject(e);
+        return true;
+      }
+    });
+    if (sliceEnd === 0) beginSlice();
+    if (waiting.length > 0 || performance.now() >= sliceEnd || !run(sliceEnd)) waiting.push(run);
+  });
 }
 /** Runs it without a pause. */
 export function atOnce<T>(work: Generator<void, T>): T {

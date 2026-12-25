@@ -5,13 +5,13 @@ import { literal } from "../../src/net/address.ts";
 import { basic, EgressProxy, type Credentials, type Options } from "../../src/net/egressproxy.ts";
 import { load } from "../../src/net/networkrules.ts";
 import type { Answer, Prompter } from "../../src/security/permissions.ts";
-import { file, temp } from "../support/help.ts";
+import { cleanUp, file, temp } from "../support/help.ts";
 
 const closing: (() => unknown)[] = [];
 /** Runs `f` after the test, in a file that has `afterEach(closeAll)`. */
 export const later = (f: () => unknown): void => { closing.push(f); };
 /** For each test file's afterEach: a hook made in a file that is only imported holds for the first test file alone. */
-export const closeAll = async (): Promise<void> => { for (const f of closing.splice(0).reverse()) await f(); };
+export const closeAll = async (): Promise<void> => { for (const f of closing.splice(0).reverse()) await f(); cleanUp(); };
 
 /** upstream.test, echo.test and site.test are this machine; bad.test is nothing; every other name has a public address. */
 export const resolve: NonNullable<Options["resolve"]> = async host => {
