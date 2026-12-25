@@ -81,3 +81,30 @@ export class Breath {
     this.#since = performance.now();
   }
 }
+/** For work that waits for other things too, in the same slices: call it between two steps, and await it when it gives something to wait for. */
+export function pacer(): () => Promise<void> | undefined {
+  let until = 0;
+  return () => {
+    if (sliceEnd === 0) beginSlice();
+    const now = performance.now();
+    return now < sliceEnd || now < until ? undefined : inSlices(nothing()).then(() => { until = performance.now() + SHARE_MS; });
+  };
+}
+function* nothing(): Generator<void, void> {}
+
+/** The units of work between two places where counted work may pause; a unit is a step or a character, some ten nanoseconds. */
+const UNITS = 50_000;
+/** Counts the work of many small pieces, none of which alone is long enough to pause in. */
+export class Meter {
+  #done = 0;
+  /** @param check called each time enough was done; it throws to end the work, when its time is over, say */
+  constructor(private readonly check: () => void = () => {}) {}
+  /** Adds work; true when it is time to `yield`. */
+  add(units: number): boolean {
+    this.#done += units;
+    if (this.#done < UNITS) return false;
+    this.#done = 0;
+    this.check();
+    return true;
+  }
+}
