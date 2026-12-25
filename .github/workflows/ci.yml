@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, port]
   workflow_dispatch:
     inputs:
       all: { description: "Also on Linux ARM64 and macOS", type: boolean, default: false }
