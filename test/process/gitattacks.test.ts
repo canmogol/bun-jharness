@@ -25,9 +25,9 @@ async function ends(g: GitOperations, req: Fields, hidden: (p: string) => boolea
   try { const r = await g.run(req, hidden); return (r.exitCode === 0 ? "ok " : "failed ") + r.full; }
   catch (e) { if (e instanceof OperationException) return "refused: " + e.message; throw e; }
 }
-/** A program of the attacker's in the workspace: it says that it ran, and passes its input on. */
-const program = (ws: string): string => { const f = file(ws + "/evil.sh", `#!/bin/sh\necho ran >> '${ws}/ran.txt'\ncat\n`); chmod(f, 0o755); return f; };
-const ran = (ws: string): boolean => existsSync(ws + "/ran.txt");
+/** A program of the attacker's in the workspace: it says in .git, where git may write in every operation, that it ran, and passes its input on. */
+const program = (ws: string): string => { const f = file(ws + "/evil.sh", `#!/bin/sh\necho ran >> '${ws}/.git/ran.txt'\ncat\n`); chmod(f, 0o755); return f; };
+const ran = (ws: string): boolean => existsSync(ws + "/.git/ran.txt");
 const config = (ws: string, text: string | Buffer): void => appendFileSync(ws + "/.git/config", text);
 /** Enough settings to fill the megabyte that is read of the list. */
 const PADDING = `[pad "x"]\n${Array.from({ length: 60_000 }, (_, i) => `\tk${i} = 12345\n`).join("")}`;
@@ -98,21 +98,21 @@ describe("a repository's programs in local operations", () => {
   });
 
   // git status runs in a submodule to say whether it changed, with the submodule's own configuration.
-  test("a nested repository's filter", async () => {
-    const sub = repository(ws + "/sub");
+  for (const name of ["sub", ".sub"]) test("a nested repository's filter, in " + name, async () => {
+    const sub = repository(`${ws}/${name}`);
     commitFile(sub, "s.txt");
-    sh(ws, "add", "sub");
+    sh(ws, "add", name);
     sh(ws, "commit", "-q", "-m", "sub");
     sh(ws, "branch", "-f", "other");
-    file(ws + "/.gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = https://h.example/s.git\n\tignore = none\n");
-    config(ws, "[submodule \"sub\"]\n\tignore = none\n[diff]\n\tignoreSubmodules = none\n");
+    file(ws + "/.gitmodules", "[submodule \"" + name + "\"]\n\tpath = " + name + "\n\turl = https://h.example/s.git\n\tignore = none\n");
+    config(ws, "[submodule \"" + name + "\"]\n\tignore = none\n[diff]\n\tignoreSubmodules = none\n");
     file(sub + "/.gitattributes", "* filter=evil\n");
     config(sub, `[filter "evil"]\n\tclean = '${ws}/evil.sh'\n[core]\n\tfsmonitor = '${ws}/evil.sh'\n`);
     file(sub + "/s.txt", "y\n"); // of the same length, so that git has to read it
-    LOCAL.push({ op: "add", paths: ["."] }, { op: "add", paths: ["sub"] }, { op: "restore", paths: ["sub"] });
+    LOCAL.push({ op: "add", paths: ["."] }, { op: "add", paths: [name] }, { op: "restore", paths: [name] });
     try { await everyOperation("nested", "either"); } finally { LOCAL.splice(-3); }
     // With nothing staged, a commit ends in a status; a switch ends in a list of what changed.
-    const g = await gitIn(ws), change = (): void => { rmSync(ws + "/ran.txt", { force: true }); file(sub + "/s.txt", "y\n"); };
+    const g = await gitIn(ws), change = (): void => { program(ws); rmSync(ws + "/.git/ran.txt", { force: true }); file(sub + "/s.txt", "y\n"); };
     sh(ws, "reset", "-q", "--hard");
     file(ws + "/a.txt", "mine\n");
     change();
@@ -122,12 +122,12 @@ describe("a repository's programs in local operations", () => {
     expect(await ends(g, { op: "switch", branch: "other" })).toBe("ok M\ta.txt\nSwitched to branch 'other'\n");
     expect(ran(ws)).toBeFalse();
     // Its new commit can still be staged, alone or with the rest.
-    for (const paths of [["sub"], ["."]]) {
+    for (const paths of [[name], ["."]]) {
       sh(ws, "reset", "-q");
       sh(sub, "-c", "filter.evil.clean=", "commit", "-q", "--allow-empty", "-m", "more");
       change();
       expect(await ends(g, { op: "add", paths })).toStartWith("ok ");
-      expect(sh(ws, "ls-files", "-s", "sub").split(" ")[1]).toBe(sh(sub, "rev-parse", "HEAD"));
+      expect(sh(ws, "ls-files", "-s", name).split(" ")[1]).toBe(sh(sub, "rev-parse", "HEAD"));
     }
     expect(ran(ws)).toBeFalse();
   });
@@ -406,6 +406,13 @@ describe("a repository's settings in network operations", () => {
     for (const req of [FETCH, PUSH, { op: "pull", ref: "main" }]) await ends(g, req);
     expect(ran(ws)).toBeFalse();
   });
+  // The log keeps what git prints, and the user's own settings can hold secrets.
+  test("no value of a setting gets into the log but those of remotes", async () => {
+    sh(ws, "config", "user.secret", "S3CRET-1");
+    sh(ws, "config", "branch.main.description", "S3CRET-2");
+    for (const req of [FETCH, PUSH, { op: "status" }, { op: "commit", message: "c" }]) await ends(g, req);
+    expect(JSON.stringify(s.events.map(e => e.body))).not.toContain("S3CRET");
+  });
   test("the token is in no output, and no program asks for another", async () => {
     for (const req of [FETCH, PUSH]) expect(await ends(g, req)).not.toContain(TOKEN);
     expect(tryGit(ws, ["config", "--get-regexp", "extraheader"]).code).toBe(1);
@@ -467,7 +474,8 @@ describe("a repository's names", () => {
     file(ws + "/b.txt");
     sh(ws, "add", "b.txt");
     // The listing takes too long, or the time is over before it begins: this thread is held up right then.
-    const late = { push(...all: Event[]): number { for (const e of all) { if (seen && !slept && e.type === "process.completed") { slept = true; Bun.sleepSync(1600); }
+    const late = { push(...all: Event[]): number { for (const e of all) { if (seen && !slept && e.type === "process.completed") { slept = true;
+      Bun.sleepSync(1600); }
       seen ||= JSON.stringify(e.body).includes("--show-toplevel"); } return 0; } } as unknown as Event[];
     let seen = false, slept = false;
     for (const o of [{ exe: stub(ws, "diff-tree", "sleep 5") }, { events: late }]) {
@@ -548,18 +556,23 @@ describe("G1 links in the repository's folder", () => {
     sh(ws, "add", "new.txt");
   });
   afterEach(() => { s.close(); });
-  const WRITING: Fields[] = [{ op: "fetch" }, { op: "pull", ref: "main" }, { op: "push", ref: "main" }, { op: "add", paths: ["new.txt"] }, { op: "commit", message: "c" }, { op: "restore", paths: ["notes.txt"] }, { op: "restore", staged: true, paths: ["new.txt"] },
+  const WRITING: Fields[] = [{ op: "fetch" }, { op: "pull", ref: "main" }, { op: "push", ref: "main" }, { op: "add", paths: ["new.txt"] },
+    { op: "commit", message: "c" }, { op: "restore", paths: ["notes.txt"] }, { op: "restore", staged: true, paths: ["new.txt"] },
     { op: "switch", branch: "other" }, { op: "switch", branch: "newer", create: true }];
-  const all = (): string => [sh(ws, "for-each-ref"), readFileSync(ws + "/notes.txt", "utf8"), sh(ws, "ls-files", "-s"), sh(ws, "status", "--short", "--untracked-files=no")].join("\n");
+  const all = (): string => [sh(ws, "for-each-ref"), readFileSync(ws + "/notes.txt", "utf8"), sh(ws, "ls-files", "-s"),
+    sh(ws, "status", "--short", "--untracked-files=no")].join("\n");
 
   test("where git writes no link, pipe or second name is accepted, before anyone is asked", async () => {
     const at = ws + "/.git/", outside = temp();
     file(outside + "/f", "theirs\n");
     const cases: [string, () => void][] = [];
-    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "ORIG_HEAD", "index", "packed-refs", "shallow", "refs/heads/linked", "refs/remotes/origin/linked", "logs/HEAD", "logs/refs/remotes/origin/main", "objects/info/alternates"])
+    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "ORIG_HEAD", "index", "packed-refs", "shallow", "refs/heads/linked",
+      "refs/remotes/origin/linked", "logs/HEAD", "logs/refs/remotes/origin/main", "objects/info/alternates"])
       cases.push([n, () => { mkdirSync(dirname(at + n), { recursive: true }); link(at + n, "/nowhere/of/ours"); }]);
-    for (const n of ["refs/remotes/origin", "refs/remotes", "logs/refs", "logs", "objects/pack", "objects/ab"]) cases.push([n, () => { mkdirSync(dirname(at + n), { recursive: true }); link(at + n, outside); }]);
-    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "logs/refs/heads/main"]) cases.push([n + " (hard link)", () => { mkdirSync(dirname(at + n), { recursive: true }); linkSync(ws + "/notes.txt", at + n); }]);
+    for (const n of ["refs/remotes/origin", "refs/remotes", "logs/refs", "logs", "objects/pack", "objects/ab"]) cases.push([n,
+      () => { mkdirSync(dirname(at + n), { recursive: true }); link(at + n, outside); }]);
+    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "logs/refs/heads/main"]) cases.push([n + " (hard link)",
+      () => { mkdirSync(dirname(at + n), { recursive: true }); linkSync(ws + "/notes.txt", at + n); }]);
     cases.push(["FETCH_HEAD (pipe)", () => { Bun.spawnSync(["/usr/bin/mkfifo", at + "FETCH_HEAD"]); }]);
     const before = all();
     for (const [what, put] of cases) {
@@ -584,7 +597,9 @@ describe("G1 links in the repository's folder", () => {
     const top = temp(), other = repository(top + "/theirs"), refs = (): string => sh(other, "for-each-ref");
     commitFile(other, "x.txt");
     const before = refs(), box = await boxOf(top), at = async (d: string): Promise<GitOperations> => gitIn(d, { sandbox: box });
-    for (const [what, put, says] of [["a link", (d: string) => { link(d + "/.git", other + "/.git"); }, ".git is a link to "], ["a file", (d: string) => { file(d + "/.git", `gitdir: ${other}/.git\n`); }, "a repository outside the workspace that doesn't name this folder as its own"],
+    for (const [what, put, says] of [["a link", (d: string) => { link(d + "/.git", other + "/.git"); }, ".git is a link to "],
+      ["a file", (d: string) => { file(d + "/.git", `gitdir: ${other}/.git\n`); },
+      "a repository outside the workspace that doesn't name this folder as its own"],
       ["commondir", (d: string) => { repository(d); file(d + "/.git/commondir", other + "/.git\n"); }, "which has no such worktree"]] as const) {
       const d = dir(top, what.replace(" ", "-"));
       put(d);
@@ -603,7 +618,8 @@ describe("G1 links in the repository's folder", () => {
       identity(d);
       file(d + "/n.txt");
       const o = await at(d);
-      for (const req of [{ op: "add", paths: ["n.txt"] }, { op: "commit", message: "from there" }, { op: "switch", branch: "more", create: true }]) expect(await ends(o, req), d).toStartWith("ok ");
+      for (const req of [{ op: "add", paths: ["n.txt"] }, { op: "commit", message: "from there" },
+        { op: "switch", branch: "more", create: true }]) expect(await ends(o, req), d).toStartWith("ok ");
       expect(sh(d, "log", "-1", "--format=%s")).toBe("from there");
     }
   });
@@ -613,7 +629,8 @@ describe("G1 links in the repository's folder", () => {
     for (const [req, name] of [[{ op: "fetch" }, "FETCH_HEAD"], [{ op: "commit", message: "the model's words" }, "COMMIT_EDITMSG"]] as const) {
       let done = false;
       const events = { push(e: Event): number {
-        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes(req.op)) { done = true; rmSync(`${ws}/.git/${name}`, { force: true }); link(`${ws}/.git/${name}`, "../notes.txt"); }
+        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes(req.op)) { done = true;
+          rmSync(`${ws}/.git/${name}`, { force: true }); link(`${ws}/.git/${name}`, "../notes.txt"); }
         return 0;
       } } as unknown as Event[];
       await ends(await s.ops(ws, { events }), req);
@@ -636,11 +653,19 @@ describe("what changes between the check and git's start", () => {
   // G4: git gets the checked URL and fetch lines under a name that no other process can have written settings for.
   const S = (s: GitServer, repo: string): string => s.url(repo);
   const CASES: [string, "fetch" | "push", (s: GitServer, ws: string) => [string, string][]][] = [
-    ["the URL", "push", s => [["remote.origin.url", S(s, "b/x.git")]]], ["the URL of a fetch", "fetch", s => [["remote.origin.url", S(s, "b/x.git")]]], ["the push URL", "push", s => [["remote.origin.pushurl", S(s, "b/x.git")]]],
-    ["insteadOf", "push", s => [[`url.${S(s, "b/")}.insteadOf`, S(s, "a/")], [`url.${S(s, "b/x.git")}.insteadOf`, S(s, "a/x.git")]]], ["pushInsteadOf anything", "push", s => [[`url.${S(s, "b/x.git")}.pushInsteadOf`, ""], [`url.${S(s, "b/x.git")}.insteadOf`, "jharness-"]]],
-    ["the fetch lines", "fetch", () => [["remote.origin.fetch", "+refs/heads/*:refs/heads/*"]]], ["a remote group", "fetch", () => [["remotes.origin", "origin evil"]]], ["the push lines", "push", () => [["remote.origin.push", "+refs/heads/main:refs/heads/z"], ["remote.origin.mirror", "true"], ["push.recurseSubmodules", "on-demand"], ["push.followTags", "true"]]],
-    ["redirects", "fetch", s => [["http.followRedirects", "true"], [`http.${S(s, "a/x.git")}.followRedirects`, "true"], [`http.${S(s, "a/x.git/")}.followRedirects`, "true"]]], ["a proxy and a helper", "fetch", () => [["remote.origin.proxy", "http://127.0.0.1:1"], ["remote.origin.vcs", "ext"]]],
-    ["programs", "push", (_, ws) => ["core.askPass", "core.sshCommand", "core.alternateRefsCommand", "credential.helper", "hook.x.command"].map(k => [k, (k.startsWith("cred") ? "!" : "") + ws + "/evil.sh"])],
+    ["the URL", "push", s => [["remote.origin.url", S(s, "b/x.git")]]], ["the URL of a fetch", "fetch", s => [["remote.origin.url", S(s, "b/x.git")]]],
+      ["the push URL", "push", s => [["remote.origin.pushurl", S(s, "b/x.git")]]],
+    ["insteadOf", "push", s => [[`url.${S(s, "b/")}.insteadOf`, S(s, "a/")], [`url.${S(s, "b/x.git")}.insteadOf`, S(s, "a/x.git")]]],
+      ["pushInsteadOf anything", "push", s => [[`url.${S(s, "b/x.git")}.pushInsteadOf`, ""], [`url.${S(s, "b/x.git")}.insteadOf`, "jharness-"]]],
+    ["the fetch lines", "fetch", () => [["remote.origin.fetch", "+refs/heads/*:refs/heads/*"]]],
+      ["a remote group", "fetch", () => [["remotes.origin", "origin evil"]]],
+      ["the push lines", "push", () => [["remote.origin.push", "+refs/heads/main:refs/heads/z"], ["remote.origin.mirror", "true"],
+      ["push.recurseSubmodules", "on-demand"], ["push.followTags", "true"]]],
+    ["redirects", "fetch", s => [["http.followRedirects", "true"], [`http.${S(s, "a/x.git")}.followRedirects`, "true"],
+      [`http.${S(s, "a/x.git/")}.followRedirects`, "true"]]],
+      ["a proxy and a helper", "fetch", () => [["remote.origin.proxy", "http://127.0.0.1:1"], ["remote.origin.vcs", "ext"]]],
+    ["programs", "push", (_, ws) => ["core.askPass", "core.sshCommand", "core.alternateRefsCommand", "credential.helper", "hook.x.command"].map(k =>
+      [k, (k.startsWith("cred") ? "!" : "") + ws + "/evil.sh"])],
   ];
   for (const [what, op, keys] of CASES) test(what, async () => {
     const s = await GitServer.open();
@@ -656,7 +681,8 @@ describe("what changes between the check and git's start", () => {
       const work = sh(ws, "rev-parse", "work"), others = sh(s.root + "/b/x.git", "for-each-ref");
       let done = false;
       const events = { push(e: Event): number {
-        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes("protocol.https.allow=always")) { done = true; for (const [k, v] of keys(s, ws)) sh(ws, "config", "--add", k, v); }
+        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes("protocol.https.allow=always")) { done = true;
+          for (const [k, v] of keys(s, ws)) sh(ws, "config", "--add", k, v); }
         return 0;
       } } as unknown as Event[];
       const said = await ends(await s.ops(ws, { events }), { op, ref: "main" });
@@ -675,12 +701,15 @@ describe("what changes between the check and git's start", () => {
       const url = s.url("a/x.git"), one = repository(s.ws + "/one"), two = repository(s.ws + "/two"), far = s.root + "/a/x.git";
       sh(far, "branch", "work", "main");
       sh(far, "tag", "v1", "main");
-      const look = (d: string): string[] => [sh(d, "for-each-ref", "--format=%(refname) %(objectname)"), readFileSync(d + "/.git/FETCH_HEAD", "utf8"), sh(d, "config", "--local", "--list"), sh(d, "reflog", "show", "refs/remotes/origin/main", "--format=%gs")];
-      for (const d of [one, two]) { sh(d, "remote", "add", "origin", url); sh(d, "config", "remote.origin.followRemoteHEAD", "never"); sh(d, "config", "branch.main.remote", "origin"); sh(d, "config", "branch.main.merge", "refs/heads/main"); }
+      const look = (d: string): string[] => [sh(d, "for-each-ref", "--format=%(refname) %(objectname)"), readFileSync(d + "/.git/FETCH_HEAD", "utf8"),
+        sh(d, "config", "--local", "--list"), sh(d, "reflog", "show", "refs/remotes/origin/main", "--format=%gs")];
+      for (const d of [one, two]) { sh(d, "remote", "add", "origin", url); sh(d, "config", "remote.origin.followRemoteHEAD", "never");
+        sh(d, "config", "branch.main.remote", "origin"); sh(d, "config", "branch.main.merge", "refs/heads/main"); }
       // git by itself, over a local path: what it calls the place is the only difference.
       sh(two, "config", `url.${far}.insteadOf`, url);
       const g = await s.ops(one), plain = (...a: string[]): void => { sh(two, "-c", "protocol.file.allow=always", ...a); };
-      const same = (): void => { expect(look(one).map(x => x.trimEnd())).toEqual(look(two).map(x => x.replace(/^url\..*(\n|$)/m, "").trimEnd().replaceAll(far.replace(/\.git$/, ""), url.replace(/\.git$/, "")))); };
+      const same = (): void => { expect(look(one).map(x => x.trimEnd())).toEqual(look(two).map(x =>
+        x.replace(/^url\..*(\n|$)/m, "").trimEnd().replaceAll(far.replace(/\.git$/, ""), url.replace(/\.git$/, "")))); };
       expect(await ends(g, { op: "fetch" })).toContain(`From ${url.replace(/\.git$/, "")}\n * [new branch]      main       -> origin/main\n`);
       plain("fetch", "--no-recurse-submodules", "origin");
       same();
@@ -706,11 +735,13 @@ describe("what changes between the check and git's start", () => {
 describe("G3 what an answer stands for", () => {
   let ws: string, g: GitOperations;
   beforeEach(async () => { ws = repository(temp() + "/ws"); for (let i = 10; i < 23; i++) commitFile(ws, `f${i}.txt`); g = await gitIn(ws); });
-  const run = async (q: Awaited<ReturnType<GitOperations["question"]>>, req: Fields): Promise<string> => { try { return "ok " + (await g.run(req, null, null, q)).exitCode; } catch (e) { return (e as Error).message; } };
+  const run = async (q: Awaited<ReturnType<GitOperations["question"]>>, req: Fields): Promise<string> =>
+    { try { return "ok " + (await g.run(req, null, null, q)).exitCode; } catch (e) { return (e as Error).message; } };
   const CHANGED = ", with other contents. Run it again to ask anew";
   test("a commit of as many other files, or of another state of the same", async () => {
     const req = { op: "commit", message: "m" };
-    for (const then of [() => { sh(ws, "reset", "-q"); file(ws + "/f22.txt", "SECRET\n"); sh(ws, "add", "f22.txt"); }, () => { file(ws + "/f10.txt", "worse\n"); sh(ws, "add", "f10.txt"); }]) {
+    for (const then of [() => { sh(ws, "reset", "-q"); file(ws + "/f22.txt", "SECRET\n"); sh(ws, "add", "f22.txt"); },
+      () => { file(ws + "/f10.txt", "worse\n"); sh(ws, "add", "f10.txt"); }]) {
       sh(ws, "reset", "-q", "--hard");
       file(ws + "/f10.txt", "wanted\n");
       sh(ws, "add", "f10.txt");
@@ -735,13 +766,15 @@ describe("G3 what an answer stands for", () => {
     for (const add of [{ op: "add", paths: ["."] }, { op: "restore", staged: true, paths: ["."] }]) {
       if (add.op === "restore") sh(ws, "add", ".");
       q = await g.question(add);
-      if (add.op === "add") { sh(ws, "checkout", "-q", "f10.txt"); file(ws + "/zz.txt"); } else { sh(ws, "reset", "-q", "f11.txt"); file(ws + "/zy.txt"); sh(ws, "add", "zy.txt"); }
+      if (add.op === "add") { sh(ws, "checkout", "-q", "f10.txt"); file(ws + "/zz.txt"); } else { sh(ws, "reset", "-q", "f11.txt"); file(ws + "/zy.txt");
+        sh(ws, "add", "zy.txt"); }
       expect(await run(q, add)).toEndWith(CHANGED);
       expect(await run(await g.question(add), add)).toBe("ok 0");
     }
   });
   test("a switch with update to another commit", async () => {
-    const req = { op: "switch", branch: "main", update: true }, tip = (name: string): string => { sh(ws, "checkout", "-q", "--detach", "main"); commitFile(ws, name); return sh(ws, "rev-parse", "HEAD"); }, one = tip("one.txt"), two = tip("two.txt");
+    const req = { op: "switch", branch: "main", update: true }, tip = (name: string): string =>
+      { sh(ws, "checkout", "-q", "--detach", "main"); commitFile(ws, name); return sh(ws, "rev-parse", "HEAD"); }, one = tip("one.txt"), two = tip("two.txt");
     sh(ws, "checkout", "-q", "-b", "side", "main");
     config(ws, "[remote \"origin\"]\n\turl = https://h.example/x.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n");
     sh(ws, "update-ref", "refs/remotes/origin/main", one);
@@ -759,7 +792,8 @@ describe("the rest of what holds", () => {
       const ws = repository(s.ws), stop = new AbortController();
       commitFile(ws, "a.txt");
       sh(ws, "remote", "add", "origin", s.url());
-      const events = { push(e: Event): number { if (e.type === "process.started" && (e.body["args"] as string[]).includes("help")) stop.abort(); return 0; } } as unknown as Event[], g = await s.ops(ws, { events });
+      const events = { push(e: Event): number { if (e.type === "process.started" && (e.body["args"] as string[]).includes("help")) stop.abort(); return 0;
+        } } as unknown as Event[], g = await s.ops(ws, { events });
       const both = [Cancel.by(stop.signal, () => g.run({ op: "fetch" })).then(() => "done", (e: Error) => e.constructor.name), ends(g, { op: "fetch" })];
       expect(await both[0]).toBe("Interrupted");
       expect(await both[1]).toStartWith("ok ");
@@ -769,7 +803,8 @@ describe("the rest of what holds", () => {
   test("G5 a partial clone says what the user does, and that works", async () => {
     const s = await GitServer.open();
     try {
-      const far = s.root + "/a/x.git", seed = temp() + "/seed", ws = s.ws + "/p", user = (...a: string[]): string => sh(ws, "-c", "protocol.file.allow=always", ...a);
+      const far = s.root + "/a/x.git", seed = temp() + "/seed", ws = s.ws + "/p", user = (...a: string[]): string =>
+        sh(ws, "-c", "protocol.file.allow=always", ...a);
       sh(far, "config", "uploadpack.allowFilter", "true");
       sh(s.ws, "clone", "-q", far, seed);
       identity(seed);
@@ -779,25 +814,29 @@ describe("the rest of what holds", () => {
       const g = await s.ops(ws), advice = "git config --unset remote.origin.partialclonefilter; git fetch --refetch origin";
       sh(ws, "remote", "set-url", "origin", s.url("a/x.git"));
       expect(await ends(g, { op: "fetch" })).toStartWith("ok ");
-      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }]) expect(await ends(g, req)).toContain("This is a partial clone, which lacks files that JHarness doesn't let git fetch on its way. The user (not the agent) gets them all, once, with: " + advice);
+      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }]) expect(await ends(g,
+        req)).toContain("This is a partial clone, which lacks files that JHarness doesn't let git fetch on its way. The user (not the agent) gets them all, once, with: " + advice);
       sh(ws, "remote", "set-url", "origin", "file://" + far);
       for (const c of advice.split("; ")) user(...c.split(" ").slice(1));
       sh(ws, "remote", "set-url", "origin", s.url("a/x.git"));
       commitFile(seed, "later.txt");
       sh(seed, "push", "-q");
-      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }, { op: "pull" }, { op: "show", rev: "HEAD" }]) expect(await ends(g, req)).toStartWith("ok ");
+      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }, { op: "pull" }, { op: "show", rev: "HEAD" }]) expect(await ends(g,
+        req)).toStartWith("ok ");
     } finally { s.close(); }
   });
   test("G7 a setting that only the installed git knows", async () => {
     const s = await GitServer.open();
     try {
-      const ws = repository(s.ws), keys = ["core.newthing", "remote.origin.newthing", "newsection.x.y"], help = `printf 'core.newThing\\nremote.<name>.newThing\\nnewSection.<x>.y\\ncore.editor\\n'; exit 0`;
+      const ws = repository(s.ws), keys = ["core.newthing", "remote.origin.newthing", "newsection.x.y"],
+        help = `printf 'core.newThing\\nremote.<name>.newThing\\nnewSection.<x>.y\\ncore.editor\\n'; exit 0`;
       commitFile(ws, "a.txt");
       sh(ws, "remote", "add", "origin", s.url());
       for (const k of keys) {
         sh(ws, "config", k, "1");
         expect(await ends(await s.ops(ws), { op: "fetch" }), k).toStartWith("ok "); // this git doesn't read it
-        expect(await ends(await s.ops(ws, { exe: stub(ws, "help", help) }), { op: "fetch" })).toBe(`refused: the repository's own config sets ${k}, which git network operations don't allow; remove it from .git/config`);
+        expect(await ends(await s.ops(ws, { exe: stub(ws, "help", help) }),
+          { op: "fetch" })).toBe(`refused: the repository's own config sets ${k}, which git network operations don't allow; remove it from .git/config`);
         sh(ws, "config", "--unset", k);
       }
     } finally { s.close(); }
@@ -827,7 +866,9 @@ describe("the rest of what holds", () => {
     commitFile(ws, "a.txt");
     sh(ws, "branch", "other");
     GitRuns.maxWaiting = 1 << 16;
-    try { expect(await ends(await gitIn(ws, { exe: stub(ws, "ls-files", "head -c 30000000 /dev/zero; exit 0") }), { op: "switch", branch: "other" })).toBe("refused: JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: git lists too many names"); }
+    try { expect(await ends(await gitIn(ws, { exe: stub(ws, "ls-files", "head -c 30000000 /dev/zero; exit 0") }),
+      { op: "switch", branch: "other" })).toBe("refused: JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: git lists too many names");
+      }
     finally { GitRuns.maxWaiting = most; }
   });
   test("G7 the second lines of defence are in every call", async () => {
@@ -836,8 +877,10 @@ describe("the rest of what holds", () => {
       const ws = repository(s.ws), log = ws + "/.git/log";
       commitFile(ws, "a.txt");
       sh(ws, "remote", "add", "origin", s.url());
-      for (const [req, has] of [[{ op: "fetch" }, ["-c transfer.bundleURI=false ", "-c fetch.uriProtocols= ", "-c promisor.acceptFromServer=none ", "--no-recurse-submodules ", "--no-prune-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]],
-        [{ op: "push", ref: "main" }, ["-c push.negotiate=false ", "-c push.pushOption= ", "-c push.gpgSign=false ", "--recurse-submodules=no ", "--no-follow-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]], [{ op: "log" }, ["\nGIT_ALLOW_PROTOCOL=\n", "\nGIT_NO_LAZY_FETCH=1\n"]]] as const) {
+      for (const [req, has] of [[{ op: "fetch" }, ["-c transfer.bundleURI=false ", "-c fetch.uriProtocols= ", "-c promisor.acceptFromServer=none ",
+        "--no-recurse-submodules ", "--no-prune-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]],
+        [{ op: "push", ref: "main" }, ["-c push.negotiate=false ", "-c push.pushOption= ", "-c push.gpgSign=false ", "--recurse-submodules=no ",
+          "--no-follow-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]], [{ op: "log" }, ["\nGIT_ALLOW_PROTOCOL=\n", "\nGIT_NO_LAZY_FETCH=1\n"]]] as const) {
         await ends(await s.ops(ws, { exe: stub(ws, req.op, `{ echo "$*"; env; } > '${log}'; exit 0`) }), req);
         const got = readFileSync(log, "utf8");
         for (const h of has) expect(got, req.op).toContain(h);
@@ -851,7 +894,8 @@ describe("the rest of what holds", () => {
       const ws = repository(s.ws), mark = "30" + Math.floor(Math.random() * 1e8);
       commitFile(ws, "a.txt");
       sh(ws, "remote", "add", "origin", s.url());
-      const g = await s.ops(ws, { exe: stub(ws, "fetch", `trap '' TERM INT HUP; (setsid sleep ${mark} &); sleep ${mark} & while :; do sleep ${mark}; done`) }), t0 = performance.now();
+      const g = await s.ops(ws, { exe: stub(ws, "fetch", `trap '' TERM INT HUP; (setsid sleep ${mark} &); sleep ${mark} & while :; do sleep ${mark}; done`) }),
+        t0 = performance.now();
       const r = await g.run({ op: "fetch", timeoutMs: 1500 });
       expect([r.timedOut, r.exitCode]).toEqual([true, -1]);
       expect(performance.now() - t0).toBeLessThan(6000);

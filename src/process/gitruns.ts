@@ -7,7 +7,7 @@ import { inSlices } from "../events/slices.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { Cancel } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
-import { filterOverrides, LIST, settings, type Setting } from "./gitconfig.ts";
+import { filterOverrides, LIST, settings, VALUES, type Setting } from "./gitconfig.ts";
 import { checkGitFolder, type GitFolders } from "./gitfolder.ts";
 import { HASH, type Git } from "./gitoutputfilter.ts";
 import { HARDENING, HARDENING_MAGIC } from "./gitrequest.ts";
@@ -91,8 +91,8 @@ export class GitRuns {
     await inSlices(within(checkGitFolder(f, this.#cwd, worktree), performance.now() + this.checkTime), Cancel.current());
   }
   /**
-   * What an operation gets that writes in git's folder alone, such as a fetch or a commit: the workspace is read-only then, but for that folder. So a link that comes after the
-   * check still leads to nothing of the user's outside it. A folder outside the workspace wasn't writable before either.
+   * What an operation gets that writes in git's folder alone, such as a fetch or a commit: the workspace is read-only then, but for that folder. So a link that
+   * comes after the check still leads to nothing of the user's outside it. A folder outside the workspace wasn't writable before either.
    */
   async gitOnly(): Promise<Grants> {
     const f = await this.folders(), { workspace } = this.#runner.sandbox.policy;
@@ -100,9 +100,13 @@ export class GitRuns {
   }
   /** A query for a check. */
   asked(...args: readonly string[]): Promise<ProcessResult> { return this.query(this.checkTime, ...args); }
-  /** Every setting git has here, the user's and the repository's. */
-  async settings(timeoutMs: number): Promise<Setting[]> {
-    return settings(await this.#runner.runSeparate(this.#git, [...HARDENING, ...LIST], this.#cwd, timeoutMs, { env: this.env, grants: LOCAL }));
+  /** The names of all settings git has here, the user's and the repository's. */
+  settings(timeoutMs: number): Promise<Setting[]> { return this.#listed(LIST, timeoutMs); }
+  /** The settings of remotes and branches that a network operation goes by, with their values. */
+  values(timeoutMs: number): Promise<Setting[]> { return this.#listed(VALUES, timeoutMs); }
+  async #listed(query: readonly string[], timeoutMs: number): Promise<Setting[]> {
+    const r = await this.#runner.runSeparate(this.#git, [...HARDENING, ...query], this.#cwd, timeoutMs, { env: this.env, grants: LOCAL });
+    return query === VALUES && !r.timedOut && r.exitCode === 1 && r.stdout.length === 0 ? [] : settings(r);
   }
   /** What turns the repository's own filter drivers off. */
   async filtersOff(timeoutMs: number): Promise<string[]> { return filterOverrides(await this.settings(timeoutMs)); }

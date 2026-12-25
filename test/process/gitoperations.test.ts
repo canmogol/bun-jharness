@@ -227,7 +227,7 @@ describe("CommandExecutionTest", () => {
       settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
     const all = read("local\0filter.evil.clean\nx\ny\0worktree\0filter.a.b.smudge\nz\0global\0filter.lfs.clean\nl\0command\0filter.x.clean\n\0local\0filter.x\0");
     expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"],
-      ["filter.x", null, "true"]]);
+      ["filter.x", null, ""]]);
     expect(read("")).toEqual([]);
     expect(() => read("", 128, "broken\n")).toThrow("git config failed (exit 128): broken");
     const off = (d: string): string[] => ["clean=", "smudge=", "process=", "required=false"].flatMap(k => ["-c", `filter.${d}.${k}`]);

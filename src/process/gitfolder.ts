@@ -12,12 +12,14 @@ import { OperationException } from "./operationexception.ts";
 export interface GitFolders { readonly dir: string; readonly common: string }
 
 /** Files that git replaces by a new one: a link is followed, another name of the same file isn't harmed. */
-const REPLACED = ["HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "AUTO_MERGE", "MERGE_AUTOSTASH", "index", "packed-refs", "config", "config.worktree",
+const REPLACED = ["HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "AUTO_MERGE", "MERGE_AUTOSTASH", "index", "packed-refs",
+  "config", "config.worktree",
   "shallow", "commondir", "gitdir"];
 /** Files that git writes over as they are, so another name of the same file (a hard link) changes with them; everything in logs/ is too. */
 const WRITTEN_OVER = ["FETCH_HEAD", "COMMIT_EDITMSG", "MERGE_MSG", "MERGE_MODE", "MERGE_RR", "SQUASH_MSG", "gc.log"];
 /** New objects come in new files, so only the folders count, and the file that names other stores. */
-const OBJECT_FOLDERS = ["objects", "objects/pack", "objects/info", "objects/info/commit-graphs", ...Array.from({ length: 256 }, (_, i) => "objects/" + i.toString(16).padStart(2, "0"))];
+const OBJECT_FOLDERS = ["objects", "objects/pack", "objects/info", "objects/info/commit-graphs",
+  ...Array.from({ length: 256 }, (_, i) => "objects/" + i.toString(16).padStart(2, "0"))];
 const OBJECT_FILES = ["objects/info/alternates", "objects/info/commit-graph"];
 /** The most entries of refs/ and logs/ that are looked at. */
 export const MAX_ENTRIES = 300_000;
@@ -31,9 +33,9 @@ function look(p: string | Buffer): Stats | null {
 }
 
 /**
- * Refuses a repository whose folder isn't its own, or has a link or something else that isn't plain where git writes. `workspace` is where git runs. Pauses; the caller bounds
- * its time. What another process puts there after this isn't seen: the sandbox then still keeps git's writes in the repository's folder, except where the operation is there to
- * change the workspace's files.
+ * Refuses a repository whose folder isn't its own, or has a link or something else that isn't plain where git writes. `workspace` is where git runs. Pauses;
+ * the caller bounds its time. What another process puts there after this isn't seen: the sandbox then still keeps git's writes in the repository's folder,
+ * except where the operation is there to change the workspace's files.
  */
 export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, worktree: string | null, most = MAX_ENTRIES): Generator<void, void> {
   belongs(dir, common, workspace, worktree);
@@ -70,7 +72,8 @@ export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, 
         yield;
         let names: Buffer[];
         try { names = readdirSync(at, { encoding: "buffer" }); }
-        catch (e) { if (F.isNotFound(e)) continue; return no(`${shown(at.toString())} can't be read, so it can't be checked that git writes nowhere else (${F.reason(e)})`); }
+        catch (e) { if (F.isNotFound(e)) continue;
+          return no(`${shown(at.toString())} can't be read, so it can't be checked that git writes nowhere else (${F.reason(e)})`); }
         for (const n of names) {
           if (--left < 0) no(`the repository has more than ${most} files in refs/ and logs/, too many to check that git writes nowhere else; the user runs git pack-refs --all`);
           if (left % 256 === 0) yield;
@@ -86,8 +89,8 @@ export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, 
 }
 
 /**
- * Refuses a .git that is a link, and one that names a folder outside the workspace which doesn't name this one back, as a linked worktree's and a submodule's do: git would write
- * in a repository that nobody opened here. Without a .git in the workspace itself the repository is one above it, where git found it.
+ * Refuses a .git that is a link, and one that names a folder outside the workspace which doesn't name this one back, as a linked worktree's and a submodule's
+ * do: git would write in a repository that nobody opened here. Without a .git in the workspace itself the repository is one above it, where git found it.
  */
 function belongs(dir: string, common: string, workspace: string, worktree: string | null): void {
   const at = P.resolve(workspace, ".git"), s = look(at);

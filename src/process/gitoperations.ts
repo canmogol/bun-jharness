@@ -220,9 +220,12 @@ export class GitOperations {
     // Spec 216: what commit, switch and pull print about the files they changed.
     return hidden === null || !NAMING.includes(op) ? r : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
   }
-  /** What the user does in a partial clone, where git would fetch what it lacks in the middle of any operation, by a program or from a host that the repository names. */
+  /**
+   * What the user does in a partial clone, where git would fetch what it lacks in the middle of any operation, by a program or from a host that the repository
+   * names.
+   */
   async #howToFill(): Promise<string> {
-    const all = await this.#runs().settings(this.#max), remote = all.findLast(s => s.section === "remote" && s.name === "promisor" && s.value === "true")?.sub ?? "origin";
+    const all = await this.#runs().values(this.#max), remote = all.findLast(s => s.section === "remote" && s.name === "promisor")?.sub ?? "origin";
     const name = Request.REMOTE.test(remote) ? remote : "origin";
     return ` This is a partial clone, which lacks files that JHarness doesn't let git fetch on its way. The user (not the agent) gets them all, once, with:`
       + ` git config --unset remote.${name}.partialclonefilter; git fetch --refetch ${name}`;
@@ -482,18 +485,20 @@ export class GitOperations {
     const bad = refused(all, await this.#known()), ownVerify = all.some(s => !s.own && s.section === "http" && s.name === "sslverify");
     if (bad.length > 0) no(`the repository's own config sets ${bad.join(", ")}, which git network operations don't allow; remove it from .git/config`);
     const url = await this.remoteUrl(remote, op === "push", t);
-    checkRemote(all, remote);
+    const values = await g.values(t);
+    checkRemote(values, remote);
     await g.checkFolder();
     await g.refuseLinkedBranches(remote);
     /**
-     * git reads the configuration again, which may be another by then. So it gets a remote that only this run knows, by a name nobody can have written settings for: with the URL
-     * that was checked, which insteadOf can't change as the longest prefix wins, and the fetch lines that were checked.
+     * git reads the configuration again, which may be another by then. So it gets a remote that only this run knows, by a name nobody can have written settings
+     * for: with the URL that was checked, which insteadOf can't change as the longest prefix wins, and the fetch lines that were checked.
      */
     const alias = "jharness-" + randomBytes(16).toString("hex"), at = alias + "://url", head = await g.headRef().catch(() => null);
-    const current = head?.startsWith(HEADS) ? head.slice(HEADS.length) : null, upstream = all.findLast(s => s.section === "branch" && s.sub === current && s.name === "remote")?.value;
+    const current = head?.startsWith(HEADS) ? head.slice(HEADS.length) : null,
+      upstream = values.findLast(s => s.section === "branch" && s.sub === current && s.name === "remote")?.value;
     const given = typeof req["ref"] === "string" ? req["ref"] : null, planned = {
       op, remote, url, ownVerify, alias, track: null, settings: [
-        [`remote.${alias}.url`, at], [`url.${url}.insteadOf`, at], [`url.${url}.pushInsteadOf`, at], ...copied(all, remote, alias),
+        [`remote.${alias}.url`, at], [`url.${url}.insteadOf`, at], [`url.${url}.pushInsteadOf`, at], ...copied(values, remote, alias),
         // Newer gits would make a refs/remotes/ALIAS/HEAD.
         [`remote.${alias}.followRemoteHEAD`, "never"],
         // For the branch that a pull without a ref merges.
@@ -508,7 +513,8 @@ export class GitOperations {
     const ref = await this.#pushed(g, given),
       text = `git push ${remote} ${ref.startsWith(TAGS) ? "tag " + ref.slice(TAGS.length) : ref.slice(HEADS.length)} → ${url}`;
     return {
-      ...planned, text, terms: `${text} ${ref} ${await g.objectOf(ref)}`, track: Request.bool(req, "setUpstream") && ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null,
+      ...planned, text, terms: `${text} ${ref} ${await g.objectOf(ref)}`, track: Request.bool(req, "setUpstream") && ref.startsWith(HEADS)
+        ? ref.slice(HEADS.length) : null,
       // A whole refspec made here: neither remote.NAME.push nor push.default chooses, and only a '+' in it would force.
       args: ["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", alias, `${ref}:${ref}`],
     };
@@ -545,9 +551,11 @@ export class GitOperations {
   async #network(plan: Plan, t: number): Promise<ProcessResult> {
     const { op, url, remote, alias } = plan;
     const route = this.#runner.sandbox.route() ?? no(`git ${op} needs the egress proxy, and this session has none`), g = this.#runs();
-    const filters = op === "clone" ? [] : await g.filtersOff(t), config = [...this.networkConfig(route, url, { remote: remote && alias, ownVerify: plan.ownVerify }), ...plan.settings], auth = this.#authorization(url);
+    const filters = op === "clone" ? [] : await g.filtersOff(t),
+      config = [...this.networkConfig(route, url, { remote: remote && alias, ownVerify: plan.ownVerify }), ...plan.settings], auth = this.#authorization(url);
     const env = {
-      ...op === "clone" ? ENV : g.env, GIT_ASKPASS: "", GIT_ALLOW_PROTOCOL: "https", ...remote === null || op === "push" ? {} : { GIT_REFLOG_ACTION: plan.args.filter(a => a !== "--no-prune-tags").join(" ").replace(alias, remote) },
+      ...op === "clone" ? ENV : g.env, GIT_ASKPASS: "", GIT_ALLOW_PROTOCOL: "https", ...remote === null || op === "push" ? {}
+        : { GIT_REFLOG_ACTION: plan.args.filter(a => a !== "--no-prune-tags").join(" ").replace(alias, remote) },
       GIT_CONFIG_COUNT: String(config.length),
       ...Object.fromEntries(config.flatMap(([k, v], i) => [["GIT_CONFIG_KEY_" + i, k], ["GIT_CONFIG_VALUE_" + i, v]])),
     };
@@ -560,7 +568,8 @@ export class GitOperations {
     const r = await this.#runner.retryingProxyRefusals(this.#git.name, t, r => r.full.includes(refused) || proxyRefused(r.full, route.port),
       left => g.run([...HARDENING, ...NETWORK, ...filters, ...plan.args], left, { env, grants: may, secrets }));
     if (remote === null) return r;
-    const named = (x: string): string => x.replaceAll(alias + "://url", url).replaceAll(alias, remote), done = { ...r, output: named(r.output), full: named(r.full) };
+    const named = (x: string): string => x.replaceAll(alias + "://url", url).replaceAll(alias, remote),
+      done = { ...r, output: named(r.output), full: named(r.full) };
     return plan.track !== null && r.exitCode === 0 ? suffixed(done, await this.#setUpstream(g, plan.track, remote, t)) : done;
   }
 
