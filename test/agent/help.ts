@@ -1,0 +1,30 @@
+// What the tests of the agent's stores share.
+import { join } from "node:path";
+import type { Places } from "../../src/agent/extensionfiles.ts";
+import type { RunScript } from "../../src/agent/commandrunner.ts";
+import { AgentEngine } from "../../src/engine/agentengine.ts";
+import { PROFILES, type Host } from "../../src/engine/engine.ts";
+import { EventBus, main, type Event } from "../../src/events/bus.ts";
+import { defaultGate } from "../../src/security/permissions.ts";
+import { ENGINE } from "../support/engine.ts";
+import { dir, file, temp } from "../support/help.ts";
+
+export interface Setup extends Places { readonly tmp: string; readonly bus: EventBus; readonly events: Event[]; readonly origin: () => { agent: string; turn: number }; of(type: string): Event["body"][] }
+/** A home and a workspace, and a bus that keeps its events. */
+export function setup(trusted = true): Setup {
+  const tmp = temp(), bus = new EventBus("s-test"), events: Event[] = [];
+  bus.subscribe(e => { events.push(e); });
+  return { tmp, home: dir(tmp, "home"), workspace: dir(tmp, "ws"), trusted, bus, events, origin: () => main(1), of: type => events.filter(e => e.type === type).map(e => e.body) };
+}
+/** Writes a file below base/.jharness. */
+export const put = (base: string, path: string, text: string): string => file(join(base, ".jharness", path), text);
+/** The Error that a promise must end in, as its message. */
+export async function refusal(p: Promise<unknown> | (() => unknown)): Promise<string> {
+  try { await (typeof p === "function" ? p() : p); }
+  catch (e) { return (e as Error).message; }
+  throw new Error("it wasn't refused");
+}
+/** Runs scripts in real engines, whose api calls `host` answers. */
+export const runs = (host: Host = () => JSON.stringify({ error: "no api here" }), cpuMs?: number): RunScript => (name, js) =>
+  new AgentEngine("command-" + name, { name: "subagent", values: {}, limits: { ...PROFILES.subagent, ...cpuMs !== undefined && { cpuMs } } }, new EventBus("s-run"), () => main(1), { program: ENGINE, cgroup: "none" }).run(js, host);
+export const gate = defaultGate;

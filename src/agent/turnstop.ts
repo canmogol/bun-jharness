@@ -78,8 +78,7 @@ export class TurnStop {
       case "process.started":
         if (asBool(b["background"])) break;
         this.#phase = "process";
-        this.#executable = /[^/\\]*$/.exec(asText(b["executable"], "a tool"))![0];
-        if (isBlank(this.#executable)) this.#executable = "a tool";
+        this.#executable = program(asText(b["executable"], "a tool"));
         break;
       case "process.completed": if (this.#phase === "process") this.#phase = "code"; break;
       // Spec 186: a question asked on the terminal at once publishes only permission.asked.
@@ -122,6 +121,10 @@ export class TurnStop {
     const notice = r.stopReason === "interrupted" ? this.where(partialKept) : `${failed(e!)} ${asText(e!["reason"]) === OFFLINE ? OFFLINE_HINT : HINT}`;
     return { notice, after: unsent ? KEPT : filesLine(filesChanged, r.steps), unsent, filesChanged, stoppedAt: this.#phase };
   }
+}
+function program(path: string): string {
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  return isBlank(name) ? "a tool" : name;
 }
 /** The file line: kept changes and /undo, or none after a step; empty otherwise. */
 export function filesLine(changed: number, steps: number): string {

@@ -84,11 +84,12 @@ export class Checks {
 
   /** After a step: the afterEdit checks whose globs match a path the step changed, each once. Gives the text to add to the step's result, or "" when none ran. */
   async afterStep(who: () => Origin, step: number, run: Runner, stopped: () => boolean): Promise<string> {
-    const { agent } = who(), changed = this.stepChanged(agent), breath = new Breath();
-    if (!this.#on || !this.runsFor(agent)) return "";
+    const { agent } = who(), breath = new Breath(), { afterEdit } = this.settings;
+    if (!this.#on || !this.runsFor(agent) || afterEdit.length === 0) return "";
+    const changed = this.stepChanged(agent);
     this.beginStep(agent);
     let text = "";
-    if (changed.length > 0) for (const c of this.settings.afterEdit) {
+    if (changed.length > 0) for (const c of afterEdit) {
       await breath.take();
       if (!matches(c.paths, changed)) continue;
       if (stopped()) break;
