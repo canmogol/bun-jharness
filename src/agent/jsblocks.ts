@@ -2,7 +2,8 @@
 // (json, ts, unlabelled) are ignored. `find` also counts the later js blocks, which don't run.
 //
 // The original's patterns are walked by hand, from fence to fence: a line starts and ends where Java's do, and the time is linear in the reply.
-import { LINE_ENDS } from "./javatext.ts";
+import { inSlices } from "../events/slices.ts";
+import { due, LINE_ENDS, lines } from "./javatext.ts";
 
 /** The code to run and how many later js blocks the reply had. */
 export interface Found { readonly code: string; readonly ignored: number }
@@ -17,10 +18,11 @@ function lineStart(text: string, at: number, from: number): number {
 }
 interface Opening { readonly start: number; readonly fence: string; readonly info: string; readonly end: number }
 /** The next line at or after `from` that opens a block, up to where Java's $ holds. */
-function opening(text: string, from: number): Opening | null {
+function* opening(text: string, from: number): Generator<void, Opening | null> {
   const run = /`{3,}|~{3,}/g, info = /[ \t]*([^ \t\n\x0b\f\r`]*)/y;
   run.lastIndex = from;
-  for (let m = run.exec(text); m; m = run.exec(text)) {
+  for (let m = run.exec(text), i = 0; m; m = run.exec(text), i++) {
+    if (due(i)) yield;
     const start = lineStart(text, m.index, from);
     if (start < 0) continue;
     info.lastIndex = run.lastIndex;
@@ -30,10 +32,11 @@ function opening(text: string, from: number): Opening | null {
   return null;
 }
 /** The line at or after `from` that closes the block of `fence`. */
-function closing(text: string, fence: string, from: number): { start: number; end: number } | null {
+function* closing(text: string, fence: string, from: number): Generator<void, { start: number; end: number } | null> {
   const run = new RegExp(`${fence[0]}{${fence.length},}`, "g");
   run.lastIndex = from;
-  for (let m = run.exec(text); m; m = run.exec(text)) {
+  for (let m = run.exec(text), i = 0; m; m = run.exec(text), i++) {
+    if (due(i)) yield;
     const start = lineStart(text, m.index, from);
     if (start < 0) continue;
     let end = run.lastIndex;
@@ -43,27 +46,26 @@ function closing(text: string, fence: string, from: number): { start: number; en
   return null;
 }
 interface Block { readonly start: number; readonly info: string; /** Null when the reply ends in the fence's own line. */ readonly body: string | null; readonly end: number }
-/** The fenced blocks in order; one that isn't closed runs to the end of the reply (the stream may have stopped at max tokens). */
-function* blocks(text: string): Generator<Block> {
-  for (let from = 0; from < text.length;) {
-    const o = opening(text, from);
-    if (o === null) return;
-    if (o.end === text.length) return yield { start: o.start, info: o.info, body: null, end: text.length };
-    const c = closing(text, o.fence, o.end + 1);
-    yield { start: o.start, info: o.info, body: text.slice(o.end + 1, c?.start), end: from = c?.end ?? text.length };
-  }
+/** The fenced block at or after `from`; one that isn't closed runs to the end of the reply (the stream may have stopped at max tokens). */
+function* block(text: string, from: number): Generator<void, Block | null> {
+  const o = from < text.length ? yield* opening(text, from) : null;
+  if (o === null) return null;
+  if (o.end === text.length) return { start: o.start, info: o.info, body: null, end: text.length };
+  const c = yield* closing(text, o.fence, o.end + 1);
+  return { start: o.start, info: o.info, body: text.slice(o.end + 1, c?.start), end: c?.end ?? text.length };
 }
 
-export function find(reply: string | null): Found | null {
-  let code: string | null = null, ignored = 0;
-  for (const b of blocks(reply ?? "")) {
+export const find = (reply: string | null): Promise<Found | null> => inSlices(finding(reply ?? ""));
+function* finding(reply: string): Generator<void, Found | null> {
+  let code: string | null = null, ignored = 0, i = 0;
+  for (let b = yield* block(reply, 0); b; b = yield* block(reply, b.end)) {
+    if (due(i++)) yield;
     if (b.body === null || !/^(js|javascript)$/i.test(b.info)) continue;
     if (code === null) code = b.body.endsWith("\n") ? b.body.slice(0, -1) : b.body;
     else ignored++;
   }
   return code === null ? null : { code, ignored };
 }
-export const first = (reply: string | null): string | null => find(reply)?.code ?? null;
 
 const API_CALL = /\bapi\.\w+\(/;
 /** Spec 083: a line that starts like code calling the api, such as `const r = api.readFile(...)`. Each blank belongs to one part only (spec 160). */
@@ -79,13 +81,19 @@ function isCode(line: string): boolean {
  * Spec 083: why a reply with no js block looks like it meant to run code, or null when it doesn't. Two cases: a fenced block with another label or none that
  * calls the api, and lines outside any block that start like code calling the api. Prose that only names a call doesn't count.
  */
-export function unrun(reply: string | null): string | null {
-  if (reply === null || find(reply) !== null) return null;
-  let outside = "", from = 0;
-  for (const b of blocks(reply)) {
-    outside += reply.slice(from, b.start);
+export const unrun = (reply: string | null): Promise<string | null> => inSlices((function* () {
+  if (reply === null || (yield* finding(reply)) !== null) return null;
+  const outside: string[] = [];
+  let from = 0, i = 0;
+  for (let b = yield* block(reply, 0); b; b = yield* block(reply, b.end)) {
+    if (due(i++)) yield;
+    outside.push(reply.slice(from, b.start));
     if (API_CALL.test(b.body ?? "")) return b.info === "" ? "a code block with no js label" : `a code block marked ${b.info}, not js`;
     from = b.end;
   }
-  return (outside + reply.slice(from)).split("\n").some(isCode) ? "code outside a code block" : null;
-}
+  for (const line of lines(outside.join("") + reply.slice(from))) {
+    if (due(i++)) yield;
+    if (isCode(line)) return "code outside a code block";
+  }
+  return null;
+})());

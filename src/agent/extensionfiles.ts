@@ -10,7 +10,7 @@ import { isObject, parseInSlices, utf8, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { decode } from "../events/readtext.ts";
 import { code, Folder, lookAt, type Attributes } from "../events/safefs.ts";
-import { inSlices, STEP } from "../events/slices.ts";
+import { inSlices } from "../events/slices.ts";
 import * as ProjectFolder from "../config/projectfolder.ts";
 import { grouped } from "./javatext.ts";
 
@@ -233,5 +233,3 @@ export function scopeOf({ home, workspace, trusted }: Places, kind: Kind, given:
 /** The scope of a delete that names none: the project's first, as it hides the user's. */
 export const foundIn = ({ home, workspace, trusted }: Places, there: (base: string) => boolean): Scope =>
   trusted && there(workspace) ? "project" : there(home) ? "user" : trusted ? "project" : "user";
-/** Gives the other work a turn now and then while a list is gone through. */
-export const due = (i: number): boolean => i % STEP === STEP - 1;

@@ -10,7 +10,7 @@ import * as Plain from "../host/plainfiles.ts";
 import type { FilePolicy, Target } from "../security/filepolicy.ts";
 import { PathError } from "../security/workspace.ts";
 import { MAX_ENTRIES, under } from "./extensionfiles.ts";
-import { grouped, WS } from "./javatext.ts";
+import { due, grouped, WS } from "./javatext.ts";
 
 /** Most characters attached from one file, and in one prompt; the latter also at most a quarter of the window, see `budget`. */
 export const FILE_CHARS = 50_000, TOTAL_CHARS = 200_000;
@@ -42,15 +42,20 @@ export const event = (r: Result): Fields => ({ files: r.attached, skipped: r.ski
 /** Characters a prompt may attach for a model with this context window: a quarter of it, at about 3.5 characters a token. */
 export const budget = (contextWindow: number): number => contextWindow <= 0 ? TOTAL_CHARS : Math.min(TOTAL_CHARS, Math.floor(contextWindow * 7 / 8));
 /** The mentioned paths in order, without duplicates, as written (quotes removed); at most one more than are looked at. */
-export function find(prompt: string): string[] {
+export const find = (prompt: string): Promise<string[]> => inSlices(finding(prompt));
+function* finding(prompt: string): Generator<void, string[]> {
   const out = new Set<string>();
-  for (const m of prompt.matchAll(MENTION)) if (out.add(m[1] ?? m[2]!).size > MAX_LOOKED) break;
+  let i = 0;
+  for (const m of prompt.matchAll(MENTION)) {
+    if (due(i++)) yield;
+    if (out.add(m[1] ?? m[2]!).size > MAX_LOOKED) break;
+  }
   return [...out];
 }
 
 /** Resolves and reads every mention. Never fails for one; problems become Skipped entries. */
 export const attach = (prompt: string, files: FilePolicy, most: number): Promise<Result> => inSlices((function* () {
-  const found = find(prompt), attached: Attached[] = [], skipped: Skipped[] = [], seen = new Set<string>();
+  const found = yield* finding(prompt), attached: Attached[] = [], skipped: Skipped[] = [], seen = new Set<string>();
   let body = "", left = most;
   for (const [i, raw] of found.entries()) {
     yield;

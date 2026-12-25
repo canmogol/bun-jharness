@@ -57,7 +57,7 @@ const pick = (from: readonly string[], most: number, between = ""): string => so
 // ---- Texts
 
 const BLOCK = ["```", "```", "````", "~~~", "`", "js", "javascript", "JS", "json", "ts", "\n", "\n", "\n", "\r\n", "\r", " ", "    ", "\t", "x", "api.y(", "const r = ", "await ", "JSON.parse(", "\u2028", "\u0085", "é", "\ud83d", "let {a, b} =", "\u00a0", "\x0b"];
-await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), ({ text }) => { const f = find(text); return `${f ? `${f.ignored}|${f.code}` : "none"}|${unrun(text)}`; });
+await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), async ({ text }) => { const f = await find(text); return `${f ? `${f.ignored}|${f.code}` : "none"}|${await unrun(text)}`; });
 const REASONS = ["HTTP 502", "HTTP 404", "HTTP 401", "HTTP 429", "HTTP 529", "HTTP 408", "HTTP 500", "HTTP 400", "HTTP 40", "connection: ConnectException", "connection: HttpTimeoutException", "connection: HttpConnectTimeoutException",
   "connection: ", "connection: X", "unreachable: Connection Refused", "unreachable: no", "offline", "stalled", "stream: EOF", "stream", "streaming", "", "other"];
 const SAID = ["x returned HTTP 404: ", "no such\n model", " (gave up after 3 attempts)", " ", "\t", "\u0085", "y".repeat(90), "returned HTTP 5: ", "\n", "."];
@@ -114,15 +114,15 @@ await ask("result", 5000, () => ({ text: json({
 
 const RULE = ["Never push to main.", "Always run it", "- ", "* ", "1. ", "12) ", "1234. ", "You must keep a.md", "don't do that", "Don’t do it", "Avoid", "only x", "No tabs here", "plain words here", ". ", "! ", "? A", "\n", "\n", "\n\n", "\r\n", "\r", "\u2028", "\u0085", "\u00a0", "  ", "\t",
   "**", "*", "__", "`x`", "[a](b)", "[", "](", "]", ")", "> ", "# H", "| a |", "---", "```", "~~~", "<!--", "-->", "x".repeat(290), "é", "shall not", "MUST NOT stop"];
-await ask("rules", 6000, () => ({ texts: some(3, () => pick(RULE, 18, g.of(["", " "]))) }), q => Rules.rules(q.texts.map((text: string, i: number) => ({ name: "f" + i, text }))).map(r => `${r.file}: ${r.text}\n`).join(""));
+await ask("rules", 6000, () => ({ texts: some(3, () => pick(RULE, 18, g.of(["", " "]))) }), async q => (await Rules.rules(q.texts.map((text: string, i: number) => ({ name: "f" + i, text })))).map(r => `${r.file}: ${r.text}\n`).join(""));
 await ask("draft", 60, () => ({ text: pick(RULE, 4), file: g.of([null, "", " ", "A.md"]) }), q => Rules.prompt(q.text, q.file));
 const call = (): object => ({ api: g.of(["git", "readFile", "http", "tool", "mcp", "fetch", "deleteFile", "spawnAgent", "emit", ""]), ...maybe(3, () => ({ kind: "write" })), ...maybe(3, () => ({ summary: "s" })), detail: g.of([{}, { op: "push" }, { op: "log" }, { method: "post" }, { method: "Get" }, { path: "é".repeat(90) }]) });
 await ask("reply", 3000, () => {
   const cases = json({ name: g.of(["no-push", " a ", "No"]), cases: [{ expect: "block", call: call() }, { expect: "allow", call: call() }, ...some(g.below(20) ? 3 : 25, () => ({ expect: g.of(["block", "allow", "x"]), call: call() }))] }, 30);
   const parts = [`\`\`\`hook\n${g.of(["function preTool() {}", " ", "x\n```js", "y".repeat(70_000)])}\n\`\`\`\n`, `\`\`\`${g.of(["json", "JSON", "js"])}\n${g.below(8) ? cases : '{"cannot": " no "}'}\n${g.of(["```", "````", ""])}\n`, pick(BLOCK, 4) + "\n"];
   return { text: g.below(3) ? parts.join("") : some(4, () => g.of(parts)).join("") };
-}, q => {
-  const r: any = Rules.parse(q.text), or = (v: unknown): unknown => v ?? null;
+}, async q => {
+  const r: any = await Rules.parse(q.text), or = (v: unknown): unknown => v ?? null;
   return `${or(r.name)}|${or(r.source)}|${or(r.cannot)}|${or(r.problem)}` + (r.cases ?? []).map((c: Rules.Case) => `\n${c.expect}|${c.api}|${c.kind}|${c.summary}|${write(c.detail)}|${Rules.line({ c, outcome: "block", reason: "why", passed: true })}`).join("");
 });
 
@@ -141,7 +141,7 @@ await ask("mcp", 800, () => ({ text: JSON.stringify(some(3, () => ({ server: "s"
 // ---- Checks, stopped turns, plans and states
 
 const LINE = ["ok", "error: x", "Tests failed", "src/a.ts:3:7 bad", "a b.c:1", "FAILURE", "[ERROR] y", "✗ z", "  ", "\t", "terror", "panicked", "z".repeat(510), "é", "\r", "\u00a0error", "1.x:22", ""];
-await ask("trim", 3000, () => ({ text: pick(LINE, 60, g.of(["\n", "\n", "\n ", "\r\n"])), cap: g.of([20, 100, 500, 1000]), ms: g.below(4) ? g.below(3000) : g.below(1e7) }), q => `${Checks.trim(q.text, q.cap)}|${Checks.summary(q.text)}|${Checks.seconds(q.ms)}`);
+await ask("trim", 3000, () => ({ text: pick(LINE, 60, g.of(["\n", "\n", "\n ", "\r\n"])), cap: g.of([20, 100, 500, 1000]), ms: g.below(4) ? g.below(3000) : g.below(1e7) }), async q => `${await Checks.trim(q.text, q.cap)}|${await Checks.summary(q.text)}|${Checks.seconds(q.ms)}`);
 await ask("globs", 2000, () => ({ globs: some(3, () => g.of(["*.ts", "**/*.ts", "src/**", "**/a.ts", "a.{ts,js}", "src/*/a.ts", "[a-c]*", "**", "**/src/**"])), paths: some(4, () => g.of(["a.ts", "src/a.ts", "src/x/a.ts", "b/src/c.js", "src", "é.ts"])) }),
   q => Checks.matches(q.globs, q.paths));
 await ask("check", 1200, () => ({ tool: g.of(["npm", "a\"b"]), status: g.of(["ok", "ok", "ok", "ok", "error", "limit"]), error: g.of([null, "boom", "e".repeat(400)]), limit: g.of([null, "heap"]),
@@ -185,7 +185,7 @@ const saved = (more: object = {}): object => ({ version: 1, session: g.of(["s-1"
 await ask("state", 1500, () => ({ text: json(saved(), 20) }), async q => state(await State.parse(q.text)));
 await ask("names", 2500, () => ({ listed: some(5, () => g.of(["AGENTS.md", "docs/X.md", "JHARNESS.md", "", " ", ".", "a\\b", "C.md"])), max: g.below(12) + 1, window: g.of([0, -5, 1000, 32_768, 1e6]),
   text: pick(["a", "/", "/", ".", "..", "\\", "@", " @", "\n@", '@"', '"', "b c", "`", "``", "\u00a0@x", "\n"], 12) }),
-  q => [list(Folders.namesIn(q.listed)), list(Folders.chain(q.text)), list(Mentions.find(q.text)), Mentions.fenced(q.text), Mentions.cut(q.text, q.max), Mentions.budget(q.window)].join("|"));
+  async q => [list(Folders.namesIn(q.listed)), list(Folders.chain(q.text)), list(await Mentions.find(q.text)), Mentions.fenced(q.text), Mentions.cut(q.text, q.max), Mentions.budget(q.window)].join("|"));
 const HEX = "3714d5d0a1b2c3d4e5f60718293a4b5c6d7e8f90", head = (): string => g.below(3) ? g.of([`ref: refs/heads/${g.of(["main", "a/b", "é", " x "])}`, "ref:refs/tags/v1", "ref: ", HEX, HEX + HEX.slice(0, 24), HEX.toUpperCase()]) + g.of(["\n", "", " \n", "\r\n", "\nmore"]) : pick(["ref:", " ", "\n", HEX, "refs/heads/", "x", "\u00a0"], 4);
 const headOf = (h: Head.Head | null): string => h === null ? "null" : `Head[name=${h.name}, detached=${h.detached}]`;
 await ask("head", 800, () => ({ text: head() }), q => headOf(Head.parse(q.text)));
@@ -225,7 +225,9 @@ function tidy(tree: Entry[]): Entry[] {
 }
 const BYTES = Buffer.from([0x61, 0xff, 0x62]).toString("base64"), NAMES = ["a", "a", "b", "b", "A", ".c", "d-1", "off", "é"];
 /** An entry of an extension: its text, or at times something else in its place. */
-const entry = (p: string, t: () => string): Entry => { const n = g.below(40); return n === 0 ? { p, link: "BASE/elsewhere" } : n === 1 ? { p, dir: true } : n === 2 ? { p, data: BYTES } : n === 3 ? { p, t: t(), mode: "rw-rw-rw-" } : n === 4 ? { p, link: "BASE/elsewhere/x" } : { p, t: t() }; };
+const entry = (p: string, t: () => string): Entry => { const n = g.below(40); return n === 0 ? { p, link: "BASE/elsewhere" } : n === 1 ? { p, dir: true } : n === 2 ? { p, data: BYTES } : n === 3 ? { p, t: t(), mode: "rw-rw-rw-" } : n === 4 ? { p, link: "BASE/elsewhere/x" }
+  // Or a file that would load.
+  : n === 5 ? { p, link: "BASE/elsewhere/" + (p.endsWith(".md") ? "SKILL.md" : p.endsWith(".js") ? "functions/a.js" : "agent.json") } : { p, t: t() }; };
 const agentJson = (): string => json({ description: g.of(["reads", " two ", "", "x".repeat(201)]), ...maybe(3, () => ({ model: g.of(["m", "nope"]) })), ...maybe(2, () => ({ tools: some(4, () => g.of(["readFile", "grep", "git", "tool:maven", "shell"])) })), ...maybe(3, () => ({ maxSteps: g.of([1, 5, 500, 501]) })), ...maybe(4, () => ({ plan: g.below(2) === 0 })),
   ...maybe(4, () => ({ mode: g.of(["ask", "plan", "auto", "x"]) })) }, 25);
 const long = (): string => g.of(["Be brief.\n", " ", "", "x".repeat(33_000), "function h() {}\n"]);
@@ -244,6 +246,7 @@ function extensions(at: string): Entry[] {
   const n = g.below(16), kind = g.of(["agents", "skills", "functions", "commands", "plugins"]);
   if (n === 0) all.unshift({ p: `${at}/.jharness`, link: "BASE/elsewhere" });
   if (n === 1) all.unshift({ p: `${at}/.jharness/${kind}`, link: `BASE/elsewhere/${kind}` });
+  if (n > 12) all.unshift({ p: `${at}/.jharness/${g.of(["agents/a", "skills/a", "agents/b"])}`, link: "BASE/elsewhere/" + g.of(["agents/a", "skills/a", "none"]) });
   if (n === 2) all.push({ p: `${at}/.jharness/${kind}/zz`, dir: true }, { p: `${at}/.jharness/${kind}`, dir: true, mode: "rwxrwxrwx" });
   return all;
 }

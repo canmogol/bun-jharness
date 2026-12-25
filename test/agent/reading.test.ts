@@ -344,9 +344,9 @@ describe("MentionsTest", () => {
     file(join(tmp, "outside.txt"), "no\n");
     return { tmp, ws, mount, files: new FilePolicy(new Workspace(ws), { mounts: [mount] }) };
   }
-  test("findsMentionsAtWordStarts", () => {
-    expect(Mentions.find('@src/App.java and @"my notes.txt" but not a@b.com, then @README.md, again @src/App.java')).toEqual(["src/App.java", "my notes.txt", "README.md,"]);
-    expect(Mentions.find("no mentions here")).toEqual([]);
+  test("findsMentionsAtWordStarts", async () => {
+    expect(await Mentions.find('@src/App.java and @"my notes.txt" but not a@b.com, then @README.md, again @src/App.java')).toEqual(["src/App.java", "my notes.txt", "README.md,"]);
+    expect(await Mentions.find("no mentions here")).toEqual([]);
   });
   test("attachesFilesAndFoldersWithFences", async () => {
     const { files } = setUp(), r = await Mentions.attach('Fix @src/main/App.java, see @README.md. List @src/main and @"my notes.txt"', files, 100_000);

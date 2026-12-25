@@ -10,8 +10,8 @@ import * as P from "../events/paths.ts";
 import { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { due, look, names, open, shown, text, under, type Scope } from "./extensionfiles.ts";
-import { sorted } from "./javatext.ts";
+import { look, names, open, shown, text, under, type Scope } from "./extensionfiles.ts";
+import { due, sorted } from "./javatext.ts";
 
 export interface AgentDefinition {
   readonly name: string;

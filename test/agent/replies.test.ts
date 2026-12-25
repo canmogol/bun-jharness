@@ -1,70 +1,76 @@
 // The code in a reply, a failed model request in words, and the rules on other small data.
 import { describe, expect, test } from "bun:test";
 import { command, done, pending, singular, type ExtensionChange } from "../../src/agent/extensionchange.ts";
-import { find, first, unrun } from "../../src/agent/jsblocks.ts";
+import { find, unrun } from "../../src/agent/jsblocks.ts";
 import * as Trouble from "../../src/agent/modeltrouble.ts";
 import { TurnCounter } from "../../src/agent/turncounter.ts";
-import { forAll } from "../support/help.ts";
+import { Gen } from "../support/gen.ts";
 
+const first = async (reply: string | null): Promise<string | null> => (await find(reply))?.code ?? null;
 describe("JsBlocksTest", () => {
-  test("firstJsBlock", () => {
-    expect(first("Let me look.\n```js\napi.readFile('a')\n```\nthen more")).toBe("api.readFile('a')");
-    expect(first("```javascript\n1\n2\n```")).toBe("1\n2");
-    expect(first("```JS\nx\n```")).toBe("x");
-    expect(first("```js\na\n```\n```js\nb\n```")).toBe("a");
+  test("firstJsBlock", async () => {
+    expect(await first("Let me look.\n```js\napi.readFile('a')\n```\nthen more")).toBe("api.readFile('a')");
+    expect(await first("```javascript\n1\n2\n```")).toBe("1\n2");
+    expect(await first("```JS\nx\n```")).toBe("x");
+    expect(await first("```js\na\n```\n```js\nb\n```")).toBe("a");
   });
-  test("skipsOtherBlocks", () => {
-    expect(first("```json\n{\"a\":1}\n```\n```\nplain\n```\n```ts\nlet x: number\n```\n```js\nrun()\n```")).toBe("run()");
-    for (const none of ["All done: I fixed the bug.", "```python\nprint(1)\n```", null]) expect(first(none)).toBeNull();
+  test("skipsOtherBlocks", async () => {
+    expect(await first("```json\n{\"a\":1}\n```\n```\nplain\n```\n```ts\nlet x: number\n```\n```js\nrun()\n```")).toBe("run()");
+    for (const none of ["All done: I fixed the bug.", "```python\nprint(1)\n```", null]) expect(await first(none)).toBeNull();
   });
-  test("longerFencesAndTildes", () => {
-    expect(first("````js\nconst s = \"```\";\n````")).toBe('const s = "```";');
-    expect(first("~~~js\ny\n~~~")).toBe("y");
+  test("longerFencesAndTildes", async () => {
+    expect(await first("````js\nconst s = \"```\";\n````")).toBe('const s = "```";');
+    expect(await first("~~~js\ny\n~~~")).toBe("y");
   });
-  test("countsLaterJsBlocks", () => {
-    expect(find("```js\na\n```")).toEqual({ code: "a", ignored: 0 });
-    expect(find("```js\na\n```\ntext\n```javascript\nb\n```\n~~~JS\nc\n~~~")).toEqual({ code: "a", ignored: 2 });
-    expect(find("```json\n{}\n```\n```js\na\n```\n```ts\nb\n```\n```\nc\n```\n```python\nd\n```")).toEqual({ code: "a", ignored: 0 });
-    expect(find("```js\na\n```\n```js\nb\n"), "an unclosed last block counts").toEqual({ code: "a", ignored: 1 });
-    expect(find("````js\nconst s = \"```js\";\n````")).toEqual({ code: 'const s = "```js";', ignored: 0 });
-    expect(find("```ts\nx\n```")).toBeNull();
-    expect(find(null)).toBeNull();
+  test("countsLaterJsBlocks", async () => {
+    expect(await find("```js\na\n```")).toEqual({ code: "a", ignored: 0 });
+    expect(await find("```js\na\n```\ntext\n```javascript\nb\n```\n~~~JS\nc\n~~~")).toEqual({ code: "a", ignored: 2 });
+    expect(await find("```json\n{}\n```\n```js\na\n```\n```ts\nb\n```\n```\nc\n```\n```python\nd\n```")).toEqual({ code: "a", ignored: 0 });
+    expect(await find("```js\na\n```\n```js\nb\n"), "an unclosed last block counts").toEqual({ code: "a", ignored: 1 });
+    expect(await find("````js\nconst s = \"```js\";\n````")).toEqual({ code: 'const s = "```js";', ignored: 0 });
+    expect(await find("```ts\nx\n```")).toBeNull();
+    expect(await find(null)).toBeNull();
   });
-  test("unclosedBlockRunsToTheEnd", () => {
-    expect(first("```js\napi.grep({pattern: 'x'})\n")).toBe("api.grep({pattern: 'x'})");
-    expect(first("```js\n```")).toBe("");
+  test("unclosedBlockRunsToTheEnd", async () => {
+    expect(await first("```js\napi.grep({pattern: 'x'})\n")).toBe("api.grep({pattern: 'x'})");
+    expect(await first("```js\n```")).toBe("");
   });
-  test("a fence at the reply's very end is no block", () => expect(first("text\n```js")).toBeNull());
-  test("a line ends as Java has it", () => {
-    expect(first("```js\r\nx\r\n```\r\ny")).toBe("\nx\r");
-    expect(first("a\u0085```js\nx\n```\u2028b")).toBe("x");
+  test("a fence at the reply's very end is no block", async () => expect(await first("text\n```js")).toBeNull());
+  test("a line ends as Java has it", async () => {
+    expect(await first("```js\r\nx\r\n```\r\ny")).toBe("\nx\r");
+    expect(await first("a\u0085```js\nx\n```\u2028b")).toBe("x");
   });
-  test("unrunCode", () => {
+  test("unrunCode", async () => {
     const user = "const r = api.readFile(\"/w/README.md\");\nr.length > 6000 ? r.slice(0, 6000) : r;\n```\n```", outside = "code outside a code block";
-    expect(unrun(user), "the reply from the report").toBe(outside);
-    expect(unrun('Let me look.\napi.listFiles({glob: "*.md"})')).toBe(outside);
-    expect(unrun('JSON.parse(api.grep({pattern: "TODO"})).matches')).toBe(outside);
-    expect(unrun("```\napi.readFile('a.txt')\n```")).toBe("a code block with no js label");
-    expect(unrun("```ts\nconst x: string = api.readFile('a.txt');\n```")).toBe("a code block marked ts, not js");
+    expect(await unrun(user), "the reply from the report").toBe(outside);
+    expect(await unrun('Let me look.\napi.listFiles({glob: "*.md"})')).toBe(outside);
+    expect(await unrun('JSON.parse(api.grep({pattern: "TODO"})).matches')).toBe(outside);
+    expect(await unrun("```\napi.readFile('a.txt')\n```")).toBe("a code block with no js label");
+    expect(await unrun("```ts\nconst x: string = api.readFile('a.txt');\n```")).toBe("a code block marked ts, not js");
     for (const fine of ["```js\napi.readFile('a.txt')\n```", "I read it with api.readFile and changed two lines.", "Use `api.readFile(path)` to read a file.", '```json\n{"a": 1}\n```\nDone.',
-      "All done: a.txt says new.", null]) expect(unrun(fine), String(fine)).toBeNull();
+      "All done: a.txt says new.", null]) expect(await unrun(fine), String(fine)).toBeNull();
   });
-  test("unrunIsLinearOnLongLines", () => {
+  test("unrunIsLinearOnLongLines", async () => {
     const start = performance.now(), blanks = " ".repeat(200_000);
-    expect(unrun(`const a=${blanks}x`)).toBeNull();
-    expect(unrun(`const${blanks}x`)).toBeNull();
-    expect(unrun("let " + "a ".repeat(100_000))).toBeNull();
-    expect(unrun(`const a =${blanks}api.readFile('x')`)).toBe("code outside a code block");
-    for (const hostile of ["```", "~~~\n", "```\n", " ```x\n", "`", "api.", "   ", "```js\n````\n"]) for (const f of [find, unrun]) f(hostile.repeat(200_000));
+    expect(await unrun(`const a=${blanks}x`)).toBeNull();
+    expect(await unrun(`const${blanks}x`)).toBeNull();
+    expect(await unrun("let " + "a ".repeat(100_000))).toBeNull();
+    expect(await unrun(`const a =${blanks}api.readFile('x')`)).toBe("code outside a code block");
+    for (const hostile of ["```", "~~~\n", "```\n", " ```x\n", "`", "api.", "   ", "```js\n````\n"]) for (const f of [find, unrun]) await f(hostile.repeat(200_000));
     expect(performance.now() - start).toBeLessThan(5000);
   });
 });
+/** Asks about each edge case, then about made texts. */
+async function asked(edges: string[], make: (g: Gen) => string, check: (s: string) => Promise<void>): Promise<void> {
+  const g = new Gen(1212);
+  for (const s of [...edges, ...Array.from({ length: 3000 }, () => make(g))]) await check(s);
+}
 describe("JsBlocksFuzzTest", () => {
-  test("findingCodeNeverThrowsAndReturnsPartOfTheReply", () => forAll(3000, ["", "```js", "```js\n"], g => Array.from({ length: g.below(12) }, () =>
-    g.of(["```", "~~~", "````", "js", "json", "\n", "\r\n", " ", "\t", "x", "api.y(", "\u2028", "\u0085", "`", "    "])).join(""), s => {
-    const f = find(s);
+  test("findingCodeNeverThrowsAndReturnsPartOfTheReply", async () => asked(["", "```js", "```js\n"], g => Array.from({ length: g.below(12) }, () =>
+    g.of(["```", "~~~", "````", "js", "json", "\n", "\r\n", " ", "\t", "x", "api.y(", "\u2028", "\u0085", "`", "    "])).join(""), async s => {
+    const f = await find(s);
     if (f) expect(s).toContain(f.code);
-    unrun(s);
+    await unrun(s);
   }));
 });
 

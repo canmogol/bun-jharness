@@ -7,9 +7,9 @@ import type { Event, EventBus, Origin } from "../events/bus.ts";
 import { glob } from "../events/glob.ts";
 import { parseInSlices, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
-import { Breath } from "../events/slices.ts";
+import { Breath, inSlices } from "../events/slices.ts";
 import { asInt, asText, at } from "../net/jsonfields.ts";
-import { cut, grouped, WS } from "./javatext.ts";
+import { cut, due, grouped, lines, WS } from "./javatext.ts";
 
 /** Lines that look like a failure: put first when output is cut. */
 const FAILING = new RegExp(`\\b(errors?|fail(ed|ure|ures|ing)?|fatal|panic(ked)?|exception)\\b|\\[ERROR]|\\bFAIL\\b|✗|✘|^[${WS}]*[^${WS}]+\\.[A-Za-z0-9]+:\\d+(:\\d+)?\\b`, "i");
@@ -93,7 +93,7 @@ export class Checks {
       await breath.take();
       if (!matches(c.paths, changed)) continue;
       if (stopped()) break;
-      text += this.#line(c, await this.#one(c, "afterEdit", step, who, run));
+      text += await this.#line(c, await this.#one(c, "afterEdit", step, who, run));
     }
     return text === "" ? "" : `\n\n${AFTER_EDIT_HEAD}${withoutEnd(text)}`;
   }
@@ -114,7 +114,7 @@ export class Checks {
       if (stopped()) break;
       const r = await this.#one(c, "beforeDone", 0, who, run);
       if (r.outcome === "failed") failing.push(c.label);
-      text += this.#line(c, r);
+      text += await this.#line(c, r);
     }
     return { ran: true, failing, text: `${BEFORE_DONE_HEAD} (${tries + 1} of ${this.settings.maxContinues}):\n${withoutEnd(text)}` };
   }
@@ -129,11 +129,11 @@ export class Checks {
     this.#last.set(`${when}\0${c.label}`, { ...r, output, at: new Date() });
     return { ...r, output };
   }
-  #line(c: Check, r: Result): string {
+  async #line(c: Check, r: Result): Promise<string> {
     const time = seconds(r.durationMs), start = `- ${c.label}: `;
     if (r.outcome === "passed") return `${start}passed (${time})\n`;
     if (r.outcome === "error") return `${start}could not run: ${r.summary}\n`;
-    const output = trim(r.output, this.settings.outputChars);
+    const output = await trim(r.output, this.settings.outputChars);
     return `${start}FAILED (${r.timedOut ? "timed out" : "exit " + r.exitCode}, ${time})\n  ${output === "" ? "(no output)" : output.replaceAll("\n", "\n  ")}\n`;
   }
 
@@ -165,19 +165,20 @@ export async function result(r: RunResult, ms: number): Promise<Result> {
   if (at(v, "ok") !== true) return error(cut(asText(at(v, "error"), "it failed"), 300));
   const res = at(v, "result"), exit = at(res, "exitCode"), exitCode = typeof exit === "number" ? asInt(exit) : -1, timedOut = at(res, "timedOut") === true, took = at(res, "durationMs");
   const output = asText(at(res, "output")), passed = exitCode === 0 && !timedOut;
-  return { outcome: passed ? "passed" : "failed", exitCode, timedOut, durationMs: took === undefined ? ms : asInt(took), summary: passed ? "" : summary(output), output };
+  return { outcome: passed ? "passed" : "failed", exitCode, timedOut, durationMs: took === undefined ? ms : asInt(took), summary: passed ? "" : await summary(output), output };
 }
 /** The first line that looks like a failure, else the last line that isn't blank. */
-export function summary(output: string): string {
-  let last = "";
-  for (const line of output.split("\n")) {
+export const summary = (output: string): Promise<string> => inSlices((function* () {
+  let last = "", i = 0;
+  for (const line of lines(output)) {
+    if (due(i++)) yield;
     const s = P.strip(line);
     if (s === "") continue;
     last = s;
     if (FAILING.test(s)) break;
   }
   return cut(last, 200);
-}
+})());
 /** Tenths of a second, half a tenth up. */
 export const seconds = (ms: number): string => `${(Math.floor((ms + 50) / 100) / 10).toFixed(1)} s`;
 /** A time of day, without its seconds when there are none. */
@@ -188,12 +189,13 @@ const withoutEnd = (s: string): string => P.strip("." + s).slice(1);
  * Output that fits in `cap` characters as it is; else the lines that look like failures, up to half the cap, then the last lines up to the cap, with how much
  * was left out.
  */
-export function trim(output: string, cap: number): string {
+export const trim = (output: string, cap: number): Promise<string> => inSlices((function* () {
   const out = P.strip(output);
   if (out.length <= cap) return out;
-  const lines = out.split("\n"), short = (l: string): string => cut(withoutEnd(l), LINE_CHARS), seen = new Set<string>(), tail: string[] = [];
-  let failing = "", used = 0;
-  for (const l of lines) {
+  const short = (l: string): string => cut(withoutEnd(l), LINE_CHARS), seen = new Set<string>(), tail: string[] = [];
+  let failing = "", used = 0, i = 0;
+  for (const l of lines(out)) {
+    if (due(i++)) yield;
     const s = short(l);
     if (!FAILING.test(s) || seen.has(s)) continue;
     seen.add(s);
@@ -201,17 +203,18 @@ export function trim(output: string, cap: number): string {
     failing += s + "\n";
   }
   const room = cap - failing.length;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const s = short(lines[i]!);
+  for (let end = out.length; end >= 0;) {
+    const from = end === 0 ? 0 : out.lastIndexOf("\n", end - 1) + 1, s = short(out.slice(from, end));
     if (used + s.length + 1 > room) {
       if (tail.length === 0) { tail.push(s.slice(Math.max(0, s.length - room))); used = room; }
       break;
     }
     tail.push(s);
     used += s.length + 1;
+    end = from - 1;
   }
   return `${failing === "" ? "" : "Failing lines:\n" + failing}Last lines:\n${tail.reverse().join("\n")}\n[${grouped(Math.max(0, out.length - failing.length - used))} characters left out]`;
-}
+})());
 
 /**
  * Whether a changed path matches one of the globs (none: every path). A glob without '/' matches the file name at any depth; one with '/' the path from the

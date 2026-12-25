@@ -3,11 +3,12 @@
 //
 // Instruction files are a stranger's and may have a megabyte in one line, so the original's patterns are taken apart where they would go over it again and again.
 import type { RunResult } from "../engine/agentengine.ts";
-import { type Fields, isObject, parse as parseJson, utf8, write } from "../events/json.ts";
+import { type Fields, isObject, parse as parseJson, parseInSlices, utf8, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import { inSlices } from "../events/slices.ts";
 import { asText, at } from "../net/jsonfields.ts";
 import * as Hook from "./hookcode.ts";
-import { LINE_ENDS, oneLine, WS } from "./javatext.ts";
+import { due, LINE_ENDS, lines, oneLine, WS } from "./javatext.ts";
 import type { InstructionFile } from "./systemprompt.ts";
 
 /** A rule found in an instruction file: its text and the file it came from. */
@@ -60,21 +61,27 @@ const SENTENCE_END = /(?<=[.!?]) (?=[A-Z`*])/;
  * with only, avoid or no). Code blocks, tables, headings and HTML comments are skipped; Markdown emphasis is dropped; a rule found twice is listed once.
  * @param files each file's name (as /context names it) and text
  */
-export function rules(files: readonly InstructionFile[]): Rule[] {
+export const rules = (files: readonly InstructionFile[]): Promise<Rule[]> => inSlices((function* () {
   const out: Rule[] = [], seen = new Set<string>();
-  for (const f of files) for (const item of items(f.text)) for (const s of plain(item).split(SENTENCE_END)) {
-    const t = P.strip(s), text = t.length > RULE_CHARS ? t.slice(0, RULE_CHARS - 1) + "…" : t, key = text.toLowerCase();
-    if (t.length <= 8 || !START.test(t) && !INSIDE.test(t) || seen.has(key)) continue;
-    seen.add(key);
-    if (out.push({ text, file: f.name }) === MAX_RULES) return out;
+  let i = 0;
+  for (const f of files) for (const item of items(f.text)) {
+    if (due(i++)) yield;
+    if (item !== null) for (const s of plain(item).split(SENTENCE_END)) {
+      const t = P.strip(s), text = t.length > RULE_CHARS ? t.slice(0, RULE_CHARS - 1) + "…" : t, key = text.toLowerCase();
+      if (due(i++)) yield;
+      if (t.length <= 8 || !START.test(t) && !INSIDE.test(t) || seen.has(key)) continue;
+      seen.add(key);
+      if (out.push({ text, file: f.name }) === MAX_RULES) return out;
+    }
   }
   return out;
-}
-/** The text as list items and paragraphs, each on one line. */
-function* items(text: string): Generator<string> {
+})());
+/** The text as list items and paragraphs, each on one line; null for a line that ends none, where its reader may pause. */
+function* items(text: string): Generator<string | null> {
   let parts: string[] = [], inList = false, fence: string | null = null, comment = false;
   const flush = function* (): Generator<string> { if (parts.length > 0) yield parts.join(" "); parts = []; };
-  for (const raw of text.split("\n")) {
+  for (const raw of lines(text)) {
+    yield null;
     const line = P.strip("." + raw).slice(1), f = fenceOf(line);
     if (fence !== null) { if (closes(f, fence)) fence = null; continue; }
     if (f !== null) { yield* flush(); fence = f.fence; continue; }
@@ -129,10 +136,11 @@ If a program can't check the rule from a call's api, kind and arguments (style, 
 }
 
 /** The fenced blocks of a reply: each one's first info word and its text. */
-function blocks(reply: string): { info: string; body: string }[] {
+function* blocks(reply: string): Generator<void, { info: string; body: string }[]> {
   const out: { info: string; body: string }[] = [];
-  let open: { fence: string; info: string } | null = null, body: string[] = [];
-  for (const line of reply.split("\n")) {
+  let open: { fence: string; info: string } | null = null, body: string[] = [], i = 0;
+  for (const line of lines(reply)) {
+    if (due(i++)) yield;
     const f = fenceOf(line);
     if (open === null) [open, body] = [f, []];
     else if (closes(f, open.fence)) {
@@ -143,13 +151,13 @@ function blocks(reply: string): { info: string; body: string }[] {
   return out;
 }
 /** Reads the model's reply: a hook block and a json block with the name and cases, or {"cannot": …}. */
-export function parse(reply: string | null): Reply {
+export async function parse(reply: string | null): Promise<Reply> {
   const problem = (problem: string): Reply => ({ problem });
   if (reply === null || P.isBlank(reply)) return problem("the model gave no reply");
-  const all = blocks(reply);
+  const all = await inSlices(blocks(reply));
   let json: unknown;
   for (const b of all) if (b.info === "json") {
-    try { json = parseJson(b.body); }
+    try { json = await parseInSlices(b.body); }
     catch (e) { return problem("its json block isn't JSON: " + (e as Error).message); }
   }
   if (isObject(json) && (json["cannot"] ?? null) !== null) return { cannot: P.strip(asText(json["cannot"])) || "a program can't check it" };

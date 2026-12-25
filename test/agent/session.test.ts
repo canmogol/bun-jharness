@@ -395,15 +395,15 @@ describe("ChecksTest", () => {
     each.c.beginStep("sub-1");
     expect(each.c.stepChanged("sub-1"), "a step starts with no changes").toEqual([]);
   });
-  test("shortOutputIsWholeAndLongOutputGivesFailingLinesFirst", () => {
-    expect(trim("  all good\n", 500)).toBe("all good");
-    const out = Array.from({ length: 400 }, (_, i) => `compiling module ${i}\n${i === 7 ? "src/app.ts:3:7 error 'x' is never used\n" : i === 200 ? "[ERROR] Failed to execute goal\n" : ""}`).join("") + "BUILD FAILURE", t = trim(out, 600);
+  test("shortOutputIsWholeAndLongOutputGivesFailingLinesFirst", async () => {
+    expect(await trim("  all good\n", 500)).toBe("all good");
+    const out = Array.from({ length: 400 }, (_, i) => `compiling module ${i}\n${i === 7 ? "src/app.ts:3:7 error 'x' is never used\n" : i === 200 ? "[ERROR] Failed to execute goal\n" : ""}`).join("") + "BUILD FAILURE", t = await trim(out, 600);
     expect(t).toStartWith("Failing lines:\nsrc/app.ts:3:7 error 'x' is never used\n[ERROR] Failed to execute goal\nBUILD FAILURE\nLast lines:\n");
     expect(t).toContain("compiling module 399\nBUILD FAILURE\n[");
     expect(t).toMatch(/\[\d,\d{3} characters left out\]$/);
     expect(t.length).toBeLessThanOrEqual(680);
-    expect(trim("x".repeat(5000), 500)).toStartWith("Last lines:\n" + "x".repeat(400));
-    expect([summary(out), summary("first\nlast\n\n")]).toEqual(["src/app.ts:3:7 error 'x' is never used", "last"]);
+    expect(await trim("x".repeat(5000), 500)).toStartWith("Last lines:\n" + "x".repeat(400));
+    expect([await summary(out), await summary("first\nlast\n\n")]).toEqual(["src/app.ts:3:7 error 'x' is never used", "last"]);
     expect([350, 49, 50, 1249].map(seconds)).toEqual(["0.4 s", "0.0 s", "0.1 s", "1.2 s"]);
   });
   test("globsMatchNamesAnywhereAndPathsFromTheRoot", () => {
@@ -481,44 +481,44 @@ const CASES = `{"name": "no-push-main", "cases": [
 ]}
 `;
 const reply = (hook: string, cases: string): string => `Here is a hook for the rule.\n\n\`\`\`hook\n${hook}\`\`\`\n\n\`\`\`json\n${cases}\n\`\`\`\n`;
-const drafted = (r: string): Extract<FromRule.Reply, { cases: unknown }> => { const x = FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
-describe("HookFromRuleTest", () => {
-  test("rulesComeFromListItemsAndSentencesWithImperativeWords", () => {
+const drafted = async (r: string): Promise<Extract<FromRule.Reply, { cases: unknown }>> => { const x = await FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
+describe("HookFromRuleTest", async () => {
+  test("rulesComeFromListItemsAndSentencesWithImperativeWords", async () => {
     const agents = ["# Project rules", "", "Read the docs first. Never commit on `master`; open a pull request.", "", "- **Always** run the tests before you finish.", "- Use tabs.", "- Don't edit files under generated/, they are",
       "  rewritten by the build.", "1. No production code without a spec.", "", "| Rule | Why |", "| --- | --- |", "| Never do X | table rows are not rules |", "", "```sh", "# never run this", "rm -rf /", "```",
       "<!-- never in a comment -->", "    You must keep [CHANGELOG.md](x/CHANGELOG.md) in order.", ""].join("\n");
-    const rules = FromRule.rules([{ name: "AGENTS.md", text: agents }, { name: "~/.jharness/JHARNESS.md", text: "- Never commit on `master`; open a pull request.\n- Do not push to main.\n" }]);
+    const rules = await FromRule.rules([{ name: "AGENTS.md", text: agents }, { name: "~/.jharness/JHARNESS.md", text: "- Never commit on `master`; open a pull request.\n- Do not push to main.\n" }]);
     expect(rules.map(r => r.text)).toEqual(["Never commit on `master`; open a pull request.", "Always run the tests before you finish.", "Don't edit files under generated/, they are rewritten by the build.",
       "No production code without a spec.", "You must keep CHANGELOG.md in order.", "Do not push to main."]);
     expect([rules[0]!.file, rules.at(-1)!.file], "a rule found twice is listed once, at its first file").toEqual(["AGENTS.md", "~/.jharness/JHARNESS.md"]);
   });
-  test("manyRulesAreCappedAndLongOnesCut", () => {
-    const of = (text: string): FromRule.Rule[] => FromRule.rules([{ name: "A", text }]);
-    expect(of(Array.from({ length: 60 }, (_, i) => `- Never do thing ${i}.\n`).join("")).length).toBe(FromRule.MAX_RULES);
-    const [long] = of("- Never " + "x".repeat(400));
+  test("manyRulesAreCappedAndLongOnesCut", async () => {
+    const of = (text: string): Promise<FromRule.Rule[]> => FromRule.rules([{ name: "A", text }]);
+    expect((await of(Array.from({ length: 60 }, (_, i) => `- Never do thing ${i}.\n`).join(""))).length).toBe(FromRule.MAX_RULES);
+    const [long] = await of("- Never " + "x".repeat(400));
     expect(long!.text.length).toBe(FromRule.RULE_CHARS);
     expect(long!.text).toEndWith("…");
   });
-  test("a hostile file of a megabyte takes linear time", () => {
+  test("a hostile file of a megabyte takes linear time", async () => {
     const start = performance.now();
-    for (const x of ["[", "[](", "- ", "* ", "**", "*", " ", "\t", "`", "```", "> ", "a. ", "- \u2028", "1", "<!--", "never "]) FromRule.rules([{ name: "A", text: x.repeat((1 << 20) / x.length) + "x\u2028y" }]);
+    for (const x of ["[", "[](", "- ", "* ", "**", "*", " ", "\t", "`", "```", "> ", "a. ", "- \u2028", "1", "<!--", "never "]) await FromRule.rules([{ name: "A", text: x.repeat((1 << 20) / x.length) + "x\u2028y" }]);
     expect(performance.now() - start).toBeLessThan(6000);
   });
-  test("theReplyIsReadOrSaysWhatIsWrong", () => {
-    const ok = drafted(reply(HOOK, CASES)), problem = (r: string): string => { const x = FromRule.parse(r); return "problem" in x ? x.problem : ""; };
+  test("theReplyIsReadOrSaysWhatIsWrong", async () => {
+    const ok = await drafted(reply(HOOK, CASES)), problem = async (r: string): Promise<string> => { const x = await FromRule.parse(r); return "problem" in x ? x.problem : ""; };
     expect([ok.name, ok.cases.map(c => c.kind)], "a case without a kind gets the api's").toEqual(["no-push-main", ["git-write", "git-write", "git-write", "read"]]);
-    expect(FromRule.parse('```json\n{"cannot": "not checkable: style is taste"}\n```')).toEqual({ cannot: "not checkable: style is taste" });
+    expect(await FromRule.parse('```json\n{"cannot": "not checkable: style is taste"}\n```')).toEqual({ cannot: "not checkable: style is taste" });
     for (const [r, says] of [["```js\n" + HOOK + "```\n```json\n" + CASES + "```", "no block marked hook"], ["```hook\n" + HOOK + "```", "no json block"], [reply(HOOK, CASES.replace("no-push-main", "No Push")), "isn't a hook name"],
       [reply(HOOK, '{"name": "x", "cases": [{"expect": "block", "call": {"api": "git"}}]}'), "at least one call to block and one to allow"],
-      [reply(HOOK, '{"name": "x", "cases": [{"expect": "maybe", "call": {"api": "git"}}]}'), "expect (block or allow)"], [reply(HOOK, "{not json"), "isn't JSON"], ["", "no reply"]] as const) expect(problem(r)).toContain(says);
+      [reply(HOOK, '{"name": "x", "cases": [{"expect": "maybe", "call": {"api": "git"}}]}'), "expect (block or allow)"], [reply(HOOK, "{not json"), "isn't JSON"], ["", "no reply"]] as const) expect(await problem(r)).toContain(says);
   });
-  test("thePromptNamesTheRuleTheFormatAndThatNothingIsWritten", () => {
+  test("thePromptNamesTheRuleTheFormatAndThatNothingIsWritten", async () => {
     const p = FromRule.prompt(RULE, "AGENTS.md");
     for (const says of [RULE, "(from AGENTS.md)", "```hook", '{"cannot":', "write nothing"]) expect(p).toContain(says);
     expect(p).toStartWith("[/hook-from-rule] Turn this rule");
-    expect(find(p), "the prompt itself has no block that would run").toBeNull();
+    expect(await find(p), "the prompt itself has no block that would run").toBeNull();
   });
-  const { cases } = drafted(reply(HOOK, CASES)), REFUSED = "a hook that is tested can't call the api";
+  const { cases } = await drafted(reply(HOOK, CASES)), REFUSED = "a hook that is tested can't call the api";
   const run = (cpuMs?: number) => { const r = runs(() => JSON.stringify({ error: REFUSED }), cpuMs); return (js: string): Promise<RunResult> => r("hook", js, null); };
   const outcomes = (r: FromRule.CaseResult[]): string[] => r.map(x => x.outcome);
   test("a hook is run on its cases", async () => {

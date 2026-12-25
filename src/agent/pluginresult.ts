@@ -3,7 +3,7 @@
 import { pluginEvent } from "../events/bus.ts";
 import { type Exact, Num, parsing, utf8, write, writing } from "../events/json.ts";
 import { isBlank } from "../events/paths.ts";
-import { inSlices } from "../events/slices.ts";
+import { chunkEnd, inSlices } from "../events/slices.ts";
 
 const MAX_STATE_BYTES = 64 * 1024, MAX_LINE = 200, MAX_BADGE = 20, MAX_ROWS = 20, MAX_ROW = 300, MAX_EMIT = 10, MAX_ACTIONS = 5, MAX_LABEL = 40, MAX_SEND = 4000;
 const TONES = ["normal", "dim", "accent", "ok", "warn", "error"] as const;
@@ -85,8 +85,14 @@ function actionsOf(v: Exact | undefined): Action[] {
 function text(v: Exact | undefined, max: number, what: string): string {
   if (v === undefined || v === null) return "";
   if (typeof v === "object" && !(v instanceof Num)) return no(what + " must be text");
-  const s = clean(typeof v === "string" ? v : write(v));
+  const all = typeof v === "string" ? v : write(v);
+  let s = "";
+  // In pieces, so that what is far too long is refused at its start.
+  for (let from = 0; from < all.length && s.length <= max + 1; from = chunkEnd(all, from)) s = squeezed(s + all.slice(from, chunkEnd(all, from)));
+  s = trimmed(s);
   return s.length > max ? no(`${what} is longer than ${max} characters`) : s;
 }
 /** White space runs become one space; control and format characters (bidi controls too) go. */
-export const clean = (s: string): string => s.replace(/[\t-\r\x1c-\x1f\p{Z}]+/gu, " ").replace(/\p{C}+/gu, "").replace(/ {2,}/g, " ").replace(/^ | $/g, "");
+export const clean = (s: string): string => trimmed(squeezed(s));
+const squeezed = (s: string): string => s.replace(/[\t-\r\x1c-\x1f\p{Z}]+/gu, " ").replace(/\p{C}+/gu, "").replace(/ {2,}/g, " ");
+const trimmed = (s: string): string => s.replace(/^ | $/g, "");
