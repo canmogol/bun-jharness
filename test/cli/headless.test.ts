@@ -433,7 +433,7 @@ describe("MainEndingTest", () => {
     #reading!: Promise<void>;
     start(prompt = "loop", before: readonly string[] = []): this {
       this.#p = Bun.spawn([...before, PROGRAM, "--home", this.c.home, "--cwd", this.c.ws, "--replay", this.c.replay(SPIN, "Done."), "--output", "stream-json", "-p", prompt],
-        { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env["PATH"]!, ...Object.fromEntries(["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) } });
+        { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env["PATH"]!, ...Object.fromEntries(["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TMPDIR"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) } });
       const read = async (s: ReadableStream<Uint8Array>): Promise<void> => { const d = new TextDecoder(); for await (const b of s) this.said += d.decode(b, { stream: true }); };
       this.#reading = Promise.all([read(this.#p.stdout), read(this.#p.stderr)]).then(() => {});
       return this;
@@ -483,6 +483,7 @@ describe("MainEndingTest", () => {
       r0.c.settings({ mcp: { servers: { slow: process ? { command: "sleep", args: ["600"] } : { url: `http://127.0.0.1:${silent.port}/mcp` } } } });
       await using r = r0.start();
       if (process) await until("the server's start", () => descendants(r.pid).length >= (MAC ? 1 : 2)); else await Bun.sleep(1500);
+      await until("its temp folder", () => r.temp !== "");
       const children = descendants(r.pid), { temp } = r;
       expect(existsSync(temp)).toBeTrue();
       r.signal(name);
