@@ -2,56 +2,56 @@
  "input-text": {
   "first": 6,
   "median": 4.0,
-  "worst": 13,
+  "worst": 6,
   "runs": 20,
   "errors": []
  },
  "json-parse": {
-  "first": 633,
-  "median": 586.0,
-  "worst": 655,
+  "first": 599,
+  "median": 555.5,
+  "worst": 628,
   "runs": 20,
   "errors": []
  },
  "json-stringify": {
-  "first": 323,
-  "median": 199.0,
-  "worst": 313,
+  "first": 293,
+  "median": 188.0,
+  "worst": 241,
   "runs": 20,
   "errors": []
  },
  "loop": {
-  "first": 2099,
-  "median": 1918.0,
-  "worst": 1941,
+  "first": 2055,
+  "median": 1908.5,
+  "worst": 1920,
   "runs": 20,
   "errors": []
  },
  "records": {
-  "first": 732,
-  "median": 241.5,
-  "worst": 485,
+  "first": 563,
+  "median": 245.5,
+  "worst": 404,
   "runs": 20,
   "errors": []
  },
  "regex": {
-  "first": 638,
-  "median": 141.5,
-  "worst": 336,
+  "first": 483,
+  "median": 134.5,
+  "worst": 349,
   "runs": 20,
   "errors": []
  },
  "split": {
-  "first": 217,
-  "median": 70.5,
-  "worst": 180,
+  "first": 211,
+  "median": 59.5,
+  "worst": 168,
   "runs": 20,
   "errors": []
  },
  "stat-1000": {
-  "first": 213,
-  "median": 136.0,
-  "worst": 189,
+  "first": 163,
+  "median": 124.5,
+  "worst": 154,
   "runs": 20,
   "errors": []
  }

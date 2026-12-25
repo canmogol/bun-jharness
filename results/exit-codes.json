@@ -56,17 +56,17 @@
  {
   "case": "SIGINT during a run",
   "bun": 130,
-  "bunStopMs": 4,
+  "bunStopMs": 6,
   "jharness": 130,
-  "jharnessStopMs": 32,
+  "jharnessStopMs": 24,
   "same": true
  },
  {
   "case": "SIGTERM during a run",
   "bun": 143,
-  "bunStopMs": 7,
+  "bunStopMs": 6,
   "jharness": 143,
-  "jharnessStopMs": 26,
+  "jharnessStopMs": 15,
   "same": true
  },
  {
@@ -79,7 +79,7 @@
   "case": "a host that hangs (SIGSTOP), CPU limit 2 s",
   "processes": 3,
   "left": 0,
-  "ended after s": 6.5,
+  "ended after s": 6.1,
   "same": true
  }
 ]

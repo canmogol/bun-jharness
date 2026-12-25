@@ -1,17 +1,17 @@
 {
  "jharness": {
-  "median": 123.0,
+  "median": 121.9,
   "worst": 123.1,
   "processes": 1
  },
  "bun-bytecode": {
-  "median": 51.7,
-  "worst": 51.8,
-  "processes": 3
+  "median": 52.8,
+  "worst": 54.6,
+  "processes": 4
  },
  "bun-aot": {
   "median": 49.1,
-  "worst": 49.4,
-  "processes": 3
+  "worst": 49.3,
+  "processes": 4
  }
 }

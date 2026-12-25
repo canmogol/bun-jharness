@@ -1,0 +1,16 @@
+{
+ "mode": "speed",
+ "bun": "1.5.0",
+ "load": 2.55,
+ "cpu": "Intel Core Processor (Haswell, no TSX)",
+ "engine": "worker",
+ "cases": {
+  "loop": {
+   "first": 58.72,
+   "median": 62.53,
+   "worst": 86.04,
+   "runs": 20,
+   "value": "1222225040"
+  }
+ }
+}

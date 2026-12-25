@@ -39,7 +39,7 @@
   "case": "host (bun build), BUN_BE_BUN=1 with ordinary arguments",
   "project code ran": false,
   "exit": 1,
-  "output": "error: Module not found \"/tmp/proj-cpily3yd/home\""
+  "output": "error: Module not found \"/tmp/proj-cj9ltje4/home\""
  },
  {
   "case": "host (bun build), NODE_OPTIONS=--require",

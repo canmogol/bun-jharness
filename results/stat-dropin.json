@@ -1,14 +1,14 @@
 {
  "bun": {
-  "first": 391,
-  "median": 267.5,
-  "worst": 354,
+  "first": 201,
+  "median": 199.0,
+  "worst": 234,
   "events": 42131
  },
  "jharness": {
-  "first": 271,
-  "median": 138.5,
-  "worst": 186,
+  "first": 209,
+  "median": 121.0,
+  "worst": 161,
   "events": 42139
  }
 }

@@ -1,12 +1,12 @@
 {
  "all cores": {
-  "first": 55.3,
-  "median": 54.6,
-  "worst": 60.4
+  "first": 54.8,
+  "median": 61.6,
+  "worst": 71.0
  },
  "one core": {
-  "first": 57.4,
-  "median": 58.8,
-  "worst": 66.5
+  "first": 71.8,
+  "median": 61.8,
+  "worst": 68.6
  }
 }

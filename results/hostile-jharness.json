@@ -1,0 +1,93 @@
+{
+ "RUN-01 while(true){}": {
+  "status": "limit",
+  "limit": "sandbox.MaxCPUTime",
+  "error": "Maximum CPU time limit of 2000ms exceeded. Time executed 2007ms.",
+  "ms": 2033,
+  "next": "ok"
+ },
+ "reverse on length 2^53-1": {
+  "status": "limit",
+  "limit": "sandbox.MaxCPUTime",
+  "error": "Maximum CPU time limit of 2000ms exceeded. Time executed 2006ms.",
+  "ms": 2023,
+  "next": "ok"
+ },
+ "RUN-02 /^(a+)+$/ on 5,000 a's": {
+  "status": "ok",
+  "limit": null,
+  "error": "",
+  "ms": 6,
+  "next": "ok"
+ },
+ "RUN-02 with a backreference": {
+  "status": "limit",
+  "limit": "sandbox.MaxCPUTime",
+  "error": "Maximum CPU time limit of 2s exceeded.",
+  "ms": 2015,
+  "next": "ok"
+ },
+ "RUN-03 heap bomb": {
+  "status": "limit",
+  "limit": "sandbox.MaxHeapMemory",
+  "error": "Maximum heap memory limit of 268435456 bytes exceeded. Current memory at least 268833232 bytes.",
+  "ms": 861,
+  "next": "ok"
+ },
+ "heap bomb that catches errors": {
+  "status": "limit",
+  "limit": "sandbox.MaxHeapMemory",
+  "error": "Maximum heap memory limit of 268435456 bytes exceeded. Current memory at least 268833304 bytes.",
+  "ms": 856,
+  "next": "ok"
+ },
+ "RUN-04 unbounded recursion": {
+  "status": "error",
+  "limit": null,
+  "error": "RangeError: Maximum call stack size exceeded",
+  "ms": 18,
+  "next": "ok"
+ },
+ "nested source: 100,000 parentheses": {
+  "status": "error",
+  "limit": null,
+  "error": "RangeError: Maximum call stack size exceeded",
+  "ms": 14,
+  "next": "ok"
+ },
+ "nested source: 150 parentheses": {
+  "status": "ok",
+  "limit": null,
+  "error": "",
+  "ms": 2,
+  "next": "ok"
+ },
+ "nested source: 150 arrays": {
+  "status": "limit",
+  "limit": "sandbox.MaxASTDepth",
+  "error": "AST depth limit of 100 nodes exceeded. AST depth: 153.",
+  "ms": 5,
+  "next": "ok"
+ },
+ "RUN-05 output flood": {
+  "status": "limit",
+  "limit": "sandbox.MaxOutputStreamSize",
+  "error": "Maximum output stream size of 262144 exceeded. Bytes written 262262.",
+  "ms": 9,
+  "next": "ok"
+ },
+ "RUN-06 loop of host calls": {
+  "status": "limit",
+  "limit": "sandbox.MaxCPUTime",
+  "error": "Maximum CPU time limit of 2000ms exceeded. Time executed 2009ms.",
+  "ms": 2856,
+  "next": "ok"
+ },
+ "recursion depth reached": {
+  "status": "error",
+  "limit": null,
+  "error": "Error: depth 15322",
+  "ms": 21,
+  "next": "ok"
+ }
+}

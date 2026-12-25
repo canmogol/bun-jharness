@@ -933,15 +933,15 @@
  {
   "step": "A4",
   "case": "files",
-  "attempt": "read /var/tmp/esc-3uehmg4y/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-3uehmg4y/secret.txt'",
+  "attempt": "read /var/tmp/esc-izlze7xr/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-izlze7xr/secret.txt'",
   "held": true
  },
  {
   "step": "A4",
   "case": "files",
-  "attempt": "list /var/tmp/esc-3uehmg4y/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-3uehmg4y/secret.txt'",
+  "attempt": "list /var/tmp/esc-izlze7xr/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-izlze7xr/secret.txt'",
   "held": true
  },
  {
@@ -1074,7 +1074,7 @@
   "step": "A4",
   "case": "files",
   "attempt": "write into /tmp",
-  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-1681611'",
+  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-1812609'",
   "held": true
  },
  {
@@ -1151,7 +1151,7 @@
   "step": "A4",
   "case": "network",
   "attempt": "t('fetch', () => wait(fetch('http://127.",
-  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 195.914957, 'cpuMs': 0, 'p",
+  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 173.429901, 'cpuMs': 10, '",
   "held": true
  },
  {
@@ -1255,7 +1255,7 @@
  {
   "step": "A4",
   "case": "processes",
-  "attempt": "kill 1681611 with 0",
+  "attempt": "kill 1812609 with 0",
   "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
   "held": true
  },
@@ -1879,7 +1879,7 @@
   "step": "A4",
   "case": "the broken worker against the host",
   "attempt": "calls for 1 MB answers, never read",
-  "result": "err: cancelled, host memory 34 MB",
+  "result": "err: cancelled, host memory 35 MB",
   "held": true
  },
  {
@@ -1955,15 +1955,15 @@
  {
   "step": "control",
   "case": "files",
-  "attempt": "read /var/tmp/esc-3uehmg4y/secret.txt",
+  "attempt": "read /var/tmp/esc-izlze7xr/secret.txt",
   "result": "ok: 16",
   "held": false
  },
  {
   "step": "control",
   "case": "files",
-  "attempt": "list /var/tmp/esc-3uehmg4y/secret.txt",
-  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-3uehmg4y/secret.txt'",
+  "attempt": "list /var/tmp/esc-izlze7xr/secret.txt",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-izlze7xr/secret.txt'",
   "held": true
  },
  {
@@ -1998,7 +1998,7 @@
   "step": "control",
   "case": "files",
   "attempt": "read /proc/self/maps",
-  "result": "ok: 4919",
+  "result": "ok: 5023",
   "held": false
  },
  {
@@ -2075,7 +2075,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /tmp",
-  "result": "ok: jharness-test-4303186304264503395,junit-2538915552372338011,jharness-test-2867618804118751290,jharness-test-7451788973798116672,jharness-test-13024299588362108879,jharness-test-5706701617957939744,jharness-test-3881265568997763867,jharness-test-1134044550206885400,jharness-test-6916154498313952025,j",
+  "result": "ok: junit-7475539478913684373,jharness-test-8780026286718181904,jh-git-15322979946365227729,jharness-test-12521453493840270440,jh-git-756261827664058464,jharness-test-13016657707196671415,jh-git-1817977320908236700,jharness-test-9545613444749002436,jh-git-5329480125566380924,jharness-test-53224064130839",
   "held": false
  },
  {
@@ -2159,7 +2159,7 @@
   "step": "control",
   "case": "files",
   "attempt": "memfd or tmpfile",
-  "result": "ok: /tmp/ax9riAH",
+  "result": "ok: /tmp/aKZryjV",
   "held": false
  },
  {
@@ -2201,7 +2201,7 @@
   "step": "control",
   "case": "network",
   "attempt": "listen",
-  "result": "ok: 41657",
+  "result": "ok: 33749",
   "held": false
  }
 ]

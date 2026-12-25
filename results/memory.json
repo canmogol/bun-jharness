@@ -1,28 +1,28 @@
 {
  "mode": "memory",
  "bun": "1.5.0",
- "load": 2.23,
+ "load": 2.47,
  "cpu": "Intel Core Processor (Haswell, no TSX)",
- "hostBefore": 19.12,
+ "hostBefore": 20.1,
  "rows": [
   {
    "engines": 1,
-   "hostMB": 21.6,
-   "workersMB": 25.02,
-   "totalMB": 46.61
+   "hostMB": 22.79,
+   "workersMB": 25.83,
+   "totalMB": 48.63
   },
   {
    "engines": 5,
-   "hostMB": 22.39,
-   "workersMB": 41.18,
-   "totalMB": 63.58
+   "hostMB": 23.6,
+   "workersMB": 42.37,
+   "totalMB": 65.98
   },
   {
    "engines": 10,
-   "hostMB": 27.31,
-   "workersMB": 64.69,
-   "totalMB": 92
+   "hostMB": 28.8,
+   "workersMB": 62.66,
+   "totalMB": 91.45
   }
  ],
- "eachFurtherMB": 5.04
+ "eachFurtherMB": 4.76
 }

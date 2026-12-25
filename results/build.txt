@@ -1,8 +1,8 @@
 bun check                                      0.10 s
-engine, bun build --compile --bytecode         0.31 s
-host, bun build --compile --bytecode           0.27 s
-host, bun compile                              0.67 s
-unit tests                                     0.06 s
+engine, bun build --compile --bytecode         0.37 s
+host, bun build --compile --bytecode           0.30 s
+host, bun compile                              0.66 s
+unit tests                                     0.05 s
 bin/jharness-engine 162650640 bytes
 bin/bun-jharness 162834960 bytes
 bin/plain/bun-jharness 161274384 bytes
