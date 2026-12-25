@@ -48,14 +48,71 @@ export function under(base: string, names: readonly string[]): Folder {
   return dir;
 }
 
-/** The most names looked at in one folder. */
-export const MAX_ENTRIES = 10_000;
-/** The names in a folder, in the order of their bytes, as the original sorts paths. */
-export function names(dir: Folder): string[] {
-  const all = dir.names();
-  if (all.length > MAX_ENTRIES) throw new Error(`it holds more than ${grouped(MAX_ENTRIES)} files`);
-  return all.map(n => [n, Buffer.from(n)] as const).sort(([, a], [, b]) => Buffer.compare(a, b)).map(([n]) => n);
+/** The most entries of one folder that count, and the most names gone through for them: a folder may hold any number of others. */
+export const MAX_ENTRIES = 10_000, MAX_NAMES = 100_000;
+export interface Names {
+  /** In the order of their bytes, as the original sorts paths. */
+  readonly names: string[];
+  /** Whether the folder wasn't read to its end. */
+  readonly more: boolean;
+  /** How many names were gone through. */
+  readonly passed: number;
 }
+/** The names in a folder that `wanted` takes, until there are more than `most`, or more than `through` were gone through. */
+export function* gather(dir: Folder, wanted: (name: string) => boolean, most: number, through = MAX_NAMES): Generator<void, Names> {
+  const found: string[] = [];
+  let passed = 0, more = false;
+  for (const part of dir.parts()) {
+    for (const n of part) if (wanted(n)) found.push(n);
+    more = found.length > most || (passed += part.length) > through;
+    if (more) break;
+    yield;
+  }
+  // Two texts compare as their bytes do unless one has a character that UTF-16 writes in two halves.
+  if (found.some(n => /[\ud800-\udfff]/.test(n))) found.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  else found.sort();
+  return { names: found.slice(0, most), more, passed };
+}
+/** What can be an entry of each kind; the others don't count. */
+export const ENTRY: Readonly<Record<Exclude<Kind, "hooks">, RegExp>> = {
+  agents: /^[a-z0-9][a-z0-9-]{0,39}$/, skills: /^[^.]/, functions: /\.js$/, commands: /^[^\n\r\u0085\u2028\u2029]+\.(md|js)$/, plugins: /^[^.]/,
+};
+/**
+ * The projects' folders that couldn't be listed once: nothing in them loads while this program runs, even when they can be later. The question whether to trust
+ * the project couldn't say what they hold.
+ */
+const shut = new Set<string>();
+export class Unlisted extends Error {}
+/** The entries of a kind's open folder; an Unlisted when there are too many. */
+export function* entries(scope: Scope, base: string, kind: keyof typeof ENTRY, dir: Folder | null): Generator<void, string[]> {
+  if (dir === null) return [];
+  const key = `${base}\0${kind}`;
+  if (scope === "user" || !shut.has(key)) {
+    const { names, more } = yield* gather(dir, n => ENTRY[kind].test(n), MAX_ENTRIES);
+    if (!more) return names;
+    if (scope === "project") shut.add(key);
+  }
+  const why = `it holds more than ${grouped(MAX_ENTRIES)} entries, or ${grouped(MAX_NAMES)} files`;
+  throw new Unlisted(scope === "user" ? why : why + "; remove some and restart jharness");
+}
+/** What the question whether to trust a project shows in place of a folder's entries. */
+export const notListed = (e: unknown): string => `(can't be listed, so nothing in it loads: ${(e as Error).message})`;
+/**
+ * The kinds of a project whose folders can't be listed, for the question whether to trust it, which must say so. A yes isn't to be saved then: at the next
+ * start
+ * the folder may be one that loads, and nobody was told what is in it.
+ */
+export const unlisted = (home: string, workspace: string): Promise<Kind[]> => inSlices((function* () {
+  const out: Kind[] = [];
+  for (const kind of Object.keys(ENTRY) as (keyof typeof ENTRY)[]) {
+    if (!ProjectFolder.loads(home, workspace, kind)) continue;
+    try {
+      using dir = open("project", workspace, kind);
+      yield* entries("project", workspace, kind, dir);
+    } catch { out.push(kind); }
+  }
+  return out;
+})());
 
 export interface Words {
   readonly missing?: string;
@@ -97,16 +154,15 @@ function stampOf(path: string): string {
     return `${s.dev}:${s.ino}:${s.mode}:${s.uid}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
   } catch { return "-"; }
 }
-/** The same of a kind's folder, its entries that `wants` takes, and `files` in each of them. */
-export function* stamping(scope: Scope, base: string, kind: Kind, linked: boolean, wants: (name: string) => boolean,
-  files: readonly string[] = []): Generator<void, string> {
+/** The same of a kind's folder, its entries, and `files` in each of them. */
+export function* stamping(scope: Scope, base: string, kind: keyof typeof ENTRY, linked: boolean, files: readonly string[] = []): Generator<void, string> {
   const at = folder(base, kind);
   let list: string[] = [], out = stampOf(P.resolve(base, ".jharness")) + "|" + stampOf(at);
   try {
     using dir = open(scope, base, kind, linked);
     if (dir === null) return out + "|none";
-    list = dir.names().filter(n => n.isWellFormed() && wants(n)).sort().slice(0, MAX_ENTRIES + 1);
-  } catch (e) { return `${out}|${code(e)}`; }
+    list = yield* entries(scope, base, kind, dir);
+  } catch (e) { return `${out}|${e instanceof Unlisted ? "unlisted" : code(e)}`; }
   for (const [i, n] of list.entries()) {
     if (i % 64 === 63) yield;
     const p = P.resolve(at, n);

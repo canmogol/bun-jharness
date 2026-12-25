@@ -2,6 +2,7 @@
 // localhost:1234), says what happened per cause, and keeps the status or exception in parentheses for experts.
 import type { Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
+import { CHUNK } from "../events/slices.ts";
 import { asBool, asInt, asText } from "../net/jsonfields.ts";
 import { capital, cut, oneLine } from "./javatext.ts";
 
@@ -44,8 +45,8 @@ export function what(reason: string | null, message: string | null): string {
   if (r.startsWith("stream")) return `cut the reply off (${after("stream: ") ?? "stream error"})`;
   return r === "" ? "failed" : `failed (${r})`;
 }
-/** The server's words in a provider's message, cut to one short line; empty when there are none. */
-export const said = (message: string | null): string => cut(oneLine(strip(SAID.exec(strip(message ?? ""))?.[1] ?? "")), 80);
+/** The server's words in a provider's message, cut to one short line; empty when there are none. Of a page that a server sent, its start is enough. */
+export const said = (message: string | null): string => cut(oneLine(strip(SAID.exec(strip((message ?? "").slice(0, CHUNK)))?.[1] ?? "")), 80);
 
 const name = (body: Fields): string => who(asText(body["profile"]), asText(body["server"]));
 const happened = (body: Fields): string => what(asText(body["reason"]), asText(body["message"]));

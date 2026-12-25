@@ -3,13 +3,12 @@
 import type { Fields } from "../events/json.ts";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
-import type { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import { lenient } from "../host/charsets.ts";
 import * as Plain from "../host/plainfiles.ts";
 import type { FilePolicy, Target } from "../security/filepolicy.ts";
 import { PathError } from "../security/workspace.ts";
-import { MAX_ENTRIES, under } from "./extensionfiles.ts";
+import { MAX_ENTRIES, MAX_NAMES, under } from "./extensionfiles.ts";
 import { due, grouped, WS } from "./javatext.ts";
 
 /** Most characters attached from one file, and in one prompt; the latter also at most a quarter of the window, see `budget`. */
@@ -119,25 +118,34 @@ function rootOf(t: Target, files: FilePolicy): string {
   return all[0]!;
 }
 
-/** The entries of a folder that aren't hidden and whose name `wanted` takes, each with a / after a folder's; and whether there are more than are looked at. */
+/**
+ * The entries of a folder that aren't hidden and whose name `wanted` takes, each with a / after a folder's; and whether the folder wasn't read to its end.
+ * Hidden
+ * ones cost their time only, as nothing may tell of them.
+ */
 function* entries(t: Target, files: FilePolicy, wanted: (name: string) => boolean): Generator<void, { names: string[]; more: boolean }> {
   const out: string[] = [], root = rootOf(t, files);
-  let dir: Folder | null = null;
-  try {
-    dir = under(root, P.names(P.relativize(root, t.path)));
-    const all = dir.names().filter(n => n.isWellFormed() && wanted(n));
-    for (const [i, name] of all.slice(0, MAX_ENTRIES).entries()) {
+  let passed = 0, more = false;
+  using dir = under(root, P.names(P.relativize(root, t.path)));
+  for (const part of dir.parts()) {
+    for (const [i, name] of part.entries()) {
+      if (!wanted(name)) continue;
       if (i % 16 === 15) yield;
       const path = P.resolve(t.path, name);
       if (!files.hidden(t.mounted ? path : t.relative === "." ? name : `${t.relative}/${name}`)) out.push(F.isDirectory(path) ? name + "/" : name);
     }
-    return { names: out.sort(), more: all.length > MAX_ENTRIES };
-  } finally { dir?.close(); }
+    more = out.length > MAX_ENTRIES || (passed += part.length) > MAX_NAMES;
+    if (more) break;
+    yield;
+  }
+  return { names: out.sort().slice(0, MAX_ENTRIES), more };
 }
 function* listing(t: Target, files: FilePolicy): Generator<void, string> {
   const { names, more } = yield* entries(t, files, () => true), left = names.length - FOLDER_ENTRIES;
   if (names.length === 0 && !more) return "(empty)\n";
-  return names.slice(0, FOLDER_ENTRIES).map(n => n + "\n").join("") + (more ? `… and over ${left} more\n` : left > 0 ? `… and ${left} more\n` : "");
+  return names.slice(0, FOLDER_ENTRIES).map(n => n + "\n").join("") + (left > 0 ? `… and ${left} more\n` : "")
+    // Not how many weren't looked at, as some of them may be hidden.
+    + (more ? "… and maybe others: the folder is too large to list\n" : "");
 }
 
 /** In a fence longer than any run of backticks in the text, so the text can't close it. */

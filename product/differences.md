@@ -143,16 +143,19 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Skills, functions, commands, agents and mounts asked for with a request over 1 MB | The message for the field that is too large | "the request is larger than 1 MB" | One thread; nothing that large can be saved |
 | Text with half a surrogate pair, saved as a skill, function, command or agent | An error after the user's yes; at times with some files written | Refused before the question: `"body" isn't valid Unicode text` | No file can hold it |
 | A session's saved state whose conversation has half a surrogate pair | Can't be written, so the session can't be resumed | Written with `?` in its place | A model's reply may end inside a pair |
-| `agent.json` over 256 KB; a folder of functions, skills, commands, plugins or agents with over 10,000 entries | Read | Doesn't load; but for a folder of agents, an error says why | One thread; the folder may be a stranger's |
+| `agent.json` over 256 KB | Read | An error | One thread; the file may be a stranger's |
+| A folder of functions, skills, commands, plugins or agents with over 10,000 entries (other names don't count), or over 100,000 names | Read whole | Nothing in it loads, and but for agents an error says so. The question whether to trust a project says it too; a project's folder stays out until the next start | One thread; a million files would hold it for a second before every block |
+| A skill's files, where its folders hold over 100,000 names or 10,000 entries that aren't files | The first 200 of all | The first 200 of those looked at | One thread |
 | A folder of commands or plugins that can't be listed | Nothing is said | An error says why | As for functions and skills |
-| A question about deleting or replacing a file over 256 KB | Its whole text | Its size | One thread |
-| Functions and skills: a dangling link or an unreadable file in the folder | No later change in the folder is seen | It is seen | The original's stamp of the folder fails then |
-| Functions, skills and agents: a file changed to one of the same size and time | Isn't seen | It is | More is compared: which file it is and its last change of any kind |
+| A question about deleting a file over 256 KB, or a function's old text in a diff | The whole text | Its size | One thread |
+| Functions and skills: a link to nothing in the folder | No later change in the folder is seen | It is seen | The original can't tell the folder's state then |
+| Functions and skills: a file changed to one of the same size and time | Isn't seen | It is | More is compared: which file it is and its last change of any kind |
 | A project's extension or instruction file, or a mentioned file, swapped for a link between the check and the reading | Read through the link | Refused | Security: what is read is at the path that was checked |
 | `@` mentions: over 1,000 different ones, one over 4,096 characters, or over 20 punctuation marks at a path's end | All are looked at, and each shorter form | The first 1,000; "File name too long"; 20 marks | One thread; a paste may have a million |
-| A mentioned folder with over 10,000 entries | Counted exactly | "… and over N more" | One thread |
+| A mentioned folder, or Tab completion in one, with over 10,000 entries the agent may see, or over 100,000 names | Read whole, and counted exactly | "… and N more" for those looked at, then "… and maybe others: the folder is too large to list" | One thread |
 | Tab completion after `@` in a folder with over 200 matches | 200 as the disk gives them | The first 200 by name | It is the same each time |
 | A plan the user approves after changing the mode while the question waited | The mode from before plan mode | The mode the user chose | It could be a looser one |
-| A mount added while someone else changes the settings file | Their change is lost | The mount lasts the session, and says that the file changed | It is the user's file |
-| `/checks`: a check's answer whose exit code isn't a number | Read as one where it looks like one | The check failed | Only the engine's own code writes it |
+| A mount added or removed while someone else changes the settings file | Their change is lost | The file stays as they left it: an added mount lasts the session, and an error or the answer says that the file changed | It is the user's file |
+| `/mount` list: a settings file with over 1,000 mounts | Each mount shown with where it is saved | One that only a later entry saves is shown as for the session | Each is asked of the disk |
+| `/checks`: a check's answer whose exit code is text, such as `"0"` | Read as a number | The check failed | Only an agent's helpers could make such an answer |
 | Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |

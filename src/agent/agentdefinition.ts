@@ -10,7 +10,7 @@ import * as P from "../events/paths.ts";
 import { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { look, names, open, shown, text, under, type Scope } from "./extensionfiles.ts";
+import { entries, ENTRY, look, open, shown, text, under, type Scope } from "./extensionfiles.ts";
 import { due, sorted } from "./javatext.ts";
 
 export interface AgentDefinition {
@@ -30,7 +30,7 @@ export interface AgentDefinition {
   readonly helpers: string | null;
 }
 /** Agent folder names. */
-export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const NAME = ENTRY.agents;
 /** Always allowed. */
 const ALWAYS = ["readContext", "help"];
 /** The api methods an agent may list in `tools`. */
@@ -70,12 +70,12 @@ function* folders(source: Scope, base: string, ignored: boolean): Generator<void
   let all: string[];
   try {
     using dir = open(source, base, "agents", true);
-    all = dir === null ? [] : names(dir);
+    all = yield* entries(source, base, "agents", dir);
   } catch { return []; }
   for (const [i, name] of all.entries()) {
     if (due(i * 8)) yield;
     const dir = P.resolve(root, name);
-    if (NAME.test(name) && F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0]))) out.push({ name, source, dir, ignored });
+    if (F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0]))) out.push({ name, source, dir, ignored });
   }
   return out;
 }

@@ -99,6 +99,11 @@ describe("ModelTroubleTest", () => {
         ["connection: constructor", null, "can't be reached (constructor)"],
     ] as const) expect(Trouble.what(reason, message)).toBe(says);
   });
+  test("of a page that a server sent only the start is gone through", () => {
+    const start = performance.now();
+    expect(Trouble.said("x returned HTTP 404: " + "no page ".repeat(1_000_000))).toBe("no page ".repeat(10) + "…");
+    expect(performance.now() - start).toBeLessThan(50);
+  });
   test("whoNamesTheProfileAndTheServer", () => {
     expect(Trouble.who("qwen3.5-9b-mlx", "localhost:1234")).toBe("qwen3.5-9b-mlx at localhost:1234");
     expect(Trouble.who("sonnet", "")).toBe("sonnet");

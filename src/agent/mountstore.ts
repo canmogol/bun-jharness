@@ -22,6 +22,8 @@ export const WHERE: Readonly<Record<Scope, string>> = {
   project: "saved in .jharness/settings.json", user: "saved in ~/.jharness/settings.json for every project", session: "for this session",
 };
 const FILE = "settings.json", MAX_BYTES = ProjectFolder.MAX_FILE_BYTES;
+/** The most mounts of one settings file that `list` looks at: each is asked of the disk. */
+const MAX_LISTED = 1000;
 
 export class MountStore {
   readonly #home: string;
@@ -146,11 +148,14 @@ async function saved(base: string): Promise<string[]> {
     if (!F.isFile(file)) return out;
     // The user's own may be a link, or lie behind one.
     const list = field(field(await parse(readText(file, { limit: MAX_BYTES })), "files"), "mounts");
-    for (const m of Array.isArray(list) ? list : []) {
-      const p = P.of(asPath(m));
-      try { out.push(RealPath.of(p)); }
-      catch { out.push(p); }
-    }
+    await inSlices((function* () {
+      for (const m of Array.isArray(list) ? list.slice(0, MAX_LISTED) : []) {
+        yield;
+        const p = P.of(asPath(m));
+        try { out.push(RealPath.of(p)); }
+        catch { out.push(p); }
+      }
+    })());
   } catch { /* unreadable settings were reported at the start */ }
   return out;
 }
@@ -168,7 +173,15 @@ async function save(base: string, real: string, add: boolean): Promise<boolean> 
   }
   const top = root as Map<string, Exact>, had = top.get("files"), files = had instanceof Map ? had : new Map<string, Exact>(), list = files.get("mounts"),
     mounts = Array.isArray(list) ? list : [];
-  const left = add ? mounts.some(m => same(asPath(m), real)) ? mounts : [...mounts, real] : mounts.filter(m => !same(asPath(m), real));
+  const others = await inSlices((function* () {
+    const out: Exact[] = [];
+    for (const m of mounts) {
+      yield;
+      if (!same(asPath(m), real)) out.push(m);
+    }
+    return out;
+  })());
+  const left = !add ? others : others.length < mounts.length ? mounts : [...mounts, real];
   if (left.length === mounts.length) return false;
   top.set("files", files.set("mounts", left));
   const after = await inSlices(indented(top));

@@ -418,6 +418,14 @@ describe("MentionsTest", () => {
     expect((await Mentions.attach("@/" + "a".repeat(1 << 20), files, 10)).skipped[0]!.mention.length).toBeLessThan(200);
     expect(longest).toBeLessThan(200);
   });
+  test("a folder's hidden files are never told of, nor counted", async () => {
+    const { ws } = setUp(), files = new FilePolicy(new Workspace(ws), { deny: ["**/*.pem"] }), at = dir(ws, "keys");
+    for (let i = 0; i < 10_050; i++) writeFileSync(join(at, `k${i}.pem`), "");
+    const listed = async (): Promise<string> => (await Mentions.attach("@keys", files, 10_000)).text.split("(folder)")[1]!;
+    expect(await listed()).toBe("\n\n```\n(empty)\n```");
+    file(join(at, "a.txt"));
+    expect(await listed()).toBe("\n\n```\na.txt\n```");
+  }, 30_000);
   test("a folder swapped for a link after the check is neither read nor listed", async () => {
     const { tmp, ws, files } = setUp();
     file(join(tmp, "out/main/App.java"), "OUTSIDE");

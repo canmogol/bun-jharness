@@ -146,16 +146,17 @@ If a program can't check the rule from a call's api, kind and arguments (style, 
 `;
 }
 
-/** The fenced blocks of a reply: each one's first info word and its text. */
-function* blocks(reply: string): Generator<void, { info: string; body: string }[]> {
-  const out: { info: string; body: string }[] = [];
+/** The fenced blocks of a reply: each one's first info word and its text, null for a hook that is too large anyway. */
+function* blocks(reply: string): Generator<void, { info: string; body: string | null }[]> {
+  const out: { info: string; body: string | null }[] = [];
   let open: { fence: string; info: string } | null = null, body: string[] = [], i = 0;
   for (const line of lines(reply)) {
     if (due(i++)) yield;
     const f = fenceOf(line);
     if (open === null) [open, body] = [f, []];
     else if (closes(f, open.fence)) {
-      out.push({ info: open.info.toLowerCase(), body: body.join("") });
+      const info = open.info.toLowerCase(), large = info === "hook" && body.reduce((n, l) => n + l.length, 0) > Hook.MAX_FILE_BYTES;
+      out.push({ info, body: large ? null : body.join("") });
       open = null;
     } else body.push(line + "\n");
   }
@@ -167,12 +168,13 @@ export async function parse(reply: string | null): Promise<Reply> {
   if (reply === null || P.isBlank(reply)) return problem("the model gave no reply");
   const all = await inSlices(blocks(reply));
   let json: unknown;
-  for (const b of all) if (b.info === "json") {
+  for (const b of all) if (b.info === "json" && b.body !== null) {
     try { json = await parseInSlices(b.body); }
     catch (e) { return problem("its json block isn't JSON: " + (e as Error).message); }
   }
   if (isObject(json) && (json["cannot"] ?? null) !== null) return { cannot: P.strip(asText(json["cannot"])) || "a program can't check it" };
-  const source = all.find(b => b.info === "hook")?.body ?? "";
+  const hook = all.find(b => b.info === "hook"), source = hook?.body ?? "";
+  if (hook?.body === null) return problem("the hook is larger than 64 KB");
   if (P.isBlank(source)) return problem("the reply has no block marked hook");
   if (utf8(source).length > Hook.MAX_FILE_BYTES) return problem("the hook is larger than 64 KB");
   if (!isObject(json)) return problem("the reply has no json block with the name and the cases");

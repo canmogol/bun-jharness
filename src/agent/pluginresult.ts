@@ -93,7 +93,7 @@ function text(v: Exact | undefined, max: number, what: string): string {
   const all = typeof v === "string" ? v : write(v);
   let s = "";
   // In pieces, so that what is far too long is refused at its start.
-  for (let from = 0; from < all.length && s.length <= max + 1; from = chunkEnd(all, from)) s = squeezed(s + all.slice(from, chunkEnd(all, from)));
+  for (let from = 0; from < all.length && trimmed(s).length <= max; from = chunkEnd(all, from)) s = squeezed(s + all.slice(from, chunkEnd(all, from)));
   s = trimmed(s);
   return s.length > max ? no(`${what} is longer than ${max} characters`) : s;
 }

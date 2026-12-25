@@ -425,7 +425,7 @@ async function step(s: any, home: string, ws: string, trusted: boolean, bus: Eve
     case "plugins": {
       const l = await Plugins.load(at, ["off"]);
       return [...l.found.values()].map(p => `${Plugins.path(p)}|${manifest(p.manifest)}|${p.code}\n`).join("") + map(l.errors) +
-        list(await Plugins.projectPlugins(home, ws)) + list(Plugins.projectNames(home, ws));
+        list(await Plugins.projectPlugins(home, ws)) + list(await Plugins.projectNames(home, ws));
     }
     case "instructions": {
       const l = await Instructions.read(new Workspace(ws), home, s.deny, s.listed);

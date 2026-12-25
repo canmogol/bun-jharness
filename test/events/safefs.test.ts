@@ -363,3 +363,35 @@ test.skipIf(MAC)("place opens a path without following a link, and a last one it
   closeSync(place(join(top, "l")));
   expect(codeOf(() => place(join(top, "l/f")))).toBe("ENOTDIR");
 });
+
+describe("a folder's names in parts", () => {
+  const fds = (): number => readdirSync(MAC ? "/dev/fd" : "/proc/self/fd").length;
+  test("they are the folder's names, and the descriptor goes", () => {
+    const top = temp(), before = fds();
+    for (let i = 0; i < 3000; i++) writeFileSync(join(top, `${"é😀".repeat(i % 20)}${i}`), "");
+    writeFileSync(join(top, "x".repeat(255)), "");
+    {
+      using d = Folder.open(top);
+      const parts = [...d.parts()];
+      expect(parts.length).toBeGreaterThan(1);
+      expect(parts.flat().sort()).toEqual(readdirSync(top).sort());
+      expect(d.names().sort()).toEqual(readdirSync(top).sort());
+      // Again from the start, and left in the middle.
+      for (const part of d.parts()) { expect(part).toEqual(parts[0]!); break; }
+      expect(fds()).toBe(before + 1);
+    }
+    expect(fds()).toBe(before);
+  });
+  test("an empty folder has none, and a closed one is refused", () => {
+    const d = Folder.open(temp());
+    expect([...d.parts()].flat()).toEqual([]);
+    d.close();
+    expect(codeOf(() => [...d.parts()])).toBe("ECLOSED");
+  });
+  test.skipIf(MAC)("a name that isn't UTF-8 is given as names gives it", () => {
+    const top = temp();
+    writeFileSync(Buffer.concat([Buffer.from(top + "/a"), Buffer.from([0xff, 0x62])]), "");
+    using d = Folder.open(top);
+    expect([...d.parts()].flat()).toEqual(d.names());
+  });
+});

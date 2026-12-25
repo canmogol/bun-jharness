@@ -6,7 +6,7 @@ import * as P from "../events/paths.ts";
 import type { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { folder, look, names, open, shown, text, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
+import { entries, folder, look, notListed, open, shown, text, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
 import { sorted } from "./javatext.ts";
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -34,13 +34,13 @@ export interface Plugin {
 export const path = ({ scope, name }: Pick<Plugin, "scope" | "name">): string => `${shown(scope, "plugins")}${name}/`;
 export const sameFiles = (a: Plugin, b: Plugin): boolean => a.scope === b.scope && a.json === b.json && a.code === b.code;
 
-/** The names of the plugin folders in an open folder, or of what stands in their place. */
-const entries = (dir: Folder | null): string[] => dir === null ? [] : names(dir).filter(n => !n.startsWith("."));
-/** Those of the project, read before anything is trusted; nothing runs. None when the folder is the user's own. */
-export function projectNames(home: string, workspace: string): string[] {
+/** The names of the project's plugin folders, read before anything is trusted; nothing runs. None when the folder is the user's own. */
+export async function projectNames(home: string, workspace: string): Promise<string[]> {
   if (!ProjectFolder.loads(home, workspace, "plugins")) return [];
-  try { using dir = open("project", workspace, "plugins"); return entries(dir); }
-  catch { return []; }
+  return inSlices((function* () {
+    try { using dir = open("project", workspace, "plugins"); return yield* entries("project", workspace, "plugins", dir); }
+    catch { return []; }
+  })());
 }
 /** The project's plugins for the trust question, read before the project is trusted: each as NAME and the api methods its manifest asks for; nothing runs. */
 export async function projectPlugins(home: string, workspace: string): Promise<string[]> {
@@ -49,7 +49,7 @@ export async function projectPlugins(home: string, workspace: string): Promise<s
     const out: string[] = [];
     try {
       using all = open("project", workspace, "plugins");
-      for (const name of entries(all)) {
+      for (const name of yield* entries("project", workspace, "plugins", all)) {
         yield;
         try {
           using dir = enter(all!, name);
@@ -57,7 +57,7 @@ export async function projectPlugins(home: string, workspace: string): Promise<s
           out.push(name + (tools.size === 0 ? " (no api)" : ` (api: ${[...tools].join(", ")})`));
         } catch (e) { out.push(`${name} (broken: ${(e as Error).message})`); }
       }
-    } catch { /* what can't be listed doesn't load either */ }
+    } catch (e) { out.push(notListed(e)); }
     return out;
   })());
 }
@@ -76,7 +76,7 @@ function* read(scope: Scope, base: string, disabled: readonly string[], found: M
   let all: Folder | null = null;
   try {
     all = open(scope, base, "plugins");
-    for (const name of entries(all)) {
+    for (const name of yield* entries(scope, base, "plugins", all)) {
       yield;
       if (disabled.includes(name)) continue;
       try {

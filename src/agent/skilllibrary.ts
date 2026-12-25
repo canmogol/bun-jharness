@@ -11,7 +11,8 @@ import type { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import * as UserFiles from "../security/userfiles.ts";
 import { NAME } from "./agentdefinition.ts";
-import { folder, isFile, look, MAX_ENTRIES, names, open, shown, stamping, text, Watched, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
+import { entries, folder, gather, isFile, look, MAX_ENTRIES, MAX_NAMES, notListed, open, shown, stamping, text, Watched, type Loaded, type Places,
+  type Scope } from "./extensionfiles.ts";
 import { cut, sorted } from "./javatext.ts";
 
 export { NAME };
@@ -38,12 +39,12 @@ export async function projectSkills(home: string, workspace: string): Promise<st
     try {
       using dir = open("project", workspace, "skills");
       const out: string[] = [];
-      for (const [i, n] of (dir === null ? [] : names(dir)).entries()) {
+      for (const [i, n] of (yield* entries("project", workspace, "skills", dir)).entries()) {
         if (i % 64 === 63) yield;
         if (NAME.test(n) && isFile(P.resolve(folder(workspace, "skills"), n + "/SKILL.md"))) out.push(n);
       }
       return out;
-    } catch { return []; }
+    } catch (e) { return [notListed(e)]; }
   })());
 }
 
@@ -62,7 +63,7 @@ export class SkillLibrary {
   }
   *#stamp(): Generator<void, string> {
     const of = (scope: Scope, base: string): Generator<void, string> =>
-      stamping(scope, base, "skills", true, n => !n.startsWith("."), ["SKILL.md", "helpers.js"]);
+      stamping(scope, base, "skills", true, ["SKILL.md", "helpers.js"]);
     return (yield* of("user", this.#home)) + (this.#project === null ? "" : "\n\n" + (yield* of("project", this.#project)));
   }
   *#load(): Generator<void, Loaded<Skill>> {
@@ -149,10 +150,11 @@ export class SkillLibrary {
   /** The skill's files, relative to its folder: no links, no hidden names, at most MAX_FILES. */
   *#list(s: Skill): Generator<void, string[]> {
     const out: string[] = [];
-    let left = MAX_ENTRIES;
+    let left = MAX_ENTRIES, through = MAX_NAMES;
     function* walk(dir: Folder, prefix: string, depth: number): Generator<void, void> {
-      for (const n of names(dir)) {
-        if (n.startsWith(".")) continue;
+      const { names, passed } = yield* gather(dir, n => !n.startsWith("."), MAX_NAMES, through);
+      through = Math.max(0, through - passed);
+      for (const n of names) {
         if (out.length >= MAX_FILES || left-- <= 0) return;
         if (left % 64 === 0) yield;
         const a = look(dir, n);
@@ -201,9 +203,9 @@ function* read(scope: Scope, base: string, found: Map<string, Skill>, errors: Ma
   try {
     using dir = open(scope, base, "skills", true);
     if (dir === null) return;
-    for (const name of names(dir)) {
+    for (const name of yield* entries(scope, base, "skills", dir)) {
       yield;
-      const a = name.startsWith(".") ? null : look(dir, name);
+      const a = look(dir, name);
       if (!a?.isFolder && !a?.isLink) continue;
       try { found.set(name, parse(name, scope, dir, P.resolve(at, name))); }
       catch (e) { errors.set(path({ scope, name }), (e as Error).message); }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Agents from "../../src/agent/agentdefinition.ts";
+import { unlisted, Watched } from "../../src/agent/extensionfiles.ts";
 import { AgentStore } from "../../src/agent/agentstore.ts";
 import { CommandRunner } from "../../src/agent/commandrunner.ts";
 import { CommandStore } from "../../src/agent/commandstore.ts";
@@ -17,7 +18,7 @@ import * as Prompt from "../../src/agent/systemprompt.ts";
 import { userName } from "../../src/events/files.ts";
 import * as ApiDocs from "../../src/host/apidocs.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
-import { mkfifo, text, watching } from "../support/files.ts";
+import { isLink, mkfifo, text, watching } from "../support/files.ts";
 import { chmod, cleanUp, dir, exists, file, link, mode, temp } from "../support/help.ts";
 import { gate, put, refusal, runs, setup, type Setup } from "./help.ts";
 
@@ -509,7 +510,7 @@ describe("PluginLibraryTest", () => {
     expect([names(both), theirs.scope]).toEqual([["mine", "theirs"], "project"]);
     expect([Plugins.wants(theirs.manifest, "file.changed"), Plugins.wants(theirs.manifest, "turn.completed")]).toEqual([true, false]);
     expect(await Plugins.projectPlugins(s.home, s.workspace), "the trust question names its api").toEqual(["theirs (api: readFile, tool:maven)"]);
-    expect(Plugins.projectNames(s.home, s.workspace)).toEqual(["theirs"]);
+    expect(await Plugins.projectNames(s.home, s.workspace)).toEqual(["theirs"]);
   });
   test("badFoldersAreReportedNotUsed", async () => {
     const s = setup(), p = (name: string, json: string | null, code: string | null = "x"): string => plugin(s.home, name, json, code);
@@ -641,22 +642,69 @@ test("a home that is the workspace: a save for the project is named as the user'
     "(~/.jharness/skills/x/)");
   expect((await new AgentStore(at, () => true, () => null, s.bus, s.origin).check('{"name":"x","description":"d"}', false, "main")).scope).toBe("user");
 });
-test("a folder with too many entries loads nothing and leaves the prompt live", async () => {
-  const s = setup(), at = dir(s.workspace, ".jharness/skills");
-  for (const k of ["functions", "commands", "plugins", "agents"]) link(join(s.workspace, ".jharness", k), at);
-  for (let i = 0; i < 10_001; i++) writeFileSync(join(at, "x" + i), "");
-  const all = [...(await new SkillLibrary(s, s.bus, s.origin).read()).errors.values()];
-  expect(all).toEqual(["can't be read: it holds more than 10,000 files"]);
-  // Moved for each kind, as nothing behind a link is read.
-  for (const [from, to] of [["skills", "functions"], ["functions", "commands"], ["commands", "plugins"], ["plugins", "agents"]] as const) {
-    rmSync(join(s.workspace, ".jharness", to));
-    renameSync(join(s.workspace, ".jharness", from), join(s.workspace, ".jharness", to));
-    const errors = to === "functions" ? (await new FunctionLibrary(s).read()).errors : to === "commands"
-      ? (await CommandRunner.load(s, runs(), s.bus, s.origin)).errors : to === "plugins" ? (await Plugins.load(s, [])).errors
-      : new Map([["", (await Agents.find(s.home, s.workspace, true)).length === 0 ? "more than 10,000" : ""]]);
-    expect([...errors.values()].join(), to).toContain("more than 10,000");
-  }
-}, 30_000);
+/** `n` empty files. */
+const many = (at: string, n: number, name: (i: number) => string): void => { dir(at); for (let i = 0; i < n; i++) writeFileSync(join(at, name(i)), ""); };
+const KINDS = ["agents", "skills", "functions", "commands", "plugins"] as const;
+const LOADS: Record<typeof KINDS[number], [entry: string, text: string]> = { agents: ["ok/agent.json", '{"description":"d"}'],
+  skills: ["ok/SKILL.md", skill("ok", "d", "Body.")],
+  functions: ["ok.js", "// d\nfunction ok() {}\n"], commands: ["ok.md", "Do."], plugins: ["ok/plugin.json", OK] };
+/** What of the project loads, and the errors. */
+async function loaded(s: Setup, kind: typeof KINDS[number]): Promise<[string[], string]> {
+  const l = kind === "agents" ? { found: new Map((await Agents.find(s.home, s.workspace, true)).map(a => [a.name, a])), errors: new Map<string, string>() }
+    : kind === "skills" ? await new SkillLibrary(s, s.bus, s.origin).read() : kind === "functions" ? await new FunctionLibrary(s).read() : kind === "plugins"
+      ? await Plugins.load(s, [])
+    : await CommandRunner.load(s, runs(), s.bus, s.origin).then(c => ({ found: c.commands, errors: c.errors }));
+  return [names(l), [...l.errors.values()].join()];
+}
+describe("folders with many files", () => {
+  test("a project's folder that can't be listed is said to be, and nothing in it loads later either", async () => {
+    for (const kind of KINDS) {
+      const s = setup(), at = join(s.workspace, ".jharness", kind), end = kind === "functions" ? ".js" : kind === "commands" ? ".md" : "";
+      put(s.workspace, `${kind}/${LOADS[kind][0]}`, LOADS[kind][1]);
+      if (kind === "plugins") put(s.workspace, "plugins/ok/plugin.js", RUNS);
+      many(at, 10_000, i => `x${i}${end}`);
+      // What the user is asked before trusting it.
+      expect(await unlisted(s.home, s.workspace), kind).toEqual([kind]);
+      if (kind === "plugins" || kind === "skills")
+        expect((await (kind === "plugins" ? Plugins.projectPlugins : Skills.projectSkills)(s.home, s.workspace)).join(),
+          kind).toStartWith("(can't be listed, so nothing in it loads: ");
+      const [found, errors] = await loaded(s, kind);
+      expect(found, kind).toEqual([]);
+      if (kind !== "agents") expect(errors, kind).toContain("more than 10,000");
+      rmSync(join(at, "x0" + end));
+      expect((await loaded(s, kind))[0], kind + " with one file less").toEqual([]);
+    }
+  }, 60_000);
+  test("names that are no entry don't count", async () => {
+    for (const kind of KINDS) {
+      const s = setup();
+      put(s.workspace, `${kind}/${LOADS[kind][0]}`, LOADS[kind][1]);
+      if (kind === "plugins") put(s.workspace, "plugins/ok/plugin.js", RUNS);
+      many(join(s.workspace, ".jharness", kind), 10_001, i => ".x" + i);
+      expect(await unlisted(s.home, s.workspace), kind).toEqual([]);
+      expect(await loaded(s, kind), kind).toEqual([["ok"], ""]);
+    }
+    const s = setup();
+    put(s.workspace, "skills/ok/SKILL.md", LOADS.skills[1]);
+    many(join(s.workspace, ".jharness/skills"), 10_001, i => ".x" + i);
+    expect(await Skills.projectSkills(s.home, s.workspace)).toEqual(["ok"]);
+  }, 60_000);
+  test("the user's own folder loads again once it can be listed", async () => {
+    const s = setup();
+    put(s.home, "functions/ok.js", LOADS.functions[1]);
+    many(join(s.home, ".jharness/functions"), 10_000, i => `x${i}.js`);
+    expect((await loaded(s, "functions"))[0]).toEqual([]);
+    for (let i = 0; i < 10_000; i++) rmSync(join(s.home, `.jharness/functions/x${i}.js`));
+    expect((await loaded(s, "functions"))[0]).toEqual(["ok"]);
+  }, 60_000);
+  test("a skill with a large subfolder loads, with the first of its files", async () => {
+    const s = setup(), l = new SkillLibrary(s, s.bus, s.origin);
+    put(s.workspace, "skills/a/SKILL.md", skill("a", "d", "Body."));
+    many(join(s.workspace, ".jharness/skills/a/data"), 10_001, i => "f" + String(i).padStart(5, "0"));
+    const a = JSON.parse(await l.load("main", "a", null));
+    expect([a.body, a.files.length, a.files.slice(0, 2), a.files.at(-1)]).toEqual(["Body.", 200, ["SKILL.md", "data/f00000"], "data/f00198"]);
+  }, 30_000);
+});
 test("a folder swapped for a link between the check and the opening is neither read nor written through", async () => {
   const s = setup(), real = dir(s.workspace, ".jharness/functions"), was = join(s.tmp, "was"), out = dir(s.tmp, "out"),
     swap = (): void => { if (!exists(was)) { renameSync(real, was); link(real, out); } };
@@ -676,4 +724,22 @@ test("a folder swapped for a link between the check and the opening is neither r
   opens = 0;
   expect(await refusal(watching(() => { if (++opens === 2) swap(); }, () => store.apply(c)))).toContain("not a folder any more");
   expect(readdirSync(out)).toEqual(["evil.js"]);
+});
+test("a skill's helpers.js that is a link isn't removed", async () => {
+  const s = setup(), store = new SkillStore(s, s.bus, s.origin), real = file(join(s.tmp, "real.js"), "mine");
+  put(s.workspace, "skills/x/SKILL.md", skill("x", "d", "Old."));
+  link(join(s.workspace, ".jharness/skills/x/helpers.js"), real);
+  const c = await store.check('{"name":"x","description":"d","body":"b"}');
+  expect(await refusal(() => store.apply(c))).toBe("helpers.js is a link; JHarness doesn't change it");
+  expect([text(real), isLink(join(s.workspace, ".jharness/skills/x/helpers.js"))]).toEqual(["mine", true]);
+});
+test("who asks while the files are read gets what they are after that", async () => {
+  let now = 1;
+  const w = new Watched<number>(function* () { return String(now); },
+    function* () { const was = now; for (let i = 0; i < 5; i++) { yield; const until = performance.now() + 12; while (performance.now() < until);
+    } return { found: new Map([["n", was]]), errors: new Map() }; });
+  const first = w.read();
+  now = 2;
+  const [a, b, c] = await Promise.all([first, w.read(), w.read()]);
+  expect([a.found.get("n"), b.found.get("n"), c === b]).toEqual([1, 2, true]);
 });

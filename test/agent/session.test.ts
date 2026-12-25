@@ -7,6 +7,11 @@ import { all, AFTER_EDIT_HEAD, BEFORE_DONE_HEAD, Checks, code, matches, seconds,
 import { pluginGate, toolsGate, type Budget } from "../../src/agent/gates.ts";
 import * as FromRule from "../../src/agent/hookfromrule.ts";
 import { find } from "../../src/agent/jsblocks.ts";
+import { AgentStore } from "../../src/agent/agentstore.ts";
+import { CommandRunner } from "../../src/agent/commandrunner.ts";
+import { CommandStore } from "../../src/agent/commandstore.ts";
+import { FunctionLibrary } from "../../src/agent/functionlibrary.ts";
+import { FunctionStore } from "../../src/agent/functionstore.ts";
 import { MountStore } from "../../src/agent/mountstore.ts";
 import { CHANGE_NOTES, NOTE, PlanState } from "../../src/agent/planstate.ts";
 import * as PluginResult from "../../src/agent/pluginresult.ts";
@@ -19,16 +24,18 @@ import { DEFAULTS, type Check, type CheckSettings } from "../../src/config/check
 import { parse as settings } from "../../src/config/settings.ts";
 import type { RunResult } from "../../src/engine/agentengine.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
+import { describe as describeTool } from "../../src/process/tooldefinition.ts";
+import { defaults } from "../../src/process/tooldefinitions.ts";
 import type { HostType } from "../../src/events/eventtypes.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import type { Operation } from "../../src/security/operation.ts";
-import { allow, Caller, PermissionEngine, Unattended, type Answer, type PermissionGate } from "../../src/security/permissions.ts";
+import { allow, Caller, deny, PermissionEngine, Unattended, type Answer, type PermissionGate } from "../../src/security/permissions.ts";
 import { ProjectRules } from "../../src/security/projectrules.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { mkfifo, text } from "../support/files.ts";
 import { cleanUp, dir, exists, file, link, MAC, mode, SecondPath } from "../support/help.ts";
-import { put, refusal, runs, setup, type Setup } from "./help.ts";
+import { gate, longest, put, refusal, runs, setup, type Setup } from "./help.ts";
 
 afterEach(cleanUp);
 
@@ -48,8 +55,13 @@ describe("SystemPromptTest", () => {
     expect(Prompt.cut("x".repeat(40_000))).toBe("x".repeat(32 * 1024) + "\n[cut at 32 KB]");
     expect(Prompt.build("$& {{API}}"), "what a workspace holds fills no slot").toContain("$& {{API}}");
   });
-  // The shipped definitions aren't here yet: with them the whole list must stay under 9,000 characters.
-  test("a tool that isn't installed gets one line", async () => {
+  test("toolsThatArentInstalledGetOneLine", async () => {
+    const shipped = [...defaults().tools.values()].map(describeTool),
+      as = (more: (d: Fields) => Fields): Promise<string> => Prompt.tools(JSON.stringify(shipped.map(d => ({ ...d, ...more(d) }))));
+    expect((await as(() => ({ available: true }))).length, "every shipped tool installed").toBeLessThan(9000);
+    const none = await as(d => ({ available: false, reason: `${String(d["name"])} was not found on PATH outside the workspace` }));
+    expect(none).not.toContain("operations:");
+    expect(none.match(/^- /gm)!.length).toBe(shipped.length);
     const cargo = { name: "cargo", description: "Cargo for Rust.", source: "user",
       operations: { test: ["package", "release", "locked", "filter"], add: ["dev", "package", "version"], remove: ["package"] },
       fields: { package: { type: "string", required: true, description: "A crate" }, jobs: { type: "integer", min: 1, max: 64 },
@@ -151,6 +163,60 @@ describe("PlanTest", () => {
     rmSync(join(s.workspace, ".jharness"));
     expect(JSON.parse(await p.applySkillChange(q, asked)).change).toBe("saved");
     expect(JSON.parse(await p.skill("main", "x", null)).body).toBe("b");
+  });
+});
+/** M1 of the review: each of these went unnoticed when the second check was taken out. */
+describe("a change keeps to what the user said yes to", () => {
+  const A = { functions: "a.js", commands: "a.md", agents: "a/agent.json" } as const,
+    TEXT = { functions: "// d\nfunction a() {}\n", commands: "Do.", agents: '{"description":"d"}' };
+  /** A session's state with stores for `home` and `workspace`. */
+  async function state(s: Setup): Promise<PlanState> {
+    const p = planOf(s, null), c = await CommandRunner.load(s, runs(), s.bus, s.origin);
+    p.stores.functions = new FunctionStore(s, new FunctionLibrary(s), async () => "function", s.bus, s.origin);
+    p.stores.commands = new CommandStore(s, () => c, async () => {}, s.bus, s.origin);
+    p.stores.agents = new AgentStore(s, () => true, () => null, s.bus, s.origin);
+    p.stores.mounts = new MountStore(s, new FilePolicy(new Workspace(s.workspace), { home: s.home }), s.bus, s.origin, () => {});
+    return p;
+  }
+  const change = (p: PlanState, kind: keyof typeof A, q: string, remove: boolean): Promise<Fields> =>
+    kind === "functions" ? p.functionChange(q, remove, gate) : kind === "commands" ? p.commandChange(q, remove, gate) : p.agentChange(q, remove, "main");
+  const apply = (p: PlanState, kind: keyof typeof A, q: string, remove: boolean, asked: Fields): Promise<string> =>
+    kind === "functions" ? p.applyFunctionChange(q, remove, gate, asked) : kind === "commands" ? p.applyCommandChange(q, remove, gate, asked)
+      : p.applyAgentChange(q, remove, "main", asked);
+  test("a delete of the project's never takes the user's of the same name", async () => {
+    for (const kind of ["functions", "commands", "agents"] as const) {
+      const s = setup(), mine = put(s.home, `${kind}/${A[kind]}`, TEXT[kind]), theirs = put(s.workspace, `${kind}/${A[kind]}`, TEXT[kind]), p = await state(s);
+      const asked = await change(p, kind, '{"name":"a"}', true);
+      expect(asked["scope"], kind).toBe("project");
+      rmSync(theirs);
+      expect(await refusal(apply(p, kind, '{"name":"a"}', true, asked)), kind).toMatch(/^there is no project \w+ a$/);
+      expect(text(mine), kind).toBe(TEXT[kind]);
+    }
+  });
+  test("a save for the project isn't made for every project", async () => {
+    const q = { functions: '{"name":"a","description":"d","code":"function a() {}"}', commands: '{"name":"a","text":"Do."}',
+      agents: '{"name":"a","description":"d"}' };
+    for (const kind of ["functions", "commands", "agents"] as const) {
+      const made = setup(), home = join(made.tmp, "h"), s = { ...made, home };
+      link(home, made.home);
+      const p = await state(s), asked = await change(p, kind, q[kind], false);
+      // The home leads to the workspace by the time of the yes, so its .jharness counts in every project.
+      rmSync(home);
+      link(home, s.workspace);
+      expect(await refusal(apply(p, kind, q[kind], false, asked)), kind).toContain("the files changed while the user read the question");
+      expect(exists(join(s.workspace, ".jharness")), kind).toBe(false);
+    }
+  });
+  test("the folder mounted is the one the question named", async () => {
+    const s = setup(), p = await state(s), [one, other] = [dir(s.tmp, "one"), dir(s.tmp, "other")], at = join(s.tmp, "at"),
+      q = JSON.stringify({ path: at, reason: "r" });
+    link(at, one);
+    const asked = await p.mountRequest(q);
+    expect(asked["path"]).toBe(one);
+    rmSync(at);
+    link(at, other);
+    expect(await refusal(p.applyMount(q, asked))).toContain("the files changed while the user read the question");
+    expect(await p.stores.mounts!.list()).toEqual([]);
   });
 });
 describe("UserTodosTest", () => {
@@ -301,6 +367,23 @@ describe("HomeWorkspaceTest", () => {
     const s = setup(), f = put(s.workspace, "settings.json", "{nope"), m = store(s);
     expect((await m.add(dir(s.tmp, "other"), "project", "user")).said).toContain("isn't valid JSON, so it wasn't changed");
     expect(text(f)).toBe("{nope");
+  });
+  test("settings changed while they are gone through keep the change", async () => {
+    const s = setup(), other = dir(s.tmp, "other"), f = put(s.workspace, "settings.json", JSON.stringify({ files: { mounts: Array(3000).fill("/nowhere") } })),
+      m = store(s);
+    const adding = m.add(other, "project", "user"), now = '{"agent":{"maxSteps":7}}';
+    // As soon as others get a turn: after the settings were read, and before they are written.
+    await new Promise<void>(r => { setImmediate(() => { writeFileSync(f, now); r(); }); });
+    expect((await adding).said).toBe(`Mounted ${other} read-only for this session; it wasn't saved: ${f} changed meanwhile`);
+    expect(text(f)).toBe(now);
+  });
+  test("a settings file of many mounts leaves the prompt live", async () => {
+    const s = setup(), other = dir(s.tmp, "other"), m = store(s);
+    put(s.workspace, "settings.json", JSON.stringify({ files: { mounts: Array.from({ length: 100_000 }, () => "/usr/lib") } }));
+    const held = await longest(async () => { await m.list(); await m.add(other, "project", "user"); });
+    expect(held).toBeLessThan(150);
+    expect(text(join(s.workspace, ".jharness/settings.json"))).toContain(other);
+    expect((await m.remove(other, "user"))).toContain("removed from .jharness/settings.json");
   });
   test("two changes at once both count", async () => {
     const s = setup(), m = store(s), all = ["a", "b", "c"].map(d => dir(s.tmp, d));
@@ -561,6 +644,14 @@ describe("HookFromRuleTest", async () => {
       [reply(HOOK, '{"name": "x", "cases": [{"expect": "maybe", "call": {"api": "git"}}]}'), "expect (block or allow)"],
         [reply(HOOK, "{not json"), "isn't JSON"], ["", "no reply"]] as const) expect(await problem(r)).toContain(says);
   });
+  test("a hook that is too large is refused before it is put together", async () => {
+    expect(await FromRule.parse(reply("x\n".repeat(33_000), CASES))).toEqual({ problem: "the hook is larger than 64 KB" });
+    expect(await FromRule.parse(reply("é\n".repeat(22_000), CASES)), "by its bytes").toEqual({ problem: "the hook is larger than 64 KB" });
+    let r: unknown;
+    const big = reply("x\n".repeat(3_000_000), CASES), held = await longest(async () => { r = await FromRule.parse(big); });
+    expect(r).toEqual({ problem: "the hook is larger than 64 KB" });
+    expect(held).toBeLessThan(200);
+  });
   test("thePromptNamesTheRuleTheFormatAndThatNothingIsWritten", async () => {
     const p = FromRule.prompt(RULE, "AGENTS.md");
     for (const says of [RULE, "(from AGENTS.md)", "```hook", '{"cannot":', "write nothing"]) expect(p).toContain(says);
@@ -600,6 +691,12 @@ describe("HookFromRuleTest", async () => {
 });
 
 describe("PluginResultTest", () => {
+  test("a text that is too long is refused, wherever its white space is", async () => {
+    const line = (l: string) => PluginResult.parse("p", JSON.stringify({ display: { line: l } })), a = "a".repeat(200);
+    for (const l of [` ${a} MORE`, ` ${a}${" ".repeat(65_536)}MORE`,
+      `${a}${"\u200b".repeat(200_000)}M`]) expect(await refusal(line(l))).toBe("display.line is longer than 200 characters");
+    for (const l of [` ${a} `, `${" ".repeat(70_000)}${a}${"\u200b ".repeat(70_000)}`]) expect((await line(l)).display!.line).toBe(a);
+  });
   const parse = (v: unknown): Promise<PluginResult.PluginResult> => PluginResult.parse("p", typeof v === "string" ? v : JSON.stringify(v));
   test("a result is read, or refused as a whole", async () => {
     expect(await parse("null")).toEqual({ emit: [], actions: null });
@@ -626,6 +723,8 @@ describe("GatesTest", () => {
       g = toolsGate(next, "writer", new Set(["readFile", "tool:maven"]));
     expect((await g.decide(op("writeFile"))).reason).toBe("agent writer can't use api.writeFile (its tools: readFile, tool:maven)");
     expect([g.precheck!(op("grep"))!.allowed, g.precheck!(op("readFile"))]).toEqual([false, null]);
+    const inner = toolsGate({ ...next, precheck: () => deny("plan mode") }, "writer", new Set(["readFile"]));
+    expect(inner.precheck!(op("readFile"))!.reason, "what the gate inside refuses stays refused").toBe("plan mode");
     expect([(await g.decide(op("tool", "build", { tool: "maven" }))).allowed, (await g.decide(op("tool", "build", { tool: "npm" }))).allowed,
       seen]).toEqual([true, false, ["tool"]]);
   });

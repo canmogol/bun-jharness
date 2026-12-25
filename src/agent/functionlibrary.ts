@@ -5,7 +5,7 @@ import * as ProjectFolder from "../config/projectfolder.ts";
 import type { Source } from "../engine/wire.ts";
 import * as P from "../events/paths.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { folder, look, names, open, shown, stamping, text, Watched, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
+import { folder, entries, look, open, shown, stamping, text, Watched, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
 import { cut, sorted, WS } from "./javatext.ts";
 
 export const NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
@@ -43,7 +43,6 @@ export function parse(name: string, scope: Scope, content: string): SavedFunctio
   return { name, scope, description: cut(P.strip(first.slice(2)), MAX_DESCRIPTION), signature: brace > 0 ? P.strip(all.slice(0, brace)) : all, code };
 }
 
-const isJs = (name: string): boolean => name.endsWith(".js");
 export class FunctionLibrary {
   readonly #files: Watched<SavedFunction>;
   readonly #home: string;
@@ -56,8 +55,8 @@ export class FunctionLibrary {
     this.#files = new Watched(this.#stamp.bind(this), this.#load.bind(this));
   }
   *#stamp(): Generator<void, string> {
-    return (yield* stamping("user", this.#home, "functions", false, isJs)) +
-      (this.#project === null ? "" : "\n\n" + (yield* stamping("project", this.#project, "functions", false, isJs)));
+    return (yield* stamping("user", this.#home, "functions", false)) +
+      (this.#project === null ? "" : "\n\n" + (yield* stamping("project", this.#project, "functions", false)));
   }
   *#load(): Generator<void, Loaded<SavedFunction>> {
     const found = new Map<string, SavedFunction>(), errors = new Map<string, string>();
@@ -91,7 +90,7 @@ function* read(scope: Scope, base: string, found: Map<string, SavedFunction>, er
   try {
     using dir = open(scope, base, "functions");
     if (dir === null) return;
-    for (const file of names(dir).filter(isJs)) {
+    for (const file of yield* entries(scope, base, "functions", dir)) {
       yield;
       if (look(dir, file) === null) continue; // gone meanwhile
       const name = file.slice(0, -3);

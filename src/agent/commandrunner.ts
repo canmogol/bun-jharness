@@ -13,7 +13,7 @@ import { inSlices } from "../events/slices.ts";
 import { asText, at as within } from "../net/jsonfields.ts";
 import type { PermissionGate } from "../security/permissions.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { folder, names, open, shown, text, type Places, type Scope } from "./extensionfiles.ts";
+import { entries, folder, open, shown, text, type Places, type Scope } from "./extensionfiles.ts";
 import { cut, firstLine, sorted } from "./javatext.ts";
 import { FRONT, unquoted } from "./skilllibrary.ts";
 
@@ -84,7 +84,7 @@ export class CommandRunner {
     return inSlices((function* () {
       using dir = open(source, base, "commands");
       const out: { name: string; text: string | Error }[] = [];
-      for (const fn of dir === null ? [] : names(dir).filter(n => /^[^\n\r\u0085\u2028\u2029]+\.(md|js)$/.test(n))) {
+      for (const fn of yield* entries(source, base, "commands", dir)) {
         yield;
         try {
           if (!NAME.test(fn.slice(0, -3))) throw new Error("command names use lower-case letters, digits and '-', starting with a letter");
