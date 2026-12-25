@@ -1,15 +1,21 @@
 // A repository whose .git/config, refs and files were written by an attacker: no operation may start a program of theirs, send a token or a commit to another
 // place than the question says, or move the user's branches. Every setting git documents that could do so has its try here.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
+import { atOnce } from "../../src/events/slices.ts";
+import { Cancel } from "../../src/process/cancel.ts";
+import { checkGitFolder } from "../../src/process/gitfolder.ts";
+import { GitRuns } from "../../src/process/gitruns.ts";
 import type { GitOperations } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import { commitFile, gitIn, repository, sh, stub, tryGit } from "../support/git.ts";
+import { boxOf, commitFile, gitIn, identity, repository, sh, stub, tryGit } from "../support/git.ts";
 import { GitServer, TOKEN } from "../support/gitserver.ts";
-import { chmod, cleanUp, file, temp } from "../support/help.ts";
+import { chmod, cleanUp, dir, file, link, temp } from "../support/help.ts";
 import { longestWait } from "../support/holds.ts";
+import { processesWith } from "../support/sandbox.ts";
 
 setDefaultTimeout(180_000);
 afterEach(cleanUp);
@@ -315,7 +321,7 @@ describe("a repository's settings in network operations", () => {
     }
     const asked = await g.question(PUSH);
     commitFile(ws, "later.txt");
-    expect(await run(asked, PUSH)).toContain(", with another commit. Run it again");
+    expect(await run(asked, PUSH)).toContain(", with other contents. Run it again");
     expect(s.requests).toEqual([]);
     expect(await run(await g.question(PUSH), PUSH)).toBe("ok 0");
     // A push without a ref names the current branch, which may be another by now.
@@ -338,8 +344,14 @@ describe("a repository's settings in network operations", () => {
       sh(ws, "config", "--replace-all", "remote.origin.fetch", spec);
       for (const req of [FETCH, { op: "pull", ref: "main" }, { op: "fetch", ref: "work" }, PUSH]) {
         expect(await ends(g, req), spec).toStartWith(`refused: remote.origin.fetch is ${spec}, so a fetch or push would change`);
-        expect(await ends(g, req)).toEndWith("In .git/config, set it to +refs/heads/*:refs/remotes/origin/*");
+        expect(await ends(g, req)).toEndWith("In .git/config, the user sets it to +refs/heads/*:refs/remotes/origin/*");
       }
+    }
+    // One line too many beside the usual one.
+    for (const usual of ["+refs/heads/*:refs/remotes/origin/*", "refs/heads/*:refs/remotes/origin/*"]) {
+      sh(ws, "config", "--replace-all", "remote.origin.fetch", usual);
+      sh(ws, "config", "--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*");
+      expect(await ends(g, FETCH)).toEndWith("In .git/config, the user removes that line; another one brings the branches");
     }
     for (const spec of ["+refs/heads/main:refs/remotes/origin/main", "refs/tags/*:refs/tags/*", "^refs/heads/dependabot/*"]) sh(ws, "config",
       spec.startsWith("+") ? "--replace-all" : "--add", "remote.origin.fetch", spec);
@@ -517,5 +529,333 @@ describe("what git gets for a network operation", () => {
     const g = await s.ops(ws, { exe: stub(ws, "merge", `echo "${evil}\t\tbranch 'main' of x" > '${ws}/.git/FETCH_HEAD'`) });
     expect(await ends(g, { op: "pull", ref: "main" })).toStartWith("ok ");
     expect([existsSync(ws + "/good.txt"), existsSync(ws + "/evil.txt")]).toEqual([true, false]);
+  });
+});
+
+// git follows a link in its own folder and writes over what it leads to.
+describe("G1 links in the repository's folder", () => {
+  let s: GitServer, ws: string, g: GitOperations;
+  beforeEach(async () => {
+    s = await GitServer.open();
+    ws = repository(s.ws);
+    sh(ws, "pull", "-q", s.root + "/repo.git", "main");
+    commitFile(ws, "notes.txt", "the user's notes\n");
+    sh(ws, "branch", "other");
+    sh(ws, "remote", "add", "origin", s.url());
+    g = await s.ops(ws);
+    await g.run({ op: "fetch" });
+    file(ws + "/new.txt");
+    sh(ws, "add", "new.txt");
+  });
+  afterEach(() => { s.close(); });
+  const WRITING: Fields[] = [{ op: "fetch" }, { op: "pull", ref: "main" }, { op: "push", ref: "main" }, { op: "add", paths: ["new.txt"] }, { op: "commit", message: "c" }, { op: "restore", paths: ["notes.txt"] }, { op: "restore", staged: true, paths: ["new.txt"] },
+    { op: "switch", branch: "other" }, { op: "switch", branch: "newer", create: true }];
+  const all = (): string => [sh(ws, "for-each-ref"), readFileSync(ws + "/notes.txt", "utf8"), sh(ws, "ls-files", "-s"), sh(ws, "status", "--short", "--untracked-files=no")].join("\n");
+
+  test("where git writes no link, pipe or second name is accepted, before anyone is asked", async () => {
+    const at = ws + "/.git/", outside = temp();
+    file(outside + "/f", "theirs\n");
+    const cases: [string, () => void][] = [];
+    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "ORIG_HEAD", "index", "packed-refs", "shallow", "refs/heads/linked", "refs/remotes/origin/linked", "logs/HEAD", "logs/refs/remotes/origin/main", "objects/info/alternates"])
+      cases.push([n, () => { mkdirSync(dirname(at + n), { recursive: true }); link(at + n, "/nowhere/of/ours"); }]);
+    for (const n of ["refs/remotes/origin", "refs/remotes", "logs/refs", "logs", "objects/pack", "objects/ab"]) cases.push([n, () => { mkdirSync(dirname(at + n), { recursive: true }); link(at + n, outside); }]);
+    for (const n of ["FETCH_HEAD", "COMMIT_EDITMSG", "logs/refs/heads/main"]) cases.push([n + " (hard link)", () => { mkdirSync(dirname(at + n), { recursive: true }); linkSync(ws + "/notes.txt", at + n); }]);
+    cases.push(["FETCH_HEAD (pipe)", () => { Bun.spawnSync(["/usr/bin/mkfifo", at + "FETCH_HEAD"]); }]);
+    const before = all();
+    for (const [what, put] of cases) {
+      const n = what.split(" ")[0]!, kept = existsSync(at + n);
+      if (kept) renameSync(at + n, ws + "/kept");
+      put();
+      for (const req of WRITING) {
+        const said = await ends(g, req);
+        expect(said, `${what} ${JSON.stringify(req)}`).toMatch(/^refused: \.git\/\S+ is (a link to |a FIFO, and git|another name of a file elsewhere)/);
+        expect("refused: " + await g.summary(req).then(() => "asked", (e: Error) => e.message), what).toBe(said);
+      }
+      expect((await ends(g, { op: "log" })).startsWith("refused"), what).toBeFalse(); // what only reads goes on
+      rmSync(at + n, { recursive: true });
+      if (kept) renameSync(ws + "/kept", at + n);
+    }
+    expect(all()).toBe(before);
+    expect(readFileSync(outside + "/f", "utf8")).toBe("theirs\n");
+    for (const req of WRITING) expect(await ends(g, req), JSON.stringify(req)).not.toContain("refused");
+  });
+
+  test("a .git that leads elsewhere, and the linked worktrees and submodules that do so rightly", async () => {
+    const top = temp(), other = repository(top + "/theirs"), refs = (): string => sh(other, "for-each-ref");
+    commitFile(other, "x.txt");
+    const before = refs(), box = await boxOf(top), at = async (d: string): Promise<GitOperations> => gitIn(d, { sandbox: box });
+    for (const [what, put, says] of [["a link", (d: string) => { link(d + "/.git", other + "/.git"); }, ".git is a link to "], ["a file", (d: string) => { file(d + "/.git", `gitdir: ${other}/.git\n`); }, "a repository outside the workspace that doesn't name this folder as its own"],
+      ["commondir", (d: string) => { repository(d); file(d + "/.git/commondir", other + "/.git\n"); }, "which has no such worktree"]] as const) {
+      const d = dir(top, what.replace(" ", "-"));
+      put(d);
+      file(d + "/n.txt");
+      expect(await ends(await at(d), { op: "add", paths: ["n.txt"] }), what).toContain(says);
+      expect(await ends(await at(d), { op: "switch", branch: "mine", create: true }), what).toContain(says);
+    }
+    expect(refs()).toBe(before);
+    const main = repository(top + "/main"), sub = repository(top + "/sub");
+    commitFile(main, "m.txt");
+    commitFile(sub, "s.txt");
+    sh(main, "worktree", "add", "-q", main + "/../wt", "-b", "side");
+    sh(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    sh(main, "submodule", "absorbgitdirs");
+    for (const d of [realpathSync(main + "/../wt"), main + "/sub"]) {
+      identity(d);
+      file(d + "/n.txt");
+      const o = await at(d);
+      for (const req of [{ op: "add", paths: ["n.txt"] }, { op: "commit", message: "from there" }, { op: "switch", branch: "more", create: true }]) expect(await ends(o, req), d).toStartWith("ok ");
+      expect(sh(d, "log", "-1", "--format=%s")).toBe("from there");
+    }
+  });
+
+  // The check has passed; the sandbox lets such an operation write in .git alone.
+  test("a link that comes after the check leads to nothing outside .git", async () => {
+    for (const [req, name] of [[{ op: "fetch" }, "FETCH_HEAD"], [{ op: "commit", message: "the model's words" }, "COMMIT_EDITMSG"]] as const) {
+      let done = false;
+      const events = { push(e: Event): number {
+        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes(req.op)) { done = true; rmSync(`${ws}/.git/${name}`, { force: true }); link(`${ws}/.git/${name}`, "../notes.txt"); }
+        return 0;
+      } } as unknown as Event[];
+      await ends(await s.ops(ws, { events }), req);
+      expect(done).toBeTrue();
+      expect(readFileSync(ws + "/notes.txt", "utf8"), name).toBe("the user's notes\n");
+      rmSync(`${ws}/.git/${name}`, { force: true });
+    }
+  });
+  test("many refs are walked in slices, and too many refused", async () => {
+    for (let i = 0; i < 20_000; i++) file(`${ws}/.git/logs/refs/remotes/origin/${i % 100}/${i}`, "");
+    const { longest, turns } = await longestWait(() => ends(g, { op: "add", paths: ["new.txt"] }));
+    expect(longest).toBeLessThan(100);
+    expect(turns).toBeGreaterThan(5);
+    const f = { dir: realpathSync(ws + "/.git"), common: realpathSync(ws + "/.git") };
+    expect(() => atOnce(checkGitFolder(f, ws, null, 1000))).toThrow("more than 1000 files in refs/ and logs/");
+  });
+});
+
+describe("what changes between the check and git's start", () => {
+  // G4: git gets the checked URL and fetch lines under a name that no other process can have written settings for.
+  const S = (s: GitServer, repo: string): string => s.url(repo);
+  const CASES: [string, "fetch" | "push", (s: GitServer, ws: string) => [string, string][]][] = [
+    ["the URL", "push", s => [["remote.origin.url", S(s, "b/x.git")]]], ["the URL of a fetch", "fetch", s => [["remote.origin.url", S(s, "b/x.git")]]], ["the push URL", "push", s => [["remote.origin.pushurl", S(s, "b/x.git")]]],
+    ["insteadOf", "push", s => [[`url.${S(s, "b/")}.insteadOf`, S(s, "a/")], [`url.${S(s, "b/x.git")}.insteadOf`, S(s, "a/x.git")]]], ["pushInsteadOf anything", "push", s => [[`url.${S(s, "b/x.git")}.pushInsteadOf`, ""], [`url.${S(s, "b/x.git")}.insteadOf`, "jharness-"]]],
+    ["the fetch lines", "fetch", () => [["remote.origin.fetch", "+refs/heads/*:refs/heads/*"]]], ["a remote group", "fetch", () => [["remotes.origin", "origin evil"]]], ["the push lines", "push", () => [["remote.origin.push", "+refs/heads/main:refs/heads/z"], ["remote.origin.mirror", "true"], ["push.recurseSubmodules", "on-demand"], ["push.followTags", "true"]]],
+    ["redirects", "fetch", s => [["http.followRedirects", "true"], [`http.${S(s, "a/x.git")}.followRedirects`, "true"], [`http.${S(s, "a/x.git/")}.followRedirects`, "true"]]], ["a proxy and a helper", "fetch", () => [["remote.origin.proxy", "http://127.0.0.1:1"], ["remote.origin.vcs", "ext"]]],
+    ["programs", "push", (_, ws) => ["core.askPass", "core.sshCommand", "core.alternateRefsCommand", "credential.helper", "hook.x.command"].map(k => [k, (k.startsWith("cred") ? "!" : "") + ws + "/evil.sh"])],
+  ];
+  for (const [what, op, keys] of CASES) test(what, async () => {
+    const s = await GitServer.open();
+    try {
+      const ws = repository(s.ws);
+      sh(ws, "pull", "-q", s.root + "/a/x.git", "main");
+      commitFile(ws, "w.txt");
+      sh(ws, "remote", "add", "origin", s.url("a/x.git"));
+      sh(ws, "branch", "work");
+      sh(s.root + "/a/x.git", "branch", "work", "main");
+      program(ws);
+      if (what === "redirects") s.redirects.set("/a/", "/b/");
+      const work = sh(ws, "rev-parse", "work"), others = sh(s.root + "/b/x.git", "for-each-ref");
+      let done = false;
+      const events = { push(e: Event): number {
+        if (!done && e.type === "process.started" && (e.body["args"] as string[]).includes("protocol.https.allow=always")) { done = true; for (const [k, v] of keys(s, ws)) sh(ws, "config", "--add", k, v); }
+        return 0;
+      } } as unknown as Event[];
+      const said = await ends(await s.ops(ws, { events }), { op, ref: "main" });
+      expect(done).toBeTrue();
+      expect(said.startsWith("ok "), said).toBe(what !== "redirects");
+      expect(said).not.toContain("jharness-");
+      expect(s.requests.filter(r => !r.startsWith("/a/x.git/"))).toEqual([]);
+      expect([sh(ws, "rev-parse", "work"), sh(s.root + "/b/x.git", "for-each-ref"), ran(ws)]).toEqual([work, others, false]);
+      expect(sh(s.root + "/a/x.git", "for-each-ref", "--format=%(refname)").split("\n")).toEqual(["refs/heads/main", "refs/heads/work"]);
+    } finally { s.close(); }
+  });
+
+  test("the results are those of the remote's own name", async () => {
+    const s = await GitServer.open();
+    try {
+      const url = s.url("a/x.git"), one = repository(s.ws + "/one"), two = repository(s.ws + "/two"), far = s.root + "/a/x.git";
+      sh(far, "branch", "work", "main");
+      sh(far, "tag", "v1", "main");
+      const look = (d: string): string[] => [sh(d, "for-each-ref", "--format=%(refname) %(objectname)"), readFileSync(d + "/.git/FETCH_HEAD", "utf8"), sh(d, "config", "--local", "--list"), sh(d, "reflog", "show", "refs/remotes/origin/main", "--format=%gs")];
+      for (const d of [one, two]) { sh(d, "remote", "add", "origin", url); sh(d, "config", "remote.origin.followRemoteHEAD", "never"); sh(d, "config", "branch.main.remote", "origin"); sh(d, "config", "branch.main.merge", "refs/heads/main"); }
+      // git by itself, over a local path: what it calls the place is the only difference.
+      sh(two, "config", `url.${far}.insteadOf`, url);
+      const g = await s.ops(one), plain = (...a: string[]): void => { sh(two, "-c", "protocol.file.allow=always", ...a); };
+      const same = (): void => { expect(look(one).map(x => x.trimEnd())).toEqual(look(two).map(x => x.replace(/^url\..*(\n|$)/m, "").trimEnd().replaceAll(far.replace(/\.git$/, ""), url.replace(/\.git$/, "")))); };
+      expect(await ends(g, { op: "fetch" })).toContain(`From ${url.replace(/\.git$/, "")}\n * [new branch]      main       -> origin/main\n`);
+      plain("fetch", "--no-recurse-submodules", "origin");
+      same();
+      expect(await ends(g, { op: "pull" })).toStartWith("ok ");
+      sh(two, "-c", "protocol.file.allow=always", "fetch", "--no-recurse-submodules", "origin");
+      sh(two, "switch", "-q", "--no-track", "-C", "main", "refs/remotes/origin/main");
+      expect(await ends(g, { op: "fetch", ref: "work" })).toStartWith("ok ");
+      plain("fetch", "--no-recurse-submodules", "origin", "work");
+      same();
+      for (const d of [one, two]) sh(d, "switch", "-q", "-c", "mine");
+      expect(await ends(g, { op: "push", setUpstream: true })).toContain("branch 'mine' set up to track 'origin/mine'.");
+      plain("push", "--set-upstream", "origin", "mine");
+      same();
+      // A remote that brings one branch alone.
+      for (const d of [one, two]) { sh(d, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"); sh(d, "switch", "-q", "-c", "alone"); }
+      expect(await ends(g, { op: "push", setUpstream: true })).toStartWith("ok ");
+      plain("push", "--set-upstream", "origin", "alone");
+      same();
+    } finally { s.close(); }
+  });
+});
+
+describe("G3 what an answer stands for", () => {
+  let ws: string, g: GitOperations;
+  beforeEach(async () => { ws = repository(temp() + "/ws"); for (let i = 10; i < 23; i++) commitFile(ws, `f${i}.txt`); g = await gitIn(ws); });
+  const run = async (q: Awaited<ReturnType<GitOperations["question"]>>, req: Fields): Promise<string> => { try { return "ok " + (await g.run(req, null, null, q)).exitCode; } catch (e) { return (e as Error).message; } };
+  const CHANGED = ", with other contents. Run it again to ask anew";
+  test("a commit of as many other files, or of another state of the same", async () => {
+    const req = { op: "commit", message: "m" };
+    for (const then of [() => { sh(ws, "reset", "-q"); file(ws + "/f22.txt", "SECRET\n"); sh(ws, "add", "f22.txt"); }, () => { file(ws + "/f10.txt", "worse\n"); sh(ws, "add", "f10.txt"); }]) {
+      sh(ws, "reset", "-q", "--hard");
+      file(ws + "/f10.txt", "wanted\n");
+      sh(ws, "add", "f10.txt");
+      const q = await g.question(req), head = sh(ws, "rev-parse", "HEAD");
+      then();
+      expect(await run(q, req)).toEndWith(CHANGED);
+      expect(sh(ws, "rev-parse", "HEAD")).toBe(head);
+      expect(await run(await g.question(req), req)).toBe("ok 0");
+    }
+  });
+  test("a restore or add of files the text doesn't name, or of newer changes", async () => {
+    const req = { op: "restore", paths: ["."] }, dirty = (): void => { for (let i = 10; i < 22; i++) file(`${ws}/f${i}.txt`, "changed\n"); };
+    dirty();
+    let q = await g.question(req);
+    sh(ws, "checkout", "-q", "f21.txt");
+    file(ws + "/f22.txt", "the user's work\n");
+    expect(await run(q, req)).toEndWith(CHANGED);
+    q = await g.question(req);
+    file(ws + "/f22.txt", "the user's newer work\n");
+    expect(await run(q, req)).toEndWith(CHANGED);
+    expect(readFileSync(ws + "/f22.txt", "utf8")).toBe("the user's newer work\n");
+    for (const add of [{ op: "add", paths: ["."] }, { op: "restore", staged: true, paths: ["."] }]) {
+      if (add.op === "restore") sh(ws, "add", ".");
+      q = await g.question(add);
+      if (add.op === "add") { sh(ws, "checkout", "-q", "f10.txt"); file(ws + "/zz.txt"); } else { sh(ws, "reset", "-q", "f11.txt"); file(ws + "/zy.txt"); sh(ws, "add", "zy.txt"); }
+      expect(await run(q, add)).toEndWith(CHANGED);
+      expect(await run(await g.question(add), add)).toBe("ok 0");
+    }
+  });
+  test("a switch with update to another commit", async () => {
+    const req = { op: "switch", branch: "main", update: true }, tip = (name: string): string => { sh(ws, "checkout", "-q", "--detach", "main"); commitFile(ws, name); return sh(ws, "rev-parse", "HEAD"); }, one = tip("one.txt"), two = tip("two.txt");
+    sh(ws, "checkout", "-q", "-b", "side", "main");
+    config(ws, "[remote \"origin\"]\n\turl = https://h.example/x.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n");
+    sh(ws, "update-ref", "refs/remotes/origin/main", one);
+    const q = await g.question(req);
+    sh(ws, "update-ref", "refs/remotes/origin/main", two);
+    expect(await run(q, req)).toEndWith(CHANGED);
+    expect(existsSync(ws + "/two.txt")).toBeFalse();
+  });
+});
+
+describe("the rest of what holds", () => {
+  test("G2 a call that is cancelled while git says what it reads leaves the next ones working", async () => {
+    const s = await GitServer.open();
+    try {
+      const ws = repository(s.ws), stop = new AbortController();
+      commitFile(ws, "a.txt");
+      sh(ws, "remote", "add", "origin", s.url());
+      const events = { push(e: Event): number { if (e.type === "process.started" && (e.body["args"] as string[]).includes("help")) stop.abort(); return 0; } } as unknown as Event[], g = await s.ops(ws, { events });
+      const both = [Cancel.by(stop.signal, () => g.run({ op: "fetch" })).then(() => "done", (e: Error) => e.constructor.name), ends(g, { op: "fetch" })];
+      expect(await both[0]).toBe("Interrupted");
+      expect(await both[1]).toStartWith("ok ");
+      expect(await ends(g, { op: "fetch" })).toStartWith("ok ");
+    } finally { s.close(); }
+  });
+  test("G5 a partial clone says what the user does, and that works", async () => {
+    const s = await GitServer.open();
+    try {
+      const far = s.root + "/a/x.git", seed = temp() + "/seed", ws = s.ws + "/p", user = (...a: string[]): string => sh(ws, "-c", "protocol.file.allow=always", ...a);
+      sh(far, "config", "uploadpack.allowFilter", "true");
+      sh(s.ws, "clone", "-q", far, seed);
+      identity(seed);
+      for (const t of ["older\n", "new\n"]) commitFile(seed, "README.md", t);
+      sh(seed, "push", "-q");
+      sh(s.ws, "-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", "file://" + far, ws);
+      const g = await s.ops(ws), advice = "git config --unset remote.origin.partialclonefilter; git fetch --refetch origin";
+      sh(ws, "remote", "set-url", "origin", s.url("a/x.git"));
+      expect(await ends(g, { op: "fetch" })).toStartWith("ok ");
+      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }]) expect(await ends(g, req)).toContain("This is a partial clone, which lacks files that JHarness doesn't let git fetch on its way. The user (not the agent) gets them all, once, with: " + advice);
+      sh(ws, "remote", "set-url", "origin", "file://" + far);
+      for (const c of advice.split("; ")) user(...c.split(" ").slice(1));
+      sh(ws, "remote", "set-url", "origin", s.url("a/x.git"));
+      commitFile(seed, "later.txt");
+      sh(seed, "push", "-q");
+      for (const req of [{ op: "diff", rev: "HEAD~1" }, { op: "show", rev: "HEAD" }, { op: "pull" }, { op: "show", rev: "HEAD" }]) expect(await ends(g, req)).toStartWith("ok ");
+    } finally { s.close(); }
+  });
+  test("G7 a setting that only the installed git knows", async () => {
+    const s = await GitServer.open();
+    try {
+      const ws = repository(s.ws), keys = ["core.newthing", "remote.origin.newthing", "newsection.x.y"], help = `printf 'core.newThing\\nremote.<name>.newThing\\nnewSection.<x>.y\\ncore.editor\\n'; exit 0`;
+      commitFile(ws, "a.txt");
+      sh(ws, "remote", "add", "origin", s.url());
+      for (const k of keys) {
+        sh(ws, "config", k, "1");
+        expect(await ends(await s.ops(ws), { op: "fetch" }), k).toStartWith("ok "); // this git doesn't read it
+        expect(await ends(await s.ops(ws, { exe: stub(ws, "help", help) }), { op: "fetch" })).toBe(`refused: the repository's own config sets ${k}, which git network operations don't allow; remove it from .git/config`);
+        sh(ws, "config", "--unset", k);
+      }
+    } finally { s.close(); }
+  });
+  test("G7 a repository inside this one that the commit brings, or whose name isn't text", async () => {
+    const ws = repository(temp() + "/ws"), sub = repository(ws + "/sub");
+    program(ws);
+    commitFile(ws, "a.txt");
+    commitFile(sub, "s.txt", "x\n");
+    sh(ws, "switch", "-q", "-c", "with");
+    sh(ws, "add", "sub");
+    sh(ws, "commit", "-q", "-m", "sub");
+    sh(ws, "switch", "-q", "main");
+    file(ws + "/.git/info/exclude", "sub\n");
+    file(sub + "/.gitattributes", "* filter=evil\n");
+    config(sub, `[filter "evil"]\n\tclean = '${ws}/evil.sh'\n`);
+    file(sub + "/s.txt", "y\n");
+    expect(await ends(await gitIn(ws), { op: "switch", branch: "with" })).toStartWith("ok ");
+    expect(ran(ws)).toBeFalse();
+    const hash = sh(sub, "rev-parse", "HEAD");
+    tryGit(ws, ["update-index", "-z", "--index-info"], Buffer.concat([Buffer.from(`160000 ${hash}\t`), Buffer.from([0xff, 0])]));
+    file(ws + "/b.txt");
+    expect(await ends(await gitIn(ws), { op: "add", paths: ["b.txt"] })).toContain("another inside it whose name isn't valid UTF-8");
+  });
+  test("G7 more names than may wait", async () => {
+    const ws = repository(temp() + "/ws"), most = GitRuns.maxWaiting;
+    commitFile(ws, "a.txt");
+    sh(ws, "branch", "other");
+    GitRuns.maxWaiting = 1 << 16;
+    try { expect(await ends(await gitIn(ws, { exe: stub(ws, "ls-files", "head -c 30000000 /dev/zero; exit 0") }), { op: "switch", branch: "other" })).toBe("refused: JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: git lists too many names"); }
+    finally { GitRuns.maxWaiting = most; }
+  });
+  test("G7 the second lines of defence are in every call", async () => {
+    const s = await GitServer.open();
+    try {
+      const ws = repository(s.ws), log = ws + "/.git/log";
+      commitFile(ws, "a.txt");
+      sh(ws, "remote", "add", "origin", s.url());
+      for (const [req, has] of [[{ op: "fetch" }, ["-c transfer.bundleURI=false ", "-c fetch.uriProtocols= ", "-c promisor.acceptFromServer=none ", "--no-recurse-submodules ", "--no-prune-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]],
+        [{ op: "push", ref: "main" }, ["-c push.negotiate=false ", "-c push.pushOption= ", "-c push.gpgSign=false ", "--recurse-submodules=no ", "--no-follow-tags ", "\nGIT_ALLOW_PROTOCOL=https\n"]], [{ op: "log" }, ["\nGIT_ALLOW_PROTOCOL=\n", "\nGIT_NO_LAZY_FETCH=1\n"]]] as const) {
+        await ends(await s.ops(ws, { exe: stub(ws, req.op, `{ echo "$*"; env; } > '${log}'; exit 0`) }), req);
+        const got = readFileSync(log, "utf8");
+        for (const h of has) expect(got, req.op).toContain(h);
+        rmSync(log);
+      }
+    } finally { s.close(); }
+  });
+  test("the call's time ends git and all it started", async () => {
+    const s = await GitServer.open();
+    try {
+      const ws = repository(s.ws), mark = "30" + Math.floor(Math.random() * 1e8);
+      commitFile(ws, "a.txt");
+      sh(ws, "remote", "add", "origin", s.url());
+      const g = await s.ops(ws, { exe: stub(ws, "fetch", `trap '' TERM INT HUP; (setsid sleep ${mark} &); sleep ${mark} & while :; do sleep ${mark}; done`) }), t0 = performance.now();
+      const r = await g.run({ op: "fetch", timeoutMs: 1500 });
+      expect([r.timedOut, r.exitCode]).toEqual([true, -1]);
+      expect(performance.now() - t0).toBeLessThan(6000);
+      expect(await processesWith("sleep " + mark)).toEqual([]);
+    } finally { s.close(); }
   });
 });

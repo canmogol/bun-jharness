@@ -139,6 +139,14 @@ export function refused(all: readonly Setting[], git: ReadonlySet<string>): stri
   return [...new Set(all.filter(bad).map(shown))];
 }
 
+/** The most fetch lines a remote may have; they go to git one by one. */
+const MAX_SPECS = 100;
+/** What a fetch or push may take of a remote's own settings: with these it does what it does by the remote's name. */
+const TAKEN = ["fetch", "tagopt", "prune", "promisor", "partialclonefilter", "serveroption", "skipdefaultupdate", "skipfetchall"];
+/** The settings of a remote for another name, as git reads them from GIT_CONFIG_*. */
+export const copied = (all: readonly Setting[], remote: string, name: string): (readonly [string, string])[] =>
+  all.filter(s => s.section === "remote" && s.sub === remote && TAKEN.includes(s.name)).map(s => [`remote.${name}.${s.name}`, s.value]);
+
 /** All values of a remote's setting, whoever set it. */
 export const ofRemote = (all: readonly Setting[], remote: string, name: string): string[] =>
   all.filter(s => s.section === "remote" && s.sub === remote && s.name === name).map(s => s.value);
@@ -147,11 +155,14 @@ export const ofRemote = (all: readonly Setting[], remote: string, name: string):
  * branches with a mere fetch, and after a push too.
  */
 export function checkRemote(all: readonly Setting[], remote: string): void {
-  const own = `refs/remotes/${remote}/`;
-  for (const spec of ofRemote(all, remote, "fetch")) {
+  const own = `refs/remotes/${remote}/`, usual = `+refs/heads/*:${own}*`, specs = ofRemote(all, remote, "fetch");
+  if (specs.length > MAX_SPECS) no(`remote.${remote}.fetch has ${specs.length} lines, more than ${MAX_SPECS}; the user takes some out of .git/config`);
+  // The advice is what leaves the others working.
+  const remedy = specs.some(s => s === usual || s === usual.slice(1)) ? "the user removes that line; another one brings the branches" : `the user sets it to ${usual}`;
+  for (const spec of specs) {
     const force = spec.startsWith("+"), [from = "", to = ""] = spec.replace(/^[+^]/, "").split(":");
     if (to === "" || to.startsWith(own) || !force && to.startsWith("refs/tags/") && to === from) continue;
     no(`remote.${remote}.fetch is ${spec.length > 200 ? spec.slice(0, 200) + "…" : spec}, so a fetch or push would change ${to.length > 200 ? to.slice(0, 200) + "…" : to} here;`
-      + ` git operations write only ${own}. In .git/config, set it to +refs/heads/*:${own}*`);
+      + ` git operations write only ${own}. In .git/config, ${remedy}`);
   }
 }

@@ -2,17 +2,19 @@
 import { Bell, SYSTEM } from "../events/clock.ts";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
+import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { Cancel } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { filterOverrides, LIST, settings, type Setting } from "./gitconfig.ts";
+import { checkGitFolder, type GitFolders } from "./gitfolder.ts";
 import { HASH, type Git } from "./gitoutputfilter.ts";
 import { HARDENING, HARDENING_MAGIC } from "./gitrequest.ts";
 import { Tokens } from "./nestedrepositories.ts";
 import { OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
-import { DENIED_FILES, grants } from "./policy.ts";
+import { DENIED_FILES, grants, type Grants } from "./policy.ts";
 import type { Env, ProcessResult, ProcessRunner, RunOptions, Separate } from "./runner.ts";
 
 /**
@@ -37,8 +39,6 @@ export function answered(r: ProcessResult): ProcessResult {
 /** Whether git answered a --quiet question with no: exit code 1 without a word. */
 export const saidNo = (r: ProcessResult): boolean => !r.timedOut && r.exitCode === 1 && P.isBlank(r.output);
 
-/** The most of a listing that waits to be worked through. */
-const MAX_WAITING = 128 << 20;
 /** Ends a check that takes longer than its time. */
 function* within(work: Generator<void, void>, deadline: number): Generator<void, void> {
   while (!work.next().done) {
@@ -51,6 +51,8 @@ function* within(work: Generator<void, void>, deadline: number): Generator<void,
 export class GitRuns {
   /** With GIT_WORK_TREE when the workspace is the repository's root, so that its core.worktree can't lead elsewhere (AC-03). */
   readonly env: Env;
+  /** The most of a listing, in bytes, that waits to be worked through; tests give less. */
+  static maxWaiting = 128 << 20;
   readonly #runner: ProcessRunner;
   readonly #git: Executable;
   readonly #cwd: string;
@@ -73,6 +75,29 @@ export class GitRuns {
   }
   /** Runs a read-only git query; the result is checked by the caller. */
   query(timeoutMs: number, ...args: readonly string[]): Promise<ProcessResult> { return this.run([...HARDENING, ...args], timeoutMs); }
+  /** Where the repository keeps its things, as real paths; null where there is no repository. */
+  async folders(): Promise<GitFolders | null> {
+    if (!await this.inRepository()) return null;
+    const lines = answered(await this.asked("rev-parse", "--git-dir", "--git-common-dir")).full.split("\n");
+    if (lines.length !== 3) throw unchecked(false, 0, "it can't tell the repository's folder");
+    const [dir, common] = lines.slice(0, 2).map(l => RealPath.of(P.resolve(this.#cwd, l)));
+    return { dir: dir!, common: common! };
+  }
+  /** Refuses the call when git's own folder would lead its writes elsewhere (gitfolder.ts). */
+  async checkFolder(): Promise<void> {
+    const f = await this.folders();
+    if (f === null) return;
+    const own = await this.asked("config", "--local", "--get", "core.worktree"), worktree = own.exitCode === 0 ? P.strip(own.full) : null;
+    await inSlices(within(checkGitFolder(f, this.#cwd, worktree), performance.now() + this.checkTime), Cancel.current());
+  }
+  /**
+   * What an operation gets that writes in git's folder alone, such as a fetch or a commit: the workspace is read-only then, but for that folder. So a link that comes after the
+   * check still leads to nothing of the user's outside it. A folder outside the workspace wasn't writable before either.
+   */
+  async gitOnly(): Promise<Grants> {
+    const f = await this.folders(), { workspace } = this.#runner.sandbox.policy;
+    return { ...LOCAL, noWorkspace: true, writable: f === null ? [] : [...new Set([f.common, f.dir])].filter(d => P.startsWith(d, workspace)) };
+  }
   /** A query for a check. */
   asked(...args: readonly string[]): Promise<ProcessResult> { return this.query(this.checkTime, ...args); }
   /** Every setting git has here, the user's and the repository's. */
@@ -82,8 +107,8 @@ export class GitRuns {
   /** What turns the repository's own filter drivers off. */
   async filtersOff(timeoutMs: number): Promise<string[]> { return filterOverrides(await this.settings(timeoutMs)); }
   /** A local git write with the repository's filter drivers turned off. */
-  async local(args: readonly string[], timeoutMs: number): Promise<ProcessResult> {
-    return this.query(timeoutMs, ...await this.filtersOff(timeoutMs), ...args);
+  async local(args: readonly string[], timeoutMs: number, given: Grants = LOCAL): Promise<ProcessResult> {
+    return this.run([...HARDENING, ...await this.filtersOff(timeoutMs), ...args], timeoutMs, { grants: given });
   }
 
   /** Runs that read standard output apart and share this time, for the call `op`. */
@@ -124,7 +149,7 @@ export class GitRuns {
       r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, { env: this.env, grants: LOCAL }, b => {
         if (wrong !== null) return;
         waiting += b.length;
-        if (waiting > MAX_WAITING) { wrong = unchecked(false, 0, "git lists too many names"); queue.length = 0; return; }
+        if (waiting > GitRuns.maxWaiting) { wrong = unchecked(false, 0, "git lists too many names"); queue.length = 0; return; }
         queue.push(b);
         bell.ring();
       });
@@ -166,6 +191,12 @@ export class GitRuns {
     if (!r.timedOut && r.exitCode === 128 && r.output.includes("not a git repository")) return false;
     answered(r);
     return true;
+  }
+  /** One text for all that the index holds, which is what a commit would take. */
+  async indexDigest(): Promise<string> {
+    const h = new Bun.CryptoHasher("sha256");
+    await this.eachName(b => { h.update(b).update("\0"); }, "ls-files", "-s", "-z", "--full-name", "--", ":/");
+    return h.digest("hex");
   }
   /** The commit a full ref name points at, or null when git says there is no such ref; any other answer throws. */
   async commitOf(ref: string): Promise<string | null> {

@@ -90,7 +90,7 @@ export const TITLE_MAX = 256, BODY_MAX = 65_536;
 /** Spec 200: prList's default and largest max. */
 const LIST_DEFAULT = 20, MAX_LIST = 50;
 
-const REMOTE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+export const REMOTE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** Branch or tag names: no refspecs, no '+', no ':'. */
 export const REF = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$/;
 /** Revisions: names, hashes and the usual suffixes; never starting with '-'. */
