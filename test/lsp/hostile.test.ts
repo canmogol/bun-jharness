@@ -144,6 +144,20 @@ describe("a hostile language server", () => {
     await s.stop();
   }, 20_000);
 
+  test("so are those of a command that starts before the text after an edit is there", async () => {
+    const answers: Fields[] = [], { s, ws } = await started((m, say) => {
+      if (m["method"] === "workspace/executeCommand") say({ id: "e1", method: "workspace/applyEdit", params: {} });
+      else if (!("method" in m)) { answers.push(m["result"] as Fields); say({ id: 2, result: null }); }
+    }), a = file(join(ws, "a.fake"), "text\n"), free = Promise.withResolvers<void>(), { stdin } = s.live!, take = stdin.write.bind(stdin);
+    stdin.write = async b => { await free.promise; return take(b); };
+    await s.handOver([a]);
+    setTimeout(free.resolve, 100);
+    let asked = 0;
+    await s.runCommand(new Map([["command", "x"]]), 5000, async () => { asked++; return { applied: true }; });
+    expect([asked, answers.map(r => r["applied"])]).toEqual([0, [false]]);
+    await s.stop();
+  });
+
   test("diagnostics that come late for a file closed since aren't anyone's", async () => {
     let text: string | null = "text\n";
     const { s, say, ws } = await started(() => {}, { reader: async () => text }), a = join(ws, "a.fake"), b = join(ws, "b.fake");
