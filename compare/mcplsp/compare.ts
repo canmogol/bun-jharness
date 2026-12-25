@@ -238,6 +238,11 @@ for (let i = 0; i < 2500 * k; i++) {
 
 // ---- Files, texts and positions ----
 
+/** Whether a URI's escaped bytes are UTF-8. */
+function isUtf8(u: string): boolean {
+  try { for (const e of u.match(/(?:%[0-9a-f]{2})+/gi) ?? []) decodeURIComponent(e); return true; }
+  catch { return false; }
+}
 const PARTS = ["a", "b.java", "é", "日本", "😀", " ", "%", "%25", "%2F", "#", "?", "[x]", "a;b", "a:b", "@&=+$,!~*'()-_.", "..", ".", "", "\\", "\"", "<>",
   "^`{|}", "\x7f", "\u00a0", "e\u0301", "C", "\n"];
 for (let i = 0; i < 4000 * k; i++) {
@@ -248,7 +253,8 @@ for (let i = 0; i < 4000 * k; i++) {
       + (g.below(10) ? "" : g.of(["#f", "?q", "/"]));
   // A name that isn't text is refused here, and a byte that isn't ASCII in the short form is replaced there.
   // One that ends with two slashes, or an escaped one, keeps one there, and names the same file.
-  if (!/(%2F|\/)(%2F|\/)$|%2F$/i.test(u)) await ask({ kind: "path", text: u }, () => String(path(u)));
+  // One whose bytes aren't UTF-8 is refused here (product/differences.md).
+  if (!/(%2F|\/)(%2F|\/)$|%2F$/i.test(u) && isUtf8(u)) await ask({ kind: "path", text: u }, () => String(path(u)));
 }
 {
   const own = { languageServers: { ada: { command: "x", files: ["src/**/*.ada", "*.{adb,ads}", "[a-c]?.x"] },
