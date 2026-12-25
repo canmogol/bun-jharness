@@ -239,7 +239,7 @@ export class EgressProxy {
     if (!to) return this.#refuse(client, caller, 400, "Bad Request", BAD_CONNECT_TARGET, "CONNECT " + authority);
     const ip = await this.check(to.host, to.port, caller);
     if (!ip) return respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
-    await this.#withUpstream(async open => {
+    await this.#withUpstream(client, async open => {
       let up: Conn;
       try { up = await open(ip, to.port); }
       catch (e) {
@@ -276,7 +276,7 @@ export class EgressProxy {
     /** Set once the answer's head is on its way: after that a 502 would land inside the body, and a failure to write is the client's. */
     let answering = false;
     try {
-      await this.#withUpstream(async open => {
+      await this.#withUpstream(client, async open => {
         const up = await open(ip, to.port);
         // The Host is the target that the rules checked, never one the client sent.
         const kept = head.headers.filter(([n]) => !/^(proxy-.*|connection|keep-alive|host)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("");
@@ -304,15 +304,16 @@ export class EgressProxy {
       if (!this.#closed && !client.destroyed) await client.write(badGateway(to.host + ":" + to.port, e as Error));
     }
   }
-  /** Runs `body` with a way to open one connection to a checked address, which ends with it. */
-  async #withUpstream(body: (open: (ip: A.Address, port: number) => Promise<Conn>) => Promise<void>): Promise<void> {
+  /** Runs `body` with a way to open one connection to a checked address, which ends with it, or as soon as the client is gone. */
+  async #withUpstream(client: Conn, body: (open: (ip: A.Address, port: number) => Promise<Conn>) => Promise<void>): Promise<void> {
     let up: Conn | undefined;
     try {
       await body(async (ip, port) => {
         const s = dial({ host: A.text(ip), port, allowHalfOpen: true, noDelay: true });
         up = new Conn(s);
         this.#upstreams.add(up);
-        if (this.#closed) up.destroy();
+        if (this.#closed || client.destroyed) up.destroy();
+        void client.closed.then(() => up!.destroy());
         await connected(s, up, this.#timeouts.connect);
         return up;
       });

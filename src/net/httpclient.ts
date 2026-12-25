@@ -109,7 +109,13 @@ class Line {
   readonly #signal: AbortSignal | undefined;
   #socket: Socket | undefined;
   #conn: Conn | undefined;
-  readonly #cut = (): void => { this.#conn?.destroy(); this.#socket?.destroy(); };
+  readonly #cut = (): void => {
+    // A reset, as the proxy takes a plain end for a client that has only said all it has to say: it would then keep its connection
+    // to a server that says nothing, such as a model that is still thinking.
+    if (this.#signal?.aborted) this.#socket?.resetAndDestroy();
+    this.#conn?.destroy();
+    this.#socket?.destroy();
+  };
   constructor(signal?: AbortSignal) {
     this.#signal = signal;
     signal?.addEventListener("abort", this.#cut, { once: true });
