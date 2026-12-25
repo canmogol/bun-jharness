@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
-  appendFileSync, chmodSync, closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync,
+  chmodSync, closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
@@ -520,12 +520,13 @@ describe("Checkpoints", () => {
   });
   test("a file that grows while it is read is read to the size it had", async () => {
     put("log", "v0");
-    await agentWrites(1, "log", "x".repeat(20 << 20));
-    let going = true;
-    const undo = cp.restore(0, true).finally(() => { going = false; });
-    const grow = (): void => { if (going) { try { appendFileSync(at("log"), "y".repeat(1 << 20)); } catch { /* replaced */ } setImmediate(grow); } };
-    grow();
-    expect((await undo).done).toBe(true);
+    await agentWrites(1, "log", "x".repeat(40 << 20));
+    let over = false;
+    const undo = cp.restore(0, true).finally(() => { over = true; });
+    await new Promise(r => { setImmediate(r); });
+    expect(over).toBe(false);
+    truncateSync(at("log"), 2 ** 42);
+    expect([(await undo).done, text(at("log"))]).toEqual([true, "v0"]);
   });
 
   // Another program of the user's may leave anything there; a FIFO that is opened to be read or written waits for ever.

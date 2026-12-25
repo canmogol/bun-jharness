@@ -47,3 +47,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Errors of file calls and checkpoints | At times a Java class in front (`java.nio.file.AccessDeniedException: a.txt`), `null` for a folder that isn't empty | The same without the class, `d: Directory not empty` | Another runtime |
 | `/diff` of a turn that changed a file that wasn't UTF-8 | Ends in an error with `Input length = 1` | Ends in an error that names the file and says "it isn't valid UTF-8" | It says what is wrong |
 | `api.readFile` and `api.readBytes`: numbers over 2^53 | Exact, and over 2^63 cut to 64 bits | Rounded, and over 2^63 refused | They are JavaScript numbers; no file is that large |
+| Undo: a file over 64 MB that the agent's change left (by git, say) | Compared by its text, and over 2 GB not at all, so a user's change to it is lost without a word | Compared by size, file and the time of its last change of any kind: whoever touches it, even only its permission bits, makes it a conflict that `--force` overrules | Hashing it would keep every other write waiting |
+| `/diff`: a file that is over 10 MB now | Its diff, however long that takes | `NAME: over 10 MB now, no diff` | The same limit as for saving a file |
+| A copy in the checkpoint folder that became a FIFO, a link or too large | A FIFO is waited on for ever, a link followed | An error that says so | One thread: nothing else would run |
+| `api.readFile` by lines: a line over 1 MB | Read to its end, so bad bytes in it are the error | The error that it is too long, or the lines before it, at once | Its end may be terabytes away |
+| Linux without `/proc` | No file can be opened | The same, with a message that says to mount `/proc` | Names in an open folder are reached through it |
