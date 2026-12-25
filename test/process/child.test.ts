@@ -50,12 +50,12 @@ describe("DescriptorSpawnTest", () => {
     // Enough that some are numbered below 3 + their count, so the start moves them before the copies.
     const dirs = Array.from({ length: 40 }, (_, i) => dir(tmp, "d" + i)), fds = dirs.map(open);
     try {
-      const o = await read(sh("for f in /proc/$$/fd/*; do echo \"${f##*/} $(readlink $f)\"; done", { descriptors: fds }).stdout);
+      const list = "import os\nfor f in os.listdir('/proc/self/fd'):\n  try: print(f, os.readlink('/proc/self/fd/' + f))\n  except OSError: pass";
+      const o = await read(new Child(["/usr/bin/python3", "-I", "-c", list], { cwd: "/", env: ENV, merge: true, descriptors: fds }).stdout);
       const got = new Map(o.trim().split("\n").map(l => [Number(l.split(" ")[0]), l.slice(l.indexOf(" ") + 1)]));
       expect(o).not.toContain(leak);
       dirs.forEach((d, i) => expect(got.get(3 + i)).toBe(d));
-      // The shell's own: its script at 255, and the loop's listing.
-      expect([...got].filter(([n, at]) => n > 2 + dirs.length && n !== 255 && !at.startsWith("/proc/"))).toEqual([]);
+      expect([...got.keys()].filter(n => n > 2 + dirs.length)).toEqual([]);
       expect(readSync(held, Buffer.alloc(1))).toBe(1); // JHarness's own descriptor is untouched
     } finally {
       fds.forEach(fd => closeSync(fd));
