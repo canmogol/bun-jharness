@@ -35,6 +35,13 @@ Spec 225, as real servers do:
   --project-error    on the first didOpen, publish an error for fake.root and never anything for the opened files
   --maven-error      with --project-error: the error is one of pom.xml, as jdtls words a plugin that isn't there
 
+The port's own:
+
+  --two-edits        the action "Import and fix" is a command ("fake.both") that sends two edits without versions: a line at the
+                     start, and once that is answered the fix, where the text it then has holds the first ERROR
+  --tell NAME        the first didOpen gets a diagnostic with what the variable NAME holds
+  --many N           a code action with N empty diagnostics is offered first, and a file has N symbols named foo
+
 A rename changes every whole word equal to the one at the position, in every *.fake file below the root: the open
 documents' text, or the file on disk. "def NAME" lines are document symbols. A diagnostic's quick-fix replaces ERROR
 with FIXED; "Fix by command" does it through "fake.fix" and workspace/applyEdit; "Resolve me" needs codeAction/resolve.
@@ -53,7 +60,7 @@ opts = {}
 i = 0
 while i < len(args):
     a = args[i]
-    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap"):
+    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap", "--tell", "--many"):
         opts[a] = args[i + 1]
         i += 2
     else:
@@ -241,6 +248,8 @@ def rename(params):
 
 
 def symbols(params):
+    if "--many" in opts:
+        return [{"name": "foo"}] * int(opts["--many"])
     out = []
     for n, line in enumerate(text_of(params["textDocument"]["uri"]).split("\n")):
         m = re.match(r"\s*def (\w+)", line)
@@ -296,6 +305,10 @@ def code_actions(params):
                         "edit": fix_edit(uri, line)})
             out.append({"title": "Fix by command", "kind": "quickfix", "diagnostics": [d],
                         "command": {"title": "Fix by command", "command": "fake.fix", "arguments": [uri, line]}})
+            if "--two-edits" in opts:
+                out.append({"title": "Import and fix", "command": "fake.both", "arguments": [uri]})
+    if "--many" in opts:
+        out.insert(0, {"title": "Many", "diagnostics": [{}] * int(opts["--many"])})
     out.append({"title": "Resolve me", "kind": "quickfix", "data": {"uri": uri}})
     out.append({"title": "Hostile command", "command": "fake.hostile", "arguments": []})
     out.append({"title": "Not offered", "command": "fake.unlisted", "arguments": []})
@@ -324,6 +337,19 @@ def execute(m):
         apply_edit(fix_edit(args[0], args[1]), done)
     elif cmd == "fake.organize":
         apply_edit(organize_edit(args[0]) or {"changes": {}}, done)
+    elif cmd == "fake.both":
+        start = {"line": 0, "character": 0}
+
+        def second(result):
+            answers.append(result)
+            fix = {}
+            for n, line in enumerate(text_of(args[0]).split("\n")):
+                c = line.find("ERROR")
+                if c >= 0 and not fix:
+                    fix = {args[0]: [{"range": {"start": {"line": n, "character": c}, "end": {"line": n, "character": c + 5}}, "newText": "FIXED"}]}
+            apply_edit({"changes": fix}, done)
+
+        apply_edit({"changes": {args[0]: [{"range": {"start": start, "end": start}, "newText": "import x\n"}]}}, second)
     elif cmd == "fake.hostile":
         apply_edit({"documentChanges": extra_changes()}, done)
     else:
@@ -336,6 +362,9 @@ edit_capabilities = {
     "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor", "source.organizeImports"], "resolveProvider": True},
     "executeCommandProvider": {"commands": ["fake.fix", "fake.organize", "fake.hostile"]},
 }
+
+if "--two-edits" in opts:
+    edit_capabilities["executeCommandProvider"]["commands"].append("fake.both")
 
 while True:
     m = read()
@@ -398,6 +427,9 @@ while True:
                 got = "refused " + type(e).__name__
             extra = {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "severity": 2,
                      "message": "read " + got, "source": "fake"}
+        if "--tell" in opts and not opened[0]:
+            extra = {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "severity": 2,
+                     "message": opts["--tell"] + " is " + os.environ.get(opts["--tell"], "missing"), "source": "fake"}
         if "--write" in opts and not opened[0]:
             try:
                 with open(os.path.expandvars(opts["--write"]), "w") as f:

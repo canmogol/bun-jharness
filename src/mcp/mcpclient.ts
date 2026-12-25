@@ -33,7 +33,7 @@ class BadAnswer extends Error {
 /** One way to send messages to a server. */
 interface Transport {
   request(id: number, method: string, params: Fields, ms: number, signal?: AbortSignal): Promise<Answer>;
-  notify(method: string): Promise<void>;
+  notify(method: string, signal?: AbortSignal): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -59,7 +59,7 @@ export class McpClient {
   async initialize(ms: number): Promise<Json> {
     const { result } = await this.#call("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "jharness", version: "0.1" } }, ms);
     this.serverInfo = result;
-    await this.#guarded(() => this.#to.notify("notifications/initialized"));
+    await this.#guarded(() => this.#to.notify("notifications/initialized", Cancel.current()));
     return result;
   }
   /** Every tool, following `nextCursor`. */
@@ -148,7 +148,7 @@ class Stdio implements Transport {
     try { return await waiting(p.answer, ms, signal); }
     finally { p.drop(); }
   }
-  notify(method: string): Promise<void> { return waiting(this.#peer.send({ method }), NOTIFY_MS); }
+  notify(method: string, signal?: AbortSignal): Promise<void> { return waiting(this.#peer.send(() => ({ method })), NOTIFY_MS, signal); }
   close(): Promise<void> { this.#peer.close(); return Promise.resolve(); }
 }
 /** The longest wait for a notification to be taken, and for a session to be ended. */
@@ -198,8 +198,8 @@ class Http implements Transport {
       } finally { r.body.close(); }
     });
   }
-  async notify(method: string): Promise<void> {
-    await limited(NOTIFY_MS, undefined, async cut => {
+  async notify(method: string, signal?: AbortSignal): Promise<void> {
+    await limited(NOTIFY_MS, signal, async cut => {
       const r = await this.#post({ method }, cut), no = this.#refused(r);
       r.body.close();
       if (no) throw no;

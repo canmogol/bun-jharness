@@ -130,12 +130,13 @@ export class Peer {
     this.#length = framing === "length";
   }
 
-  /** Settles when the server's pipe has taken it; fails with a ConnError. */
-  send(m: Fields, wanted: () => boolean = () => true): Promise<void> {
+  /** Settles when the server's pipe has taken it; fails with a ConnError. `message` is asked for when it is its turn: null for one that nobody wants any more. */
+  send(message: () => Fields | null): Promise<void> {
     // Asked only now: what was on its way when the server's output ended still goes to it.
     if (this.closed !== null) return Promise.reject(new ConnError(this.closed));
     return this.#sending.run(async () => {
-      if (!wanted()) return;
+      const m = message();
+      if (m === null) return;
       const parts = await inSlices(framed({ jsonrpc: "2.0", ...m }, this.#length));
       try {
         // Small parts go in one write, as most messages are one.
@@ -147,8 +148,11 @@ export class Peer {
     const r = Promise.withResolvers<Answer>();
     r.promise.catch(() => {}); // for one that was dropped
     this.#waiting.set(id, r);
-    this.send({ id, method, params }, () => this.#waiting.get(id) === r).catch((e: unknown) => { this.#waiting.delete(id); r.reject(e); });
-    return { answer: r.promise, drop: () => { this.#waiting.delete(id); } };
+    // Let go of with the call: a server that reads nothing would keep the arguments of every one.
+    let message: Fields | null = { id, method, params };
+    const drop = (): void => { this.#waiting.delete(id); message = null; };
+    this.send(() => message).catch((e: unknown) => { drop(); r.reject(e); });
+    return { answer: r.promise, drop };
   }
   /** Gives an answer to the request it is for, if there is one. */
   answered(message: Exact, size: number): void {
@@ -157,11 +161,11 @@ export class Peer {
     this.#waiting.delete(id!);
     r.resolve({ message, size });
   }
-  /** Answers a request of the server's. Await it before the next is read: it takes time only when the server doesn't read its answers. */
+  /** Answers a request of the server's; never fails. Await it before the next is read: it takes time only when the server doesn't read its answers. */
   reply(id: Exact, body: { result: unknown } | { error: Fields }): Promise<void> {
     this.#replies++;
     // Whoever reads from the server sees the end.
-    const sent = this.send({ id, ...body }).catch(() => {}).finally(() => { this.#replies--; });
+    const sent = this.send(() => ({ id, ...body })).catch(() => {}).finally(() => { this.#replies--; });
     return this.#replies > MAX_REPLIES ? sent : Promise.resolve();
   }
   /** Refuses an asked-for method. */

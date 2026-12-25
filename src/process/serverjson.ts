@@ -122,6 +122,12 @@ export function* cleaning(v: Exact, secrets: readonly string[]): Generator<void,
   return yield* of(v);
 }
 
+/** Whether a list, which may have millions of entries, has one that `is` says yes to; with pauses. */
+export function* finding(list: Iterable<Exact>, is: (x: Exact) => boolean): Generator<void, Json> {
+  let steps = 0;
+  for (const x of list) { if (is(x)) return x; if (++steps % STEP === 0) yield; }
+  return undefined;
+}
 /** The longest text of a server's that goes whole into an error. */
 const MAX_SAID = 64 * 1024;
 /** An error's text, cut when a server made it that long: it goes into the log and to the model. */

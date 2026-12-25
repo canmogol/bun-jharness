@@ -1,6 +1,6 @@
 // The session's language servers against a fake server (python3) in the real OS sandbox: diagnostics after a step, a slow start, a crash
 // and its one restart, limits, idle and /lsp off, trust, and no process left behind.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { MINUTE } from "../../src/config/units.ts";
@@ -13,7 +13,7 @@ import { Refused } from "../../src/lsp/workspaceedits.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { descendants, stillRuns } from "../../src/process/runner.ts";
 import { Caller } from "../../src/security/permissions.ts";
-import { cleanUp, dir, file } from "../support/help.ts";
+import { cleanUp, dir, file, mode } from "../support/help.ts";
 import { failure, outsideTmp, processesWith } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
 import { Kit, settings, wordSearch } from "./help.ts";
@@ -176,6 +176,51 @@ describe("LanguageServersTest", () => {
     await l.turn(true, "user");
     expect(await k.step(l, 3, "a.fake", "ERROR\n")).toContain("1 error");
     expect(k.of("lsp.toggled")).toEqual([{ on: false, by: "user" }, { on: true, by: "user" }]);
+  });
+
+  test("a server with network can't show the proxy's password", async () => {
+    const { k: net, proxy } = await Kit.withProxy();
+    try {
+      const out = await net.step(net.servers({ network: true }, ["--tell", "HTTPS_PROXY"]), 1, "a.fake", "x\n");
+      expect(out).toContain(`HTTPS_PROXY is http://jharness:***@127.0.0.1:${proxy.port}`);
+      expect(out).not.toContain(proxy.password);
+    } finally { expect(await net.close()).toEqual([]); await proxy.close(); }
+  });
+
+  test("a server's cache folder is its owner's alone", () => {
+    const l = k.servers(), before = process.umask(0);
+    try { expect(mode(l.cacheFor("fake", k.ws))).toBe("700"); }
+    finally { process.umask(before); }
+  });
+
+  test("diagnostics that are ten minutes late aren't waited for", async () => {
+    const l = k.servers({ wait: "1s" }, ["--loads", "2"]), real = performance.now.bind(performance);
+    let later = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => real() + later);
+    try {
+      expect(await k.step(l, 1, "a.fake", "ERROR\n")).toContain("no diagnostics yet");
+      await until("them", () => k.of("lsp.started").length > 0);
+      await Bun.sleep(2500); // real time: the server says nothing while it loads
+      later = 11 * MINUTE;
+      expect(await k.step(l, 2)).toBe("");
+    } finally { clock.mockRestore(); }
+  });
+
+  test("a start that waits for another one doesn't come after the close", async () => {
+    const l = k.servers({ rootMarkers: ["fake.root"] }), free = Promise.withResolvers<void>();
+    let begun = 0;
+    l.beforeStart = () => { begun++; return free.promise; };
+    for (const d of ["one", "two"]) { k.write(d + "/fake.root", ""); k.write(d + "/a.fake", "x\n"); }
+    l.beginStep("main");
+    k.changed("one/a.fake");
+    k.changed("two/a.fake");
+    const step = l.afterStep({ agent: "main", turn: 1 }, 1);
+    await until("the first", () => begun === 1);
+    const close = l.close();
+    free.resolve();
+    await close;
+    await step;
+    expect([begun, k.of("process.started").length, k.of("process.completed").length]).toEqual([1, 1, 1]);
   });
 
   test("anUntrustedProjectStartsNone", async () => {

@@ -10,6 +10,7 @@ import { LanguageServers } from "../../src/lsp/languageservers.ts";
 import { ProcessRunner } from "../../src/process/runner.ts";
 import { dir, file, goesAfterTheTest } from "../support/help.ts";
 import { box, main, policyOf, processesWith, sandbox, type Box } from "../support/sandbox.ts";
+import { TestProxy } from "../support/testproxy.ts";
 
 export { main };
 export const settings = (servers: Fields): LanguageServerSettings => languageServers(from(servers) as Obj, "test");
@@ -38,6 +39,11 @@ export class Kit {
   static async start(b: Pick<Box, "ws" | "home" | "childTmp"> = box()): Promise<Kit> {
     const s = await sandbox(policyOf(b));
     return new Kit(b, bus => new ProcessRunner(bus, () => main, 4000, s));
+  }
+  /** The same with an egress proxy, for servers with `network: true`; close the proxy after the servers. */
+  static async withProxy(): Promise<{ k: Kit; proxy: TestProxy }> {
+    const b = box(), proxy = await TestProxy.open(await sandbox(policyOf(b)), dir(b.tmp, "net"), new EventBus("proxy"));
+    return { k: new Kit(b, bus => new ProcessRunner(bus, () => main, 4000, proxy.sandbox)), proxy };
   }
   get ws(): string { return this.box.ws; }
   /** @param more settings besides the fake's own */
