@@ -250,7 +250,8 @@ describe("the port's own", () => {
     await l.stdin.write("x");
     await l.close();
     await l.stdout.cancel();
-    expect(open().filter(l => !before.has(l))).toEqual([]);
+    // Bun closes a cancelled stream's pipe a moment later.
+    await until("the pipes to be closed", () => open().every(l => before.has(l)));
     expect(readdirSync(b.tmp)).toEqual(files);
     expect(await processesWith(b.ws)).toEqual([]);
   });

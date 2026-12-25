@@ -17,6 +17,8 @@ const temps: string[] = [];
 export const goesAfterTheTest = (d: string): void => void temps.push(d);
 /** For each test file's afterEach: a hook made in a file that is only imported holds for the first test file alone. */
 export const cleanUp = (): void => temps.splice(0).forEach(removed);
+// What a file without that hook leaves goes at the end: thousands of runs once used up the files that /tmp can hold.
+process.on("exit", cleanUp);
 /** Also one that a test made unreadable. */
 function removed(d: string): void {
   try { rmSync(d, { recursive: true, force: true }); }

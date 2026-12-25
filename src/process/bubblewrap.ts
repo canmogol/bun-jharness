@@ -108,6 +108,8 @@ export interface ArgsOptions {
   readonly named?: readonly string[];
   readonly hideWorkspace?: boolean;
   readonly sockets?: HostSockets;
+  /** Tests give one that exists. */
+  readonly socketFolders?: readonly string[];
   readonly root?: RootAllowlist;
   /** When given (spec 201), the paths read back are bound by descriptors opened into it; else by path. */
   readonly fds?: ReadsDescriptors | null;
@@ -118,7 +120,7 @@ export interface ArgsOptions {
 }
 /** --unshare-all keeps a private network namespace even with network: only the bridge's socket leads out. */
 export function bubblewrapArgs(p: Policy, cwd: string, g: Grants = NO_GRANTS, route: ProxyRoute | null = null, o: ArgsOptions = {}): string[] {
-  const { named = [], hideWorkspace = false, sockets = HostSockets.ofThisHost(), fds = null, byDescriptor = false } = o;
+  const { named = [], hideWorkspace = false, sockets = HostSockets.ofThisHost(), fds = null, byDescriptor = false, socketFolders = SOCKET_FOLDERS } = o;
   const root = o.root ?? RootAllowlist.of({
     home: userHome(), sessionTmp: p.tmp, runtime: sockets.folders, readable: p.readable, toolReads: g.reads.home.map(P.absolute),
     commands: [], workspace: p.workspace, confined: g.confined,
@@ -144,7 +146,7 @@ export function bubblewrapArgs(p: Policy, cwd: string, g: Grants = NO_GRANTS, ro
   // Spec 194, D-226: the folders where services keep their sockets are empty too (a read-only bind doesn't stop a connect), with
   // the few things builds read there put back; before the binds below, which may lie inside them.
   a.push(...sockets.emptyFolders());
-  socketFolderCovers(root, p.readable, SOCKET_FOLDERS).forEach(empty);
+  socketFolderCovers(root, p.readable, socketFolders).forEach(empty);
   // Before the workspace's bind, so a path inside the workspace leaves it writable.
   named.forEach(readOnly);
   // Spec 153: an empty folder in its place, so the child (the model helper) can't read the project either.

@@ -34,10 +34,14 @@ function refusal(e: unknown): boolean {
   for (let x = e; x instanceof Error; x = x.cause) if (x instanceof Plain.NotPlain || x instanceof FileError || x.message.endsWith(" is gone")) return true;
   return false;
 }
-async function race(swap: string, step: Step): Promise<{ went: number; refused: number }> {
+type Count = { went: number; refused: number };
+/** How much longer a race may go on, on a machine where the two seldom meet. */
+const MORE_MS = 15_000;
+/** Runs `step` against the swapper for a while, and on until `enough`: what happened is asked of any machine, how often isn't. */
+async function race(swap: string, step: Step, enough: (c: Count) => boolean): Promise<Count> {
   const p = place(), before = outsideNow(p), count = { went: 0, refused: 0 };
   await using _ = await swapper(swap, p.stage, p.ws);
-  for (let i = 0, end = performance.now() + RACE_MS; performance.now() < end; i++) {
+  for (let i = 0, end = performance.now() + RACE_MS; performance.now() < end || !enough(count) && performance.now() < end + MORE_MS; i++) {
     try { await step(p, i); count.went++; }
     catch (e) { if (!refusal(e)) throw e; count.refused++; }
     if (i % 50 === 0) expect(outsideNow(p)).toBe(before);
@@ -69,9 +73,10 @@ describe("races", () => {
   // removeFolder's own setting up goes by path, so it makes an empty folder outside now and then: only names that were there count.
   for (const [what, swaps, step] of RACES) for (const swap of swaps)
     test(`${what}, ${swap} swapped`, async () => {
-      const { went, refused } = what === "removeFolder" ? await raceRemovingFolders() : await race(swap, step);
+      const least = swap === "names" || swap === "temporaries" ? 0 : 1;
+      const { went, refused } = what === "removeFolder" ? await raceRemovingFolders() : await race(swap, step, c => c.went > 0 && c.refused >= least);
       expect(went).toBeGreaterThan(0);
-      if (swap !== "names" && swap !== "temporaries") expect(refused).toBeGreaterThan(0);
+      expect(refused).toBeGreaterThanOrEqual(least);
     }, RACE_MS + 20_000);
 
   /** Folders that lie both in `d` and outside, where they must stay. */
@@ -97,7 +102,7 @@ describe("races", () => {
         await cp.afterChange(1, p.f);
         if (swap !== "names") notSecret(await cp.diff(1));
       } finally { if ((await cp.restore(0, true)).done) undone++; }
-    });
+    }, c => c.went > 0 && undone > 0);
     expect(went).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(0);
   }, RACE_MS + 20_000);
