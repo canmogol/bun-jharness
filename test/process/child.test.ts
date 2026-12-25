@@ -95,9 +95,9 @@ describe("DescriptorSpawnTest", () => {
   test("destroyClosesTheStreams", async () => {
     const cat = new Child(["/bin/cat"], { cwd: "/", env: ENV, pipeStdin: true, merge: true });
     await cat.killTree(false);
-    expect(cat.stdin!.write("x")).rejects.toThrow();
+    await expect(cat.stdin!.write("x")).rejects.toThrow();
     await cat.stdin!.end();
-    expect(cat.stdin!.write("x")).rejects.toThrow("closed");
+    await expect(cat.stdin!.write("x")).rejects.toThrow("closed");
     expect(await code(cat)).toBe(137);
   });
 });

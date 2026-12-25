@@ -48,7 +48,8 @@ export class PortForward {
       else if (there) join(client, up);
       if (there || client.destroyed) return;
       up.destroy();
-      if (performance.now() > end) return void client.destroy();
+      // What it sent is read first: closing over unread bytes would reset the connection.
+      if (performance.now() > end) return void client.setTimeout(1000, () => client.destroy()).resume().end();
       await Bun.sleep(50);
     }
   }
