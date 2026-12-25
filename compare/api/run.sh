@@ -20,7 +20,9 @@ if [ ! -e "$main" ] || [ -n "$(find "$here" -name '*.java' -newer "$main")" ]; t
 fi
 rm -f "$out/port"
 python3 "$here/server.py" "$out/port" & server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT
+# For the proxies' sockets, whose paths must be short.
+export COMPARE_NET=$(mktemp -d)
+trap 'kill "$server" 2>/dev/null || true; rm -rf "$COMPARE_NET"' EXIT
 for _ in $(seq 100); do [ -s "$out/port" ] && break; sleep 0.1; done
 bun "$here/compare.ts" "$out" "$@"
 java --enable-native-access=ALL-UNNAMED -cp "$out/classes:$cp" dev.jharness.sandbox.Answers "$out/questions" "$out/java"

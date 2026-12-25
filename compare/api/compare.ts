@@ -2,7 +2,6 @@
 // decides, scripted hooks, and calls with good, wrong and odd arguments in any order. Compared are each result and error, what the gate and the hooks were
 // asked, every event, and the workspace afterwards and after /undo. compare/api/run.sh runs both sides.
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { McpSettings } from "../../src/config/mcpsettings.ts";
 import { parse as parseSettings } from "../../src/config/settings.ts";
@@ -111,7 +110,7 @@ function snapshot(what: string): string {
 
 /** One proxy of ours for all sessions, to the server that run.sh started. */
 const net = await (async () => {
-  const folder = fs.mkdtempSync(join(tmpdir(), "jh-capi-"));
+  const folder = fs.mkdtempSync(join(process.env["COMPARE_NET"]!, "b"));
   const proxy = await EgressProxy.start({
     rules: () => ({ general: parseRules("default deny\nallow site.test\n", "general"), project: empty("none"), trusted: true }), prompter: null,
     bus: new EventBus("s-net"), origin: () => ({ agent: "main", turn: 1 }), projectRules: join(folder, "project"),
