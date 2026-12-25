@@ -6,7 +6,7 @@
 // case, as its file system does; on Linux it keeps case.
 import { readdirSync } from "node:fs";
 import * as F from "../events/files.ts";
-import { glob, GlobError, pattern, source } from "./glob.ts";
+import { glob, GlobError, pattern, source } from "../events/glob.ts";
 import * as P from "../events/paths.ts";
 import * as Spelling from "./spelling.ts";
 

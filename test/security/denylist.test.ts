@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BUILD_FOLDERS, BUILT_IN, DenyList, IGNORE_CASE, isBuildFolder } from "../../src/security/denylist.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
-import { GlobError } from "../../src/security/glob.ts";
+import { GlobError } from "../../src/events/glob.ts";
 import * as P from "../../src/events/paths.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { all, dir, file, Gen, link, MAC, none, refused, temp } from "../support/help.ts";
