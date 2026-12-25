@@ -24,6 +24,14 @@ export function pipe(): [read: number, write: number] {
   return [at[0]!, at[1]!];
 }
 
+/** Whether this program was started to ignore a signal, as `nohup` does for a hangup. Asked before Bun is told to listen for it. */
+export function ignored(signal: number): boolean {
+  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
+  // struct sigaction starts with the handler on both systems, and has at most 152 bytes; SIG_IGN is 1.
+  const now = new BigUint64Array(32);
+  return symbols.sigaction(signal, null, ptr(now)) === 0 && now[0] === 1n;
+}
+
 /**
  * macOS: moves the strings the environment was started with elsewhere and clears them and every argument but the program's
  * name, where the kernel lets any process of the same user read them. `environ` points at the copies from now on.

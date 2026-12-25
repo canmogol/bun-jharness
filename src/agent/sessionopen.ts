@@ -10,7 +10,7 @@ import type { Settings } from "../config/settings.ts";
 import * as Themes from "../config/themes.ts";
 import type { Options as EngineOptions } from "../engine/engine.ts";
 import { BodyLog } from "../events/bodylog.ts";
-import { EventBus, newSessionId, type Origin } from "../events/bus.ts";
+import { EventBus, newSessionId, type Event, type Origin } from "../events/bus.ts";
 import { instant, SYSTEM, type HostClock } from "../events/clock.ts";
 import * as Environment from "../events/environment.ts";
 import type { HostType } from "../events/eventtypes.ts";
@@ -91,6 +91,8 @@ export interface SessionOptions {
   /** Whether plugins load (the terminal UI without --no-plugins). */
   readonly plugins?: boolean;
   readonly opening?: Opening;
+  /** Gets every event from the session's first on. */
+  readonly listener?: (e: Event) => void;
   readonly subagents?: SubagentsFactory | null;
   readonly pluginRunner?: PluginsFactory | null;
   /** For tests. */
@@ -131,6 +133,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   bus.subscribe(log.accept);
   const { kept, onEvent } = Session.keeping();
   bus.subscribe(onEvent);
+  if (o.listener) bus.subscribe(o.listener);
   const publish = (type: HostType, body: Fields): void => { bus.publish(origin(), type, body); },
     notice = (text: string): void => publish("session.log_notice", { notice: text });
   // Spec 163: a log that can't write says so on the screen. Not at once, as it says it from inside a publish.
