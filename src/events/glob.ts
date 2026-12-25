@@ -1,7 +1,10 @@
 // A glob as the JDK's default file system reads it on Linux and macOS, as a regular expression. Spec 216: unlike there, '**'
 // goes on past a line break, so vault/** holds vault/a\nb too.
 export class GlobError extends Error {
-  constructor(what: string, glob: string, at: number) { super(`${what} near index ${at}\n${glob}`); }
+  /** @param at an index in `glob`, which a second line points at */
+  constructor(what: string, glob: string, at: number) {
+    super(`${what} near index ${at}\n${glob}${at < glob.length ? `\n${glob.slice(0, at).replace(/[^\t]/g, " ")}^` : ""}`);
+  }
 }
 /** Every character by its number, so none has a meaning of its own, in a class or out of it. */
 const literal = (c: string): string => `\\u{${c.codePointAt(0)!.toString(16)}}`;
@@ -12,7 +15,7 @@ export const glob = (g: string, ignoreCase = false): RegExp => pattern(source(g)
 /** The regular expression of a glob, without its ends. */
 export function source(g: string): string {
   const cs = [...g];
-  const fail = (what: string, at: number): never => { throw new GlobError(what, g, at); };
+  const fail = (what: string, at: number): never => { throw new GlobError(what, g, cs.slice(0, at).join("").length); };
   let out = "", inGroup = false, i = 0;
   while (i < cs.length) {
     const c = cs[i++]!;

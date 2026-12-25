@@ -2,9 +2,7 @@
 import * as ProcessBlock from "../../src/config/processblock.ts";
 import * as Environment from "../../src/events/environment.ts";
 
-const at = process.execArgv.length; // read before, as a program may
 if (process.argv.includes("hide")) { ProcessBlock.hide(); ProcessBlock.hide(); }
-console.log(`sees ${Environment.get("JH_TEST_KEY")} ${process.argv.at(-1)}`);
-const child = Bun.spawnSync(["/usr/bin/env"], { env: { ...Environment.all() } }).stdout.toString();
-console.log(`child ${child.includes("JH_TEST_KEY=" + Environment.get("JH_TEST_KEY"))} ${at}`);
+const key = Environment.get("JH_TEST_KEY"), child = Bun.spawnSync(["/usr/bin/env"], { env: { ...Environment.all() } }).stdout.toString();
+console.log(`sees ${key} ${process.argv.at(-1)}\nchild ${child.includes("JH_TEST_KEY=" + key)}`);
 for await (const _ of Bun.stdin.stream()) { /* until it closes */ }

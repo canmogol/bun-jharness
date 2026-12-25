@@ -23,7 +23,7 @@ export function doubleText(d: number): string {
   const abs = Math.abs(d), sign = d < 0 ? "-" : "", two = abs.toExponential(1);
   let text = abs.toExponential();
   // Java gives at least two digits, the nearest ones: 4.9E-324.
-  if (!text.includes(".") && Number(two) === abs) text = two;
+  if (!text.includes(".") && !two.includes(".0") && Number(two) === abs) text = two;
   const [m = "", e = ""] = text.split("e"), digits = m.replace(".", ""), exp = Number(e);
   if (abs < 1e-3 || abs >= 1e7) return `${sign}${m.includes(".") ? m : m + ".0"}E${exp}`;
   if (exp < 0) return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
