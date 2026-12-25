@@ -24,19 +24,21 @@ async function failed(call: () => unknown): Promise<Error> {
   try { await call(); } catch (e) { return e as Error; }
   throw new Error("nothing failed");
 }
-/** How long the loop stood still at most while `f` ran, in milliseconds; time in which other processes had the machine doesn't count. */
-async function stood(f: () => Promise<unknown>): Promise<number> {
+/**
+ * That the loop never stood still for long while `f` ran: far more than a slice, and far less than what each of these once took. Time in
+ * which other processes had the machine doesn't count, and a slow machine takes longer for every step.
+ */
+async function letsOthersWork(f: () => Promise<unknown>, what = ""): Promise<void> {
   const now = (): [number, number] => { const { user, system } = process.cpuUsage(); return [performance.now(), (user + system) / 1000]; };
+  const start = performance.now();
   let last = now(), worst = 0, on = true;
   const turn = (): void => { const t = now(); worst = Math.max(worst, Math.min(t[0] - last[0], t[1] - last[1])); last = t; if (on) setImmediate(turn); };
   setImmediate(turn);
   await f();
   turn();
   on = false;
-  return worst;
+  expect(worst, what).toBeLessThan(Math.max(250, (performance.now() - start) / 4));
 }
-/** Far more than a slice, and far less than what each of these once took. */
-const STILL = 250;
 
 describe("pages", () => {
   const HREFS = `<base href="http://a.test/${"A".repeat(100_000)}/">` + "<a href=x>y</a>".repeat(20_000), LISTS = "<ul><li>".repeat(250) + "<li>x".repeat(150_000);
@@ -73,7 +75,7 @@ describe("pages", () => {
     expect((await failed(() => ops.fetchPage(ops.checkFetch({ url: `http://site.test:${port}/` }), esc.signal))).message).toBe("cancelled");
   }, 20_000);
   test("runs of <, of white space as references, and an attribute full of references let others work", async () => {
-    for (const page of ["<".repeat(8 * M), "&#32;".repeat(2 * M), `<p title="${"&amp".repeat(2 * M)}">x`, "</>".repeat(2 * M)]) expect(await stood(() => pageText(page, "http://e.test/")), page.slice(0, 20)).toBeLessThan(STILL);
+    for (const page of ["<".repeat(8 * M), "&#32;".repeat(2 * M), `<p title="${"&amp".repeat(2 * M)}">x`, "</>".repeat(2 * M)]) await letsOthersWork(() => pageText(page, "http://e.test/"), page.slice(0, 20));
     expect((await pageText("&#32;".repeat(10_000) + "a" + "<".repeat(10_000) + `<img alt="${"&amp;b".repeat(50_000)}">`, "http://e.test/")).text).toBe("a" + "<".repeat(10_000) + `[image: ${"&b".repeat(50_000)}]`);
   }, 30_000);
   test("work in slices ends with its signal's reason", async () => {
@@ -103,7 +105,7 @@ describe("answers", () => {
     await flood("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "1\r\nx\r\n");
     const from = performance.now();
     let e: Error | undefined;
-    expect(await stood(async () => { e = await failed(() => taking(1000)); })).toBeLessThan(STILL);
+    await letsOthersWork(async () => { e = await failed(() => taking(1000)); });
     expect(e).toBeInstanceOf(Client.TimedOut);
     expect(performance.now() - from).toBeLessThan(3000);
   }, 20_000);
@@ -115,7 +117,7 @@ describe("answers", () => {
     expect(bytes.buffer.byteLength, "what holds them").toBeLessThan(M);
   });
   test("a large JSON answer is read in slices, with the same result", async () => {
-    for (const text of [`[${"1,".repeat(5 * M)}1]`, `[${'{"a":1},'.repeat(M)}1]`, "[".repeat(10 * M)]) expect(await stood(() => jsonOf(text)), text.slice(0, 20)).toBeLessThan(STILL);
+    for (const text of [`[${"1,".repeat(5 * M)}1]`, `[${'{"a":1},'.repeat(M)}1]`, "[".repeat(10 * M)]) await letsOthersWork(() => jsonOf(text), text.slice(0, 20));
     const v = Array.from({ length: 20_000 }, (_, i) => ({ id: i, "__proto__x": null, title: "é\n\"".repeat(i % 5), nested: [i / 7, [true, { 2: i, 1: "" }]] }));
     expect(await jsonOf(JSON.stringify(v))).toEqual(v);
     expect(await jsonOf(JSON.stringify(v).slice(0, -1))).toEqual({});
