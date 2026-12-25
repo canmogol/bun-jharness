@@ -735,10 +735,15 @@ test("a skill's helpers.js that is a link isn't removed", async () => {
 });
 test("who asks while the files are read gets what they are after that", async () => {
   let now = 1;
-  const w = new Watched<number>(function* () { return String(now); },
-    function* () { const was = now; for (let i = 0; i < 5; i++) { yield; const until = performance.now() + 12; while (performance.now() < until);
-    } return { found: new Map([["n", was]]), errors: new Map() }; });
+  const begun = Promise.withResolvers<void>();
+  const w = new Watched<number>(function* () { return String(now); }, function* () {
+    const was = now;
+    begun.resolve();
+    for (let i = 0; i < 5; i++) { yield; for (const until = performance.now() + 12; performance.now() < until;); }
+    return { found: new Map([["n", was]]), errors: new Map() };
+  });
   const first = w.read();
+  await begun.promise;
   now = 2;
   const [a, b, c] = await Promise.all([first, w.read(), w.read()]);
   expect([a.found.get("n"), b.found.get("n"), c === b]).toEqual([1, 2, true]);
