@@ -13,6 +13,8 @@ export const isThere = (p: string): boolean => stat(p, false) !== null;
 export const isLink = (p: string): boolean => stat(p, false)?.isSymbolicLink() ?? false;
 /** What the disk says about a file, links followed, or null. */
 export const info = (p: string): BigIntStats | null => stat(p, true);
+/** The same of the name itself, a link not followed; null also for one that can't be looked at. */
+export const linkInfo = (p: string): BigIntStats | null => stat(p, false);
 export const isFile = (p: string): boolean => stat(p, true)?.isFile() ?? false;
 export const isDirectory = (p: string): boolean => stat(p, true)?.isDirectory() ?? false;
 export const isRealDirectory = (p: string): boolean => stat(p, false)?.isDirectory() ?? false;

@@ -1,6 +1,6 @@
 // The api's methods for files (specs 056, 061, 079). The file policy checks each path; the file is then opened, written or removed through its folders, one by
 // one from the workspace's root and none followed if it is a link, so what is used is at the very path that was checked (plainfiles.ts).
-import { lstatSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import * as F from "../../events/files.ts";
 import { utf8, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
@@ -114,8 +114,8 @@ export async function stat(c: Call, path: string | null): Promise<Answer> {
   const t = c.s.files.read(path ?? ""), rel = t.display;
   c.touch(t, F.isDirectory(t.path));
   return c.run("read", "stat " + rel, { path: rel }, () => {
-    const s = lstatSync(t.path, { bigint: true, throwIfNoEntry: false });
-    if (s === undefined) return json({ path: rel, exists: false, type: null });
+    const s = F.linkInfo(t.path);
+    if (s === null) return json({ path: rel, exists: false, type: null });
     const type = s.isDirectory() ? "folder" : s.isFile() ? "file" : s.isSymbolicLink() ? "link" : "other";
     return json({ path: rel, exists: true, type, ...type === "file" && { bytes: Number(s.size) }, modified: instant(s.mtimeNs) });
   });

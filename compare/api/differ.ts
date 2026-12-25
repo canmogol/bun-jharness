@@ -1,0 +1,28 @@
+// Shows where the answers in OUT/java and OUT/bun differ. Ends with 1 when any do, or when there is nothing to compare.
+import { join } from "node:path";
+
+const read = async (name: string): Promise<any[]> => (await Bun.file(join(process.argv[2]!, name)).text()).trimEnd().split("\n").map(l => JSON.parse(l));
+/** Without what is another each time: ids, times, how long something took, and commits, whose hashes have the time in them. */
+const same = (s: string): string => s
+  .replace(/(\\*"modified\\*":\\*")[^"\\]*/g, "$1TIME").replace(/(\\*"durationMs\\*":)\d+/g, "$10").replace(/\[(\w+)( \(root-commit\))? [0-9a-f]{4,64}\]/g, "[$1$2 HASH]")
+  .replace(/(human\\*":\\*"|nanos\\*":|secs\\*":)[\d.]+/g, "$1N").replace(/ event ok [0-9a-f]{22} null$/, " event ok ID null");
+const [questions, java, own] = [await read("questions"), (await read("java")).map((a: string[]) => a.map(same)), (await read("bun")).map((a: string[]) => a.map(same))], each = Number(process.argv[3] ?? 4);
+if (own.length === 0 || java.length !== own.length || questions.length !== own.length) throw new Error(`${java.length} sessions from Java, ${own.length} from Bun, ${questions.length} questions`);
+const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return JSON.stringify(a.slice(Math.max(0, i - 160), i + 240)); };
+let calls = 0, differ = 0, refused = 0, changes = 0;
+const kinds = new Map<string, number>();
+for (const [i, a] of own.entries()) {
+  const q = questions[i], b = java[i]!;
+  calls += q.calls.length;
+  refused += a.filter((l: string) => l.startsWith('= {"error"')).length;
+  changes += a.filter((l: string) => /^! .* (file\.changed|folder\.deleted|code\.applied) /.test(l)).length;
+  const at = a.findIndex((l: string, j: number) => l !== b[j]);
+  if (at < 0 && a.length === b.length) continue;
+  differ++;
+  const line = at < 0 ? a.length : at, done = a.slice(0, line).filter((l: string) => l.startsWith("= ")).length, call = q.calls[done] ?? ["the end"], n = kinds.get(call[0]) ?? 0;
+  kinds.set(call[0], n + 1);
+  if (n < each) console.log(`? session ${i} (${q.kind}), call ${done}: ${JSON.stringify(call).slice(0, 400)}\n  java ${near(b[line], a[line])}\n  bun  ${near(a[line], b[line])}`);
+}
+if (kinds.size > 0) console.log([...kinds].map(([name, n]) => `${name} ${n}`).join(", "));
+console.log(`${calls} calls (${refused} end in an error, ${changes} changes of files); ${own.length - differ} of ${own.length} sessions are the same`);
+process.exit(differ === 0 ? 0 : 1);
