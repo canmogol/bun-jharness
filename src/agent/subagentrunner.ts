@@ -23,7 +23,8 @@ import { HttpOperations } from "../net/httpoperations.ts";
 import { asText } from "../net/jsonfields.ts";
 import { Cancel, Interrupted } from "../process/cancel.ts";
 import type { Operation } from "../security/operation.ts";
-import { around, Caller, modeOf, stricter, Unattended, type Answer, type Mode, type PermissionGate, type Prompter, type Reply, type Waiter } from "../security/permissions.ts";
+import { around, Caller, modeOf, stricter, Unattended, type Answer, type Mode, type PermissionGate, type Prompter, type Reply,
+  type Waiter } from "../security/permissions.ts";
 import { resolve, type AgentDefinition } from "./agentdefinition.ts";
 import { AgentLoop, capped } from "./agentloop.ts";
 import { both, planGate, toolsGate } from "./gates.ts";
@@ -214,8 +215,10 @@ export class SubagentRunner implements SessionSubagents {
     engine.helpers = def?.helpers ?? null;
     engine.skillHelpers = () => s.skills.helpers(name);
     const run: Run = {
-      name, task, customAgent: def?.name ?? "default", model: profile ?? (modelId === "" ? "session" : modelId), modelId, background, byUser, mode, turns, questions,
-      tools: both(s.agent?.tools ?? null, def?.tools ?? null), live: { loop: this.#loop({ provider, engine, services, turns, system, maxSteps: steps }), engine, own },
+      name, task, customAgent: def?.name ?? "default", model: profile ?? (modelId === "" ? "session" : modelId), modelId, background, byUser, mode, turns,
+        questions,
+      tools: both(s.agent?.tools ?? null, def?.tools ?? null), live: { loop: this.#loop({ provider, engine, services, turns, system, maxSteps: steps }), engine,
+        own },
       status: "running", steps: 0, startedAt: SYSTEM.now(), durationMs: -1, endedAt: 0, reply: "", replyLine: "", error: null, current: "", stopped: false,
       // A run that the user started is never delivered to the main agent (spec 072).
       collected: byUser || !background, ended: Promise.withResolvers(),
@@ -253,7 +256,8 @@ export class SubagentRunner implements SessionSubagents {
   #gate(session: PermissionGate, name: string, def: AgentDefinition | null, mode: Mode | undefined, background: boolean): PermissionGate {
     let gate = def?.tools ? toolsGate(session, def.name, def.tools) : session;
     if (mode === "plan") gate = planGate(gate, def?.mode === "plan" ? def.name : name);
-    const inner = gate, decide: PermissionGate["decide"] = background ? op => Unattended.run(name, () => inner.decide(op), this.#waiter) : op => inner.decide(op);
+    const inner = gate, decide: PermissionGate["decide"] = background ? op => Unattended.run(name, () => inner.decide(op), this.#waiter)
+      : op => inner.decide(op);
     // The gate is shared; marked as whose decision this is, the action reviewer sees the subagent's task (spec 038).
     return around(inner, { decide: op => Caller.as(name, () => decide(op)) });
   }
@@ -305,7 +309,7 @@ export class SubagentRunner implements SessionSubagents {
       this.#ends.ring();
       this.#closeExtra();
     }
-    if (run.background) this.onFinished();
+    if (run.background && !this.#closed) this.onFinished();
     return write({ agent: run.name, status, reply, stopReason: status, steps, ...why });
   }
   /** Takes an idle one for a new turn, in the same step as the checks before it. */
@@ -361,7 +365,8 @@ export class SubagentRunner implements SessionSubagents {
 
   readonly #waiter: Waiter = (agent, op, real) => {
     if (agent === this.#attended) return real(op);
-    return this.#holds ? this.#find(agent).questions.hold(op, real, this.o.questionWait?.() ?? this.s.settings.agent.backgroundQuestionWait) : Promise.resolve(NO_ONE);
+    return this.#holds ? this.#find(agent).questions.hold(op, real, this.o.questionWait?.() ?? this.s.settings.agent.backgroundQuestionWait)
+      : Promise.resolve(NO_ONE);
   };
   attend(name: string | null): void {
     this.#attended = name;
@@ -369,7 +374,8 @@ export class SubagentRunner implements SessionSubagents {
   }
   owns(agent: string): boolean { return this.#runs.has(agent); }
   /** A background one's waits as its other questions do; a foreground one's is asked at once. */
-  networkQuestion(agent: string, op: Operation, real: Prompter): Promise<Reply> { return this.#runs.get(agent)?.background ? this.#waiter(agent, op, real) : real(op); }
+  networkQuestion(agent: string, op: Operation, real: Prompter): Promise<Reply> { return this.#runs.get(agent)?.background ? this.#waiter(agent, op, real)
+    : real(op); }
   heldQuestions(): Map<string, Operation> { return new Map([...this.#runs.values()].flatMap(r => r.questions.waiting ? [[r.name, r.questions.waiting]] : [])); }
   held(): string[] { return [...this.heldQuestions().keys()]; }
   async answer(agent: string): Promise<boolean> { return this.#find(agent).questions.answer(); }
@@ -412,13 +418,15 @@ export class SubagentRunner implements SessionSubagents {
       const status = this.#status(r), { live } = r;
       // Spec 080: whether api.messageAgent can continue it, and how much it already knows; spec 148: the provider's prompt cache lasts about 5 minutes.
       const idle = live === null || running(r) ? null : { contextTokens: live.loop.context().tokens, idleMs: Math.floor(SYSTEM.now() - r.endedAt) };
-      return { agent: r.name, task: r.task, customAgent: r.customAgent, model: r.model, modelId: r.modelId, background: r.background, mode: this.#modeOf(r), status,
+      return { agent: r.name, task: r.task, customAgent: r.customAgent, model: r.model, modelId: r.modelId, background: r.background, mode: this.#modeOf(r),
+        status,
         steps: this.#steps(r), durationMs: this.#elapsed(r), open: live !== null, idle: idle !== null, by: r.byUser ? "user" : "agent", ...idle };
     });
     return (await inSlices(writing(rows))).join("");
   }
   list(): SubagentInfo[] {
-    return [...this.#runs.values()].map(r => ({ name: r.name, task: r.task, customAgent: r.customAgent, model: r.model, modelId: r.modelId, background: r.background,
+    return [...this.#runs.values()].map(r => ({ name: r.name, task: r.task, customAgent: r.customAgent, model: r.model, modelId: r.modelId,
+      background: r.background,
       status: this.#status(r), steps: this.#steps(r), durationMs: this.#elapsed(r), open: r.live !== null, mode: this.#modeOf(r),
       current: !running(r) ? "" : r.questions.waiting ? cardLine(r.questions.waiting.summary, CARD_LINE) : r.current, replyLine: r.replyLine }));
   }

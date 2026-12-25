@@ -23,12 +23,14 @@ export interface OpenedSubs extends Opened {
   readonly subs: ReadonlyMap<string, ReplayProvider>;
 }
 export async function openSubs({ subs: replies, ask = new Asking(), made, models = m => m, ...o }: WithSubs = {}): Promise<OpenedSubs> {
-  const subs = new Map<string, ReplayProvider>(), s = await open({ prompter: ask.prompter, ...o, subagents: p => subagents({ ...replies && { provider: models(t => {
+  const subs = new Map<string, ReplayProvider>(), s = await open({ prompter: ask.prompter, ...o, subagents: p => subagents({ ...replies &&
+    { provider: models(t => {
     const r = new ReplayProvider((replies[t.agent] ?? ["no reply"]).map(x => typeof x === "string" ? { reply: x } : x), p.bus, t.origin);
     subs.set(t.agent, r);
     return r;
   }) }, ...made })(p) });
-  return Object.assign(s, { ask, agents: s.session.subagents!, subs, told: (name: string, i: number) => subs.get(name)!.requests[i]!.messages.at(-1)!.content });
+  return Object.assign(s, { ask, agents: s.session.subagents!, subs, told: (name: string,
+    i: number) => subs.get(name)!.requests[i]!.messages.at(-1)!.content });
 }
 export const quiet = (s: OpenedSubs): Promise<void> => until("background subagents to finish", () => s.agents.running().length === 0);
 export const status = (s: OpenedSubs, i = 0): string => s.agents.list()[i]!.status;

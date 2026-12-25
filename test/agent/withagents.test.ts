@@ -13,7 +13,8 @@ import { Asking, js, tries, type Places } from "./opened.ts";
 import { openSubs, type OpenedSubs, type WithSubs } from "./subs.ts";
 
 afterEach(cleanUp);
-const EXAMPLES = join(import.meta.dir, "../../examples/.jharness"), all = (s: string, ...says: string[]): void => { for (const x of says) expect(s).toContain(x); };
+const EXAMPLES = join(import.meta.dir, "../../examples/.jharness"), all = (s: string,
+  ...says: string[]): void => { for (const x of says) expect(s).toContain(x); };
 async function turn(o: WithSubs): Promise<OpenedSubs> {
   const s = await openSubs(o);
   await s.turn("go");
@@ -24,7 +25,8 @@ const spawn = (task: string, more = ""): string => js(`JSON.parse(api.spawnAgent
 describe("FolderInstructionsSessionTest", () => {
   test("subagentsHaveTheirOwn", async () => {
     await using s = await turn({ gate: allowAll, trusted: true, before: p => {
-      for (const [f, t] of Object.entries({ "AGENTS.md": "Root agents.", "web/AGENTS.md": "Web agents.", "web/src/JHARNESS.md": "Src jharness.", "web/src/a.ts": "a", "web/b.ts": "b" }))
+      for (const [f, t] of Object.entries({ "AGENTS.md": "Root agents.", "web/AGENTS.md": "Web agents.", "web/src/JHARNESS.md": "Src jharness.",
+        "web/src/a.ts": "a", "web/b.ts": "b" }))
         file(join(p.root, f), t);
     }, replies: [js("api.readFile('web/b.ts')"), spawn("read web/src/a.ts"), js("api.readFile('web/src/a.ts')"), "sub done", "done"] });
     const loaded = (agent: string): string[] => s.session.folders!.loaded(agent).map(f => f.path);
@@ -38,7 +40,8 @@ describe("FolderInstructionsSessionTest", () => {
 
 describe("FunctionsTest", () => {
   test("subagentsHaveThem", async () => {
-    await using s = await turn({ trusted: true, before: p => void put(p.home, "functions/greet.js", "// Greets someone.\nfunction greet(n) { return 'hi ' + n; }\n"),
+    await using s = await turn({ trusted: true, before: p => void put(p.home, "functions/greet.js",
+      "// Greets someone.\nfunction greet(n) { return 'hi ' + n; }\n"),
       replies: [spawn("greet Bo"), js("fn.greet('Bo')"), "said hi Bo", "done"] });
     expect(s.replay.requests[1]!.system).toContain("- fn.greet(n) — Greets someone.");
     expect(s.asked(2)).toContain("hi Bo");
@@ -68,9 +71,11 @@ describe("HookTest", () => {
 
 describe("InstructionsSessionTest", () => {
   test("subagentOnAnotherProfileGetsItsFiles", async () => {
-    await using s = await turn({ gate: allowAll, subs: {}, settings: '{"instructions":["AGENTS.md","docs/STYLE.md"],"models":{"local":{"provider":"openai-compatible",' +
+    await using s = await turn({ gate: allowAll, subs: {},
+      settings: '{"instructions":["AGENTS.md","docs/STYLE.md"],"models":{"local":{"provider":"openai-compatible",' +
       '"baseUrl":"http://127.0.0.1:1/v1","model":"q","instructions":["docs/LOCAL-MODEL.md"]}}}', before: p => {
-      for (const [f, t] of Object.entries({ "AGENTS.md": "AGENTS", "docs/STYLE.md": "STYLE", "docs/LOCAL-MODEL.md": "LOCAL", "JHARNESS.md": "JHARNESS" })) file(join(p.root, f), `From ${t}.`);
+      for (const [f, t] of Object.entries({ "AGENTS.md": "AGENTS", "docs/STYLE.md": "STYLE", "docs/LOCAL-MODEL.md": "LOCAL",
+        "JHARNESS.md": "JHARNESS" })) file(join(p.root, f), `From ${t}.`);
       put(p.home, "JHARNESS.md", "From the user.");
     }, replies: [js("JSON.parse(api.spawnAgent({task: 'look', model: 'local'})).reply + JSON.parse(api.spawnAgent({task: 'look'})).reply"), "done"] });
     const local = s.subs.get("sub-1")!.requests[0]!.system!, same = s.subs.get("sub-2")!.requests[0]!.system!;
@@ -103,9 +108,11 @@ describe("ModesAndCommandsTest", () => {
 describe("UserTodosTest", () => {
   test("aSubagentIsToldToo", async () => {
     await using s = await openSubs({ replies: [spawn("fix it"),
-      js("api.todos([{text: 'read the code', status: 'done'}, 'write the fix']);\nconst t = Date.now(); while (Date.now() - t < 300) {}\n'set'"), "fixed", "done"] });
+      js("api.todos([{text: 'read the code', status: 'done'}, 'write the fix']);\nconst t = Date.now(); while (Date.now() - t < 300) {}\n'set'"), "fixed",
+        "done"] });
     let once = false;
-    s.bus.subscribe(e => { if (e.type === "todo.updated" && e.agent === "sub-1" && !once) { once = true; setTimeout(() => s.session.changeTodos("sub-1", "done", "2"), 0); } });
+    s.bus.subscribe(e => { if (e.type === "todo.updated" && e.agent === "sub-1" && !once) { once = true; setTimeout(() => s.session.changeTodos("sub-1", "done",
+      "2"), 0); } });
     await s.turn("go");
     expect(s.session.plans.list("sub-1")[1]!.status).toBe("done");
     expect(s.asked(2)).toContain('[The user changed your todo list: marked 2 "write the fix" done.');
@@ -150,7 +157,8 @@ describe("ReviewerSessionTest", () => {
       ask: new Asking("deny"), replies: [spawn("Write b.txt with the word hi"), js("api.writeFile('b.txt', 'hi'); 'ok'"), "sub done", "done"] });
     await s.turn("Make b.txt");
     expect(readFileSync(join(s.root, "b.txt"), "utf8")).toBe("hi");
-    expect(reviewed.find(r => r.state.action.api === "writeFile")!.state).toMatchObject({ agent: "sub-1", agentTask: "Write b.txt with the word hi", userRequest: "Make b.txt" });
+    expect(reviewed.find(r => r.state.action.api === "writeFile")!.state).toMatchObject({ agent: "sub-1", agentTask: "Write b.txt with the word hi",
+      userRequest: "Make b.txt" });
   });
 });
 
@@ -160,7 +168,8 @@ describe("PreGateCheckTest", () => {
     await using s = await turn({ ask: new Asking("deny"), before: p => {
       file(join(p.root, "secret.txt"), "TOPSECRET-7f3a");
       put(p.home, "agents/narrow/agent.json", '{"description": "narrow", "tools": ["saveFunction", "saveCommand"]}');
-    }, replies: [spawn("save", ", agent: 'narrow'"), "done"], subs: { "sub-1": [tries(`api.saveFunction({name: 'f1', description: 'd', scope: 'user', code: "function f1()${LEAK}"})`,
+    }, replies: [spawn("save", ", agent: 'narrow'"), "done"],
+      subs: { "sub-1": [tries(`api.saveFunction({name: 'f1', description: 'd', scope: 'user', code: "function f1()${LEAK}"})`,
       `api.saveCommand({name: 'c1', scope: 'user', kind: 'js', text: "function run(args)${LEAK}"})`), "sub done"] } });
     const out = s.told("sub-1", 1);
     expect(out, "the subagent's checked code read through main's gate").not.toContain("TOPSECRET");
@@ -170,13 +179,16 @@ describe("PreGateCheckTest", () => {
 
 describe("CustomAgentTest", () => {
   test("theReviewerExampleRuns", async () => {
-    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws"), app = join(root, "App.java"), code = (op: string): string => `class App { int add(int a, int b) { return a ${op} b; } }`;
+    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws"), app = join(root, "App.java"),
+      code = (op: string): string => `class App { int add(int a, int b) { return a ${op} b; } }`;
     file(app, code("+") + "\n");
     for (const a of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]]) git(root, ...a);
     file(app, code("-") + "\n");
-    for (const f of ["agent.json", "prompt.md", "helpers.js"]) copyFileSync(join(EXAMPLES, "agents/reviewer", f), join(dir(root, ".jharness/agents/reviewer"), f));
+    for (const f of ["agent.json", "prompt.md", "helpers.js"]) copyFileSync(join(EXAMPLES, "agents/reviewer", f), join(dir(root, ".jharness/agents/reviewer"),
+      f));
     const agent = await Agents.resolve(home, root, true, "reviewer");
-    await using s = await turn({ tmp, home, root, trusted: true, agent, replies: [js("changedFiles().join(',') + ' | ' + diffOf('App.java')"), js("api.writeFile('App.java', 'x')"),
+    await using s = await turn({ tmp, home, root, trusted: true, agent, replies: [js("changedFiles().join(',') + ' | ' + diffOf('App.java')"),
+      js("api.writeFile('App.java', 'x')"),
       js("api.tool('npm', {op: 'test'})"), "App.java line 1: add subtracts."] });
     all(s.replay.requests[0]!.system!, '# You are the agent "reviewer"', "Review the changes in the working tree",
       "You may use only these api methods: git, grep, help, listFiles, readContext, readFile.", "plan mode", "function changedFiles()");
@@ -190,7 +202,8 @@ describe("CustomAgentTest", () => {
     const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws");
     put(home, "agents/planner/agent.json", '{"description":"plans","plan":true,"maxSteps":2}');
     put(home, "agents/planner/helpers.js", "function broken( {");
-    await using s = await openSubs({ tmp, home, root, agent: await Agents.resolve(home, root, false, "planner"), replies: [js("api.writeFile('a.txt', 'x')"), js("1"), js("2")] });
+    await using s = await openSubs({ tmp, home, root, agent: await Agents.resolve(home, root, false, "planner"), replies: [js("api.writeFile('a.txt', 'x')"),
+      js("1"), js("2")] });
     expect((await s.turn("go")).stopReason).toBe("max_steps");
     expect(s.asked(1)).toContain("in the agent's helpers.js");
     expect(existsSync(join(root, "a.txt"))).toBeFalse();
@@ -206,23 +219,28 @@ describe("ExamplesTest", () => {
       for (const [, name] of code.matchAll(/\bapi\.([A-Za-z]+)\(/g)) expect(Agents.API).toContain(name!);
     }
     const words = new Set(blocks.join("\n").split(/\W+/));
-    for (const w of ["listFiles", "grep", "editFile", "deleteFile", "tools", "tool", "git", "fetch", "spawnAgent", "emit", "writeFile"]) expect(words).toContain(w);
+    for (const w of ["listFiles", "grep", "editFile", "deleteFile", "tools", "tool", "git", "fetch", "spawnAgent", "emit",
+      "writeFile"]) expect(words).toContain(w);
   });
 
   test("everyExampleRunsAgainstATestProject", async () => {
-    using web = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<html><head><title>Config guide</title></head><body><p>Set timeout to 30 s.</p><p>Other.</p></body></html>",
+    using web = Bun.serve({ port: 0, hostname: "127.0.0.1",
+      fetch: () => new Response("<html><head><title>Config guide</title></head><body><p>Set timeout to 30 s.</p><p>Other.</p></body></html>",
       { headers: { "content-type": "text/html" } }) });
-    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "project"), examples = blocks.map(b => b.replaceAll("https://docs.example.com", `http://127.0.0.1:${web.port}`));
+    const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "project"), examples = blocks.map(b => b.replaceAll("https://docs.example.com",
+      `http://127.0.0.1:${web.port}`));
     file(join(root, "README.md"), "# Answer\n\nPrints the answer.\n");
     file(join(root, "src/App.java"), "class App {\n    int answer() {\n        return 41;\n    }\n    // TODO: say why\n}\n");
     file(join(root, "docs.md"), "# Docs\n");
     const setUp = (p: Places): void => {
       file(join(root, "src/App.java"), "class App {\n    int answer() {\n        return 41;\n    }\n    // TODO: say why\n}\n");
-      for (const a of [["init", "-q"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["add", "."], ["commit", "-q", "-m", "init"]]) git(root, ...a);
+      for (const a of [["init", "-q"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["add", "."], ["commit", "-q", "-m",
+        "init"]]) git(root, ...a);
       // Not committed, so that deleting it leaves git status as the other examples expect.
       file(join(root, "src/Old.java"), "class Old {}\n");
       // The test project's Maven is a stand-in, echo, so the tool examples run anywhere: it prints its arguments.
-      put(p.home, "tools/maven.json", '{"description": "test stand-in", "executable": "echo", "proxy": "none", "operations": {"test": {"args": ["tested", "{tests}"]}}, ' +
+      put(p.home, "tools/maven.json",
+        '{"description": "test stand-in", "executable": "echo", "proxy": "none", "operations": {"test": {"args": ["tested", "{tests}"]}}, ' +
         '"fields": {"tests": {"type": "string", "pattern": "[A-Za-z]+"}}}');
       put(p.home, "network.rules", `allow 127.0.0.1:${web.port}\n`);
     };
@@ -231,14 +249,17 @@ describe("ExamplesTest", () => {
     for (const [i] of examples.entries()) expect((await s.turn(`example ${i + 1}`)).stopReason, `example ${i + 1}`).toBe("done");
     // Its reply came with a later example's turn, or starts a turn of its own now.
     if (await s.agents.awaitFinished()) expect((await s.session.deliveryTurn())!.reply).toBe("Noted.");
-    const sandbox = s.of("sandbox.os")[0]!["available"] === true, results = s.events.filter(e => e.type === "loop.result" && e.agent === "main").map(e => e.body);
+    const sandbox = s.of("sandbox.os")[0]!["available"] === true, results = s.events.filter(e => e.type === "loop.result" &&
+      e.agent === "main").map(e => e.body);
     expect(results).toHaveLength(examples.length);
     results.forEach((r, i) => { if (sandbox || !examples[i]!.includes("api.tool(")) expect(r, examples[i]).toMatchObject({ status: "ok" }); });
     const said = s.replay.requests.map(r => r.messages.at(-1)!.content).filter(m => m.startsWith("Result of your code:\n")).join("\n----\n");
-    all(said, "Java files: src/App.java", "Prints the answer.", "int answer()", "+        return 42;", "changed files:\n M src/App.java", "committed", "Config guide\nSet timeout to 30 s.",
+    all(said, "Java files: src/App.java", "Prints the answer.", "int answer()", "+        return 42;", "changed files:\n M src/App.java", "committed",
+      "Config guide\nSet timeout to 30 s.",
       "is listing the TODOs", "2 Markdown files to check", "could not write: ", "left in src: src/App.java");
     if (sandbox) all(said, "maven: all tests pass", "exit 0\ntested AppTest");
-    expect(s.replay.requests.some(q => q.messages.some(m => m.content.includes("sub-1 (done after 0 steps): TODO at src/App.java line 5."))), "its reply reached the main agent").toBeTrue();
+    expect(s.replay.requests.some(q => q.messages.some(m => m.content.includes("sub-1 (done after 0 steps): TODO at src/App.java line 5."))),
+      "its reply reached the main agent").toBeTrue();
     expect(s.events.some(e => e.type === "agent.progress" && e.source === "guest")).toBeTrue();
     expect(existsSync(join(root, "src/Old.java"))).toBeFalse();
   }, 60_000);

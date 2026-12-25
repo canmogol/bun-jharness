@@ -34,7 +34,8 @@ describe("SubagentTest", () => {
       "without a code block that holds everything it needs: what you found or did, with file paths. You can't start subagents yourself.\n");
     expect(sub.messages.map(m => m.content), "a fresh conversation with the task").toEqual(["Read a.txt and tell me what it says."]);
     const named = (type: string): Fields[] => s.events.filter(e => e.type === type && e.agent === "sub-1").map(e => ({ turn: e.turn, ...e.body }));
-    expect(named("subagent.started")).toEqual([{ turn: 1, task: "Read a.txt and tell me what it says.", customAgent: "default", model: "replay", modelId: "replay",
+    expect(named("subagent.started")).toEqual([{ turn: 1, task: "Read a.txt and tell me what it says.", customAgent: "default", model: "replay",
+      modelId: "replay",
       maxSteps: 100, background: false, mode: "ask", by: "agent" }]);
     expect(named("subagent.completed")[0]).toMatchObject({ stopReason: "done", steps: 1 });
     expect(named("loop.code"), "its steps carry its name").toHaveLength(1);
@@ -46,7 +47,8 @@ describe("SubagentTest", () => {
 
   test("subagentsCantSpawnAndBadRequestsAreRefused", async () => {
     await using s = await turn({ replies: [js("api.spawnAgent('nested')"), js("api.spawnAgent('again')"), "I can't.",
-      tries("api.spawnAgent({})", "api.spawnAgent({task: 'x', color: 1})", "api.spawnAgent({task: 'x', maxSteps: 0})", "api.spawnAgent({task: 'x', maxSteps: 101})",
+      tries("api.spawnAgent({})", "api.spawnAgent({task: 'x', color: 1})", "api.spawnAgent({task: 'x', maxSteps: 0})",
+        "api.spawnAgent({task: 'x', maxSteps: 101})",
         "api.spawnAgent({task: 'x', agent: 'nope'})", "api.spawnAgent({task: 'x'.repeat(20001)})", "api.spawnAgent({task: 'x', maxSteps: 1.5})"), "done"] });
     expect(s.asked(2)).toContain("spawnAgent is not available here");
     all(s.asked(4), 'needs a "task"', 'does not take "color" (takes: agent, background, maxSteps, mode, model, task)',
@@ -90,7 +92,8 @@ describe("SubagentTest", () => {
     await using s = await turn({ settings: `{"model": "local", "models": {
       "local": {"provider": "openai-compatible", "baseUrl": "http://localhost:1/v1", "model": "qwen", "notes": "small"},
       "big": {"provider": "anthropic", "model": "claude-x", "apiKeyEnv": "SECRET_ENV"}}}`,
-    replies: [js("api.models()"), tries("api.spawnAgent({task: 'x', model: 'nope'})", "api.spawnAgent({task: 'x', model: 3})", "api.spawnAgent({task: 'x', model: ' '})"), "done"] });
+    replies: [js("api.models()"), tries("api.spawnAgent({task: 'x', model: 'nope'})", "api.spawnAgent({task: 'x', model: 3})",
+      "api.spawnAgent({task: 'x', model: ' '})"), "done"] });
     all(s.asked(1), '"current":"local"', '{"name":"local","provider":"openai-compatible","model":"qwen","notes":"small"}', '"name":"big"');
     expect(s.asked(1), "no URLs or key variables").not.toMatch(/localhost|SECRET_ENV/);
     all(s.asked(2), 'unknown model profile "nope" (known: local, big)', '"model" must be a string', '"model" must be a profile name from api.models()');
@@ -111,7 +114,8 @@ describe("SubagentTest", () => {
 
   test("atMostTenPerTurn", async () => {
     await using s = await turn({ replies: [
-      js("let n = 0;\ntry { for (let i = 0; i < 11; i++) { api.spawnAgent('t' + i); n++; } } catch (e) { n + ': ' + e.message }"), ...Array<string>(10).fill("ok"), "done", "again"] });
+      js("let n = 0;\ntry { for (let i = 0; i < 11; i++) { api.spawnAgent('t' + i); n++; } } catch (e) { n + ': ' + e.message }"),
+        ...Array<string>(10).fill("ok"), "done", "again"] });
     expect(s.asked(11)).toContain("10: this turn already started 10 subagents");
     expect(s.of("subagent.completed")).toHaveLength(10);
   });
@@ -197,7 +201,8 @@ describe("SubagentModelTest", () => {
   });
 
   test("aClosedSubagentsModelClientIsShutDown", async () => {
-    const closed: string[] = [], s = await on({ name: "local" }, { replies: [js("for (let i = 0; i < 8; i++) { try { api.spawnAgent('t' + i); } catch (e) {} }\n'ok'"), "done"] });
+    const closed: string[] = [], s = await on({ name: "local" },
+      { replies: [js("for (let i = 0; i < 8; i++) { try { api.spawnAgent('t' + i); } catch (e) {} }\n'ok'"), "done"] });
     const { provider } = s.session;
     s.session.provider = (profile, turns) => {
       const p = provider.call(s.session, profile, turns), { close } = p;
@@ -263,7 +268,8 @@ describe("AgentsTest", () => {
     await using s = await turn({ settings: AUTO, trusted: true, subs: { "sub-1": ["Looked."] }, replies: [
       js("api.saveAgent({name: 'reviewer', description: 'Reviews changes.', prompt: 'Be strict.', tools: ['readFile', 'grep'], maxSteps: 5})"),
       js("const l = JSON.parse(api.customAgents());\nl.agents.map(a => [a.name, a.scope, a.tools.join('+'), a.maxSteps, a.prompt].join(' ')).join('\\n')"),
-      js("JSON.parse(api.spawnAgent({task: 'look', agent: 'reviewer'})).reply"), js("api.saveAgent({name: 'reviewer', description: 'Reviews changes, gently.'})"),
+      js("JSON.parse(api.spawnAgent({task: 'look', agent: 'reviewer'})).reply"),
+        js("api.saveAgent({name: 'reviewer', description: 'Reviews changes, gently.'})"),
       js("api.deleteAgent('reviewer')"), "done"] });
     all(s.asked(1), '"change":"saved"', ".jharness/agents/reviewer/");
     const [saved, replaced] = configs(s.ask);
@@ -282,11 +288,14 @@ describe("AgentsTest", () => {
   });
 
   test("refusedChanges", async () => {
-    const bad = ["{name: 'Bad', description: 'd'}", "{name: 'a', description: 'd', color: 'red'}", "{name: 'a'}", "{name: 'a', description: 'd', tools: ['shell']}",
+    const bad = ["{name: 'Bad', description: 'd'}", "{name: 'a', description: 'd', color: 'red'}", "{name: 'a'}",
+      "{name: 'a', description: 'd', tools: ['shell']}",
       "{name: 'a', description: 'd', model: 'nope'}", "{name: 'a', description: 'd', maxSteps: 0}", "{name: 'a', description: 'd', scope: 'team'}"];
     {
-      await using s = await turn({ settings: AUTO, trusted: true, replies: [tries(...bad.map(q => `api.saveAgent(${q})`), "api.deleteAgent('nothing')"), "done"] });
-      all(s.asked(1), "lower-case letters", 'unknown field "color"', '"description" says', "is not an api method", "isn't a model profile", '"maxSteps" must be', "project or user",
+      await using s = await turn({ settings: AUTO, trusted: true, replies: [tries(...bad.map(q => `api.saveAgent(${q})`), "api.deleteAgent('nothing')"),
+        "done"] });
+      all(s.asked(1), "lower-case letters", 'unknown field "color"', '"description" says', "is not an api method", "isn't a model profile",
+        '"maxSteps" must be', "project or user",
         "there is no agent nothing");
       expect(s.asked(1)).not.toMatch(/^ok$/m);
       expect(s.ask.ops, "nothing asked for bad requests").toEqual([]);
@@ -309,7 +318,8 @@ describe("AgentsTest", () => {
     put(home, "agents/writer/agent.json", '{"description":"writes agents","tools":["readFile","saveAgent","customAgents","spawnAgent"]}');
     const saves = tries("api.saveAgent({name: 'a', description: 'd'})", "api.saveAgent({name: 'a', description: 'd', tools: ['readFile', 'writeFile']})",
       "api.saveAgent({name: 'a', description: 'd', tools: ['readFile'], scope: 'user'})");
-    await using s = await turn({ tmp, home, root, trusted: true, agent: await Agents.resolve(home, root, true, "writer"), replies: [saves, js("api.spawnAgent('save')"), saves, "sub done", "done"] });
+    await using s = await turn({ tmp, home, root, trusted: true, agent: await Agents.resolve(home, root, true, "writer"), replies: [saves,
+      js("api.spawnAgent('save')"), saves, "sub done", "done"] });
     // Its subagent is held to the same list.
     for (const i of [1, 3]) all(s.asked(i), 'must list its "tools", within yours', "an agent can't use api methods you can't: writeFile", "\nok");
     expect(s.ask.ops).toHaveLength(2);
@@ -347,7 +357,8 @@ describe("AgentsTest", () => {
   });
 
   test("aBackgroundSubagentsNetworkQuestionIsNotAskedAsMains", async () => {
-    await using s = await turn({ trusted: true, subs: { "sub-1": [js("try { api.http({url: 'http://203.0.113.5/'}); 'sent' } catch (e) { 'err:' + e.message }"), "Done."] },
+    await using s = await turn({ trusted: true, subs: { "sub-1": [js("try { api.http({url: 'http://203.0.113.5/'}); 'sent' } catch (e) { 'err:' + e.message }"),
+      "Done."] },
       replies: [js("JSON.parse(api.spawnAgent({task: 'get', background: true})).status"), "Started.", "Got it."] });
     expect(await s.agents.awaitFinished()).toBeTrue();
     expect(s.ask.apis).toEqual([]);
@@ -359,9 +370,11 @@ describe("AgentsTest", () => {
   test("refusedFollowUps", async () => {
     await using s = await turn({ settings: '{"agent":{"subagentsPerTurn":1}}', trusted: true, subs: { "sub-1": ["One."], "sub-2": ["Mine."] }, replies: [
       js("JSON.parse(api.spawnAgent({task: 'one'})).reply"),
-      tries("api.messageAgent({agent: 'sub-9', message: 'x'})", "api.messageAgent({agent: 'sub-1'})", "api.messageAgent({agent: 'sub-1', message: 'x', extra: 1})",
+      tries("api.messageAgent({agent: 'sub-9', message: 'x'})", "api.messageAgent({agent: 'sub-1'})",
+        "api.messageAgent({agent: 'sub-1', message: 'x', extra: 1})",
         "api.messageAgent({agent: 'sub-1', message: 'x'})"), "done", tries("api.messageAgent({agent: 'sub-2', message: 'x'})"), "done"] });
-    all(s.asked(2), "no subagent sub-9 in this session (known: sub-1)", 'needs a "message"', 'does not take "extra" (takes: agent, message)', "already started or continued 1 subagents");
+    all(s.asked(2), "no subagent sub-9 in this session (known: sub-1)", 'needs a "message"', 'does not take "extra" (takes: agent, message)',
+      "already started or continued 1 subagents");
     await s.agents.startForUser(null as never, "do it");
     await until("the user's subagent to finish", () => s.agents.running().length === 0);
     await s.turn("again");

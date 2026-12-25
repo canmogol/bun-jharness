@@ -4,7 +4,8 @@ import { join } from "node:path";
 const read = async (name: string): Promise<any[]> => (await Bun.file(join(process.argv[2]!, name)).text()).trimEnd().split("\n").map(l => JSON.parse(l));
 const each = Number(process.argv[3] ?? 3);
 /** Without what is another each time: ids, times and how long something took, in events and in texts that hold their JSON. */
-const same = (s: string): string => s.replace(/(\\*"(?:durationMs|idleMs|contextTokens)\\*":)\d+/g, "$10").replace(/(\\*"ts\\*":\\*")[^"\\]*/g, "$1TIME").replace(/(\\*"id\\*":\\*")[0-9a-f]{22}/g, "$1ID")
+const same = (s: string): string => s.replace(/(\\*"(?:durationMs|idleMs|contextTokens)\\*":)\d+/g, "$10").replace(/(\\*"ts\\*":\\*")[^"\\]*/g,
+  "$1TIME").replace(/(\\*"id\\*":\\*")[0-9a-f]{22}/g, "$1ID")
   .replace(/s-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-f]{4}/g, "SESSION").replace(/\bok [0-9a-f]{22}\b/g, "ok ID")
   // The end of an id, where the cut fell.
   .replace(/(characters cut\]\\*n?\n?)[0-9a-f]{1,21}\b/g, "$1ID");
@@ -22,9 +23,11 @@ function ended(all: string[]): string[] {
     return true;
   });
 }
-const [questions, java, own] = [await read("questions"), ...(await Promise.all(["java", "bun"].map(read))).map(all => all.map((a: string[]) => ended(a.filter(l => !other(l))).map(same)))] as [any[], string[][], string[][]];
+const [questions, java, own] = [await read("questions"), ...(await Promise.all(["java",
+  "bun"].map(read))).map(all => all.map((a: string[]) => ended(a.filter(l => !other(l))).map(same)))] as [any[], string[][], string[][]];
 if (own.length === 0 || java.length !== own.length) throw new Error(`${java.length} sessions from Java, ${own.length} from Bun`);
-const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return JSON.stringify(a.slice(Math.max(0, i - 200), i + 300)); };
+const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return JSON.stringify(a.slice(Math.max(0,
+  i - 200), i + 300)); };
 let differ = 0;
 const lines = own.flat(), count = (r: RegExp): number => lines.filter(l => r.test(l)).length;
 for (const [i, a] of own.entries()) {

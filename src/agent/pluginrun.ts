@@ -180,7 +180,8 @@ export class LivePlugin implements Budget {
         this.#run = null;
         ended.resolve();
         this.#soon();
-      });
+        // What failed there is a listener; the plugin goes on.
+      }).catch(() => {});
       return;
     }
     const due = Math.min(this.#toShow ? this.#showAt : Infinity, this.#on && this.#queue.length > 0 ? this.#nextRunAt : Infinity);
@@ -206,7 +207,8 @@ export class LivePlugin implements Budget {
   }
   #context(): Fields {
     const { bus, workspace, permissions } = this.s;
-    return { name: this.#name, scope: this.plugin.scope, session: bus.session, workspace: P.fileName(workspace) ?? workspace, mode: permissions?.mode ?? "ask" };
+    return { name: this.#name, scope: this.plugin.scope, session: bus.session, workspace: P.fileName(workspace) ?? workspace,
+      mode: permissions?.mode ?? "ask" };
   }
 
   // ---- Its runs

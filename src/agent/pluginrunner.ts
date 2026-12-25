@@ -3,6 +3,7 @@
 // The set of plugins is replaced whole, in one step, so that no reader sees it change. Reloads go one at a time (`#reloads`). They don't take part in the
 // session's turnstile: a plugin's question may wait for minutes, and no reload is to wait for that; one that meets a tool or a server which is being changed
 // gets an error and has its next events.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Event } from "../events/bus.ts";
 import { toJson } from "../events/bus.ts";
 import { sleep, SYSTEM } from "../events/clock.ts";
@@ -23,7 +24,8 @@ const AGENT = "plugin-";
 const messageOf = (e: unknown): string => (e as Error).message;
 
 /** Whether a value has a string over `max`. */
-const long = (v: unknown, max: number): boolean => typeof v === "string" ? v.length > max : typeof v === "object" && v !== null && Object.values(v).some(x => long(x, max));
+const long = (v: unknown, max: number): boolean => typeof v === "string" ? v.length > max : typeof v === "object" && v !== null &&
+  Object.values(v).some(x => long(x, max));
 const shorter = (v: unknown, max: number): unknown => typeof v === "string" ? shortened(v, max) : Array.isArray(v) ? v.map(x => shorter(x, max))
   : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorter(x, max)])) : v;
 /** An event as JSON of at most 16 KB: long strings are cut with … and the event is marked `truncated`. */
@@ -70,6 +72,8 @@ export class PluginRunner implements SessionPlugins {
   /** Plugins whose plugin.js failed its check, by shown path: their files then, and why. */
   readonly #failed = new Map<string, { readonly plugin: Plugin; readonly why: string }>();
   readonly #reloads = new Mutex();
+  /** What a reload starts belongs to the session, not to the call that asked for the reload. */
+  readonly #outside = AsyncLocalStorage.snapshot();
   #closed = false;
 
   constructor(private readonly s: SessionParts, private readonly o: PluginOptions = {}) {}
@@ -135,40 +139,39 @@ export class PluginRunner implements SessionPlugins {
    * /plugins reload: reads both folders again under the same trust rule as at the start, starts new plugins, stops removed ones and restarts changed ones; one
    * whose files are the same keeps running with its state. Says what it did.
    */
-  reload(by: string): Promise<ExtensionChange[]> {
-    return this.#reloads.run(async () => {
-      const { s } = this, { disk, changes } = await this.#changes(), before = this.#live, errors = new Map(disk.errors);
-      if (this.#closed) return [];
-      // Stopped first, so that a restarted plugin never runs twice at once.
-      await Promise.all(changes.map(async ({ name, what }) => {
-        const old = before.get(name);
-        if (!old || what === "added" || what === "untrusted") return;
-        await old.end();
-        s.bus.publish({ agent: old.agent, turn: s.turns.current }, "plugins.unloaded", { plugin: name, reason: what, by });
-      }));
-      const next = new Map<string, LivePlugin>(), started: LivePlugin[] = [], done: ExtensionChange[] = [];
-      for (const plugin of disk.found.values()) {
-        const { name, scope } = plugin, old = before.get(name);
-        if (old && sameFiles(old.plugin, plugin)) { next.set(name, old); continue; }
-        const p = this.#closed ? null : await this.#add(plugin, errors);
-        if (p) {
-          next.set(name, p);
-          started.push(p);
-        }
-        done.push(p ? change(name, scope, old ? "changed" : "added") : change(name, scope, "broken", errors.get(path(plugin)) ?? "the session is closed"));
+  reload(by: string): Promise<ExtensionChange[]> { return this.#reloads.run(() => this.#outside(() => this.#reload(by))); }
+  async #reload(by: string): Promise<ExtensionChange[]> {
+    const { s } = this, { disk, changes } = await this.#changes(), before = this.#live, errors = new Map(disk.errors);
+    if (this.#closed) return [];
+    // Stopped first, so that a restarted plugin never runs twice at once.
+    await Promise.all(changes.map(async ({ name, what }) => {
+      const old = before.get(name);
+      if (!old || what === "added" || what === "untrusted") return;
+      await old.end();
+      s.bus.publish({ agent: old.agent, turn: s.turns.current }, "plugins.unloaded", { plugin: name, reason: what, by });
+    }));
+    const next = new Map<string, LivePlugin>(), started: LivePlugin[] = [], done: ExtensionChange[] = [];
+    for (const plugin of disk.found.values()) {
+      const { name, scope } = plugin, old = before.get(name);
+      if (old && sameFiles(old.plugin, plugin)) { next.set(name, old); continue; }
+      const p = this.#closed ? null : await this.#add(plugin, errors);
+      if (p) {
+        next.set(name, p);
+        started.push(p);
       }
-      if (this.#closed) {
-        await Promise.all(started.map(p => p.end()));
-        return [];
-      }
-      done.push(...changes.filter(c => c.what !== "added" && c.what !== "changed"));
-      this.#live = next;
-      this.errors = sorted(errors);
-      s.bus.publish(s.turns.origin(), "plugins.reloaded", { by, ...this.#described(),
-        changes: done.map(({ name, scope, what, detail }) => ({ name, scope, what, detail })) });
-      for (const p of started) p.start();
-      return done;
-    });
+      done.push(p ? change(name, scope, old ? "changed" : "added") : change(name, scope, "broken", errors.get(path(plugin)) ?? "the session is closed"));
+    }
+    if (this.#closed) {
+      await Promise.all(started.map(p => p.end()));
+      return [];
+    }
+    done.push(...changes.filter(c => c.what !== "added" && c.what !== "changed"));
+    this.#live = next;
+    this.errors = sorted(errors);
+    s.bus.publish(s.turns.origin(), "plugins.reloaded", { by, ...this.#described(),
+      changes: done.map(({ name, scope, what, detail }) => ({ name, scope, what, detail })) });
+    for (const p of started) p.start();
+    return done;
   }
 
   // ---- Their questions

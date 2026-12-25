@@ -29,7 +29,8 @@ const NO_ONE = "no one answered while this ran in the background";
 
 describe("BackgroundSubagentTest", () => {
   test("aBackgroundSubagentsReplyStartsAMainTurn", async () => {
-    await using s = await session({ replies: [js("const a = JSON.parse(api.spawnAgent({task: 'read a.txt', background: true}));\na.agent + ' ' + a.status"), "Started it.", "It says old."],
+    await using s = await session({ replies: [js("const a = JSON.parse(api.spawnAgent({task: 'read a.txt', background: true}));\na.agent + ' ' + a.status"),
+      "Started it.", "It says old."],
       subs: { "sub-1": [js("api.readFile('a.txt')"), "a.txt says old."] } });
     expect((await s.turn("go")).reply).toBe("Started it.");
     expect(await s.agents.awaitFinished(), "its reply is ready").toBeTrue();
@@ -54,12 +55,15 @@ describe("BackgroundSubagentTest", () => {
   });
 
   test("theRunningCapAndBadRequestsAreRefused", async () => {
-    await using s = await session({ settings: '{"agent": {"subagentsRunning": 1}}', subs: { "sub-1": SPIN }, replies: [js("api.spawnAgent({task: 'spin', background: true})"),
-      tries("api.spawnAgent({task: 'two', background: true})", "api.spawnAgent({task: 'x', background: 'yes'})", "api.stopAgent('sub-9')", "api.waitAgent({agent: 'sub-1'})",
+    await using s = await session({ settings: '{"agent": {"subagentsRunning": 1}}', subs: { "sub-1": SPIN },
+      replies: [js("api.spawnAgent({task: 'spin', background: true})"),
+      tries("api.spawnAgent({task: 'two', background: true})", "api.spawnAgent({task: 'x', background: 'yes'})", "api.stopAgent('sub-9')",
+        "api.waitAgent({agent: 'sub-1'})",
         "api.stopAgent('')"), js("api.stopAgent('sub-1')"), "done"] });
     await s.turn("go");
     all(s.asked(2), "1 background subagents are running, the most at once (agent.subagentsRunning); end your turn, and start this one when one of them has finished",
-      '"background" must be true or false', "no subagent sub-9 in this session (known: sub-1)", "api.waitAgent was removed: end your turn instead", "stopAgent needs a subagent name");
+      '"background" must be true or false', "no subagent sub-9 in this session (known: sub-1)", "api.waitAgent was removed: end your turn instead",
+        "stopAgent needs a subagent name");
     expect(s.asked(2)).not.toMatch(/^ok$/m);
   });
 
@@ -104,13 +108,16 @@ describe("BackgroundSubagentTest", () => {
 
   test("subagentsCantManageAgents", async () => {
     await using s = await session({ replies: [js("JSON.parse(api.spawnAgent('try')).reply"), "done"],
-      subs: { "sub-1": [tries("api.agents()", "api.waitAgent('sub-1')", "api.stopAgent('sub-1')", "api.messageAgent({agent: 'sub-1', message: 'x'})"), "no"] } });
+      subs: { "sub-1": [tries("api.agents()", "api.waitAgent('sub-1')", "api.stopAgent('sub-1')", "api.messageAgent({agent: 'sub-1', message: 'x'})"),
+        "no"] } });
     await s.turn("go");
-    all(s.told("sub-1", 1), "agents is not available here", "api.waitAgent was removed", "stopAgent is not available here", "messageAgent is not available here");
+    all(s.told("sub-1", 1), "agents is not available here", "api.waitAgent was removed", "stopAgent is not available here",
+      "messageAgent is not available here");
   });
 
   test("stopAllFromTheUser", async () => {
-    await using s = await session({ replies: [js("api.spawnAgent({task: 'a', background: true}); api.spawnAgent({task: 'b', background: true})"), "ok"], subs: { "sub-1": SPIN, "sub-2": SPIN } });
+    await using s = await session({ replies: [js("api.spawnAgent({task: 'a', background: true}); api.spawnAgent({task: 'b', background: true})"), "ok"],
+      subs: { "sub-1": SPIN, "sub-2": SPIN } });
     await s.turn("go");
     expect(s.agents.running()).toEqual(["sub-1", "sub-2"]);
     expect(await s.agents.stop("sub-9")).toBeFalse();
@@ -145,7 +152,8 @@ describe("BackgroundSubagentTest", () => {
 
   test("theOldestIdleSubagentsAreClosedBeyondTheLimit", async () => {
     const n = MAX_OPEN + 1;
-    await using s = await session({ settings: '{"agent": {"subagentsPerTurn": 20}}', replies: [js(`for (let i = 0; i < ${n}; i++) { api.spawnAgent('t' + i); } 'ok'`), "done"] });
+    await using s = await session({ settings: '{"agent": {"subagentsPerTurn": 20}}',
+      replies: [js(`for (let i = 0; i < ${n}; i++) { api.spawnAgent('t' + i); } 'ok'`), "done"] });
     await s.turn("go");
     expect(["sub-1", "sub-2", "sub-" + n].map(x => s.agents.isOpen(x)), "the oldest idle one was closed").toEqual([false, true, true]);
     expect(await refusal(s.agents.talk("sub-1", "x"))).toBe("sub-1 is closed; you can't talk to it any more");
@@ -167,7 +175,8 @@ describe("BackgroundSubagentTest", () => {
 
   test("aHeldQuestionIsDeniedAfterTheWaitOrWhenStopped", async () => {
     let wait = 300;
-    await using s = await started([write("x"), "Gave up."], { interactive: true, made: { questionWait: () => wait }, replies: [background("a"), "Started.", background("b"), "Started again."],
+    await using s = await started([write("x"), "Gave up."], { interactive: true, made: { questionWait: () => wait }, replies: [background("a"), "Started.",
+      background("b"), "Started again."],
       subs: { "sub-1": [write("x"), "Gave up."], "sub-2": [write("y"), "never"] } });
     await quiet(s);
     expect(s.told("sub-1", 1)).toContain(NO_ONE);
@@ -209,7 +218,8 @@ describe("BackgroundSubagentTest", () => {
   });
 
   test("aLateAnswerDoesntCarryOver", async () => {
-    await using s = await started([js("try { api.writeFile('a.txt', 'x'); } catch (e) {} 'one'"), write("y"), "Done."], { interactive: true, made: { questionWait: () => 200 } });
+    await using s = await started([js("try { api.writeFile('a.txt', 'x'); } catch (e) {} 'one'"), write("y"), "Done."], { interactive: true,
+      made: { questionWait: () => 200 } });
     await quiet(s);
     expect(await s.session.answer("sub-1"), "both questions timed out; no answer was pending").toBeFalse();
     expect(s.ask.ops).toEqual([]);
@@ -247,6 +257,12 @@ describe("BackgroundSubagentTest", () => {
     expect(cardLine("y".repeat(199) + "😀 tail", 200), "an emoji across the cut goes whole").toBe("y".repeat(199) + "…");
     expect(["\n\n  # First\nsecond", "```\nAfter the fence\n```", " \n\t\n", ""].map(firstLine)).toEqual(["First", "After the fence", "", ""]);
     expect(firstLine("z".repeat(300) + "\nmore")).toHaveLength(201);
+    for (const line of ["\n", "```\n", "# \n", "\u202e ", "x"]) {
+      const t0 = performance.now(), long = line.repeat(5 << 20);
+      firstLine(long);
+      cardLine(long.slice(0, 1 << 16), 200);
+      expect(performance.now() - t0, JSON.stringify(line)).toBeLessThan(40);
+    }
   });
 });
 
@@ -270,7 +286,8 @@ describe("what waits and what ends", () => {
 
   test("the browser can't answer what the terminal asks now", async () => {
     const answer = Promise.withResolvers<void>(), ops: string[] = [];
-    await using s = await started([write("x"), "Wrote it."], { interactive: true, prompter: async op => { ops.push(op.api); await answer.promise; return { answer: "once", by: "terminal" }; } });
+    await using s = await started([write("x"), "Wrote it."], { interactive: true,
+      prompter: async op => { ops.push(op.api); await answer.promise; return { answer: "once", by: "terminal" }; } });
     await waits(s);
     const answered = s.session.answer("sub-1");
     expect(s.session.answerWith("sub-1", "deny")).toBe("sub-1's question is being asked in the terminal; answer it there.");
@@ -323,7 +340,8 @@ describe("what waits and what ends", () => {
   test("two messages at the same moment make one turn", async () => {
     await using s = await started(["one", "two", "three"]);
     await quiet(s);
-    const both = await Promise.allSettled([s.agents.message({ agent: "sub-1", message: "x" }), s.agents.message({ agent: "sub-1", message: "y" }), s.agents.talk("sub-1", "z")]);
+    const both = await Promise.allSettled([s.agents.message({ agent: "sub-1", message: "x" }), s.agents.message({ agent: "sub-1", message: "y" }),
+      s.agents.talk("sub-1", "z")]);
     expect(both.map(r => r.status)).toEqual(["fulfilled", "rejected", "rejected"]);
     expect((both[1] as PromiseRejectedResult).reason.message).toBe("sub-1 is still running; end your turn: its reply starts a new turn of yours");
     await quiet(s);
@@ -360,18 +378,21 @@ describe("CloseAgentsTest", () => {
       js("const out = [];\ntry { api.messageAgent({agent: 'sub-1', message: 'more'}); out.push('sent') } catch (e) { out.push(e.message) }\n" +
         "out.push(JSON.parse(api.stopAgent({name: 'sub-1'})).message);\nout.join('\\n')"), "done"] });
     const closed: string[] = [], { engine } = s.session;
-    s.session.engine = (agent, ...a) => { const e = engine.call(s.session, agent, ...a), { close } = e; e.close = () => { closed.push(agent); close.call(e); }; return e; };
+    s.session.engine = (agent, ...a) => { const e = engine.call(s.session, agent, ...a),
+      { close } = e; e.close = () => { closed.push(agent); close.call(e); }; return e; };
     await s.turn("go");
     expect(s.asked(2)).toContain("true number true true");
     expect(s.asked(3)).toContain("sub-1 done false true done false false true");
     all(s.asked(4), "sub-1 is closed (by stopAgent, the user, or when more than 16 finished subagents were open); spawn a new one", "sub-1 was already closed");
     expect(closed, "its engine is freed").toEqual(["sub-1"]);
     expect(s.agents.isOpen("sub-1")).toBeFalse();
-    expect(s.events.filter(e => e.type === "subagent.closed").map(e => [e.agent, e.body]), "a second close emits nothing").toEqual([["sub-1", { by: "agent", reason: "api.stopAgent" }]]);
+    expect(s.events.filter(e => e.type === "subagent.closed").map(e => [e.agent, e.body]), "a second close emits nothing").toEqual([["sub-1", { by: "agent",
+      reason: "api.stopAgent" }]]);
   });
 
   test("aRunningOneIsStoppedFirst", async () => {
-    await using s = await session({ trusted: true, subs: { "sub-1": SPIN }, replies: [js("const a = JSON.parse(api.spawnAgent({task: 'spin', background: true})).agent;\n" +
+    await using s = await session({ trusted: true, subs: { "sub-1": SPIN },
+      replies: [js("const a = JSON.parse(api.spawnAgent({task: 'spin', background: true})).agent;\n" +
       "const st = JSON.parse(api.stopAgent(a));\nconst row = JSON.parse(api.agents())[0];\nconst cl = JSON.parse(api.stopAgent(a));\n" +
       "[st.status, row.open, cl.open, JSON.parse(api.agents())[0].open].join(' ')"), "done"] });
     await s.turn("go");
@@ -379,7 +400,8 @@ describe("CloseAgentsTest", () => {
   });
 
   test("theUsersSubagentsStay", async () => {
-    await using s = await session({ trusted: true, subs: { "sub-1": ["One."], "sub-2": ["Mine."] }, replies: [js("JSON.parse(api.spawnAgent({task: 'one'})).reply"), "done",
+    await using s = await session({ trusted: true, subs: { "sub-1": ["One."], "sub-2": ["Mine."] },
+      replies: [js("JSON.parse(api.spawnAgent({task: 'one'})).reply"), "done",
       tries("api.stopAgent('sub-1')", "api.stopAgent('sub-2')", "api.messageAgent({agent: 'sub-1', message: 'x'})"), "done"] });
     await s.turn("go");
     await s.agents.startForUser(null as never, "do it");
@@ -402,7 +424,8 @@ describe("CloseAgentsTest", () => {
     expect(s.agents.isOpen("sub-3"), "the one the user talks to stays").toBeTrue();
     expect(s.agents.closeIdleByUser("/close idle")).toEqual([]);
     expect(() => s.agents.closeByUser("sub-9", "/close")).toThrow("no subagent sub-9 in this session (known: sub-1, sub-2, sub-3)");
-    expect(s.events.filter(e => e.type === "subagent.closed").map(e => [e.agent, e.body])).toEqual([["sub-1", { by: "user", reason: "/close" }], ["sub-2", { by: "user", reason: "/close idle" }]]);
+    expect(s.events.filter(e => e.type === "subagent.closed").map(e => [e.agent, e.body])).toEqual([["sub-1", { by: "user", reason: "/close" }], ["sub-2",
+      { by: "user", reason: "/close idle" }]]);
   });
 
   test("theUserCantCloseARunningOne", async () => {

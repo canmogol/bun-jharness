@@ -40,7 +40,8 @@ interface With extends Setup {
 }
 interface Plugged extends Opened { readonly ask: Asking; idle(): Promise<void>; rows(name: string): string[]; line(name: string): string }
 async function plugged({ plug = {}, ask = new Asking(), held = 300, before, ...o }: With = {}): Promise<Plugged> {
-  const s = await open({ replies: ["done", "done", "done", "done"], prompter: ask.prompter, plugins: true, pluginRunner: plugins({ questionWait: () => held }), ...o, before: p => {
+  const s = await open({ replies: ["done", "done", "done", "done"], prompter: ask.prompter, plugins: true, pluginRunner: plugins({ questionWait: () => held }),
+    ...o, before: p => {
     file(join(p.root, "a.txt"), "old");
     for (const [name, [manifest, code]] of Object.entries(plug)) plugin(p.home, name, manifest, code);
     before?.(p);
@@ -142,7 +143,8 @@ describe("PluginRunnerTest", () => {
   });
 
   test("aBadResultChangesNothingAndFailuresTurnItOff", async () => {
-    await using s = await turned({ settings: '{"plugins": {"minInterval": "100ms", "failuresToDisable": 2}}', replies: Array<string>(20).fill("done"), plug: { bad: [of('["turn.*"]'), `
+    await using s = await turned({ settings: '{"plugins": {"minInterval": "100ms", "failuresToDisable": 2}}', replies: Array<string>(20).fill("done"),
+      plug: { bad: [of('["turn.*"]'), `
       function onEvents(events, state) {
         if (!state) return {state: 1, display: {line: 'good'}};
         if (state === 1) return {state: 2, display: {line: 'x'.repeat(201)}};
@@ -154,7 +156,8 @@ describe("PluginRunnerTest", () => {
     }
     expect(info(s, "bad")).toMatchObject({ status: "failed", line: "good" });
     expect(s.line("bad"), "a run that broke a cap changed nothing").toBe("good");
-    expect(s.of("plugins.failed")[0]).toMatchObject({ plugin: "bad", entry: "onEvents", reason: "result", error: "display.line is longer than 200 characters" });
+    expect(s.of("plugins.failed")[0]).toMatchObject({ plugin: "bad", entry: "onEvents", reason: "result",
+      error: "display.line is longer than 200 characters" });
     expect(s.of("plugins.toggled")[0]).toMatchObject({ on: false, by: "host" });
   });
 
@@ -166,7 +169,8 @@ describe("PluginRunnerTest", () => {
   });
 
   test("callAndEventLimitsAreRecorded", async () => {
-    await using s = await turned({ settings: '{"plugins": {"apiCallsPerRun": 2, "eventsPerMinute": 1}}', plug: { busy: [of('["turn.completed"]', '["readFile"]'), `
+    await using s = await turned({ settings: '{"plugins": {"apiCallsPerRun": 2, "eventsPerMinute": 1}}', plug: { busy: [of('["turn.completed"]',
+      '["readFile"]'), `
       function onEvents(events, state) {
         let n = 0;
         for (let i = 0; i < 5; i++) { try { api.readFile('a.txt'); n++; } catch (e) {} }
@@ -196,7 +200,8 @@ describe("PluginRunnerTest", () => {
 
   test("noPluginsWithoutTheAccessFlagOrWhenDisabled", async () => {
     const any = { any: [JSON_ALL, "function onEvents() {}"] } as const;
-    for (const [o, there] of [[{ plugins: false }, false], [{ settings: '{"plugins": {"enabled": false}}' }, false], [{ settings: '{"plugins": {"disabled": ["any"]}}' }, true]] as const) {
+    for (const [o, there] of [[{ plugins: false }, false], [{ settings: '{"plugins": {"enabled": false}}' }, false],
+      [{ settings: '{"plugins": {"disabled": ["any"]}}' }, true]] as const) {
       await using s = await plugged({ plug: any, ...o });
       expect(s.session.plugins !== null).toBe(there);
       expect(s.session.plugins?.list() ?? []).toEqual([]);
@@ -212,7 +217,8 @@ describe("PluginRunnerTest", () => {
     await using s = await plugged({ clock, before: example, replies: [js("api.writeFile('a.txt', 'new'); 'ok'"), "done"] });
     await s.turn("change a.txt");
     await settle(s, clock);
-    expect((info(s, "changes").actions as { id: string; kind: string }[]).map(a => [a.id, a.kind])).toEqual(expect.arrayContaining([["review", "send"], ["refresh", "run"]]));
+    expect((info(s, "changes").actions as { id: string; kind: string }[]).map(a => [a.id, a.kind])).toEqual(expect.arrayContaining([["review", "send"],
+      ["refresh", "run"]]));
     expect(s.session.plugins!.pick("changes", "review", "terminal")).toStartWith("Review");
     expect(s.of("plugins.display")[0]!["line"], "init ran first").toBe("no git · 0 files changed");
     expect(s.of("plugin.changes.count").at(-1)!["files"], "its own event").toBe(1);
@@ -252,7 +258,8 @@ describe("PluginSecurityTest", () => {
 
   test("onlyTheManifestsToolsAndNeverAgentControl", async () => {
     await using s = await turned({ settings: '{"permissions": {"mode": "auto"}}', plug: { narrow: caller('["readFile", "todos"]', "api.readFile('a.txt')",
-      "api.writeFile('a.txt', 'x')", "api.messageAgent({name: 'sub-1', message: 'hi'})", "api.spawnAgent('do it')", "api.stopAgent('sub-1')", "api.todos(['mine'])",
+      "api.writeFile('a.txt', 'x')", "api.messageAgent({name: 'sub-1', message: 'hi'})", "api.spawnAgent('do it')", "api.stopAgent('sub-1')",
+        "api.todos(['mine'])",
       "api.code({op: 'symbols', path: 'a.txt'})") } });
     const rows = s.rows("narrow");
     expect(rows[0]).toBe("ok");
@@ -271,7 +278,8 @@ describe("PluginSecurityTest", () => {
   });
 
   test("theModeAppliesAsForTheAgent", async () => {
-    await using s = await turned({ settings: '{"permissions": {"mode": "auto"}}', plug: { writer: caller('["writeFile"]', "api.writeFile('a.txt', 'auto')") } });
+    await using s = await turned({ settings: '{"permissions": {"mode": "auto"}}', plug: { writer: caller('["writeFile"]',
+      "api.writeFile('a.txt', 'auto')") } });
     expect(text(s), "auto allows a plugin's write, as the agent's").toBe("auto");
     expect(s.ask.ops).toEqual([]);
     expect(s.events.some(e => e.type === "permission.decided" && e.agent === "plugin-writer" && e.body["allowed"] === true)).toBeTrue();
@@ -285,7 +293,8 @@ describe("PluginSecurityTest", () => {
   });
 
   test("planModeRefusesEveryPluginCallReadsToo", async () => {
-    await using s = await turned({ settings: '{"permissions": {"mode": "plan"}}', plug: { reader: caller('["readFile", "listFiles"]', "api.readFile('a.txt')", "api.listFiles()") } });
+    await using s = await turned({ settings: '{"permissions": {"mode": "plan"}}', plug: { reader: caller('["readFile", "listFiles"]', "api.readFile('a.txt')",
+      "api.listFiles()") } });
     expect(s.rows("reader").every(r => r.includes("plan mode: plugins make no api calls"))).toBeTrue();
     // Asked anew at each call.
     s.session.switchMode("ask", "user");
@@ -296,7 +305,8 @@ describe("PluginSecurityTest", () => {
 
   test("hooksSeeThePluginsCalls", async () => {
     await using s = await turned({ before: p => void put(p.home, "hooks/guard.js",
-      "function preTool(call) { if (call.agent.startsWith('plugin-')) return {block: 'seen ' + call.agent}; }"), plug: { reader: caller('["readFile"]', "api.readFile('a.txt')") } });
+      "function preTool(call) { if (call.agent.startsWith('plugin-')) return {block: 'seen ' + call.agent}; }"), plug: { reader: caller('["readFile"]',
+        "api.readFile('a.txt')") } });
     expect(s.rows("reader")[0]).toContain("seen plugin-reader");
   });
 
@@ -318,7 +328,8 @@ describe("PluginSecurityTest", () => {
   });
 
   test("refusedQuestionsSilenceAPluginsChanges", async () => {
-    await using s = await turned({ interactive: true, plug: { nag: caller('["writeFile", "readFile"]', ...["1", "2", "3", "4"].map(n => `api.writeFile('b.txt', '${n}')`), "api.readFile('a.txt')") } });
+    await using s = await turned({ interactive: true, plug: { nag: caller('["writeFile", "readFile"]', ...["1", "2", "3",
+      "4"].map(n => `api.writeFile('b.txt', '${n}')`), "api.readFile('a.txt')") } });
     expect(s.rows("nag")[3]).toContain("3 of its questions were refused");
     expect(s.rows("nag")[4], "reads go on").toBe("ok");
     expect(s.of("subagent.wait_ended"), "the fourth never asked").toEqual(Array(3).fill({ outcome: "timeout" }));
@@ -352,7 +363,8 @@ describe("PluginSecurityTest", () => {
   });
 
   test("aPluginsProcessNetworkQuestionIsThePlugins", async () => {
-    await using s = await plugged({ interactive: true, settings: '{"permissions": {"mode": "auto"}}', plug: { fetcher: caller('["git"]', "api.git({op: 'fetch'})") }, before: p => {
+    await using s = await plugged({ interactive: true, settings: '{"permissions": {"mode": "auto"}}', plug: { fetcher: caller('["git"]',
+      "api.git({op: 'fetch'})") }, before: p => {
       git(p.root, "init", "-q");
       git(p.root, "remote", "add", "origin", "https://203.0.113.5/x.git");
     } });
@@ -403,7 +415,8 @@ describe("what a plugin can't do to the session", () => {
   });
 
   test("turning it off ends its question and its run", async () => {
-    await using s = await plugged({ interactive: true, held: 600_000, plug: { writer: caller('["writeFile"]', "api.writeFile('a.txt', '1')", "api.writeFile('a.txt', '2')") } });
+    await using s = await plugged({ interactive: true, held: 600_000, plug: { writer: caller('["writeFile"]', "api.writeFile('a.txt', '1')",
+      "api.writeFile('a.txt', '2')") } });
     await s.turn("go");
     await until("its question", () => s.session.held().length === 1);
     s.session.plugins!.toggle("writer", false, "terminal");
@@ -419,7 +432,8 @@ describe("what a plugin can't do to the session", () => {
   });
 
   test("the end of the session doesn't wait for a held question", async () => {
-    const s = await plugged({ interactive: true, held: 600_000, plug: { writer: caller('["writeFile"]', "api.writeFile('a.txt', '1')"), spin: [of('["turn.started"]'), "function onEvents() { for (;;) {} }"] } });
+    const s = await plugged({ interactive: true, held: 600_000, plug: { writer: caller('["writeFile"]', "api.writeFile('a.txt', '1')"),
+      spin: [of('["turn.started"]'), "function onEvents() { for (;;) {} }"] } });
     await s.turn("go");
     await until("its question", () => s.session.held().length === 1);
     const t0 = performance.now();
@@ -429,10 +443,12 @@ describe("what a plugin can't do to the session", () => {
   });
 
   test("a hook's question about a plugin's call waits with the plugin's", async () => {
-    await using s = await turned({ interactive: true, before: p => void put(p.home, "hooks/note.js", "function preTool(call) { if (call.api === 'readFile') api.writeFile('noted.txt', 'x'); }"),
+    await using s = await turned({ interactive: true, before: p => void put(p.home, "hooks/note.js",
+      "function preTool(call) { if (call.api === 'readFile') api.writeFile('noted.txt', 'x'); }"),
       plug: { reader: caller('["readFile"]', "api.readFile('a.txt')") } });
     expect(s.ask.ops).toEqual([]);
-    expect(s.events.filter(e => e.type === "subagent.waiting").map(e => [e.agent, e.body["summary"]])).toEqual([["plugin-reader", "write noted.txt (1 bytes)"]]);
+    expect(s.events.filter(e => e.type === "subagent.waiting").map(e => [e.agent, e.body["summary"]])).toEqual([["plugin-reader",
+      "write noted.txt (1 bytes)"]]);
   });
 
   test("a reload ends a run under way and what it asked", async () => {
@@ -462,17 +478,21 @@ describe("what a plugin can't do to the session", () => {
 
 describe("PluginReloadTest", () => {
   const shows = (line: string): string => `function init() { return {display: {line: '${line}'}}; }\nfunction onEvents(e, s) { return {}; }`;
-  const what = (cs: readonly Change.ExtensionChange[]): string[] => cs.map(c => `${c.name}:${c.what}`), sorted = (cs: readonly Change.ExtensionChange[]): string[] => what(cs).sort();
+  const what = (cs: readonly Change.ExtensionChange[]): string[] => cs.map(c => `${c.name}:${c.what}`),
+    sorted = (cs: readonly Change.ExtensionChange[]): string[] => what(cs).sort();
 
   test("theDiffNamesNewChangedRemovedBrokenAndUntrusted", () => {
-    const p = (name: string, scope: "user" | "project", code: string): Plugin => ({ name, scope, code, json: JSON_ALL, manifest: { description: "d", events: ["*"], tools: new Set<string>() } });
-    const disk = (found: Plugin[], errors: Record<string, string> = {}) => ({ found: new Map(found.map(x => [x.name, x])), errors: new Map(Object.entries(errors)) });
+    const p = (name: string, scope: "user" | "project", code: string): Plugin => ({ name, scope, code, json: JSON_ALL, manifest: { description: "d",
+      events: ["*"], tools: new Set<string>() } });
+    const disk = (found: Plugin[], errors: Record<string, string> = {}) => ({ found: new Map(found.map(x => [x.name, x])),
+      errors: new Map(Object.entries(errors)) });
     const a = p("a", "user", "x"), c = p("c", "user", "x"), d = p("d", "user", "x");
     const all = diff([a, c, d], disk([p("a", "user", "y"), p("b", "project", "x"), d], { "~/.jharness/plugins/e/": "plugin.js is missing" }), ["f"]);
     expect(what(all)).toEqual(["a:changed", "b:added", "e:broken", "c:removed", "f:untrusted"]);
     expect([all[1]!.scope, all[2]!.detail]).toEqual(["project", "plugin.js is missing"]);
     expect(diff([a], disk([a]), []), "same files: nothing").toEqual([]);
-    expect(what(diff([a], disk([], { "~/.jharness/plugins/a/": "plugin.json is not JSON" }), [])), "a running one now broken is named once").toEqual(["a:broken"]);
+    expect(what(diff([a], disk([], { "~/.jharness/plugins/a/": "plugin.json is not JSON" }), [])),
+      "a running one now broken is named once").toEqual(["a:broken"]);
   });
 
   test("reloadStartsNewRestartsChangedStopsRemovedAndKeepsTheRest", async () => {
@@ -486,7 +506,8 @@ describe("PluginReloadTest", () => {
     expect(sorted(await pluginChanges(s.session))).toEqual(["edit:changed", "fresh:added", "gone:removed"]);
     expect(await pluginNotLoaded(s.session, "fresh")).toBe("New plugin fresh (user) added after start, not loaded yet; /plugins reload loads it.");
     const kept = info(s, "keep").runs;
-    expect((await reloadPlugins(s.session, "terminal")).map(Change.done).sort()).toEqual(["changed plugin edit (user), restarted", "new plugin fresh (user), loaded", "removed plugin gone (user), stopped"]);
+    expect((await reloadPlugins(s.session, "terminal")).map(Change.done).sort()).toEqual(["changed plugin edit (user), restarted",
+      "new plugin fresh (user), loaded", "removed plugin gone (user), stopped"]);
     await s.idle();
     expect(s.session.plugins!.list().map(p => p.name).sort()).toEqual(["edit", "fresh", "keep"]);
     expect(info(s, "keep").runs, "an unchanged plugin isn't restarted").toBe(kept);
@@ -537,7 +558,8 @@ describe("PluginReloadTest", () => {
 
   test("withPluginsOffNothingLoadsAndTheMessageSaysWhy", async () => {
     await using s = await plugged({ trusted: true, plugins: false, plug: { changes: [JSON_ALL, shows("p")] } });
-    expect(await pluginNotLoaded(s.session, "changes")).toBe("Plugin changes (~/.jharness/plugins/changes/) isn't loaded: plugins are off for this session (--no-plugins, or a -p run).");
+    expect(await pluginNotLoaded(s.session,
+      "changes")).toBe("Plugin changes (~/.jharness/plugins/changes/) isn't loaded: plugins are off for this session (--no-plugins, or a -p run).");
     expect(async () => reloadPlugins(s.session, "terminal")).toThrow("Plugins are off for this session (--no-plugins, or a -p run); nothing loads.");
     expect(await pluginChanges(s.session)).toEqual([]);
     expect(await pluginNotLoaded(s.session, "nope"), "no folder: no message").toBeNull();
