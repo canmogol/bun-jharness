@@ -27,7 +27,8 @@ describe("RealPathTest", () => {
   });
   test.if(MAC)("onMacOsTheDataVolumesFoldersHaveTheirShortPath", () => {
     const d = temp(), volume = "/System/Volumes/Data", second = volume + d;
-    expect(realpathSync.native(second), "two paths, neither a link").toBe(second);
+    // Bun, unlike Java, already gives the short path; what only the volume has keeps its own.
+    expect(realpathSync.native(second)).toBe(d);
     expect(RealPath.of(second)).toBe(d);
     expect(RealPath.of("/system/volumes/data" + d)).toBe(d);
     expect(RealPath.orAbsolute(join(second, "no/x"))).toBe(join(d, "no/x"));
