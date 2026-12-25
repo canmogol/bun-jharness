@@ -5,7 +5,7 @@
 //
 // Two rules hold whatever files.deny and reads say: another deny glob never shows a file that was hidden without it, and a
 // reads glob never shows what the home's hidden list holds.
-import { closeSync, constants, lstatSync, openSync, readdirSync, type Stats } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { BUILD_FOLDERS, DenyList } from "../security/denylist.ts";
@@ -39,6 +39,18 @@ export function atOrUnder(x: string, any: ReadonlySet<string>): boolean {
 const isBuild = (path: string): boolean => BUILD_FOLDERS.includes(P.fileName(path) ?? "");
 const isGit = (path: string): boolean => P.fileName(path) === ".git";
 const message = (e: unknown): string => (e as Error).message;
+
+const unnameable = (path: string, why: string): OperationException => new OperationException(`${path} ${why}, and its name isn't valid Unicode,`
+  + " so the OS sandbox can't hide it and nothing runs. Rename it, or move it out of the workspace");
+/** Where a link leads, asked and answered in bytes; null when that is nowhere. */
+function target(link: Buffer, rel: string): string | null {
+  let real: Buffer;
+  try { real = realpathSync.native(link, "buffer"); }
+  catch { return null; }
+  const s = real.toString();
+  if (!Buffer.from(s).equals(real)) throw unnameable(s, `is where the deny-listed link ${rel} leads`);
+  return s;
+}
 
 class Walk {
   readonly #ws: string;
@@ -124,14 +136,10 @@ class Walk {
 
   /**
    * The names that are valid Unicode. Bun gives any other with U+FFFD in it, which is another file's name: no rule can be made
-   * for the file. One that the deny list hides, or a folder that holds one, is hidden with the folder it is in.
+   * for the file. One that the deny list hides, or a folder that holds one, is hidden with the folder it is in; a link is
+   * hidden where it leads, as any other.
    */
   #nameable(dir: string, raw: readonly Buffer[]): string[] {
-    const denied = (path: Buffer, rel: string): boolean => {
-      if (this.#deny.deniedEntry(rel)) return true;
-      return lstatSync(path).isDirectory() && !isBuild(rel) && !isGit(rel)
-        && readdirSync(path, "buffer").some(n => denied(Buffer.concat([path, Buffer.from("/"), n]), rel + "/" + n.toString()));
-    };
     const good: string[] = [];
     for (const n of raw) {
       const name = n.toString(), path = P.resolve(dir, name);
@@ -139,16 +147,38 @@ class Walk {
         good.push(name);
         continue;
       }
-      if (this.#whole !== null) continue;
-      let hidden = true;
-      try { hidden = denied(Buffer.concat([Buffer.from(dir + "/"), n]), this.#relative(path)); }
-      catch { /* it can't be looked at, so it counts */ }
-      if (!hidden) continue;
-      if (dir === this.#ws) throw new OperationException(`${path} is on the deny list, or holds a file that is, and its name isn't valid`
-        + " Unicode, so the OS sandbox can't hide it and nothing runs. Rename it, or move it out of the workspace");
+      if (!this.#unnamed(Buffer.concat([Buffer.from(dir + "/"), n]), this.#relative(path), this.#whole !== null) || this.#whole !== null) continue;
+      if (dir === this.#ws) throw unnameable(path, "is on the deny list, or holds a file that is");
       this.#add(this.#hide, dir);
     }
     return good;
+  }
+  /** Whether an entry below a name that can't be said, or that one itself, has to be hidden; its denied links count as they come. */
+  #unnamed(path: Buffer, rel: string, inDenied: boolean): boolean {
+    const denied = this.#deny.deniedEntry(rel);
+    try {
+      const s = lstatSync(path);
+      if (s.isSymbolicLink()) {
+        if (denied && (!inDenied || this.#deniedByItself(rel))) this.#leads(path, rel);
+        return false;
+      }
+      if (!s.isDirectory() || isBuild(rel) || isGit(rel)) return denied;
+      let holds = denied;
+      for (const n of readdirSync(path, "buffer"))
+        holds = this.#unnamed(Buffer.concat([path, Buffer.from("/"), n]), rel + "/" + n.toString(), inDenied || denied) || holds;
+      return holds;
+    } catch (e) {
+      if (e instanceof OperationException) throw e;
+      return !F.isNotFound(e); // it can't be looked at, so it counts
+    }
+  }
+  /** A denied link by its bytes: notes where it leads, unless there is nothing to hide. */
+  #leads(link: Buffer, rel: string): void {
+    const real = target(link, rel);
+    if (real === null) return;
+    const at = realOrAbsolute(real), whole = this.#whole;
+    if (this.#outOfSight(at) || whole !== null && (P.startsWith(at, whole) || P.startsWith(whole, at))) return;
+    this.#linked.add(at);
   }
 
   #folder(dir: string): Folder {
@@ -178,6 +208,7 @@ class Walk {
     if (this.#whole !== null && !link) return;
     const rel = this.#relative(f);
     if (isGit(f) || !this.#deny.deniedEntry(rel)) return;
+    if (link) target(Buffer.from(f), rel); // refuses one that no rule can name
     const real = realOrAbsolute(f);
     if (this.#nothingToHide(f, real, link)) return;
     if (this.#whole !== null) {
@@ -194,8 +225,9 @@ class Walk {
    * made its folder unreadable (spec 210).
    */
   #nothingToHide(x: string, real: string, link: boolean): boolean {
-    return link && !F.exists(real) || real !== x && P.startsWith(real, TMP) && !P.startsWith(real, this.#ws) && !P.startsWith(real, this.#tmp);
+    return link && !F.exists(real) || real !== x && this.#outOfSight(real);
   }
+  #outOfSight(real: string): boolean { return P.startsWith(real, TMP) && !P.startsWith(real, this.#ws) && !P.startsWith(real, this.#tmp); }
 
   /**
    * Whether some deny glob matches the link and no folder above it. It would hide the link's target if the folder weren't

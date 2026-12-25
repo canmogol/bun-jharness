@@ -1132,6 +1132,26 @@ describe("the port's own", () => {
     expect(() => deniedInWorkspace(policyOf(b))).toThrow(/isn't valid Unicode/);
   });
 
+  // The original hides where such a link leads; Bun reads its name as another file's.
+  test.if(LINUX)("a deny-listed link whose name or target isn't UTF-8 hides its target, or refuses the run", async () => {
+    const raw = (folder: string, name: string): Buffer => Buffer.concat([Buffer.from(folder + "/"), Buffer.from(name, "latin1")]);
+    const secret = file(b.ws + "/docs/plain-secret", "SECRET-BY-LINK\n"), inHidden = file(b.ws + "/docs/other", "SECRET-IN-HIDDEN\n"), deep = file(b.ws + "/docs/deep", "SECRET-DEEP\n");
+    file(b.ws + "/docs/open", "OPEN\n");
+    symlinkSync("../docs/plain-secret", raw(dir(b.ws, "sub"), "\xff.pem"));
+    symlinkSync("../docs/open", raw(b.ws + "/sub", "\xff.txt"));
+    symlinkSync("nowhere", raw(b.ws + "/sub", "\xfe.pem"));
+    symlinkSync("../docs/other", raw(dir(b.ws, "vault"), "\xff.pem"));
+    mkdirSync(raw(b.ws + "/sub", "d\xff"));
+    symlinkSync("../../docs/deep", Buffer.concat([raw(b.ws + "/sub", "d\xff"), Buffer.from("/x.key")]));
+    const p = policyOf(b, ["vault"]);
+    expect(sorted(deniedInWorkspace(p).hide)).toEqual(sorted([secret, inHidden, deep, b.ws + "/vault"]));
+    expect(await output(await sandbox(p), "cat docs/*; ls sub | wc -l")).toBe("OPEN\n4\n");
+    // One whose target can't be named: nothing could hide it.
+    writeFileSync(raw(b.ws + "/docs", "s\xff"), "SECRET-BYTES\n");
+    symlinkSync(raw("docs", "s\xff"), b.ws + "/good.pem");
+    expect(() => deniedInWorkspace(p)).toThrow(/isn't valid Unicode/);
+  });
+
   test("the volume that holds a folder, from mount's listing", () => {
     const listing = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\ndevfs on /dev (devfs, local, nobrowse)\n/dev/disk3s5 on /System/Volumes/Data (apfs, local)\n"
       + "/dev/disk4s1 on /Volumes/My Disk (1) (exfat, local, nodev)\n/dev/disk5s1 on /Volumes/H (hfs, local)\n";
