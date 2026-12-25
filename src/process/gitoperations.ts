@@ -90,7 +90,7 @@ const MESSAGE_SHOWN = 200;
 /** One line for each branch of the remote; a repository can have tens of thousands. */
 const MAX_FETCH_HEAD = 64 << 20;
 /** git's words when the server wants credentials it didn't get, or refused the ones it got. */
-const AUTH_FAILED = new RegExp("could not read (Username|Password)|Authentication failed|returned error: 40[13]|Permission to [^ \\t\\n\\v\\f\\r]+ denied"
+export const AUTH_FAILED = new RegExp("could not read (Username|Password)|Authentication failed|returned error: 40[13]|Permission to [^ \\t\\n\\v\\f\\r]+ denied"
   + "|Invalid username or (password|token)|Repository not found|terminal prompts disabled", "i");
 /**
  * On macOS git composes accented letters in its arguments, so a name it listed as an index has it, decomposed, would mean another entry. These

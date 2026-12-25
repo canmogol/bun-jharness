@@ -2,9 +2,9 @@
 // nothing to compare.
 import { join } from "node:path";
 
-// The stand-in of a policy without a session is in a folder with a random name on each side.
+// A commit has the time it was made in its hash. The stand-in of a policy without a session is in a folder with a random name on each side.
 const lines = async (name: string): Promise<string[]> =>
-  (await Bun.file(join(process.argv[2]!, name)).text()).replace(/\/tmp\/jharness-empty-\w+/g, "/tmp/jharness-empty-X").split("\n").slice(0, -1);
+  (await Bun.file(join(process.argv[2]!, name)).text()).replace(/\/tmp\/jharness-empty-\w+/g, "/tmp/jharness-empty-X").replace(/\/tree\/(one|two)\//g, "/tree/X/").replace(/\[(\w+)( \(root-commit\))? [0-9a-f]{12}\]/g, "[$1$2 HASH]").split("\n").slice(0, -1);
 const [what, java, own] = [await lines("what"), await lines("java"), await lines("bun")];
 if (own.length === 0 || java.length !== own.length || what.length !== own.length) throw new Error(`${java.length} answers from Java, ${own.length} from Bun`);
 
