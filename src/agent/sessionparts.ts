@@ -109,7 +109,7 @@ export interface SessionSubagents extends Subagents, Holding {
   /** A finished one's reply, or null while it runs. */
   reply(name: string): string | null;
   /** A message of the user's to an idle one (spec 032). */
-  talk(name: string, message: string, onDelta: OnDelta): Promise<TurnResult>;
+  talk(name: string, message: string, onDelta?: OnDelta): Promise<TurnResult>;
   /** Esc while the user talks to it. */
   interrupt(name: string): void;
   /** The one the user switched to, or null. */
