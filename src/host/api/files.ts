@@ -339,7 +339,11 @@ export async function deleteFolder(c: Call, path: string | null): Promise<Answer
   catch (e) { throw e instanceof Plain.NotPlain ? new ApiError(`${rel} changed while it was looked at (${e.message})`) : e; }
   const { files, folders, bytes } = all, count = files.length;
   // A hidden file is counted but never named. Deny-listed files in a build folder aren't hidden (spec 217, D-251).
-  const first = files.map(relative).filter(f => !policy.hidden(f)).slice(0, 20);
+  const first: string[] = [], pace = pacer();
+  for (const f of files) {
+    await pace();
+    if (!policy.hidden(relative(f)) && first.push(relative(f)) === 20) break;
+  }
   const names = count === 0 ? "" : first.length === 0 ? ": …" : `: ${first.join(", ")}${count > first.length ? ", …" : ""}`;
   const summary = `delete folder ${rel}/ and its ${count}${count === 1 ? " file" : " files"} (${bytes} bytes)${names}`;
   return c.run("delete", summary, { path: rel, files: count, bytes, first }, async () => {
