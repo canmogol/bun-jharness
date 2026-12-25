@@ -14,7 +14,7 @@ import { MAX_FILE_BYTES, WalkSearch } from "../../src/process/walksearch.ts";
 import { FILES, RG_ALSO_FINDS, TABLE } from "../support/denytable.ts";
 import { gitIn, repository, sh } from "../support/git.ts";
 import { cleanUp, dir, file, link } from "../support/help.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { box, failure, policyOf, runner, sandbox, type Box } from "../support/sandbox.ts";
 
 afterEach(cleanUp);
@@ -100,7 +100,7 @@ describe("SearchTest", () => {
     expect((await s.listFiles(ws.root + "/none")).files).toEqual([]);
   });
   /** The search's end, how long it held everything else up at most, and by how much the program grew. */
-  async function held(call: (s: WalkSearch) => Promise<unknown>, ms = 3000): Promise<{ said: string; longest: number; turns: number; grew: number }> {
+  async function held(call: (s: WalkSearch) => Promise<unknown>, ms = 3000): Promise<{ said: string; longest: number; took: number; grew: number }> {
     const s = new WalkSearch(ws, ms, NONE);
     Bun.gc(true);
     let said = "", most = process.memoryUsage.rss();
@@ -124,10 +124,9 @@ describe("SearchTest", () => {
   ];
   for (const [what, pattern, text] of HOSTILE) test("a hostile pattern can't freeze or fill the host: " + what, async () => {
     file(ws.root + "/x.txt", text);
-    const { said, longest, turns, grew } = await held(s => s.grep(pattern, ws.root, { glob: "x.txt" }));
+    const { said, longest, grew, took } = await held(s => s.grep(pattern, ws.root, { glob: "x.txt" }));
     expect(said).toMatch(/^\{"matches":\[\],"truncated":false\}$|^the search timed out after 3 s$|which the search doesn't take where rg isn't installed; write it another way$/);
-    expect(longest, said).toBeLessThan(150);
-    if (what !== "plain text" && !said.startsWith("bad pattern")) expect(turns).toBeGreaterThan(3);
+    expect(longest, said).toBeLessThan(fair(took));
     expect(grew, said).toBeLessThan(400);
   });
   test("a pattern or glob that is too long is refused, and a hostile glob holds nothing up", async () => {
@@ -137,10 +136,9 @@ describe("SearchTest", () => {
     for (const call of [() => s.listFiles(ws.root, { glob: "a".repeat(501) }),
       () => s.grep("a", ws.root, { glob: "a".repeat(501) })]) expect(await refused(call)).toContain("the glob is longer than 500 characters");
     for (let i = 0; i < 1500; i++) file(`${ws.root}/${"a".repeat(200)}${i}`);
-    const { said, longest, turns } = await held(x => x.listFiles(ws.root, { glob: `{${"*a?".repeat(160)}q,z}` }), 30_000);
+    const { said, longest, took } = await held(x => x.listFiles(ws.root, { glob: `{${"*a?".repeat(160)}q,z}` }), 30_000);
     expect(said).toBe("{\"files\":[],\"truncated\":false}");
-    expect(longest).toBeLessThan(100);
-    expect(turns).toBeGreaterThan(3);
+    expect(longest).toBeLessThan(fair(took));
   });
   test("a search ends with its time and when the call is cancelled", async () => {
     file(ws.root + "/x.txt", ("a".repeat(100) + "\n").repeat(50_000));

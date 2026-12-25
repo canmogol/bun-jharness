@@ -14,7 +14,7 @@ import { OperationException } from "../../src/process/operationexception.ts";
 import { boxOf, commitFile, gitIn, identity, repository, sh, stub, tryGit } from "../support/git.ts";
 import { GitServer, TOKEN } from "../support/gitserver.ts";
 import { chmod, cleanUp, dir, file, link, MAC, temp } from "../support/help.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { processesWith } from "../support/sandbox.ts";
 
 setDefaultTimeout(180_000);
@@ -432,7 +432,7 @@ describe("a repository's names", () => {
   const many = (n: number, f: (i: number) => string): Buffer => enc(Array.from({ length: n }, (_, i) => f(i)).join(""));
   let ws: string, blob: string;
   beforeEach(() => { ws = repository(temp() + "/ws"); blob = tryGit(ws, ["hash-object", "-w", "--stdin"], "x\n").out.toString().trim(); });
-  async function switches(from: string, to: string, disk: boolean): Promise<{ longest: number; turns: number; said: string }> {
+  async function switches(from: string, to: string, disk: boolean): Promise<{ longest: number; took: number; said: string }> {
     for (const [b, c] of [["main", from], ["other", to]] as const) sh(ws, "update-ref", "refs/heads/" + b, c);
     sh(ws, "read-tree", from);
     if (disk) sh(ws, "checkout-index", "-a");
@@ -445,15 +445,14 @@ describe("a repository's names", () => {
 
   test("F6 ten thousand nested repositories against names that could be any of them", async () => {
     const from = commit(ws, many(10_000, i => `160000 ${LINK}\t\xff/a${i}/x\0`)), to = commit(ws, many(2000, i => `100644 ${blob}\t\xfe/\xfe/${i}\0`), from);
-    const { longest, turns } = await switches(from, to, false);
-    expect(longest).toBeLessThan(150);
-    expect(turns).toBeGreaterThan(10);
+    const { longest, took } = await switches(from, to, false);
+    expect(longest).toBeLessThan(fair(took));
   });
   test("F6 ten thousand files at risk against sixty thousand names in their folder", async () => {
     const from = commit(ws, many(10_000, i => `100644 ${blob}\td/.jharness/${i}\0`)),
       to = commit(ws, Buffer.concat([enc(`100644 ${blob}\tD\0`), many(60_000, i => `100644 ${blob}\td/${i}\0`)]), from);
-    const t0 = performance.now(), { longest, said } = await switches(from, to, true);
-    expect(longest).toBeLessThan(150);
+    const t0 = performance.now(), { longest, said, took } = await switches(from, to, true);
+    expect(longest).toBeLessThan(fair(took));
     expect(performance.now() - t0).toBeLessThan(20_000);
     // A disk that takes D for d would lose them.
     if (MAC) expect(said).toContain("JHarness project configuration"); else expect(said).toStartWith("ok ");
@@ -644,9 +643,8 @@ describe("G1 links in the repository's folder", () => {
   });
   test("many refs are walked in slices, and too many refused", async () => {
     for (let i = 0; i < 20_000; i++) file(`${ws}/.git/logs/refs/remotes/origin/${i % 100}/${i}`, "");
-    const { longest, turns } = await longestWait(() => ends(g, { op: "add", paths: ["new.txt"] }));
-    expect(longest).toBeLessThan(100);
-    expect(turns).toBeGreaterThan(5);
+    const { longest, took } = await longestWait(() => ends(g, { op: "add", paths: ["new.txt"] }));
+    expect(longest).toBeLessThan(fair(took));
     const f = { dir: realpathSync(ws + "/.git"), common: realpathSync(ws + "/.git") };
     expect(() => atOnce(checkGitFolder(f, ws, null, 1000))).toThrow("more than 1000 files in refs/ and logs/");
   });

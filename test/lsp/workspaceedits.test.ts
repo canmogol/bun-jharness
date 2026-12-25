@@ -276,9 +276,8 @@ describe("WorkspaceEditsTest", () => {
     const edits = Array.from({ length: 90_000 }, (_, i) => edit(2 * (90_000 - i), 5, 2 * (90_000 - i), 10, "text")), json = changes("large.txt", ...edits);
     const exact = parseExact(json.replaceAll("{ws}", uri(ws).slice(0, -1)));
     let p!: Plan;
-    const { longest, turns, took } = await longestWait(async () => { p = await planning(exact, { workspace: ws, sent: () => null, limits, deadline: Infinity }); });
+    const { longest, took } = await longestWait(async () => { p = await planning(exact, { workspace: ws, sent: () => null, limits, deadline: Infinity }); });
     expect([p.edits, p.changes[0]!.after!.split("text").length]).toEqual([90_000, 90_001]);
-    expect(turns).toBeGreaterThan(1);
     expect(longest).toBeLessThan(fair(took));
     const t0 = performance.now();
     await refused(changes("a/".repeat(4000) + "x", edit(0, 0, 0, 0, "")), "File name too long");

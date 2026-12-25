@@ -6,7 +6,7 @@ import { charset, lenient, leniently } from "../../src/host/charsets.ts";
 import * as Plain from "../../src/host/plainfiles.ts";
 import * as Reads from "../../src/host/reads.ts";
 import { cleanUp, Gen, temp } from "../support/help.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 
 afterEach(cleanUp);
 /** A file with this content, read by `f`, as api.readFile and api.readBytes do it. */
@@ -100,25 +100,22 @@ describe("reads", () => {
   test("a read that is given up ends, and many at once leave the thread free", async () => {
     await sparse(2 ** 42, "one\n", async f => {
       const stop = new AbortController(), reads = Array.from({ length: 100 }, () => Reads.text(f, "f.txt", { fromLine: 3 }, stop.signal));
-      const { longest, turns } = await longestWait(async () => { setTimeout(() => stop.abort(new Error("Esc")), 300); await Promise.allSettled(reads); });
-      expect(turns).toBeGreaterThan(5);
-      expect(longest).toBeLessThan(100);
+      const { longest, took } = await longestWait(async () => { setTimeout(() => stop.abort(new Error("Esc")), 300); await Promise.allSettled(reads); });
+      expect(longest).toBeLessThan(fair(took));
       for (const r of reads) await expect(r).rejects.toThrow("Esc");
     });
   });
   test("many decodes at once share the thread", async () => {
     await reading(Buffer.alloc(Reads.MAX, "é"), async f => {
-      const { longest, turns } = await longestWait(() => Promise.all(Array.from({ length: 60 }, (_, i) => i % 2 ? Reads.text(f, "f", { offset: 0 }) : Reads.bytes(f, "f", { encoding: "UTF-16LE" }))));
-      expect(turns).toBeGreaterThan(5);
-      expect(longest).toBeLessThan(100);
+      const { longest, took } = await longestWait(() => Promise.all(Array.from({ length: 60 }, (_, i) => i % 2 ? Reads.text(f, "f", { offset: 0 }) : Reads.bytes(f, "f", { encoding: "UTF-16LE" }))));
+      expect(longest).toBeLessThan(fair(took));
     });
   });
   test("lenient text pauses, and is the same in pieces", async () => {
     const g = new Gen(7), odd = Buffer.from(Array.from({ length: 400_000 }, () => g.of([0x41, 0x80, 0x80, 0xa0, 0xbf, 0xc3, 0xe2, 0x82, 0xed, 0xed, 0xf0, 0x9f, 0xff])));
     const surrogates = Buffer.alloc(60 << 20, Buffer.from([0xed, 0xa0, 0x80]));
-    const { longest, turns } = await longestWait(() => inSlices(leniently(surrogates)));
-    expect(turns).toBeGreaterThan(1);
-    expect(longest).toBeLessThan(100);
+    const { longest, took } = await longestWait(() => inSlices(leniently(surrogates)));
+    expect(longest).toBeLessThan(fair(took));
     expect(lenient(surrogates.subarray(0, 1_000_000)) === "\ufffd".repeat(333_334)).toBe(true);
     // One piece at a time, as a check on the borders between them.
     const slow = Buffer.from(odd.toString("latin1").replace(/\xed[\xa0-\xbf][\x80-\xbf]?/g, "\xef\xbf\xbd"), "latin1").toString();

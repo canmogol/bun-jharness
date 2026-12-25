@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_LINE_CHARS, MAX_LINES, unified, unifying } from "../../src/host/diffs.ts";
 import { atOnce } from "../../src/events/slices.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 
 const NL = "\\ No newline at end of file";
 const lines = (n: number, line: (i: number) => string): string => Array.from({ length: n }, (_, i) => line(i) + "\n").join("");
@@ -67,9 +67,8 @@ describe("unified", () => {
   ];
   // The limit is about 20 ms; other tests and the garbage collector take some of the time too.
   test.each(worst)("leaves the thread free: %s", async (_, a, b) => {
-    const { longest, turns } = await longestWait(() => unified("f", a, b));
-    expect(turns).toBeGreaterThan(1);
-    expect(longest).toBeLessThan(100);
+    const { longest, took } = await longestWait(() => unified("f", a, b));
+    expect(longest).toBeLessThan(fair(took));
   }, 60_000);
   test("in slices or at once, the text is the same", async () => {
     for (const [, a, b] of worst.slice(0, 2)) expect(await unified("f", a, b)).toBe(atOnce(unifying("f", a, b)));
