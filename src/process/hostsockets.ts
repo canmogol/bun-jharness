@@ -36,9 +36,11 @@ export function parse(listing: string): string[] {
   const out: string[] = [];
   for (const line of listing.split("\n")) {
     // Only ASCII spaces: a name may end in another.
-    const path = /^[ \t\v\f\r]*(?:[^ \t\v\f\r]+[ \t\v\f\r]+){7}(\/[^]*?)[ \t\v\f\r]*$/.exec(line)?.[1];
+    const path = /^[ \t\v\f\r]*(?:[^ \t\v\f\r]+[ \t\v\f\r]+){7}(\/[^]*)$/.exec(line)?.[1];
     if (path === undefined) continue;
-    try { out.push(P.normalize(P.of(path))); }
+    let end = path.length;
+    while (" \t\v\f\r".includes(path[end - 1]!)) end--;
+    try { out.push(P.normalize(P.of(path.slice(0, end)))); }
     catch { /* not a path Bun can name */ }
   }
   return sorted(out);

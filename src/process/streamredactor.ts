@@ -33,11 +33,14 @@ export class StreamRedactor {
     // The furthest end of an occurrence that starts before h; the carried one counts as starting before 0.
     let reach = this.#carry, covered: Uint8Array | null = null;
     if (reach > 0) covered = new Uint8Array(n).fill(1, 0, reach);
-    for (const x of this.#secrets)
+    for (const x of this.#secrets) {
+      let marked = 0;
       for (let i = p.indexOf(x); i >= 0; i = p.indexOf(x, i + 1)) {
-        (covered ??= new Uint8Array(n)).fill(1, i, i + x.length);
+        (covered ??= new Uint8Array(n)).fill(1, Math.max(i, marked), i + x.length);
+        marked = i + x.length;
         if (i < h) reach = Math.max(reach, i + x.length);
       }
+    }
     this.#pending = p.slice(h);
     if (h === 0) return "";
     this.#carry = Math.max(0, reach - h);
@@ -60,7 +63,7 @@ export class StreamRedactor {
    */
   #heldBack(p: string): number {
     for (let k = Math.min(p.length, this.#secrets[0]!.length - 1); k > 0; k--)
-      if (this.#secrets.some(x => x.length > k && p.endsWith(x.slice(0, k)))) return k;
+      if (this.#secrets.some(x => x.length > k && x[0] === p[p.length - k] && p.endsWith(x.slice(0, k)))) return k;
     return 0;
   }
 }

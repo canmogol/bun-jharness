@@ -1,8 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { callTimeout } from "../../src/process/calltimeout.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { MAX_LOOKS, NameChecks } from "../../src/process/namechecks.ts";
+import { authHeader, withAuth } from "../../src/process/bridge.ts";
+import { volumeType } from "../../src/process/childsandbox.ts";
+import { parse } from "../../src/process/hostsockets.ts";
+import { NO_GRANTS } from "../../src/process/policy.ts";
+import { tooOld } from "../../src/process/readsdescriptors.ts";
+import { checkEnv, proxyRefused } from "../../src/process/runner.ts";
+import { redact } from "../../src/process/streamredactor.ts";
+import { cleanUp } from "../support/help.ts";
+import { box, LINUX, policyOf, sandbox } from "../support/sandbox.ts";
 import { keychainMentioned } from "../../src/process/seatbelt.ts";
+
+afterEach(cleanUp);
 
 const LATER = performance.now() + 1e9;
 
@@ -41,3 +52,29 @@ test("output that may come from a keychain read, on macOS only", () => {
     expect([keychainMentioned("seatbelt", o), keychainMentioned("bubblewrap", o)], o).toEqual([true, false]);
   for (const o of ["x-50", "1-50", "-500", "all good"]) expect(keychainMentioned("seatbelt", o), o).toBeFalse();
 });
+
+// A child chooses its output, and the host has one thread: none of this may take long, whatever the text.
+test("1 MB of the worst output is read in good time", async () => {
+  const b = box(), s = await sandbox(policyOf(b)), MB = 1 << 20;
+  const quick = (what: string, f: () => unknown): void => {
+    const t0 = performance.now();
+    f();
+    expect(performance.now() - t0, what).toBeLessThan(700);
+  };
+  for (const c of [..."-./ \t\r\n(:1a@", "/-", "/a", "/.", "/a ", " on /", " (", "/x-", "\u00a0", "keychain ".slice(0, 7), "failed to ge", "127.0.0.1:432", "EPER", "0: "]) {
+    const text = c.repeat(MB / c.length);
+    for (const t of [text, "/" + text + "a", "/a " + text + "!", "x on /" + text]) {
+      const what = JSON.stringify(t.slice(0, 20));
+      quick("unlisted " + what, () => { if (LINUX) s.unlisted(["/usr/bin/true"], b.ws, NO_GRANTS, {}, t); });
+      quick("sockets " + what, () => parse("0: 2 0 0 1 1 2 " + t));
+      quick("mounts " + what, () => volumeType(t, "/x"));
+      quick("keychain " + what, () => keychainMentioned("seatbelt", t));
+      quick("proxy " + what, () => proxyRefused(t, 4321));
+      quick("bubblewrap " + what, () => tooOld(t));
+      quick("name " + what, () => [checkedName(t), withAuth(Buffer.from(t.slice(0, 16_000)), authHeader("u:p"))]);
+      quick("lines " + what, () => new NameChecks(() => false, LATER, 9).lines(t, false, false, l => l));
+      quick("redact " + what, () => redact(t, [t.slice(0, 64), t.slice(1, 40)]));
+    }
+  }
+}, 120_000);
+const checkedName = (n: string): boolean => { try { checkEnv({ [n]: "x" }); return true; } catch { return false; } };

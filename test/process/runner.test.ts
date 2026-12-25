@@ -102,13 +102,17 @@ describe("CommandExecutionTest", () => {
   });
 
   test("onlyNamedVariablesReachTheChild", async () => {
-    for (const n of ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "BUN_OPTIONS", "bun_jsc_useJIT", "GIT_CONFIG_PARAMETERS", "BASH_ENV", "HOME", "", "A=B", "A\nB"])
+    for (const n of ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "BUN_OPTIONS", "bun_jsc_useJIT", "BUN_BE_BUN", "Bun_Be_Bun", "BUN_INSPECT", "BUN_INSPECT_PRELOAD", "BUN_CONFIG_REGISTRY", "GIT_CONFIG_PARAMETERS", "BASH_ENV", "HOME", "", "A=B", "A\nB"])
       expect(() => checkEnv({ [n]: "x" }), n).toThrow(RangeError);
     expect(() => checkEnv({ APP: "a\0b" })).toThrow(RangeError);
     const never = marker("never");
     expect(await failure(() => r.run(fixture("touch " + never), [], b.ws, 10_000, { env: { LD_PRELOAD: "/x.so" } }))).toBeInstanceOf(RangeError);
     expect(existsSync(never)).toBeFalse();
-    const env = (await r.run(fixture("/usr/bin/env"), [], b.ws, 10_000)).output;
+    process.env["BUN_BE_BUN"] = "1"; // nor does the host's own get there
+    let env: string;
+    try { env = (await r.run(fixture("/usr/bin/env"), [], b.ws, 10_000)).output; }
+    finally { delete process.env["BUN_BE_BUN"]; }
+    expect(env).not.toContain("BUN_");
     expect(env).toContain(`TMPDIR=${b.childTmp}\n`); // the sandbox's temp folder, not ours
     expect(b.childTmp).not.toBe(Environment.get("TMPDIR"));
   });

@@ -13,12 +13,13 @@ export const REFUSED: ReadonlySet<string> = new Set([
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /**
- * Variables a definition may not set: the loader, the shell, the paths and the proxy wiring belong to JHarness. BUN_OPTIONS
- * and BUN_JSC_* are the port's: the proxy bridge that starts the tool is a Bun program and would obey them.
+ * Variables a definition may not set: the loader, the shell, the paths and the proxy wiring belong to JHarness. BUN_* is
+ * the port's: the proxy bridge that starts the tool is a Bun program, and BUN_BE_BUN alone makes it the `bun` command, which
+ * runs a script of package.json through a shell.
  */
 const ENV_DENIED = new RegExp("^(?:LD_.*|DYLD_.*|PATH|HOME|TMPDIR|TMP|TEMP|LANG|LC_.*|IFS|ENV|BASH_ENV|BASH_FUNC_.*|SHELL|PS4|PROMPT_COMMAND|"
   + "JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|JAVA_HOME|(HTTP|HTTPS|FTP|ALL|NO)_PROXY|(P?NPM)_CONFIG_(HTTPS?_)?PROXY|(P?NPM)_CONFIG_NOPROXY|"
-  + "YARN_HTTPS?_PROXY|PIP_PROXY|CARGO_HTTP_PROXY|GIT_.*|SSH_.*|GNUPGHOME|NODE_OPTIONS|BUN_OPTIONS|BUN_JSC_.*|"
+  + "YARN_HTTPS?_PROXY|PIP_PROXY|CARGO_HTTP_PROXY|GIT_.*|SSH_.*|GNUPGHOME|NODE_OPTIONS|BUN_.*|"
   + "PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|XDG_.*)$", "i");
 
 /** A variable a definition may set, and ProcessRunner may pass on. */

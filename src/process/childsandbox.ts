@@ -240,7 +240,10 @@ export class ChildSandbox {
     let scanned = 0;
     for (const m of output.matchAll(ABSOLUTE)) {
       if (scanned++ >= UNLISTED_SCANNED || out.size >= UNLISTED_SHOWN) break;
-      const x = P.normalize(m[1]!.replace(/[.-]+$/, "") || "/");
+      // A loop: a pattern for the end of a text tries again at every character, and a child chooses the text.
+      let end = m[1]!.length;
+      while (end > 1 && ".-".includes(m[1]![end - 1]!)) end--;
+      const x = P.normalize(m[1]!.slice(0, end));
       if (x === "/" || underAny(x, off) || !F.isThere(x)) continue;
       const r = realOrAbsolute(x);
       if (root.shows(r) || root.shows(x) || underAny(r, seen) || underAny(r, off) || homes.some(h => P.startsWith(h, x) || P.startsWith(h, r))) continue;
@@ -308,7 +311,13 @@ async function namesDiffer(workspace: string): Promise<boolean> {
 /** The type of the volume that holds `path`, from mount's listing (DEVICE on FOLDER (TYPE, ...)); null when it isn't in it. */
 export function volumeType(listing: string, path: string): string | null {
   let at = "", type: string | null = null;
-  for (const m of listing.matchAll(/^.*? on (\/.*) \((\w+)[^()]*\)$/gm)) if (P.startsWith(path, m[1]!) && m[1]!.length >= at.length) [at, type] = [m[1]!, m[2]!];
+  for (const line of listing.split("\n")) {
+    // The folder's name may hold " on " and brackets itself.
+    const on = line.indexOf(" on /"), open = line.lastIndexOf(" (");
+    if (on < 0 || open < on + 4 || !line.endsWith(")")) continue;
+    const folder = line.slice(on + 4, open);
+    if (P.startsWith(path, folder) && folder.length >= at.length) [at, type] = [folder, line.slice(open + 2, -1).split(",", 1)[0]!];
+  }
   return type;
 }
 /** The user's own temp folder on macOS, which the system names whatever TMPDIR says. */
