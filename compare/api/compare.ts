@@ -242,7 +242,7 @@ const CALLS: Record<string, Record<string, Make>> = {
   code: {
     code: () => !chance(4) ? [JSON.stringify(g.of([
       { op: "rename", path: "a.fake", symbol: "foo", newName: "bar" }, { op: "rename", path: "Widget.fake", symbol: "Widget", newName: "Gadget" }, { op: "rename", path: "src/b.fake", line: 1, column: 1, newName: "bar" },
-      { op: "organizeImports", path: "src/b.fake" }, { op: "actions", path: "q.fake", line: 1 }, { op: "actions", path: "q.fake", line: 1 }, ...[1, 2, 3, 4, 5, 6].map(n => ({ op: "apply", id: "a" + n }))]))] : [request({ op: () => g.of(["rename", "rename", "rename", "organizeImports", "nope"]), path: () => g.of(["a.fake", "a.fake", "src/b.fake", "a.txt", "../x.fake", ".env", "no.fake", "mount/m.fake"]), symbol: () => g.of(["foo", "nope"]),
+      { op: "organizeImports", path: "src/b.fake" }, { op: "actions", path: "q.fake", line: 1 }, { op: "actions", path: "q.fake", line: 1 }, ...[1, 2, 3, 3, 4, 5, 6].map(n => ({ op: "apply", id: "a" + n }))]))] : [request({ op: () => g.of(["rename", "rename", "rename", "organizeImports", "nope"]), path: () => g.of(["a.fake", "a.fake", "src/b.fake", "a.txt", "../x.fake", ".env", "no.fake", "mount/m.fake"]), symbol: () => g.of(["foo", "nope"]),
       newName: () => g.of(["bar", "foo", "", "ba$r"]), line: () => 1 + g.below(3), column: () => 1 + g.below(7), only: () => "quickfix", id: () => "a1", endLine: () => 2 }, chance(3) ? ["op", "path", "newName", "line", "column"] : ["op", "path", "newName", "symbol"])],
     writeFile: () => [g.of(["a.fake", "src/b.fake", "new.fake"]), g.of(["def foo\nfoo()\n", "foo()\n", "import b\nimport a\n\ndef foo\n", "bar\n"])], moveFile: () => ["src/b.fake", "src/c.fake"],
   },
@@ -290,7 +290,7 @@ async function sessions(kind: string, n: number): Promise<void> {
   const calls = CALLS[kind]!, names = Object.keys(calls);
   for (let i = 0; i < Math.ceil(n * k); i++) {
     const has = ["checkpoints", "git", "builds", "http", "subagents", "planning", "mcp"].filter(h => h === "git" ? kind === "git" || kind === "services" && chance(8) : h === "checkpoints" ? !chance(4) : kind === "services" && !chance(8));
-    const args = ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), ...chance(4) ? ["--rename-files"] : [], ...chance(6) ? ["--empty-rename"] : []];
+    const args = ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), ...chance(4) ? ["--rename-files"] : [], ...chance(3) ? ["--two-edits"] : [], ...chance(6) ? ["--empty-rename"] : []];
     const q: Session = {
       kind, base, agent: g.of(["main", "main", "main", "sub-1", "plugin-p"]), home: kind === "files" && chance(6) ? "ws/home" : "home", make: world(kind), mounts: chance(2) ? ["mount"] : [], deny: chance(2) ? ["vault/"] : [],
       gate: some(1 + g.below(5), () => ({ allow: !chance(5), ...chance(4) && { by: g.of(["terminal", "browser"]) }, ...chance(kind === "git" ? 1e9 : 5) && { then: swap() } })),

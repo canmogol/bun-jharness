@@ -28,6 +28,23 @@ final class Sessions {
                 + Answers.text(e.plan());
     }
 
+    /** Writes a plan, as the host does, and tells the server. */
+    static void apply(LanguageServers l, CodeEdits.Edit e, WorkspaceEdits.Plan p) {
+        try {
+            for (WorkspaceEdits.FileChange c : p.changes()) {
+                if (c.after() == null) {
+                    Files.delete(c.path());
+                } else {
+                    Files.createDirectories(c.path().getParent());
+                    Files.writeString(c.path(), c.after());
+                }
+            }
+        } catch (java.io.IOException x) {
+            throw new java.io.UncheckedIOException(x);
+        }
+        l.code().applied(e, p);
+    }
+
     static Integer number(JsonNode q, String name) {
         return q.hasNonNull(name) ? q.get(name).asInt() : null;
     }
@@ -62,11 +79,18 @@ final class Sessions {
                         bus.publish(main, "file.changed", Json.object().put("path", file).put("diff", ""));
                         yield l.afterStep(main, 1, () -> false);
                     }
-                    case "rename" -> text(l.code().rename(
+                    case "rename" -> {
+                        CodeEdits.Edit e = l.code().rename(
                             f, number(s, "line"), number(s, "column"), s.path("symbol").asText(null), s.get("to").asText(),
                             w -> new CodeEdits.Uses(
                                     java.util.stream.StreamSupport.stream(s.get("uses").spliterator(), false).map(u -> ws.resolve(u.asText())).toList(),
-                                    List.of(), s.get("complete").asBoolean(), List.of())));
+                                    List.of(), s.get("complete").asBoolean(), List.of()));
+                        if (s.get("apply").asBoolean()) {
+                            apply(l, e, e.plan());
+                            Thread.sleep(400); // what the server then says of the files is there before the next step
+                        }
+                        yield text(e);
+                    }
                     case "imports" -> text(l.code().organizeImports(f));
                     case "actions" -> {
                         StringBuilder all = new StringBuilder();
@@ -80,13 +104,19 @@ final class Sessions {
                                 }
                                 CodeEdits.CommandResult c = l.code().runCommand(e, w -> {
                                     try {
-                                        String planned = Answers.text(l.code().plan(e, w));
+                                        WorkspaceEdits.Plan p = l.code().plan(e, w);
+                                        String planned = Answers.text(p);
                                         all.append("\nasked ").append(planned);
+                                        // The others stay as they are, so that the actions after them aren't stale.
+                                        if (e.commandName().equals("fake.both")) {
+                                            apply(l, e, p);
+                                        }
                                         return Json.object().put("applied", true);
                                     } catch (WorkspaceEdits.Refused no) {
                                         return LspConnection.refusedEdit(no.getMessage());
                                     }
                                 });
+                                Thread.sleep(e.commandName().equals("fake.both") ? 400 : 0);
                                 return text(e) + "|" + c.applyEdits() + "|" + c.result();
                             });
                             all.append("\n").append(done);

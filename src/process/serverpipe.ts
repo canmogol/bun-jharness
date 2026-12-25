@@ -29,11 +29,14 @@ export interface Line {
   readonly tooLong: boolean;
   /** Whether it had an end, and not only the stream. */
   readonly ended: boolean;
+  /** When its first byte came, with whatever else was in the same piece; by performance.now(). */
+  readonly at: number;
 }
 /** Reads a stream by lines or by length; no more is taken from it than is read. */
 export class Input {
   readonly #next: () => Promise<Uint8Array | null>;
   #piece: Buffer = Buffer.alloc(0);
+  #cameAt = 0;
   readonly #breath = new Breath();
   /** @param next gives the next bytes, or null at the end */
   constructor(next: () => Promise<Uint8Array | null>) { this.#next = next; }
@@ -48,6 +51,7 @@ export class Input {
       const b = await this.#next();
       if (b === null) return false;
       this.#piece = Buffer.from(b.buffer, b.byteOffset, b.length);
+      this.#cameAt = performance.now();
     }
     return true;
   }
@@ -56,16 +60,16 @@ export class Input {
    * that sends megabytes without a line end can't fill the memory (spec 163); with `giveUp` its end isn't looked for.
    */
   async line(max: number, giveUp = false): Promise<Line | null> {
-    let all: Gathered | null = null, tooLong = false;
+    let all: Gathered | null = null, tooLong = false, at = 0;
     while (await this.#more()) {
       const lf = this.#piece.indexOf(10), part = lf < 0 ? this.#piece : this.#piece.subarray(0, lf);
-      all ??= new Gathered();
+      if (all === null) { all = new Gathered(); at = this.#cameAt; }
       if (!tooLong && all.size + part.length > max) { tooLong = true; all = new Gathered(); }
       if (!tooLong) all.add(part);
       this.#piece = this.#piece.subarray(lf < 0 ? this.#piece.length : lf + 1);
-      if (lf >= 0 || tooLong && giveUp) return { bytes: all.bytes, tooLong, ended: lf >= 0 };
+      if (lf >= 0 || tooLong && giveUp) return { bytes: all.bytes, tooLong, ended: lf >= 0, at };
     }
-    return all && { bytes: all.bytes, tooLong, ended: false };
+    return all && { bytes: all.bytes, tooLong, ended: false, at };
   }
   /** The next `n` bytes; fewer only at the end of the stream. */
   async take(n: number): Promise<Buffer> {
@@ -130,12 +134,16 @@ export class Peer {
     this.#length = framing === "length";
   }
 
-  /** Settles when the server's pipe has taken it; fails with a ConnError. */
-  send(m: Fields, wanted: () => boolean = () => true): Promise<void> {
+  /**
+   * Settles when the server's pipe has taken it; fails with a ConnError.
+   * @param message asked for when it is its turn: null for one that nobody wants any more
+   */
+  send(message: () => Fields | null): Promise<void> {
     // Asked only now: what was on its way when the server's output ended still goes to it.
     if (this.closed !== null) return Promise.reject(new ConnError(this.closed));
     return this.#sending.run(async () => {
-      if (!wanted()) return;
+      const m = message();
+      if (m === null) return;
       const parts = await inSlices(framed({ jsonrpc: "2.0", ...m }, this.#length));
       try {
         // Small parts go in one write, as most messages are one.
@@ -147,8 +155,11 @@ export class Peer {
     const r = Promise.withResolvers<Answer>();
     r.promise.catch(() => {}); // for one that was dropped
     this.#waiting.set(id, r);
-    this.send({ id, method, params }, () => this.#waiting.get(id) === r).catch((e: unknown) => { this.#waiting.delete(id); r.reject(e); });
-    return { answer: r.promise, drop: () => { this.#waiting.delete(id); } };
+    // Let go of with the call: a server that reads nothing would keep the arguments of every one.
+    let message: Fields | null = { id, method, params };
+    const drop = (): void => { this.#waiting.delete(id); message = null; };
+    this.send(() => message).catch((e: unknown) => { drop(); r.reject(e); });
+    return { answer: r.promise, drop };
   }
   /** Gives an answer to the request it is for, if there is one. */
   answered(message: Exact, size: number): void {
@@ -157,11 +168,11 @@ export class Peer {
     this.#waiting.delete(id!);
     r.resolve({ message, size });
   }
-  /** Answers a request of the server's. Await it before the next is read: it takes time only when the server doesn't read its answers. */
+  /** Answers a request of the server's; never fails. Await it before the next is read: it takes time only when the server doesn't read its answers. */
   reply(id: Exact, body: { result: unknown } | { error: Fields }): Promise<void> {
     this.#replies++;
     // Whoever reads from the server sees the end.
-    const sent = this.send({ id, ...body }).catch(() => {}).finally(() => { this.#replies--; });
+    const sent = this.send(() => ({ id, ...body })).catch(() => {}).finally(() => { this.#replies--; });
     return this.#replies > MAX_REPLIES ? sent : Promise.resolve();
   }
   /** Refuses an asked-for method. */

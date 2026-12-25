@@ -4,6 +4,8 @@ import * as P from "../events/paths.ts";
 import { asInt, asText, at, own, type Json } from "../process/serverjson.ts";
 
 export const MESSAGE_CHARS = 300;
+/** The most of a message that its first line is looked for in: one may have megabytes. */
+const MESSAGE_READ = 64 * 1024;
 /** The most of a source or a code that is shown. */
 const TAG_CHARS = 200;
 /** Spec 225: what to do when a Maven project misses something on this computer; the guide's section has the commands. */
@@ -30,7 +32,7 @@ export interface Diagnostic {
 }
 /** A message's first line, cut, with a mark where there was more. */
 export function firstLine(message: string): string {
-  let m = P.strip(message);
+  let m = P.strip(message.slice(0, MESSAGE_READ));
   const nl = m.indexOf("\n");
   if (nl >= 0) m = P.strip(m.slice(0, nl)) + " …";
   return m.length > MESSAGE_CHARS ? m.slice(0, MESSAGE_CHARS) + "…" : m;

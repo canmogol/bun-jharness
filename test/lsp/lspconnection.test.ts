@@ -6,7 +6,7 @@ import * as Usage from "../../src/lsp/processusage.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { reading } from "../../src/process/serverjson.ts";
 import { Input, type Sink } from "../../src/process/serverpipe.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { failure } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
 
@@ -113,8 +113,8 @@ describe("LspConnectionTest", () => {
     const large = pipe();
     let heard = 0, written = 0;
     const reads = new LspConnection(large.from, pipe().to, { notification: () => { heard++; }, closed: () => {} }, []);
-    const { longest } = await longestWait(async () => { await large.to.write(big); await until("it", () => heard > 0); });
-    expect(longest).toBeLessThan(80);
+    const { longest, took } = await longestWait(async () => { await large.to.write(big); await until("it", () => heard > 0); });
+    expect(longest).toBeLessThan(fair(took));
     reads.close();
     await large.to.end();
     const up = pipe(), stuck = new LspConnection(up.from, { write: () => { written++; return new Promise(() => {}); }, end: async () => {} },

@@ -131,7 +131,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | MCP: what is wrong with an answer that isn't HTTP | Java's words | JHarness's own client's | Another client |
 | MCP: the end of the session while a server starts | It goes on until its time limit | It ends at once | No process is left behind |
 | A language server with `network: true` that sends the proxy's password back | Shown | `***` | Security: an MCP server's was hidden already |
-| A language server that publishes without end | Every diagnostic is kept | 10,000 for a file, and of files that aren't open the latest 10,000 files or 100,000 diagnostics at most; a source or a code has 200 characters | Nothing may fill the memory |
+| A language server that publishes without end | Every diagnostic is kept | 10,000 for a file, and of files that aren't open the latest 10,000 files or 100,000 diagnostics at most; a message is read to its first 64 KB, a source or a code has 200 characters | Nothing may fill the memory |
 | A language server that asks by itself to edit files, again and again | `code.refused` each time | For its first 100 | Nothing may fill the log |
 | A language server that asks for more than 10 edits during a command | The later ones are refused in their turn | At once | They needn't wait in memory while the user is asked |
 | `api.code`: a URI over 12 KB from a server, or a path over 4,096 bytes | Looked at, however long that takes | Refused: "isn't a file: URI", "File name too long" | One thread; there is no such file |
@@ -145,4 +145,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `api.tool`: the tool's file is loaded anew while the question waits | The new one runs | Refused | The user approved something else |
 | `api.git` `pr`: the remote or the branch changes between the question's text and the request | The request goes to the new one | The request is the very one that the question shows | The same |
 | `api.deleteFolder`: a folder with names that aren't valid Unicode | Deleted | Refused | As for file names |
-| Errors of the file system that no check foresaw, such as an unreadable folder | Java's name for them and its words | The same names where the same call failed, else the system's words | Another runtime |
+| Errors of the file system that no check foresaw, such as an unreadable folder | Java's name for them and its words, or `null` for a folder that isn't empty any more | The same names where the same call failed, else the system's words | Another runtime |
+| `api.editFile`, `api.moveFile`, `api.code`: another agent or program writes the file in the moment between its reading and its writing | Overwritten | Refused: the file "changed meanwhile", or the target "already exists" | Agents take turns on one thread, so the moment is longer |
+| `api.code` actions: the diagnostics of one action; the lines when a name has many symbols in a file | All of them | The first 100; the first 20 and how many more | Neither the model nor one thread has use for a million |
+| `api.code`: a language server that doesn't take the text after an edit of its command within `request` | The command waits for ever | The edit stays applied, and the command's later ones are refused | They would be made for the text before, and garble the file |
+| `api.code`: a language server that sends another edit of the same file before it has the text that the one before left, without a version | Applied to the new text, whatever it was made for | Refused, and `code.refused` says so. With the right version, or for other files, it is applied | It would garble the file without a word |

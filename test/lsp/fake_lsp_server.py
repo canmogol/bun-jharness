@@ -17,7 +17,6 @@ Spec 180 adds rename, document symbols, code actions and commands:
   --extra PATH       a JSON list of extra documentChanges entries ("{root}" is the root URI) added to every rename,
                      and sent by the "fake.hostile" command
   --rename-files     a rename of NAME also renames NAME.fake to NEW.fake
-  --fix-all          "fake.fix" sends an edit for each ERROR in the line, one after the other's answer
   --organize-command organize imports is a command ("fake.organize") that sends workspace/applyEdit
   --edit-on-open     on the first didOpen, ask the client to apply an edit by itself (it must refuse)
   --unversioned      rename edits use the "changes" map, without versions
@@ -35,6 +34,17 @@ Spec 225, as real servers do:
   --empty-rename     a rename answers with an edit that changes nothing
   --project-error    on the first didOpen, publish an error for fake.root and never anything for the opened files
   --maven-error      with --project-error: the error is one of pom.xml, as jdtls words a plugin that isn't there
+
+The port's own:
+
+  --two-edits        the action "Import and fix" is a command ("fake.both") that sends two edits without versions: a line at the
+                     start, and once that is answered the fix, where the text it then has holds the first ERROR
+  --at-once          three actions are commands ("fake.pair") that send two edits in one write, without waiting for an answer: "Twice at
+                     once" for one file without versions, "Twice with versions" for the versions it then has, "Two files at once" for
+                     the file and other.fake. The second is always "ERROR" to "FIXED", made for the text before the first, but in
+                     "Twice with versions"
+  --tell NAME        the first didOpen gets a diagnostic with what the variable NAME holds
+  --many N           a code action with N empty diagnostics is offered first, and a file has N symbols named foo
 
 A rename changes every whole word equal to the one at the position, in every *.fake file below the root: the open
 documents' text, or the file on disk. "def NAME" lines are document symbols. A diagnostic's quick-fix replaces ERROR
@@ -54,7 +64,7 @@ opts = {}
 i = 0
 while i < len(args):
     a = args[i]
-    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap"):
+    if a in ("--slow-init", "--read", "--hog", "--extra", "--slow-rename", "--loads", "--write", "--log", "--swap", "--tell", "--many"):
         opts[a] = args[i + 1]
         i += 2
     else:
@@ -242,6 +252,8 @@ def rename(params):
 
 
 def symbols(params):
+    if "--many" in opts:
+        return [{"name": "foo"}] * int(opts["--many"])
     out = []
     for n, line in enumerate(text_of(params["textDocument"]["uri"]).split("\n")):
         m = re.match(r"\s*def (\w+)", line)
@@ -297,6 +309,14 @@ def code_actions(params):
                         "edit": fix_edit(uri, line)})
             out.append({"title": "Fix by command", "kind": "quickfix", "diagnostics": [d],
                         "command": {"title": "Fix by command", "command": "fake.fix", "arguments": [uri, line]}})
+            if "--at-once" in opts:
+                other = uri[: uri.rfind("/") + 1] + "other.fake"
+                for title, rest in (("Twice at once", [uri, False]), ("Twice with versions", [uri, True]), ("Two files at once", [other, False])):
+                    out.append({"title": title, "command": "fake.pair", "arguments": [uri] + rest})
+            if "--two-edits" in opts:
+                out.append({"title": "Import and fix", "command": "fake.both", "arguments": [uri]})
+    if "--many" in opts:
+        out.insert(0, {"title": "Many", "diagnostics": [{}] * int(opts["--many"])})
     out.append({"title": "Resolve me", "kind": "quickfix", "data": {"uri": uri}})
     out.append({"title": "Hostile command", "command": "fake.hostile", "arguments": []})
     out.append({"title": "Not offered", "command": "fake.unlisted", "arguments": []})
@@ -322,17 +342,47 @@ def execute(m):
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"answers": answers}})
 
     if cmd == "fake.fix":
-        def fixed(result):
-            # Made from the text the client sent after it applied the edit before.
-            more = fix_edit(args[0], args[1]) if "--fix-all" in opts and result.get("applied") and len(answers) < 5 else None
-            if more:
-                answers.append(result)
-                apply_edit(more, fixed)
-            else:
-                done(result)
-        apply_edit(fix_edit(args[0], args[1]), fixed)
+        apply_edit(fix_edit(args[0], args[1]), done)
     elif cmd == "fake.organize":
         apply_edit(organize_edit(args[0]) or {"changes": {}}, done)
+    elif cmd == "fake.pair":
+        first, then, versioned = args
+        start = {"line": 0, "character": 0}
+        fix = fix_edit(then, [n for n, line in enumerate(text_of(then).split("\n")) if "ERROR" in line][0])["documentChanges"][0]["edits"]
+        line = {"range": {"start": start, "end": start}, "newText": "import x\n"}
+        pair = [{"changes": {first: [line]}}, {"changes": {then: fix}}]
+        if versioned:
+            for end in fix[0]["range"].values():
+                end["line"] += 1
+            v = versions[first]
+            pair = [{"documentChanges": [{"textDocument": {"uri": first, "version": v + n}, "edits": e}]} for n, e in enumerate([[line], fix])]
+
+        def answered(result):
+            answers.append(result)
+            if len(answers) == 2:
+                send({"jsonrpc": "2.0", "id": m["id"], "result": {"answers": answers}})
+
+        both = b""
+        for n, e in enumerate(pair):
+            pending["p%d" % n] = answered
+            body = json.dumps({"jsonrpc": "2.0", "id": "p%d" % n, "method": "workspace/applyEdit", "params": {"edit": e}}).encode()
+            both += b"Content-Length: %d\r\n\r\n" % len(body) + body
+        with lock:
+            out.write(both)
+            out.flush()
+    elif cmd == "fake.both":
+        start = {"line": 0, "character": 0}
+
+        def second(result):
+            answers.append(result)
+            fix = {}
+            for n, line in enumerate(text_of(args[0]).split("\n")):
+                c = line.find("ERROR")
+                if c >= 0 and not fix:
+                    fix = {args[0]: [{"range": {"start": {"line": n, "character": c}, "end": {"line": n, "character": c + 5}}, "newText": "FIXED"}]}
+            apply_edit({"changes": fix}, done)
+
+        apply_edit({"changes": {args[0]: [{"range": {"start": start, "end": start}, "newText": "import x\n"}]}}, second)
     elif cmd == "fake.hostile":
         apply_edit({"documentChanges": extra_changes()}, done)
     else:
@@ -345,6 +395,11 @@ edit_capabilities = {
     "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor", "source.organizeImports"], "resolveProvider": True},
     "executeCommandProvider": {"commands": ["fake.fix", "fake.organize", "fake.hostile"]},
 }
+
+if "--at-once" in opts:
+    edit_capabilities["executeCommandProvider"]["commands"].append("fake.pair")
+if "--two-edits" in opts:
+    edit_capabilities["executeCommandProvider"]["commands"].append("fake.both")
 
 while True:
     m = read()
@@ -407,6 +462,9 @@ while True:
                 got = "refused " + type(e).__name__
             extra = {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "severity": 2,
                      "message": "read " + got, "source": "fake"}
+        if "--tell" in opts and not opened[0]:
+            extra = {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "severity": 2,
+                     "message": opts["--tell"] + " is " + os.environ.get(opts["--tell"], "missing"), "source": "fake"}
         if "--write" in opts and not opened[0]:
             try:
                 with open(os.path.expandvars(opts["--write"]), "w") as f:

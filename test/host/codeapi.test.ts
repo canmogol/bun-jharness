@@ -157,17 +157,17 @@ describe("HostApiCodeTest", () => {
     expect(k.of("file.changed").length).toBe(1);
   });
   test("a command's second edit is made from the text that its first one left", async () => {
-    const k = await Kit.start({ args: ["--fix-all"] });
-    k.write("q.fake", "an ERROR and ERROR here\n");
+    const k = await Kit.start({ args: ["--two-edits"] });
+    k.write("q.fake", "an ERROR here\n");
     await k.edited("q.fake");
-    const id = await k.action("q.fake", "Fix by command"), { code } = k.lsp, applied = code.applied.bind(code), order: string[] = [];
+    const id = await k.action("q.fake", "Import and fix"), { code } = k.lsp, applied = code.applied.bind(code), order: string[] = [];
     // However long the server takes to get the new text, it is answered after that.
     code.applied = async (...a) => { await Bun.sleep(300); await applied(...a); order.push("applied"); };
     k.asked.ops.length = 0;
     k.onWrite = () => order.push("asked");
     expect((await k.ok({ op: "apply", id })).command.edits).toBe(2);
     expect(order).toEqual(["asked", "applied", "asked", "applied"]);
-    expect(k.read("q.fake")).toBe("an FIXED and FIXED here\n");
+    expect(k.read("q.fake")).toBe("import x\nan FIXED here\n");
   });
   /** AC-05: a command's applyEdit outside the workspace is refused and answered applied: false; a denied build runs nothing. */
   test("aHostileCommandsEditIsRefused", async () => {

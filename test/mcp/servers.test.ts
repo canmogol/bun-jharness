@@ -14,7 +14,7 @@ import { Cancel } from "../../src/process/cancel.ts";
 import { ProcessRunner } from "../../src/process/runner.ts";
 import * as Chaos from "../support/chaosserver.ts";
 import { cleanUp, dir, exists, file } from "../support/help.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { proxied } from "../support/proxied.ts";
 import { box, failure, main, policyOf, processesWith, sandbox } from "../support/sandbox.ts";
 import { TestProxy } from "../support/testproxy.ts";
@@ -86,6 +86,28 @@ describe("servers in the sandbox", () => {
     expect(m.servers.get("leak")!.error).toStartWith(`the server answered 1: http://jharness:***@127.0.0.1:${proxy.port}`);
   }), 60_000);
 
+  test("without the egress proxy no stdio server starts", async () => {
+    const b = box(), bus = new EventBus("s-mcp"), runner = new ProcessRunner(bus, () => main, 4000, await sandbox(policyOf(b)));
+    const m = await McpServers.start(parse({ a: python(b.ws) }), { runner, workspace: b.ws, home: b.home, secrets: () => null }, bus, () => main);
+    expect(m.servers.get("a")!.error).toBe("stdio servers need the egress proxy, and this session has none");
+    await m.close();
+  });
+
+  test("two reloads at once lose no server", () => session(async (s, start) => {
+    const m = await start({}), a = parse({ a: python(s.workspace) }), both = parse({ a: python(s.workspace), b: python(s.workspace) });
+    await Promise.all([m.reload(parse({}), a), m.reload(a, both)]);
+    expect([...m.servers.values()].map(x => [x.name, x.error])).toEqual([["a", null], ["b", null]]);
+  }), 60_000);
+
+  test("a server that starts as the session closes goes with it", () => session(async (s, start) => {
+    await start({ a: python(s.workspace) });
+    const m = await start({});
+    s.runner.beforeStart = () => { void m.close(); };
+    expect((await m.reload(parse({}), parse({ b: python(s.workspace, { args: ["-I", s.workspace + "/server.py", "as-b"] }) }))).get("b")!.error).toStartWith("the server closed the connection");
+    s.runner.beforeStart = () => {};
+    expect(await processesWith(s.workspace + "/server.py as-b")).toEqual([]);
+  }), 60_000);
+
   test("closing ends a start that is under way", async () => {
     let m!: McpServers;
     await session(async (s, start, events) => {
@@ -113,8 +135,8 @@ describe("hostile servers", () => {
       let say!: (b: Uint8Array) => void;
       const { client: c } = stdio((_, ends) => { say = ends.say; }, ["73519024", "tok-5f3a9c2e71"]), called = c.callTool("t", null, 60_000);
       while (!say) await Bun.sleep(1);
-      const { longest } = await longestWait(async () => { say(reply); await called; });
-      expect(longest, `shape ${i}`).toBeLessThan(80);
+      const { longest, took } = await longestWait(async () => { say(reply); await called; });
+      expect(longest, `shape ${i}`).toBeLessThan(fair(took));
     }
   }, 60_000);
 
@@ -125,9 +147,9 @@ describe("hostile servers", () => {
     // It never takes what is written, and would send for ever.
     const from = new ReadableStream<Uint8Array>({ pull(c) { pulled++; if (over) c.close(); else c.enqueue(ping.slice()); } }, { highWaterMark: 0 });
     const c = McpClient.stdio(from, { write() { written++; return new Promise(() => {}); }, end: async () => {} });
-    const { longest } = await longestWait(async () => expect(await fails(c.initialize(500))).toBe("McpException: initialize took longer than 0 s"));
+    const { longest, took } = await longestWait(async () => expect(await fails(c.initialize(500))).toBe("McpException: initialize took longer than 0 s"));
     over = true;
-    expect(longest).toBeLessThan(60);
+    expect(longest).toBeLessThan(fair(took));
     expect([written, pulled], "nothing more is read").toEqual([1, 1]);
     expect(process.memoryUsage().rss - before).toBeLessThan(100 * MB);
   });
@@ -136,9 +158,9 @@ describe("hostile servers", () => {
     const junk = Buffer.from('{"jsonrpc":"2.0","method":"x"}\n\n{}\n[\n'.repeat(2000));
     const from = new ReadableStream<Uint8Array>({ pull(c) { if (over) c.close(); else c.enqueue(junk.slice()); } });
     const c = McpClient.stdio(from, { write: async () => {}, end: async () => {} });
-    const { longest } = await longestWait(async () => expect(await fails(c.initialize(1000))).toBe("McpException: initialize took longer than 1 s"));
+    const { longest, took } = await longestWait(async () => expect(await fails(c.initialize(1000))).toBe("McpException: initialize took longer than 1 s"));
     over = true;
-    expect(longest).toBeLessThan(60);
+    expect(longest).toBeLessThan(fair(took));
   });
 
   test("a list of tools that never ends is given up", async () => {
@@ -169,6 +191,32 @@ describe("hostile servers", () => {
         expect(performance.now() - t0).toBeLessThan(5000);
       }
     } finally { await s.close(); }
+  });
+
+  test("Esc ends a start whose last message isn't taken, over pipes and HTTP", async () => {
+    let out!: ReadableStreamDefaultController<Uint8Array>, n = 0;
+    const init = `{"jsonrpc":"2.0","id":1,"result":${write(INFO)}}`, s = await Chaos.ChaosServer.start();
+    const piped = McpClient.stdio(new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
+      { write: () => { if (++n > 1) return new Promise(() => {}); out.enqueue(Buffer.from(init + "\n")); return Promise.resolve(); }, end: async () => {} });
+    try {
+      s.enqueue(Chaos.json(200, init), { kind: "silent", ms: 60_000 });
+      for (const c of [piped, McpClient.http(http(), s.url + "/mcp", null)]) {
+        const esc = new AbortController(), t0 = performance.now();
+        setTimeout(() => esc.abort(), 300);
+        expect(await Cancel.by(esc.signal, () => fails(c.initialize(20_000)))).toBe("McpException: interrupted");
+        expect(performance.now() - t0).toBeWithin(250, 5000);
+      }
+    } finally { await s.close(); }
+  }, 30_000);
+
+  test("a call that was given up before its turn isn't sent", async () => {
+    const sent: string[] = [], free = Promise.withResolvers<void>();
+    const c = McpClient.stdio(new ReadableStream<Uint8Array>(), { async write(b) { sent.push(Buffer.from(b).toString()); await free.promise; }, end: async () => {} });
+    const all = ["first", "second"].map(name => fails(c.callTool(name, {}, 200)));
+    await Promise.all(all);
+    free.resolve();
+    await fails(c.callTool("third", {}, 200));
+    expect(sent.map(m => /"name":"(\w+)"/.exec(m)![1])).toEqual(["first", "third"]);
   });
 
   test("a result comes back with its numbers and names as they were", async () => {

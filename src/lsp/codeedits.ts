@@ -7,7 +7,7 @@ import * as F from "../events/files.ts";
 import { writing, type Exact, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { Breath, inSlices, STEP } from "../events/slices.ts";
-import { asBool, asInt, asText, at, has, items, said, type Json } from "../process/serverjson.ts";
+import { asBool, asInt, asText, at, finding, has, items, said, type Json } from "../process/serverjson.ts";
 import { GET_MISSING, label, missesFromMaven, shortly } from "./diagnostics.ts";
 import { lineEnd, lineStarts, MAX_FILE, path, uri } from "./documents.ts";
 import type { LanguageServers, Located } from "./languageservers.ts";
@@ -20,7 +20,9 @@ export class Failed extends Error { constructor(message: string) { super(said(me
 
 /** The most actions one `actions` call lists, and the most ids kept. */
 const MAX_ACTIONS = 50, MAX_IDS = 200, MAX_NAME = 200;
-/** The most file names a rename's note lists, and of a file's symbols an error. */
+/** The most diagnostics that are shown of one action. */
+const MAX_SHOWN = 100;
+/** The most file names a rename's note lists, or lines of a name's symbols an error, and of a file's symbols an error. */
 const MAX_NOTED = 20, MAX_SYMBOLS = 30;
 /** How often a rename is asked again because its answer named files the server didn't have open. */
 const MAX_ASKED_AGAIN = 2;
@@ -179,12 +181,13 @@ export class CodeEdits {
       throw new Failed(label(config) + " doesn't list a file's symbols (documentSymbolProvider); give line and column instead");
     const r = await ask(srv, "textDocument/documentSymbol", { textDocument: { uri: uri(file) } }), names = new Set<string>();
     const found = await inSlices(symbols(r, file, symbol, names)), [start] = found;
-    if (start === undefined) {
+    // Not by its start, which a careless server may leave out.
+    if (found.length === 0) {
       const known = names.size === 0 ? "" : ` (its symbols: ${[...names].join(", ")})`;
       throw new Failed(`no symbol ${symbol} in ${rel}${known}; give line and column instead${loaded ? "" : this.#notLoaded(srv)}`);
     }
     if (found.length > 1) {
-      const lines = found.map(n => asInt(at(n, "line")) + 1).join(", ");
+      const lines = listed(found.slice(0, MAX_NOTED).map(n => String(asInt(at(n, "line")) + 1)), found.length);
       throw new Failed(`${symbol} names ${found.length} symbols in ${rel} (lines ${lines}); give line and column instead`);
     }
     // The name itself, at or after the symbol's start on its line (a range may start at a keyword).
@@ -210,17 +213,16 @@ export class CodeEdits {
     need(srv, "codeActionProvider", "code actions");
     const kinds = at(srv.capabilities, "codeActionProvider", "codeActionKinds");
     const offers = (k: string): boolean => want === k || want.startsWith(k + ".") || k.startsWith(want);
-    if (Array.isArray(kinds) && kinds.length > 0 && !kinds.some(k => offers(asText(k, ""))))
+    if (Array.isArray(kinds) && kinds.length > 0 && await inSlices(finding(kinds, k => offers(asText(k, "")))) === undefined)
       throw new Failed(`${label(config)} doesn't offer ${want} (its code action kinds: ${(await inSlices(writing(kinds))).join("")})`);
     const { text } = await synced(srv, file, rel), starts = await inSlices(lineStarts(text)), last = starts.length - 1;
     await srv.awaitLoaded(new Set([file]));
     const range = { start: { line: 0, character: 0 }, end: { line: last, character: text.length - starts[last]! } };
     const r = await ask(srv, "textDocument/codeAction", actionParams(file, range, [], want));
-    if (Array.isArray(r)) for (const a of r) {
-      const kind = asText(at(a, "kind"), "");
-      if (kind === want || kind.startsWith(want + ".")) return this.#fromAction("organizeImports", srv, await resolved(srv, a));
-    }
-    return edit("organizeImports", "organize imports in " + rel, NONE, undefined, srv);
+    const isIt = (kind: string): boolean => kind === want || kind.startsWith(want + ".");
+    const action = Array.isArray(r) ? await inSlices(finding(r, a => isIt(asText(at(a, "kind"), "")))) : undefined;
+    return action !== undefined ? this.#fromAction("organizeImports", srv, await resolved(srv, action))
+      : edit("organizeImports", "organize imports in " + rel, NONE, undefined, srv);
   }
 
   // ---- Code actions ----
@@ -249,15 +251,18 @@ export class CodeEdits {
       return b >= start.line && a <= end.line;
     });
     const r = await ask(srv, "textDocument/codeAction", actionParams(file, { start, end }, here, only)), all = Array.isArray(r) ? r : [];
+    const actions: Fields[] = [];
+    for (const a of all.slice(0, MAX_ACTIONS)) {
+      const command = at(a, "command"), bare = typeof command === "string", title = asText(at(a, "title"), "(untitled)");
+      actions.push({
+        id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : asText(at(a, "kind"), ""), preferred: asBool(at(a, "isPreferred")),
+        diagnostics: await inSlices(shown(items(at(a, "diagnostics")), MAX_SHOWN)), edit: !bare && has(a, "edit"), command: bare || command instanceof Map,
+        ...has(a, "disabled") && { disabled: asText(at(a, "disabled", "reason"), "disabled") },
+      });
+    }
     return {
-      server: config.name, path: rel, diagnostics: here.map(shortly), actions: all.slice(0, MAX_ACTIONS).map(a => {
-        const command = at(a, "command"), bare = typeof command === "string", title = asText(at(a, "title"), "(untitled)");
-        return {
-          id: this.#keep({ server: srv, file, text, action: a }), title, kind: bare ? "" : asText(at(a, "kind"), ""), preferred: asBool(at(a, "isPreferred")),
-          diagnostics: [...items(at(a, "diagnostics"))].map(shortly), edit: !bare && has(a, "edit"), command: bare || command instanceof Map,
-          ...has(a, "disabled") && { disabled: asText(at(a, "disabled", "reason"), "disabled") },
-        };
-      }), ...all.length > MAX_ACTIONS && { more: all.length - MAX_ACTIONS },
+      server: config.name, path: rel, diagnostics: await inSlices(shown(here, Infinity)), actions,
+      ...all.length > MAX_ACTIONS && { more: all.length - MAX_ACTIONS },
     };
   }
   #keep(s: Stored): string {
@@ -290,9 +295,9 @@ export class CodeEdits {
   /** A code action (or a bare command) as an edit: its `edit` planned, its `command` kept to run after. */
   async #fromAction(op: Edit["op"], srv: LspServer, a: Exact): Promise<Edit> {
     const title = asText(at(a, "title"), op), command = at(a, "command");
-    if (typeof command === "string") return edit(op, title, NONE, commandOf(srv, a), srv);
+    if (typeof command === "string") return edit(op, title, NONE, await commandOf(srv, a), srv);
     const p = await this.#plan(srv, at(a, "edit"));
-    return edit(op, title, p, command instanceof Map ? commandOf(srv, command) : undefined, srv);
+    return edit(op, title, p, command instanceof Map ? await commandOf(srv, command) : undefined, srv);
   }
 
   // ---- Commands and edits ----
@@ -326,20 +331,35 @@ export class CodeEdits {
       return p;
     } catch (e) { throw e instanceof Refused ? new Refused(e.message.replaceAll("languageServers.NAME.", () => `languageServers.${name}.`), name) : e; }
   }
-  /** After the host applied a plan: the server gets the new text of the files it checks or has open. It isn't waited for. */
-  applied(e: Edit, p: Plan): void {
-    const files = p.changes.map(c => c.path).filter(f => e.by.sent(f) !== null || this.#servers.checks(e.by.config, this.#servers.shown(f)));
-    if (files.length > 0) void e.by.sync(files);
+  /**
+   * After the host applied a plan: the server gets the new text of the files it checks or has open. Await it before a command's edit is
+   * answered: the command goes on with that text. It never fails, and ends after a request's longest wait: the edit is applied all the same,
+   * and the command's later ones are then refused.
+   */
+  async applied(e: Edit, p: Plan): Promise<void> {
+    const changed = p.changes.map(c => c.path), files = changed.filter(f => e.by.sent(f) !== null || this.#servers.checks(e.by.config, this.#servers.shown(f)));
+    if (changed.length > 0) await e.by.handOver(files, changed);
   }
 }
 
-const listed = (files: readonly string[]): string => files.slice(0, MAX_NOTED).join(", ")
-  + (files.length > MAX_NOTED ? ` and ${files.length - MAX_NOTED} more` : "");
+/** @param all how many there are, when these are only the first */
+const listed = (some: readonly string[], all = some.length): string => some.slice(0, MAX_NOTED).join(", ")
+  + (all > MAX_NOTED ? ` and ${all - MAX_NOTED} more` : "");
 const edit = (op: Edit["op"], title: string, p: Plan, command: Json, by: LspServer): Edit => {
   const commandName = command === undefined ? null : asText(at(command, "command"));
   const commandTitle = commandName === null ? null : asText(at(command, "title"), commandName);
   return { op, server: by.config.name, title, plan: p, unchanged: [], note: null, commandName, commandTitle, command, by };
 };
+/** At most so many diagnostics as an action's list has them. */
+function* shown(list: Iterable<Exact>, most: number): Generator<void, string[]> {
+  const out: string[] = [];
+  for (const d of list) {
+    if (out.length >= most) break;
+    out.push(shortly(d));
+    if (out.length % (STEP / 8) === 0) yield;
+  }
+  return out;
+}
 const truthy = (v: Json): boolean => v instanceof Map || asBool(v);
 function need(srv: LspServer, capability: string, what: string): void {
   if (!truthy(at(srv.capabilities, capability))) throw new Failed(`${label(srv.config)} doesn't offer ${what} (${capability})`);
@@ -367,11 +387,11 @@ async function resolved(srv: LspServer, a: Exact): Promise<Exact> {
   return r instanceof Map ? r : a;
 }
 /** A command the server offered, checked against the commands it says it runs. */
-function commandOf(srv: LspServer, c: Exact): Exact {
+async function commandOf(srv: LspServer, c: Exact): Promise<Exact> {
   const name = asText(at(c, "command"), ""), p = at(srv.capabilities, "executeCommandProvider"), list = at(p, "commands");
   if (name === "") throw new Failed("the action's command has no name");
   if (!(p instanceof Map)) throw new Failed(`${label(srv.config)} offered command ${name} but doesn't run commands (executeCommandProvider)`);
-  if (Array.isArray(list) && !list.some(n => asText(n) === name))
+  if (Array.isArray(list) && await inSlices(finding(list, n => asText(n) === name)) === undefined)
     throw new Failed(`${label(srv.config)} offered command ${name}, which isn't among the commands it runs`);
   return c;
 }

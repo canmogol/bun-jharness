@@ -1,18 +1,18 @@
 // A server's WorkspaceEdit becomes a plan of each file's text before and after, or is refused whole: outside the workspace, through a link,
 // a delete, a folder, an overwrite, a stale version or text, bad ranges, limits.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Edits } from "../../src/config/languageserversettings.ts";
 import { parseExact } from "../../src/events/json.ts";
 import { watchOpens } from "../../src/events/safefs.ts";
 import { path, uri } from "../../src/lsp/documents.ts";
 import type { Sent } from "../../src/lsp/lspserver.ts";
-import { fileOf, isCreated, plan as planning, read, Refused, type Plan } from "../../src/lsp/workspaceedits.ts";
+import { bytes, fileOf, isCreated, plan as planning, read, Refused, type Plan } from "../../src/lsp/workspaceedits.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { mkfifo } from "../support/files.ts";
 import { cleanUp, dir, file, MAC, temp } from "../support/help.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { swapper } from "../support/swapper.ts";
 import { settings } from "./help.ts";
 
@@ -223,6 +223,23 @@ describe("WorkspaceEditsTest", () => {
     }
   }, 30_000);
 
+  test("a file that grows while it is read isn't taken for its start", () => {
+    const f = file(join(ws, "log.txt"), "x".repeat(600 * KB)), reading = bytes(ws, f, 1 << 20);
+    expect(reading.next().done).toBeFalse();
+    appendFileSync(f, "more");
+    expect(() => { while (!reading.next().done); }).toThrow(f + " changed while it was read");
+  });
+
+  test("an edit that names too many files, or lists too many changes, is refused before they are read", async () => {
+    limits = { maxFiles: 1, maxEdits: 100, maxBytes: 64 * KB, request: 5000 };
+    for (let i = 0; i < 5; i++) file(join(ws, `n${i}.txt`));
+    const named = (n: number): string => documents(...Array.from({ length: n }, (_, i) => on(`n${i}.txt`, null)));
+    expect((await plan(named(4))).changes).toEqual([]);
+    await refused(named(5), "names more than 1 files (languageServers.NAME.editFiles)");
+    // Each of them would be refused for its own reason.
+    await refused(documents(...Array.from({ length: 101 }, () => '{"kind": "delete", "uri": "{ws}/a.txt"}')), "more than 100 changes");
+  });
+
   // gopls's version 0 for a file that isn't open counts as LSP's null, unless the text may be older.
   test("versionZeroOfAFileThatIsntOpenIsTheTextOnDisk", async () => {
     const zero = documents(on("b.txt", 0, edit(0, 0, 0, 3, "2"))), known = (f: string): Sent | null => open.get(f) ?? null;
@@ -259,10 +276,10 @@ describe("WorkspaceEditsTest", () => {
     const edits = Array.from({ length: 90_000 }, (_, i) => edit(2 * (90_000 - i), 5, 2 * (90_000 - i), 10, "text")), json = changes("large.txt", ...edits);
     const exact = parseExact(json.replaceAll("{ws}", uri(ws).slice(0, -1)));
     let p!: Plan;
-    const { longest, turns } = await longestWait(async () => { p = await planning(exact, { workspace: ws, sent: () => null, limits, deadline: Infinity }); });
+    const { longest, turns, took } = await longestWait(async () => { p = await planning(exact, { workspace: ws, sent: () => null, limits, deadline: Infinity }); });
     expect([p.edits, p.changes[0]!.after!.split("text").length]).toEqual([90_000, 90_001]);
     expect(turns).toBeGreaterThan(1);
-    expect(longest).toBeLessThan(80);
+    expect(longest).toBeLessThan(fair(took));
     const t0 = performance.now();
     await refused(changes("a/".repeat(4000) + "x", edit(0, 0, 0, 0, "")), "File name too long");
     await refused(changes("a/".repeat(1 << 20) + "x", edit(0, 0, 0, 0, "")), "isn't a file: URI");

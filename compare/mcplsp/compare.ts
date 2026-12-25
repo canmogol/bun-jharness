@@ -238,6 +238,11 @@ for (let i = 0; i < 2500 * k; i++) {
 
 // ---- Files, texts and positions ----
 
+/** Whether a URI's escaped bytes are UTF-8. */
+function isUtf8(u: string): boolean {
+  try { for (const e of u.match(/(?:%[0-9a-f]{2})+/gi) ?? []) decodeURIComponent(e); return true; }
+  catch { return false; }
+}
 const PARTS = ["a", "b.java", "é", "日本", "😀", " ", "%", "%25", "%2F", "#", "?", "[x]", "a;b", "a:b", "@&=+$,!~*'()-_.", "..", ".", "", "\\", "\"", "<>",
   "^`{|}", "\x7f", "\u00a0", "e\u0301", "C", "\n"];
 for (let i = 0; i < 4000 * k; i++) {
@@ -248,7 +253,8 @@ for (let i = 0; i < 4000 * k; i++) {
       + (g.below(10) ? "" : g.of(["#f", "?q", "/"]));
   // A name that isn't text is refused here, and a byte that isn't ASCII in the short form is replaced there.
   // One that ends with two slashes, or an escaped one, keeps one there, and names the same file.
-  if (!/(%2F|\/)(%2F|\/)$|%2F$/i.test(u)) await ask({ kind: "path", text: u }, () => String(path(u)));
+  // One whose bytes aren't UTF-8 is refused here (product/differences.md).
+  if (!/(%2F|\/)(%2F|\/)$|%2F$/i.test(u) && isUtf8(u)) await ask({ kind: "path", text: u }, () => String(path(u)));
 }
 {
   const own = { languageServers: { ada: { command: "x", files: ["src/**/*.ada", "*.{adb,ads}", "[a-c]?.x"] },
@@ -358,7 +364,16 @@ const shownPlan = (p: Plan): string => `edits ${p.edits}` + p.changes.map(c =>
 
 const shownEdit = (e: Edit): string =>
   `${e.op}|${e.server}|${e.title}|${e.commandName}|${e.commandTitle}|[${e.unchanged.join(", ")}]|${e.note}|${shownPlan(e.plan)}`;
-type Step = { do: string; file?: string; text?: string; line?: number | null; column?: number | null; endLine?: number | null; endColumn?: number | null; symbol?: string | null; to?: string; uses?: string[]; complete?: boolean };
+type Step = { do: string; file?: string; text?: string; line?: number | null; column?: number | null; endLine?: number | null; endColumn?: number | null; symbol?: string | null; to?: string; uses?: string[]; complete?: boolean; apply?: boolean };
+/** Writes a plan, as the host does, and tells the server. */
+async function apply(l: LanguageServers, e: Edit, p: Plan): Promise<void> {
+  for (const c of p.changes) {
+    if (c.after === null) { rmSync(c.path); continue; }
+    mkdirSync(P.parent(c.path)!, { recursive: true });
+    writeFileSync(c.path, utf8(c.after));
+  }
+  await l.code.applied(e, p);
+}
 const FAKE = ["a.fake", "src/b.fake", "src/é c.fake"], TEXTS = ["def foo\nfoo()\n", "import b\nimport a\n\ndef foo\nERROR foo\n", "x = foo + food\nWARN\n",
   "BREAKS z.fake\ndef foo\ndef bar\n", "ERROR\r\nERROR two\nWARN\n", "é foo 😀 foo\n"];
 const optional = (n: number): number | null => g.below(3) ? null : 1 + g.below(n);
@@ -387,8 +402,15 @@ async function run(q: { base: string; settings: string; steps: Step[] }): Promis
             writeFileSync(f, s.text!);
             bus.publish(who, "file.changed", { path: s.file!, diff: "" });
             return l.afterStep(who, 1);
-          case "rename": return shownEdit(await l.code.rename(f, s, s.to!,
-            () => ({ project: s.uses!.map(x => join(ws, x)), others: [], complete: s.complete! })));
+          case "rename": {
+            const e = await l.code.rename(f, s, s.to!,
+            () => ({ project: s.uses!.map(x => join(ws, x)), others: [], complete: s.complete! }));
+            if (s.apply) {
+              await apply(l, e, e.plan);
+              await Bun.sleep(400); // what the server then says of the files is there before the next step
+            }
+            return shownEdit(e);
+          }
           case "imports": return shownEdit(await l.code.organizeImports(f));
           case "actions": {
             const a = await l.code.actions(f, s.line!, s.column, s.endLine, s.endColumn);
@@ -398,9 +420,16 @@ async function run(q: { base: string; settings: string; steps: Step[] }): Promis
                 const e = await l.code.action(id);
                 if (e.commandName === null) return shownEdit(e);
                 const c = await l.code.runCommand(e, async w => {
-                  try { said += "\nasked " + shownPlan(await l.code.plan(e, w)); return { applied: true }; }
+                  try {
+                    const p = await l.code.plan(e, w);
+                    said += "\nasked " + shownPlan(p);
+                    // The others stay as they are, so that the actions after them aren't stale.
+                    if (e.commandName === "fake.both") await apply(l, e, p);
+                    return { applied: true };
+                  }
                   catch (no) { if (no instanceof Refused) return refusedEdit(no.message); throw no; }
                 });
+                await Bun.sleep(e.commandName === "fake.both" ? 400 : 0);
                 return `${shownEdit(e)}|${c.applyEdits}|${c.result}`;
               });
               said += "\n" + done;
@@ -430,6 +459,7 @@ for (let i = 0; i < 10 * k; i++) {
   writeFileSync(join(template, "ws/extra.json"), extra);
   const ws = join(base, "ws"), options = some(["--zero", "--signatures", "--unversioned", "--organize-command", "--rename-files", "--edit-on-open",
     "--empty-rename", "--no-edits"], 0, 2);
+  if (g.below(4)) options.push("--two-edits");
   const settings = write({ languageServers: { fake: {
     command: "python3", args: ["-I", join(ws, "recording.py"), join(ws, "got.log"), join(ws, "fake.py"), "--extra", join(ws, "extra.json"), ...options],
       files: ["*.fake"], settle: "300ms", wait: "10s",
@@ -441,11 +471,12 @@ for (let i = 0; i < 10 * k; i++) {
     switch (g.below(6)) {
       case 0: case 1: return { do: "write", file, text: g.of(TEXTS) };
       case 2: case 3: return { do: "rename", file, to: g.of(["bar", "a\nb", "é"]), uses: some([...FAKE, "src/secret.fake", "none.fake"], 0, 4),
-        complete: g.below(3) > 0, ...g.below(2) ? { symbol: g.of(["foo", "bar", "no"]) } : { line: 1 + g.below(4), column: 1 + g.below(6) } };
+        complete: g.below(3) > 0, apply: g.below(3) > 0, ...g.below(2) ? { symbol: g.of(["foo", "bar", "no"]) } : { line: 1 + g.below(4), column: 1 + g.below(6) } };
       case 4: return { do: "imports", file };
       default: return { do: "actions", file, line: 1 + g.below(4), column: optional(6), endLine: optional(4), endColumn: optional(6) };
     }
-  }), { do: "describe" }];
+    // An error there for sure, whose actions have commands with one edit and with two.
+  }), { do: "write", file: FAKE[0]!, text: TEXTS[1]! }, { do: "actions", file: FAKE[0]!, line: 5 }, { do: "describe" }];
   const q = { kind: "session", base, settings, steps };
   fresh();
   await Bun.sleep(300); // file times are compared with the server's start
