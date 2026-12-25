@@ -87,6 +87,18 @@ const at: Calls = MAC ? {
   list: dir => macAt.list(macAt.open(dir, ".", O.DIRECTORY | ALWAYS)),
 } : LINUX;
 
+let shown = MAC;
+/**
+ * Refuses to go on where /proc/self/fd/N isn't what descriptor N is open on: without /proc, or with another one mounted there, every
+ * name would seem to be missing. Looked at once, for the first folder opened.
+ */
+function needProc(fd: number): void {
+  if (shown) return;
+  try { shown = attributesOf(fs.statSync(`/proc/self/fd/${fd}`, { bigint: true })).key === ofDescriptor(fd).key; }
+  catch { /* it isn't there */ }
+  if (!shown) throw new FileError("ENOSYS", "/proc doesn't show this program's open files, so no file can be opened safely; mount /proc");
+}
+
 let watch: (() => void) | null = null;
 /** For tests: runs right before each open of a name that was looked at, so that a test can swap something in there; null to stop. */
 export const watchOpens = (w: (() => void) | null): void => { watch = w; };
@@ -145,7 +157,7 @@ export class Folder implements Disposable {
     let fd: number;
     try { fd = fs.openSync(root, O.DIRECTORY | ALWAYS); }
     catch (e) { throw folderFailed(root, e); }
-    return new Folder(fd);
+    return checked(fd, () => { needProc(fd); return new Folder(fd); });
   }
 
   /** The folder `name` in this one. Its type is read first, so that anything else there (a link, a file, a FIFO) is refused without an open. */
@@ -243,34 +255,29 @@ export class Folder implements Disposable {
     });
   }
 
-  /** Removes `name` and all it holds, as far as it can; whether it is gone. */
-  *#deletingAll(name: Name): Generator<void, boolean> {
-    yield;
+  /** Removes `name` when it isn't a folder: whether it is gone. A folder is opened and returned, to be emptied first. */
+  #deleteOrEnter(name: Name): boolean | Folder {
     try {
-      if (!attributesOf(at.stat(this.fd, name)).isFolder) {
-        at.remove(this.fd, name, false);
-        return true;
-      }
-      // A folder whose name isn't text can't be opened by it safely, so it stays.
-      if (typeof name !== "string") return false;
-      let all = true;
-      try {
-        using f = this.folder(name);
-        // What a read-only folder of the user's holds (a Go module cache's) can't be deleted before.
-        if (!(f.attributes().mode & 0o200)) fs.fchmodSync(f.fd, 0o700);
-        // Read whole before the first delete, which some file systems' listings don't bear.
-        for (const n of at.list(f.fd)) all = (yield* f.#deletingAll(n)) && all;
-      } catch (e) {
-        if (code(e) !== "ENOTDIR" && !(e instanceof NotTheFileChecked)) throw e;
+      if (attributesOf(at.stat(this.fd, name)).isFolder) {
+        // A folder whose name isn't text can't be opened by it safely, so it stays.
+        if (typeof name !== "string") return false;
+        try { return this.folder(name); }
         // Swapped since it was looked at: what has the name now is a link or a file, or stays.
-        at.remove(this.fd, name, false);
-        return true;
+        catch (e) { if (code(e) !== "ENOTDIR" && !(e instanceof NotTheFileChecked)) throw e; }
       }
-      if (all) at.remove(this.fd, name, true);
-      return all;
+      at.remove(this.fd, name, false);
+      return true;
+    } catch (e) { return goneFor(e); }
+  }
+  /** Every name in it, read whole before the first is deleted, which some file systems' listings don't bear; null when it can't be read. */
+  #namesToDelete(): Name[] | null {
+    try {
+      // What a read-only folder of the user's holds (a Go module cache's) can't be deleted before.
+      if (!(this.attributes().mode & 0o200)) fs.fchmodSync(this.fd, 0o700);
+      return at.list(this.fd);
     } catch (e) {
       if (code(e) === "") throw e;
-      return code(e) === "ENOENT";
+      return null;
     }
   }
   /**
@@ -279,16 +286,42 @@ export class Folder implements Disposable {
    * sends nothing elsewhere: the link itself is removed. Pauses between names: run it with `inSlices`, or `atOnce` at the end.
    */
   static *deletingTree(root: string): Generator<void, boolean> {
-    const cut = root.lastIndexOf("/"), name = root.slice(cut + 1);
-    if (cut < 0 || name === "" || name === "." || name === "..") return false;
+    const cut = root.lastIndexOf("/"), top = root.slice(cut + 1);
+    if (cut < 0 || top === "" || top === "." || top === "..") return false;
+    /** The folders being emptied, each in the one before it: a tree may be deeper than calls can nest. */
+    const open: { folder: Folder; name: string; names: Name[]; all: boolean }[] = [];
     try {
-      using above = Folder.open(root.slice(0, cut) || "/");
-      return yield* above.#deletingAll(name);
+      open.push({ folder: Folder.open(root.slice(0, cut) || "/"), name: "", names: [top], all: true });
+      for (;;) {
+        yield;
+        const here = open.at(-1)!, name = here.names.pop();
+        if (name !== undefined) {
+          const got = here.folder.#deleteOrEnter(name);
+          if (got instanceof Folder) {
+            const names = got.#namesToDelete();
+            open.push({ folder: got, name: name as string, names: names ?? [], all: names !== null });
+          } else if (!got) here.all = false;
+          continue;
+        }
+        if (open.length === 1) return here.all;
+        open.pop();
+        here.folder.close();
+        const above = open.at(-1)!;
+        try {
+          if (here.all) at.remove(above.folder.fd, here.name, true);
+          else above.all = false;
+        } catch (e) { if (!goneFor(e)) above.all = false; }
+      }
     } catch (e) {
       if (code(e) === "") throw e;
       return fs.lstatSync(root, { throwIfNoEntry: false }) === undefined;
-    }
+    } finally { for (const { folder } of open) folder.close(); }
   }
+}
+/** Whether a failed delete says that the name is gone already. */
+function goneFor(e: unknown): boolean {
+  if (code(e) === "") throw e;
+  return code(e) === "ENOENT";
 }
 
 /** Up to `max` bytes from `at`. */
@@ -313,6 +346,7 @@ export function place(path: string): number {
   let fd = fs.openSync("/", O_PATH | O.DIRECTORY);
   const names = path.split("/").slice(1);
   try {
+    needProc(fd);
     names.forEach((name, i) => {
       let next: number;
       try { next = LINUX.open(fd, name, O_PATH | O.DIRECTORY); }

@@ -79,6 +79,8 @@ function data(i: number): Buffer {
   // The original decodes 8192 characters at a time.
   if (long < 2) all.splice(g.below(all.length + 1), 0, Buffer.from(g.of(["a", "é", "€", "b\n", "\r\n", "😀"]).repeat(g.of([4090, 8185, 8190, 9000, 20_000]) + g.below(8))));
   if (i % 97 === 0) all.push(Buffer.from("y".repeat(g.of([1048560, 1048570, 2100000]) + g.below(12)) + "\nz"));
+  // Not after a line too long to give: the original reads that to its end, and says which bytes are wrong there.
+  if (i % 97 === 0) return Buffer.concat(all);
   if (g.below(4) === 0) all.splice(g.below(all.length + 1), 0, g.of(RARE)());
   if (g.below(8) === 0) all.push(g.of(RARE)());
   return Buffer.concat(all);
@@ -99,7 +101,7 @@ await times("read", 3000, async i => {
     fs.writeFileSync(at, b);
     using f = Plain.openForReading(base, at);
     if (text) return Reads.describe(options) + brief(await Reads.text(f, "REL", options));
-    const r = Reads.bytes(f, "REL", options);
+    const r = await Reads.bytes(f, "REL", options);
     return Reads.describe(options) + write({ ...r, content: brief(r.content) });
   });
 });

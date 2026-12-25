@@ -1,19 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_LINE_CHARS, MAX_LINES, unified, unifying } from "../../src/host/diffs.ts";
 import { atOnce } from "../../src/events/slices.ts";
+import { longestWait } from "../support/holds.ts";
 
 const NL = "\\ No newline at end of file";
 const lines = (n: number, line: (i: number) => string): string => Array.from({ length: n }, (_, i) => line(i) + "\n").join("");
-/** The longest that anything else on the thread had to wait while `work` ran, in milliseconds. */
-async function longestWait(work: () => Promise<unknown>): Promise<number> {
-  let last = performance.now(), longest = 0, going = true;
-  const tick = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (going) setImmediate(tick); };
-  setImmediate(tick);
-  await work();
-  going = false;
-  return Math.max(longest, performance.now() - last);
-}
-
 // Spec 124 AC-02: diffs count lines as git does; a final newline ends the last line instead of adding an empty one.
 describe("DiffsTest", () => {
   test("aNewOneLineFileIsOneLine", async () => {
@@ -75,7 +66,11 @@ describe("unified", () => {
     ["ten megabytes", lines(200_000, i => "a line of some length, here " + i), lines(200_000, i => "a line of some length, here " + (i % 97 === 0 ? -i : i))],
   ];
   // The limit is about 20 ms; other tests and the garbage collector take some of the time too.
-  test.each(worst)("leaves the thread free: %s", async (_, a, b) => { expect(await longestWait(() => unified("f", a, b))).toBeLessThan(100); }, 60_000);
+  test.each(worst)("leaves the thread free: %s", async (_, a, b) => {
+    const { longest, turns } = await longestWait(() => unified("f", a, b));
+    expect(turns).toBeGreaterThan(1);
+    expect(longest).toBeLessThan(100);
+  }, 60_000);
   test("in slices or at once, the text is the same", async () => {
     for (const [, a, b] of worst.slice(0, 2)) expect(await unified("f", a, b)).toBe(atOnce(unifying("f", a, b)));
   });

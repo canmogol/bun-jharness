@@ -21,7 +21,8 @@ const UNTERMINATED = "\0" + NO_NEWLINE;
 interface Change { from: number; to: number; fromNew: number; toNew: number }
 
 /** `before` is null for a new file, `after` for a removed one. */
-export const unified = (path: string, before: string | null, after: string | null): Promise<string> => inSlices(unifying(path, before, after));
+export const unified = (path: string, before: string | null, after: string | null, signal?: AbortSignal): Promise<string> =>
+  inSlices(unifying(path, before, after), signal);
 
 /** The same with places to pause: for `inSlices`, or `atOnce` where the texts are small. */
 export function* unifying(path: string, before: string | null, after: string | null): Generator<void, string> {

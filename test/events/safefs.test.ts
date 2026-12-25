@@ -3,11 +3,12 @@ import { chmodSync, closeSync, constants, lstatSync, mkdirSync, readdirSync, ren
 import { join } from "node:path";
 import { type Attributes, code, FLAGS, Folder, NotAFile, NotTheFileChecked, type OpenFile, place } from "../../src/events/safefs.ts";
 import { atOnce as finish, inSlices } from "../../src/events/slices.ts";
-import { atOnce, bits, codeOf, isThere, mkfifo, text, thrown } from "../support/files.ts";
+import { atOnce, bits, codeOf, isThere, mkfifo, text, thrown, watching } from "../support/files.ts";
 import { cleanUp, dir, file, link, MAC, temp } from "../support/help.ts";
 import { swapper } from "../support/swapper.ts";
 import { until } from "../support/until.ts";
 
+const SRC = import.meta.dir + "/../../src";
 afterEach(cleanUp);
 /** Who may read and write everything. */
 const ROOT = process.getuid!() === 0;
@@ -264,6 +265,28 @@ describe("Folder", () => {
     a.createFolder("sub");
     expect([isThere(join(outside, "new")), isThere(join(outside, "sub")), isThere(join(top, "ws/moved/new")), isThere(join(top, "ws/moved/sub"))]).toEqual([false, false, true, true]);
   });
+  test("another folder put in place between the look and the open is refused", () => {
+    const top = temp();
+    file(join(top, "a/f"), "checked");
+    file(join(top, "b/f"), "swapped in");
+    using d = Folder.open(top);
+    watching(() => { renameSync(join(top, "a"), join(top, "c")); renameSync(join(top, "b"), join(top, "a")); }, () => expect(thrown(() => d.folder("a"))).toBeInstanceOf(NotTheFileChecked));
+  });
+  // There every name in an open folder would seem to be missing, and a write would make files anew.
+  test.skipIf(MAC || Bun.which("bwrap") === null)("without /proc nothing is said to be missing", () => {
+    const top = temp(), script = `import { atOnce } from "${SRC}/events/slices.ts"; import { Folder, place } from "${SRC}/events/safefs.ts"; import * as Plain from "${SRC}/host/plainfiles.ts";
+      const top = process.argv.at(-1), said = [];
+      for (const call of [() => Plain.read(top, top + "/a"), () => Plain.save(top, top + "/a", Buffer.from("x")), () => Folder.open(top), () => place(top)])
+        try { said.push("done: " + call()); } catch (e) { said.push(e.message); }
+      console.log(JSON.stringify([...new Set(said), atOnce(Folder.deletingTree(top + "/tree"))]));`;
+    file(join(top, "a"), "there");
+    file(join(top, "tree/x"));
+    for (const proc of [["--tmpfs", "/proc"], ["--unshare-pid", "--tmpfs", "/proc", "--symlink", "/dev", "/proc/self"]]) {
+      const r = Bun.spawnSync(["bwrap", "--dev-bind", "/", "/", ...proc, process.execPath, "-e", script, top], { env: {}, stderr: "inherit" });
+      expect(JSON.parse(r.stdout.toString())).toEqual(["/proc doesn't show this program's open files, so no file can be opened safely; mount /proc", false]);
+    }
+    expect([text(join(top, "a")), isThere(join(top, "tree/x"))]).toEqual(["there", true]);
+  });
   test("no descriptor is left open", () => {
     const top = temp(), count = (): number => readdirSync(MAC ? "/dev/fd" : "/proc/self/fd").length;
     file(join(top, "a/b/c"), "x");
@@ -296,6 +319,28 @@ describe("deletingTree", () => {
     expect(finish(Folder.deletingTree(tree))).toBe(true);
     expect([isThere(tree), text(outside)]).toEqual([false, "keep"]);
   });
+  test("a folder swapped for a link right before it is opened sends nothing outside", () => {
+    const top = temp(), outside = file(join(top, "outside/keep"), "keep"), tree = dir(top, "tree");
+    file(join(tree, "d/f"));
+    let swapped = false, opens = 0;
+    const gone = watching(() => {
+      if (swapped || !isThere(join(tree, "d"))) return;
+      // The first open is the tree's own.
+      if (opens++ === 0) return;
+      swapped = true;
+      renameSync(join(tree, "d"), join(top, "held"));
+      symlinkSync(join(top, "outside"), join(tree, "d"));
+    }, () => finish(Folder.deletingTree(tree)));
+    expect([gone, swapped, isThere(tree), text(outside), isThere(join(top, "held/f"))]).toEqual([true, true, false, "keep", true]);
+  });
+  test("a tree deeper than the calls a program can nest", () => {
+    const top = temp(), depth = MAC ? 3000 : 20_000;
+    expect(Bun.spawnSync(["python3", "-c", "import os,sys\nos.chdir(sys.argv[1])\nfor i in range(int(sys.argv[2])): os.mkdir('d'); os.chdir('d')", top, String(depth)], { env: {}, stderr: "inherit" }).exitCode).toBe(0);
+    // With little room for calls, as when the host is deep in work of its own.
+    const nested = (n: number): boolean => n === 0 ? finish(Folder.deletingTree(join(top, "d"))) : nested(n - 1);
+    expect(nested(1000)).toBe(true);
+    expect(isThere(join(top, "d"))).toBe(false);
+  }, 60_000);
   test.skipIf(MAC)("a file whose name isn't text goes too, and no other in its place", () => {
     const top = temp(), tree = dir(top, "tree"), at = (n: Buffer): Buffer => Buffer.concat([Buffer.from(tree + "/"), n]);
     writeFileSync(at(Buffer.from([0xe9])), "real");

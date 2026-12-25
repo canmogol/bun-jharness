@@ -2,6 +2,7 @@
 // doesn't say where text is wrong or how much of a cut character is left. The tables are the JDK's own, so that a file reads as it
 // did (compare/host/charsets.sh makes them).
 import { readFileSync } from "node:fs";
+import { atOnce, CHUNK } from "../events/slices.ts";
 import packed from "../../assets/charsets.zst" with { type: "file" };
 
 /** What decoding a range gave: `at` is where it stopped, `bad` whether at bytes that are no character rather than at the end or a cut one. */
@@ -165,12 +166,29 @@ export const charset = (name: string): Charset | null => /^utf-?8$/i.test(name) 
 export { UTF8 };
 
 /** Bytes as UTF-8 text with U+FFFD for what isn't, as Java's `new String` has it: one for a whole encoded surrogate, not one a byte. */
-export function lenient(b: Buffer): string {
-  let out = "", from = 0;
-  for (let at = b.indexOf(0xed); at >= 0; at = b.indexOf(0xed, at + 1)) {
-    if (at + 1 >= b.length || b[at + 1]! < 0xa0 || b[at + 1]! > 0xbf) continue;
-    out += b.toString("utf8", from, at) + "\ufffd";
-    from = at + (at + 2 < b.length && (b[at + 2]! & 0xc0) === 0x80 ? 3 : 2);
+export function* leniently(b: Buffer): Generator<void, string> {
+  const out: string[] = [], on = (i: number): boolean => (b[i]! & 0xc0) === 0x80;
+  for (let from = 0, end: number; from < b.length; from = end) {
+    end = Math.min(from + CHUNK, b.length);
+    // Not inside a character. Four bytes that only go on belong to none, so what comes after three of them may start a piece.
+    for (let back = 0; end < b.length && on(end) && back < 3; back++) end--;
+    if (end < b.length && on(end)) end += 3;
+    out.push(piece(b.subarray(from, end)));
+    yield;
   }
-  return out + b.toString("utf8", from);
+  return out.join("");
 }
+function piece(b: Buffer): string {
+  if (!b.includes(0xed)) return b.toString();
+  // U+FFFD takes three bytes, and an encoded surrogate at least two.
+  const fixed = Buffer.allocUnsafe(Math.ceil(b.length * 1.5));
+  let size = 0;
+  for (let i = 0; i < b.length;) {
+    if (b[i] !== 0xed || i + 1 >= b.length || b[i + 1]! < 0xa0 || b[i + 1]! > 0xbf) { fixed[size++] = b[i++]!; continue; }
+    i += i + 2 < b.length && (b[i + 2]! & 0xc0) === 0x80 ? 3 : 2;
+    fixed[size++] = 0xef; fixed[size++] = 0xbf; fixed[size++] = 0xbd;
+  }
+  return fixed.toString("utf8", 0, size);
+}
+/** The same without a pause, for a short text. */
+export const lenient = (b: Buffer): string => atOnce(leniently(b));

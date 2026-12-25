@@ -17,12 +17,13 @@ import { PathError } from "../security/workspace.ts";
 export class NotPlain extends Error {}
 
 /**
- * For tests, called at each stage: `mkdir` right before a missing folder is made, `folder` right before each folder on the way is
+ * For tests, called at each stage: `mkdir` right before a missing folder is made and `made` right after, `folder` right before each folder on the way is
  * opened, `open` and `read` right before a file or a replaced file's old text is read, `created` after a new file is written,
  * `filled` after a replacing file is written, `chmod` right before its permission bits are looked at again, `rename` right before
- * it is renamed over the old one, `renamed` right after.
+ * it is renamed over the old one, `renamed` right after, `kept` when `keep` has
+ * read the file and not yet its permission bits.
  */
-export type Stage = "mkdir" | "folder" | "open" | "read" | "created" | "filled" | "chmod" | "rename" | "renamed";
+export type Stage = "mkdir" | "made" | "folder" | "open" | "read" | "created" | "filled" | "chmod" | "rename" | "renamed" | "kept";
 type Hook = (at: Stage) => void;
 const noHook: Hook = () => {};
 
@@ -89,6 +90,7 @@ function made(dir: Folder, parent: string, name: string, path: string, at: Hook)
     // Someone made it meanwhile; opening it below checks what it is.
     if (code(e) !== "EEXIST") throw e;
   }
+  at("made");
   if (!leadsTo(parent, key)) throw new NotPlain(`${parent} changed while its folder ${name} was made`);
   try { return dir.folder(name); }
   catch (e) { throw notAFolder(path, e); }
@@ -145,12 +147,9 @@ function replace(dir: Folder, name: string, file: string, data: Uint8Array, rest
   const before = plainFile(dir, name, file, restoring);
   if (before.mode & 0o6000) throw new NotPlain(file + " has the setuid or setgid bit, which replacing it would drop");
   const permissions = wanted ?? before.permissions;
-  // The old text, read through the folder, to put back if the name is swapped while it is replaced.
-  let old = data;
-  if (!restoring) {
-    at("read");
-    old = readOpen(dir, name, file, before.key);
-  }
+  // The old file is held open, so that its text can be put back if the name is swapped while it is replaced; it is read only then.
+  if (!restoring) at("read");
+  using old = restoring ? null : openPlain(dir, name, file, before.key, MAX_WHOLE);
   // Short and fixed in length, so a long file name can't make it too long for the system.
   const tmp = `.jh-${randomBytes(8).toString("hex")}.tmp`, written = dir.createNew(tmp, permissions);
   const refused = (): NotPlain => new NotPlain(file + "'s new text was swapped before it replaced the file; nothing was replaced");
@@ -177,7 +176,7 @@ function replace(dir: Folder, name: string, file: string, data: Uint8Array, rest
     at("renamed");
     // And after the rename, the name must be that file: anything else was swapped in, so it is taken back.
     if (!ours(dir, name, key)) {
-      const why = putOldBack(dir, name, old, permissions);
+      const why = putOldBack(dir, name, old ?? data, permissions);
       throw new NotPlain(`${file} was swapped while the edit was written; ${why === null ? "its old text was put back" : `its old text couldn't be put back (${why})`}`);
     }
     return before.links > 1;
@@ -208,18 +207,21 @@ function unlinkIfNotAFile(dir: Folder, name: string): void {
  * After a swap at `name`: removes a link put there and writes the old text back as a new plain file. Returns null when it is
  * back; otherwise why not, such as another file holding the name.
  */
-function putOldBack(dir: Folder, name: string, old: Uint8Array, permissions: number): string | null {
+function putOldBack(dir: Folder, name: string, old: Uint8Array | OpenFile, permissions: number): string | null {
   unlinkIfNotAFile(dir, name);
   try {
     fill(dir, name, dir.createNew(name, permissions), old);
     return null;
   } catch (e) { return code(e) === "EEXIST" ? "something else has the name now, left as it is" : (e as Error).message; }
 }
+/** How much of a file is copied at a time. */
+const COPY_BYTES = 1 << 20;
 /** Writes a file this call just created, and closes it; removes it again if that fails. Returns its key. */
-function fill(dir: Folder, name: string, made: OpenFile, data: Uint8Array): string {
+function fill(dir: Folder, name: string, made: OpenFile, data: Uint8Array | OpenFile): string {
   try {
     using f = made;
-    f.write(data);
+    if (data instanceof Uint8Array) f.write(data);
+    else for (let at = 0, { size } = data; at < size; at += COPY_BYTES) f.write(data.read(at, Math.min(COPY_BYTES, size - at)));
     return f.attributes().key;
   } catch (e) {
     try { dir.deleteFile(name); } catch { /* it was ours and new; the error thrown says the write failed */ }
@@ -237,8 +239,10 @@ function plainFile(dir: Folder, name: string, file: string, otherNames: boolean)
   return a;
 }
 
-/** Reads the plain file `name` whole; a FIFO or another non-file is refused at once. */
-function readOpen(dir: Folder, name: string, file: string, key: string): Buffer {
+/** The largest file that is read or replaced whole: as much as a Java array holds, the original's limit. */
+const MAX_WHOLE = 2 ** 31 - 17;
+/** Opens the plain file `name` of at most `max` bytes; a FIFO or another non-file is refused at once. */
+function openPlain(dir: Folder, name: string, file: string, key: string, max: number): OpenFile {
   let opened: OpenFile;
   try { opened = dir.forReading(name, key); }
   catch (e) {
@@ -246,13 +250,15 @@ function readOpen(dir: Folder, name: string, file: string, key: string): Buffer 
     if (e instanceof NotTheFileChecked) throw new NotPlain(file + " changed while it was read");
     throw code(e) === "ENOENT" ? new NotPlain(`${file} is gone: ${(e as Error).message}`) : e;
   }
-  using f = opened;
-  if (!ours(dir, name, key)) throw new NotPlain(file + " changed while it was read");
-  const { size } = f;
-  if (size > MAX_WHOLE) throw new NotPlain(file + " is too large");
-  return f.read(0, size);
+  const why = !ours(dir, name, key) ? " changed while it was read" : opened.size > max ? " is too large" : null;
+  if (why === null) return opened;
+  opened.close();
+  throw new NotPlain(file + why);
 }
-const MAX_WHOLE = 2 ** 31 - 17;
+function readOpen(dir: Folder, name: string, file: string, key: string, max: number): Buffer {
+  using f = openPlain(dir, name, file, key, max);
+  return f.read(0, Math.min(f.size, max));
+}
 
 /** Looks at the plain file and gives it to `use`; null when it or a folder on the way isn't there. */
 function looking<T>(root: string, file: string, at: Hook, use: (dir: Folder, name: string, a: Attributes) => T): T | null {
@@ -270,12 +276,13 @@ function looking<T>(root: string, file: string, at: Hook, use: (dir: Folder, nam
 /** The plain file's bytes; null when nothing has the name; refused (NotPlain) for a link, a FIFO or anything else. */
 export const read = (root: string, file: string, at: Hook = noHook): Buffer | null => looking(root, file, at, (dir, name, a) => {
   at("open");
-  return readOpen(dir, name, file, a.key);
+  return readOpen(dir, name, file, a.key, MAX_WHOLE);
 });
 export interface Kept { data: Buffer; permissions: number }
-/** As `read`, with the permission bits the same file has once it is read, so bits narrowed meanwhile count. */
-export const keep = (root: string, file: string): Kept | null => looking(root, file, noHook, (dir, name, a) => {
-  const data = readOpen(dir, name, file, a.key);
+/** As `read`, with the permission bits the same file has once it is read, so bits narrowed meanwhile count. Over `max` bytes it is refused. */
+export const keep = (root: string, file: string, { max = MAX_WHOLE, at = noHook }: { max?: number; at?: Hook } = {}): Kept | null => looking(root, file, at, (dir, name, a) => {
+  const data = readOpen(dir, name, file, a.key, max);
+  at("kept");
   let now: Attributes | null = null;
   try { now = dir.attributes(name); }
   catch (e) { if (code(e) !== "ENOENT") throw e; }

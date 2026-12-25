@@ -64,10 +64,12 @@ export function describe(o: Fields): string {
   return has(o, "encoding") ? ` (${o["encoding"] as string})` : "";
 }
 
+/** One step of work, which takes its share of the thread's time with the rest. */
+function* once<T>(step: () => T): Generator<void, T> { return step(); }
 /** UTF-8 text of some lines, or of a byte range cut to whole characters. */
-export const text = (f: OpenFile, rel: string, o: Fields): Promise<string> =>
-  byBytes(o) ? Promise.resolve().then(() => decode(f, rel, number(o, "offset", 0), number(o, "length", MAX), UTF8, true).text)
-    : inSlices(lines(f, rel, number(o, "fromLine", 1), number(o, "lines", Infinity)));
+export const text = (f: OpenFile, rel: string, o: Fields, signal?: AbortSignal): Promise<string> =>
+  inSlices(byBytes(o) ? once(() => decode(f, rel, number(o, "offset", 0), number(o, "length", MAX), UTF8, true).text)
+    : lines(f, rel, number(o, "fromLine", 1), number(o, "lines", Infinity)), signal);
 
 /** The UTF-16 units that the original decodes at a time, so that it finds bad bytes past the lines asked for only when they are near. */
 const BLOCK = 8192;
@@ -127,8 +129,12 @@ function* lines(f: OpenFile, rel: string, from: number, want: number): Generator
         started = true;
         if (line + 1 >= from) {
           lineSize += Buffer.byteLength(part);
-          // A line too long to give is still read to its end, but not kept.
-          if (lineSize <= MAX) parts.push(part);
+          parts.push(part);
+          // Nothing more can be given, and the line's end may be far away.
+          if (size + lineSize + 1 > MAX) {
+            ended();
+            return out.join("");
+          }
         }
       }
       if (end < 0) break;
@@ -146,7 +152,8 @@ function* lines(f: OpenFile, rel: string, from: number, want: number): Generator
 
 export interface BytesResult { path: string; size: number; offset: number; length: number; nextOffset: number; eof: boolean; encoding: string; content: string }
 /** What api.readBytes gives. */
-export function bytes(f: OpenFile, rel: string, o: Fields): BytesResult {
+export const bytes = (f: OpenFile, rel: string, o: Fields, signal?: AbortSignal): Promise<BytesResult> => inSlices(once(() => bytesNow(f, rel, o)), signal);
+function bytesNow(f: OpenFile, rel: string, o: Fields): BytesResult {
   const offset = number(o, "offset", 0), length = number(o, "length", MAX), encoding = (o["encoding"] as string | undefined) ?? "base64", { size } = f;
   const result = (read: number, name: string, content: string): BytesResult =>
     ({ path: rel, size, offset, length: read, nextOffset: offset + read, eof: offset + read >= size, encoding: name, content });

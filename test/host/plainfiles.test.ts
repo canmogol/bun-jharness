@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Plain from "../../src/host/plainfiles.ts";
 import { PathError } from "../../src/security/workspace.ts";
@@ -234,5 +234,38 @@ describe("plain files", () => {
     Plain.removeFolder(root, ws("a/b"));
     expect([isThere(ws("a/b")), isThere(join(outside, "b"))]).toEqual([false, true]);
     expect(codeOf(() => Plain.removeFolder(root, ws("a/b")))).toBe("ENOENT");
+  });
+
+  // The names looked at and the file read or written must be one and the same at every step; each swap here comes between two of them.
+  test("a parent swapped while its missing folder is made is noticed", () => {
+    dir(ws("a"));
+    expect(notPlain(() => write(ws("a/b/c.txt"), "x", true, at("made", () => { renameSync(ws("a"), ws("a-moved")); dir(ws("a/b")); }))))
+      .toBe(`${ws("a")} changed while its folder b was made`);
+    expect([readdirSync(ws("a/b")), readdirSync(ws("a-moved/b"))]).toEqual([[], []]);
+  });
+  test("another file put in the target's place before the rename stays", () => {
+    const f = file(ws("a"), "old\n");
+    expect(notPlain(() => write(f, "new\n", false, at("chmod", () => { file(ws("theirs"), "theirs\n"); renameSync(ws("theirs"), f); })))).toBe(f + " was replaced while the edit was written");
+    expect([text(f), temporaries(root)]).toEqual(["theirs\n", []]);
+  });
+  test("keep gives no other file's bits for the text it read", () => {
+    const f = file(ws("a"), "private\n");
+    chmodSync(f, 0o600);
+    expect(notPlain(() => Plain.keep(root, f, { at: at("kept", () => { chmodSync(file(ws("b"), "x"), 0o666); renameSync(ws("b"), f); }) }))).toBe(f + " changed while it was read");
+  });
+  test("a file of 2 GB is refused, and one just below is replaced without being read", () => {
+    const f = file(ws("a"), "");
+    truncateSync(f, 2 ** 31 - 16);
+    for (const call of [() => write(f, "new\n", false), () => Plain.read(root, f), () => Plain.keep(root, f)]) expect(notPlain(call)).toBe(f + " is too large");
+    truncateSync(f, 2 ** 31 - 17);
+    atOnce(() => write(f, "new\n", false), 300);
+    expect(text(f)).toBe("new\n");
+    expect(notPlain(() => Plain.keep(root, f, { max: 3 }))).toBe(f + " is too large");
+  });
+  test("a large old text is put back whole after a swap", () => {
+    const f = ws("a"), target = file(join(outside, "o"), "outside\n"), old = Buffer.alloc(5_000_001, "0123456789\n");
+    writeFileSync(f, old);
+    expect(notPlain(() => write(f, "new\n", false, at("renamed", () => toLink(f, target))))).toContain("its old text was put back");
+    expect(readFileSync(f).equals(old)).toBe(true);
   });
 });

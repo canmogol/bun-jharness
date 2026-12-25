@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { charset, lenient } from "../../src/host/charsets.ts";
+import { inSlices } from "../../src/events/slices.ts";
+import { charset, lenient, leniently } from "../../src/host/charsets.ts";
 import * as Plain from "../../src/host/plainfiles.ts";
 import * as Reads from "../../src/host/reads.ts";
-import { cleanUp, temp } from "../support/help.ts";
+import { cleanUp, Gen, temp } from "../support/help.ts";
+import { longestWait } from "../support/holds.ts";
 
 afterEach(cleanUp);
 /** A file with this content, read by `f`, as api.readFile and api.readBytes do it. */
-async function reading<T>(content: string | Uint8Array, f: (o: ReturnType<typeof Plain.openForReading>) => T): Promise<Awaited<T>> {
+async function reading<T>(content: string | Uint8Array, f: (o: ReturnType<typeof Plain.openForReading>) => T, size?: number): Promise<Awaited<T>> {
   const top = temp(), path = join(top, "f");
   writeFileSync(path, content);
+  if (size !== undefined) truncateSync(path, size);
   using o = Plain.openForReading(top, path);
   return await f(o);
 }
@@ -84,5 +87,41 @@ describe("reads", () => {
   });
   test("lenient text has one mark for an encoded surrogate, as Java's", () => {
     expect(lenient(Buffer.from([0x61, 0xed, 0xa0, 0x80, 0x62, 0xff, 0xe2, 0x82]))).toBe("a\ufffdb\ufffd\ufffd");
+  });
+
+  const sparse = <T>(size: number, start: string, f: (o: ReturnType<typeof Plain.openForReading>) => T): Promise<Awaited<T>> => reading(start, f, size);
+  // The line has no end within any time that someone would wait.
+  test("a wanted line too long to give ends the read", async () => {
+    const start = performance.now();
+    await expect(sparse(2 ** 42, "one\n", f => Reads.text(f, "f.txt", { fromLine: 2, lines: 1 }))).rejects.toThrow("f.txt line 2 is longer than 1048576 bytes");
+    expect(await sparse(2 ** 42, "one\ntwo\n", f => Reads.text(f, "f.txt", { fromLine: 1 }))).toBe("one\ntwo\n");
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+  test("a read that is given up ends, and many at once leave the thread free", async () => {
+    await sparse(2 ** 42, "one\n", async f => {
+      const stop = new AbortController(), reads = Array.from({ length: 100 }, () => Reads.text(f, "f.txt", { fromLine: 3 }, stop.signal));
+      const { longest, turns } = await longestWait(async () => { setTimeout(() => stop.abort(new Error("Esc")), 300); await Promise.allSettled(reads); });
+      expect(turns).toBeGreaterThan(5);
+      expect(longest).toBeLessThan(100);
+      for (const r of reads) await expect(r).rejects.toThrow("Esc");
+    });
+  });
+  test("many decodes at once share the thread", async () => {
+    await reading(Buffer.alloc(Reads.MAX, "é"), async f => {
+      const { longest, turns } = await longestWait(() => Promise.all(Array.from({ length: 60 }, (_, i) => i % 2 ? Reads.text(f, "f", { offset: 0 }) : Reads.bytes(f, "f", { encoding: "UTF-16LE" }))));
+      expect(turns).toBeGreaterThan(5);
+      expect(longest).toBeLessThan(100);
+    });
+  });
+  test("lenient text pauses, and is the same in pieces", async () => {
+    const g = new Gen(7), odd = Buffer.from(Array.from({ length: 400_000 }, () => g.of([0x41, 0x80, 0x80, 0xa0, 0xbf, 0xc3, 0xe2, 0x82, 0xed, 0xed, 0xf0, 0x9f, 0xff])));
+    const surrogates = Buffer.alloc(10 << 20, Buffer.from([0xed, 0xa0, 0x80]));
+    const { longest, turns } = await longestWait(() => inSlices(leniently(surrogates)));
+    expect(turns).toBeGreaterThan(1);
+    expect(longest).toBeLessThan(100);
+    expect(lenient(surrogates)).toBe("\ufffd".repeat(Math.floor(surrogates.length / 3)) + (surrogates.length % 3 ? "\ufffd" : ""));
+    // One piece at a time, as a check on the borders between them.
+    const slow = Buffer.from(odd.toString("latin1").replace(/\xed[\xa0-\xbf][\x80-\xbf]?/g, "\xef\xbf\xbd"), "latin1").toString();
+    expect(lenient(odd) === slow).toBe(true);
   });
 });

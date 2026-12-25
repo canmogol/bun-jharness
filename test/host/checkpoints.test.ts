@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, chmodSync, closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
 import * as C from "../../src/host/checkpoints.ts";
 import { bits, isLink, isThere, mkfifo, text, toLink, watching } from "../support/files.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
+import { longestWait } from "../support/holds.ts";
+
+const SRC = import.meta.dir + "/../../src";
 
 let top = "", ws = "", root = "", cp: C.Checkpoints, events: Event[] = [];
 beforeEach(() => {
@@ -384,6 +389,18 @@ describe("CheckpointPruneTest", () => {
     expect([isThere(old), ...kept.map(isThere), isThere(join(outside, "keep.txt"))]).toEqual([false, true, true, true, true, true]);
     expect(await C.prune(home, dir(top, "fresh"), "s-x", 30)).toEqual({ sessions: 0, bytes: 0 });
   });
+  test.skipIf(process.getuid!() === 0)("a session that can't be read all through stays whole", async () => {
+    const home = join(top, "home"), d = C.rootFor(home, ws, "s-old"), old = new Date(Date.now() - 90 * DAY);
+    file(join(d, "1/blobs/1"), "saved");
+    dir(d, "2");
+    for (const p of ["1/blobs/1", "1/blobs", "1", "2", ""]) utimesSync(join(d, p), old, old);
+    chmodSync(join(d, "2"), 0);
+    expect(await C.prune(home, ws, "s-current", 30)).toEqual({ sessions: 0, bytes: 0 });
+    expect(text(join(d, "1/blobs/1"))).toBe("saved");
+    chmodSync(join(d, "2"), 0o700);
+    utimesSync(d, old, old);
+    expect((await C.prune(home, ws, "s-current", 30)).sessions).toBe(1);
+  });
 });
 
 describe("Checkpoints", () => {
@@ -441,25 +458,128 @@ describe("Checkpoints", () => {
     expect((await cp.restore(0, false)).conflicts).toEqual(["a.txt"]);
     expect(await cp.changedSince(1, at("a.txt"))).toBe(true);
   });
-  // Calls wait for each other: a write that begins during an undo is saved after it, in a turn that then exists.
-  test("a change during an undo is saved after it", async () => {
-    await changed(...Array.from({ length: 30 }, (_, i) => `f${i}`));
-    const undo = cp.restore(0, false), saved = cp.beforeChange(1, at("f3"), "f3");
-    expect([(await undo).done, await saved, cp.turns(), text(at("f3"))]).toEqual([true, true, [1], "v0"]);
-  });
-  test("an undo of large files leaves the thread free", async () => {
-    const big = Buffer.alloc(8 << 20, "0123456789abcde\n");
-    for (let i = 0; i < 6; i++) {
-      writeFileSync(at("b" + i), big);
+  /** Files of 8 MB, which the agent makes small in turn 1. */
+  const BIG = Buffer.alloc(8 << 20, "0123456789abcde\n");
+  async function shrunk(count: number): Promise<void> {
+    for (let i = 0; i < count; i++) {
+      writeFileSync(at("b" + i), BIG);
       await cp.beforeChange(1, at("b" + i), "b" + i);
       put("b" + i, "x");
       await cp.afterChange(1, at("b" + i));
     }
-    let last = performance.now(), longest = 0;
-    const timer = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-    expect((await cp.restore(0, false)).done).toBe(true);
-    clearInterval(timer);
-    expect(readFileSync(at("b5")).equals(big)).toBe(true);
-    expect(longest).toBeLessThan(150);
+  }
+  // Calls wait for each other: a write that begins during an undo is saved after it, in a turn that then exists.
+  test("a change during an undo is saved after it", async () => {
+    await shrunk(6);
+    const order: string[] = [], undo = cp.restore(0, false).then(r => { order.push("undo"); return r; });
+    await new Promise(r => { setImmediate(r); });
+    expect(order, "the undo needs several slices").toEqual([]);
+    const saved = cp.beforeChange(1, at("b3"), "b3").then(r => { order.push("save"); return r; });
+    expect([(await undo).done, await saved, order, cp.turns()]).toEqual([true, true, ["undo", "save"], [1]]);
+    expect(readFileSync(join(root, "1/blobs/7")).equals(BIG)).toBe(true);
+  });
+  test("an undo of large files leaves the thread free", async () => {
+    await shrunk(6);
+    const { longest, turns } = await longestWait(async () => expect((await cp.restore(0, false)).done).toBe(true));
+    expect(readFileSync(at("b5")).equals(BIG)).toBe(true);
+    expect(turns).toBeGreaterThan(5);
+    expect(longest).toBeLessThan(100);
+  });
+
+  /** A file of `size` bytes that takes no room. */
+  const sparse = (name: string, size: number): void => { put(name, ""); truncateSync(at(name), size); };
+  // One that is as large as a file can be would hold up every undo and write.
+  test("a file that grew beyond all reason is a conflict at once", async () => {
+    await changed("a.txt");
+    sparse("a.txt", 2 ** 42);
+    const start = performance.now(), r = await cp.restore(0, false);
+    expect([r.done, r.conflicts]).toEqual([false, ["a.txt"]]);
+    expect(await cp.changedSince(1, at("a.txt"))).toBe(true);
+    expect(await cp.diff(1)).toBe("a.txt: over 10 MB now, no diff\n");
+    expect((await cp.restore(0, true)).done).toBe(true);
+    expect([text(at("a.txt")), performance.now() - start < 2000]).toEqual(["v0", true]);
+  });
+  test("a large file that the agent left is undone, unless someone touched it since", async () => {
+    for (const touched of [false, true]) {
+      put("big", "v0");
+      await cp.beforeChange(1, at("big"), "big");
+      sparse("big", 200 << 20);
+      await cp.afterChange(1, at("big"));
+      expect(await cp.changedSince(1, at("big"))).toBe(false);
+      if (touched) {
+        // As large as before, and the old time put back.
+        const { atime, mtime } = statSync(at("big")), fd = openSync(at("big"), "r+");
+        writeSync(fd, "mine", 1000);
+        closeSync(fd);
+        utimesSync(at("big"), atime, mtime);
+      }
+      expect((await cp.restore(0, false)).conflicts).toEqual(touched ? ["big"] : []);
+      await cp.restore(0, true);
+      expect(text(at("big"))).toBe("v0");
+    }
+  });
+  test("a file that grows while it is read is read to the size it had", async () => {
+    put("log", "v0");
+    await agentWrites(1, "log", "x".repeat(20 << 20));
+    let going = true;
+    const undo = cp.restore(0, true).finally(() => { going = false; });
+    const grow = (): void => { if (going) { try { appendFileSync(at("log"), "y".repeat(1 << 20)); } catch { /* replaced */ } setImmediate(grow); } };
+    grow();
+    expect((await undo).done).toBe(true);
+  });
+
+  // Another program of the user's may leave anything there; a FIFO that is opened to be read or written waits for ever.
+  test("a FIFO in the checkpoint folder is refused or replaced, never waited on", async () => {
+    await changed("a.txt", "b.txt");
+    for (const name of ["1/blobs/1", "1/manifest.json", "1/blobs/3"]) { rmSync(join(root, name), { force: true }); mkfifo(join(root, name)); }
+    // In a program of its own, which can be ended when it waits.
+    const script = `import { EventBus, main } from "${SRC}/events/bus.ts"; import { Checkpoints } from "${SRC}/host/checkpoints.ts"; import { writeFileSync, readFileSync, rmSync } from "node:fs";
+      import { mkfifo } from "${import.meta.dir}/../support/files.ts";
+      const [root, ws] = process.argv.slice(-2), cp = new Checkpoints(root, ws, new EventBus("s"), () => main(1)), f = ws + "/a.txt";
+      await cp.beforeChange(1, f, "a.txt");
+      console.log(JSON.parse(readFileSync(root + "/1/manifest.json", "utf8")).files.length);
+      writeFileSync(f, "v2"); await cp.afterChange(1, f);
+      rmSync(root + "/1/blobs/1"); mkfifo(root + "/1/blobs/1");
+      for (const call of [() => cp.restore(0, false), () => cp.diff(1), () => cp.forgetUnchanged(1, f)]) await call().then(() => console.log("done"), e => console.log("refused: " + (e.cause?.message ?? e.message)));`;
+    const child = Bun.spawnSync([process.execPath, "-e", script, root, ws], { env: {}, stderr: "inherit", timeout: 10_000 });
+    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(3));
+  }, 20_000);
+  test("a copy is private, whatever was there before", async () => {
+    chmodSync(file(join(root, "1/blobs/1"), "old"), 0o666);
+    chmodSync(file(join(root, "1/manifest.json"), "old"), 0o666);
+    await changed("a.txt");
+    expect([bits(join(root, "1/blobs/1")), bits(join(root, "1/manifest.json")), text(join(root, "1/blobs/1"))]).toEqual([0o600, 0o600, "v0"]);
+    expect(readdirSync(join(root, "1")).sort()).toEqual(["blobs", "manifest.json"]);
+  });
+
+  test("a workspace that is gone isn't a file that is gone", async () => {
+    await agentWrites(1, "new.txt", "created");
+    renameSync(ws, ws + ".away");
+    await expect(cp.afterChange(1, at("new.txt"))).rejects.toThrow(ws);
+    await expect(cp.restore(0, false)).rejects.toThrow("cannot restore checkpoint");
+    renameSync(ws + ".away", ws);
+    expect(cp.turns()).toEqual([1]);
+  });
+  test("other permission bits than the agent left are someone's change", async () => {
+    await changed("a.txt");
+    expect(await cp.changedSince(1, at("a.txt"))).toBe(false);
+    chmodSync(at("a.txt"), 0o600);
+    expect(await cp.changedSince(1, at("a.txt"))).toBe(true);
+    await agentWrites(1, "a.txt", "v2");
+    expect((await cp.restore(0, false)).conflicts).toEqual(["a.txt"]);
+  });
+  // Turn 2's file was too large to save and its change recorded nothing, so nothing says what the agent left.
+  test("a newest entry that was too large leaves the file a conflict", async () => {
+    await changed("a.txt");
+    sparse("a.txt", C.MAX_BYTES + 1);
+    await cp.beforeChange(2, at("a.txt"), "a.txt");
+    rmSync(at("a.txt"));
+    const r = await cp.restore(0, false);
+    expect([r.done, r.conflicts, isThere(at("a.txt"))]).toEqual([false, ["a.txt"], false]);
+  });
+  test("a diff that is given up ends", async () => {
+    await shrunk(4);
+    await expect(cp.diff(1, AbortSignal.abort(new Error("Esc")))).rejects.toThrow("Esc");
+    expect(await cp.changedSince(1, at("b0"))).toBe(false);
   });
 });

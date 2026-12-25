@@ -11,11 +11,11 @@ import { type Fields, write } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import * as P from "../events/paths.ts";
 import { decode } from "../events/readtext.ts";
-import { type Attributes, bytes, code, Folder, lookAt } from "../events/safefs.ts";
+import { type Attributes, code, Folder, lookAt, OpenFile } from "../events/safefs.ts";
 import { projectFolder } from "../events/sessionlog.ts";
 import { inSlices } from "../events/slices.ts";
 import { PathError } from "../security/workspace.ts";
-import { lenient } from "./charsets.ts";
+import { leniently } from "./charsets.ts";
 import { unifying } from "./diffs.ts";
 import * as Plain from "./plainfiles.ts";
 
@@ -30,7 +30,7 @@ interface Entry {
   readonly existed: boolean;
   /** The name of the copy, or null when there is none. */
   readonly blob: string | null;
-  /** The hash of what the agent left, "absent" or NOT_PLAIN; null while its change hasn't ended. */
+  /** The hash of what the agent left (or its `stamp`), "absent" or NOT_PLAIN; null while its change hasn't ended. */
   readonly after: string | null;
   readonly tooLarge: boolean;
   /** On the deny list: named as `display` only, its text never shown in a diff. */
@@ -110,7 +110,8 @@ export interface Pruned { sessions: number; bytes: number }
  * Removes this project's checkpoints of other sessions untouched for `days` days (spec 057): their newest file is older than that.
  * 0 keeps them for ever. A folder that can't be read or removed is left as it is.
  */
-export const prune = (home: string, workspace: string, current: string, days: number, now = Date.now()): Promise<Pruned> => inSlices(pruning(home, workspace, current, days, now));
+export const prune = (home: string, workspace: string, current: string, days: number, now = Date.now(), signal?: AbortSignal): Promise<Pruned> =>
+  inSlices(pruning(home, workspace, current, days, now), signal);
 function* pruning(home: string, workspace: string, current: string, days: number, now: number): Generator<void, Pruned> {
   const project = dirname(rootFor(home, workspace, current)), removed = { sessions: 0, bytes: 0 };
   if (days <= 0) return removed;
@@ -148,15 +149,24 @@ function* measure(path: string): Generator<void, { newest: bigint; size: number 
 
 /** How much of a file is hashed between two pauses. */
 const HASH_BYTES = 256 * 1024;
-function* hash(read: (at: number, max: number) => Buffer): Generator<void, string> {
+/** The hash of a file's first `size` bytes, or of all when it has become shorter; what is added meanwhile isn't read. */
+function* hash(f: OpenFile, size: number): Generator<void, string> {
   const h = new Bun.CryptoHasher("sha256");
-  for (let at = 0; ;) {
-    const b = read(at, HASH_BYTES);
-    h.update(b);
-    if (b.length < HASH_BYTES) return h.digest("hex");
-    at += b.length;
+  for (let at = 0; at < size; at += HASH_BYTES) {
+    h.update(f.read(at, Math.min(HASH_BYTES, size - at)));
     yield;
   }
+  return h.digest("hex");
+}
+/** The largest file that is hashed, a fraction of a second's work, as every other call waits meanwhile. */
+const MAX_HASHED = 64 << 20;
+/**
+ * What stands for the hash of a larger file: which file it is, its size, and when it was last changed in any way, which no program can
+ * set back. So a file that anyone touched counts as changed, whatever it holds now, and is never replaced without being named.
+ */
+function stamp(f: OpenFile): string {
+  const s = fs.fstatSync(f.fd, { bigint: true });
+  return `too large to hash: ${s.dev}:${s.ino} ${s.size} ${s.ctimeNs}`;
 }
 /** What has the path, a link not followed; null when nothing has it or it can't be read. */
 function look(path: string): Attributes | null {
@@ -190,7 +200,7 @@ export class Checkpoints {
   /** @param workspace the workspace the files are in: every read and write of them goes from here, without following a link */
   constructor(private readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin) {}
 
-  #run<T>(work: () => Generator<void, T>): Promise<T> { return this.#lock.run(() => inSlices(work())); }
+  #run<T>(work: () => Generator<void, T>, signal?: AbortSignal): Promise<T> { return this.#lock.run(() => inSlices(work(), signal)); }
 
   /**
    * Saves the file's current content the first time it is changed in this turn. Returns whether this call saved it (false when the
@@ -212,7 +222,7 @@ export class Checkpoints {
       let blob: string | null = null, permissions: number | null = null;
       if (existed && !tooLarge) {
         // Read without following a link: a file swapped for one since the check is refused.
-        const saved = Plain.keep(this.workspace, file);
+        const saved = Plain.keep(this.workspace, file, { max: MAX_BYTES });
         if (saved === null) throw new Error(display + " is gone");
         permissions = saved.permissions;
         const dir = this.#privateDir(join(this.root, String(turn), "blobs"));
@@ -272,13 +282,14 @@ export class Checkpoints {
   turns(): number[] { return [...new Set([...this.#turns.keys(), ...this.#git.keys()])].sort((a, b) => a - b); }
 
   /**
-   * The file's state for the undo conflict check: its hash, "absent", or "not a plain file" for a link or anything else, read without
-   * following a link, so a link never matches a saved hash.
+   * The file's state for the undo conflict check: its hash (or `stamp`), "absent", or "not a plain file" for a link or anything else,
+   * read without following a link, so a link never matches a saved hash.
    */
   *#hashOf(file: string): Generator<void, string> {
     try {
       using f = Plain.openForReading(this.workspace, file);
-      return yield* hash((at, max) => f.read(at, max));
+      const { size } = f;
+      return size > MAX_HASHED ? stamp(f) : yield* hash(f, size);
     } catch (e) {
       if (refused(e)) return NOT_PLAIN;
       if (code(e) === "ENOENT" && Plain.exists(this.workspace)) return ABSENT;
@@ -298,16 +309,28 @@ export class Checkpoints {
     return (yield* this.#hashOf(e.path)) === e.after && e.afterPermissions === permissionsOf(e.path);
   }
 
-  #copyOf(e: Entry): string {
-    for (const [turn, t] of this.#turns) if (t.get(e.path) === e) return join(this.root, String(turn), "blobs", e.blob!);
-    throw new Error("entry not found");
+  /**
+   * The copy, open. Another program of the user's may have put anything in its place, and a FIFO would be waited on for ever.
+   * Close it.
+   */
+  #copyOf(e: Entry): OpenFile {
+    const turn = [...this.#turns].find(([, t]) => t.get(e.path) === e)?.[0];
+    if (turn === undefined) throw new Error("entry not found");
+    const f = new OpenFile(fs.openSync(join(this.root, String(turn), "blobs", e.blob!), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW));
+    const a = f.attributes(), why = !a.isFile ? "isn't a plain file" : a.size > MAX_BYTES ? "is larger than any copy" : null;
+    if (why === null) return f;
+    f.close();
+    throw new Error(`the saved copy of ${e.display} ${why}`);
+  }
+  #copied(e: Entry): Buffer {
+    using f = this.#copyOf(e);
+    return f.read(0, f.size);
   }
   /** The hash of the file as it was before this entry's turn ("absent" when it didn't exist). */
   *#savedHash(e: Entry): Generator<void, string> {
     if (!e.existed) return ABSENT;
-    const fd = fs.openSync(this.#copyOf(e), "r");
-    try { return yield* hash((at, max) => bytes(fd, at, max)); }
-    finally { fs.closeSync(fd); }
+    using f = this.#copyOf(e);
+    return yield* hash(f, f.size);
   }
 
   /** Makes the folder and those above it, up to `checkpoints`, for the user alone. */
@@ -385,7 +408,7 @@ export class Checkpoints {
         const there = Plain.exists(e.path);
         if (!e.existed) {
           if (there) Plain.remove(this.workspace, e.path, true);
-        } else if (Plain.restore(this.workspace, e.path, fs.readFileSync(this.#copyOf(e)), !there, wanted.get(e.path)!))
+        } else if (Plain.restore(this.workspace, e.path, this.#copied(e), !there, wanted.get(e.path)!))
           notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
         restored.push(e.display);
         // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
@@ -437,15 +460,27 @@ export class Checkpoints {
     return m.startsWith(e.display) ? m : `${e.display}: ${m}`;
   }
 
+  /** The file's text now; null when it is gone, undefined when it is too large for a diff. */
+  *#current(e: Entry): Generator<void, string | null | undefined> {
+    let f: OpenFile;
+    try { f = Plain.openForReading(this.workspace, e.path); }
+    catch (x) {
+      if (code(x) === "ENOENT" && Plain.exists(this.workspace)) return null;
+      throw x;
+    }
+    using open = f;
+    const { size } = open;
+    return size > MAX_BYTES ? undefined : yield* leniently(open.read(0, size));
+  }
   /** The changes made in a turn, as unified diffs of saved versus current content. */
-  diff(turn: number): Promise<string> { return this.#run(() => this.#diffing(turn)); }
+  diff(turn: number, signal?: AbortSignal): Promise<string> { return this.#run(() => this.#diffing(turn), signal); }
   *#diffing(turn: number): Generator<void, string> {
     let out = "";
     for (const e of this.#turns.get(turn)?.values() ?? []) {
       yield;
-      let before: string | null = null, after: string | null;
+      let before: string | null = null, after: string | null | undefined;
       if (e.blob !== null) {
-        const copy = fs.readFileSync(this.#copyOf(e));
+        const copy = this.#copied(e);
         try { before = decode(copy); }
         catch (x) { throw new Error(`${e.display}: ${reason(x)}`, { cause: x }); }
       }
@@ -454,8 +489,11 @@ export class Checkpoints {
         continue;
       }
       try {
-        const now = Plain.read(this.workspace, e.path);
-        after = now === null ? null : lenient(now);
+        after = yield* this.#current(e);
+        if (after === undefined) {
+          out += e.display + ": over 10 MB now, no diff\n";
+          continue;
+        }
       } catch (x) {
         if (!refused(x)) throw x;
         out += e.display + ": not a plain file any more, no diff\n";
@@ -466,8 +504,14 @@ export class Checkpoints {
     return out;
   }
 }
-/** Writes a file only the user can read. */
+/** Writes a file only the user can read: a new one, which then takes the name, whatever has it. */
 function writePrivate(path: string, data: string | Uint8Array): void {
-  fs.writeFileSync(path, data, { mode: 0o600 });
-  fs.chmodSync(path, 0o600);
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, path);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
