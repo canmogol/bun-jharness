@@ -53,5 +53,15 @@ export function relativize(from: string, to: string): string {
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   return build(false, [...a.slice(i).map(() => ".."), ...b.slice(i)]);
 }
-/** As String.isBlank: a no-break space or a byte order mark is a character, unlike for trim(). */
-export const isBlank = (s: string): boolean => /^[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/.test(s);
+/** Java's white space: not a no-break space or a byte order mark, unlike for trim(). */
+const WHITE = "[\\t-\\r\\x1c-\\x20\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000]";
+const BLANK = new RegExp(`^${WHITE}*$`), LEADING = new RegExp(`^${WHITE}+`), WHITE_ONE = new RegExp(WHITE);
+/** As String.isBlank. */
+export const isBlank = (s: string): boolean => BLANK.test(s);
+/** As String.strip. */
+export function strip(s: string): string {
+  let end = s.length;
+  // A pattern for the end would try every run of white space in the middle too.
+  while (end > 0 && WHITE_ONE.test(s[end - 1]!)) end--;
+  return s.slice(0, end).replace(LEADING, "");
+}

@@ -9,6 +9,7 @@
 // unattended mark) follows each chain of calls through AsyncLocalStorage.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { EventBus, Origin } from "../events/bus.ts";
+import type { HostType } from "../events/eventtypes.ts";
 import { changesState, yesNoOnly, type Operation } from "./operation.ts";
 import { ruleFor, ruleJson, type ProjectRules } from "./projectrules.ts";
 
@@ -158,7 +159,7 @@ export class PermissionEngine implements PermissionGate {
   }
 
   /** The event carries the agent the decision is for (a subagent, a plugin), not main (security review of spec 128). */
-  #publish(type: string, body: Record<string, unknown>): void {
+  #publish(type: HostType, body: Record<string, unknown>): void {
     const o = this.#origin(), c = Caller.current();
     this.#bus.publish(c === "main" ? o : { agent: c, turn: o.turn }, type, body);
   }
