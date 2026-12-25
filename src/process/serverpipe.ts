@@ -2,7 +2,7 @@
 // thread or fills the memory.
 import { Mutex } from "../events/mutex.ts";
 import { utf8, writing, type Exact, type Fields } from "../events/json.ts";
-import { CHUNK, inSlices } from "../events/slices.ts";
+import { Breath, CHUNK, inSlices } from "../events/slices.ts";
 import { ConnError, connError } from "../net/conn.ts";
 import { limited } from "../net/httpclient.ts";
 import { answers, at } from "./serverjson.ts";
@@ -30,13 +30,11 @@ export interface Line {
   /** Whether it had an end, and not only the stream. */
   readonly ended: boolean;
 }
-/** How long what is there already may be read before others get a turn. */
-const TURN_MS = 10;
 /** Reads a stream by lines or by length; no more is taken from it than is read. */
 export class Input {
   readonly #next: () => Promise<Uint8Array | null>;
   #piece: Buffer = Buffer.alloc(0);
-  #turn = performance.now();
+  readonly #breath = new Breath();
   /** @param next gives the next bytes, or null at the end */
   constructor(next: () => Promise<Uint8Array | null>) { this.#next = next; }
   static of(s: ReadableStream<Uint8Array>): Input {
@@ -45,10 +43,7 @@ export class Input {
   }
   /** Whether there is a byte more. */
   async #more(): Promise<boolean> {
-    if (performance.now() - this.#turn > TURN_MS) {
-      await new Promise<void>(r => { setImmediate(r); });
-      this.#turn = performance.now();
-    }
+    await this.#breath.take();
     while (this.#piece.length === 0) {
       const b = await this.#next();
       if (b === null) return false;
