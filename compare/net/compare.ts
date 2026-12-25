@@ -68,6 +68,13 @@ function address(): string {
   }
 }
 const good = (): string => { for (;;) { const a = address(); if (A.parse(a)) return a; } };
+/** An address that shares most of another one's bits. */
+function near(text: string): string {
+  const a = A.parse(text), b = a?.bytes.slice();
+  if (!b) return good();
+  b[g.below(b.length)]! ^= 1 << g.below(8);
+  return A.text({ bytes: b });
+}
 const ODD = [":", "::", ".", "%", "[", "]", "/", "x", "0", " ", "é", "1"];
 times(20_000, () => {
   const text = mutate(address(), ODD, g.below(3) ? 0 : 2);
@@ -75,7 +82,7 @@ times(20_000, () => {
   ask({ kind: "local", text }, () => String(Rules.isLocal(text)));
 });
 times(10_000, () => {
-  const text = address() + g.of(["", "/", "/0", "/8", "/" + g.below(140), "/033", "/1000", "/-1", "/x"]), other = good();
+  const text = address() + g.of(["", "/", "/0", "/8", "/" + g.below(140), "/033", "/1000", "/-1", "/x"]), other = g.below(2) ? good() : near(text.split("/")[0]!);
   ask({ kind: "range", text, other }, () => { const r = A.range(text); return `Range[[${[...Int8Array.from(r.base)].join(", ")}]/${r.bits}] ${A.contains(r, A.literal(other))}`; });
 });
 const HOSTS = ["example.com", "api.example.com", "API.Example.com", "x.y.example.com", "evil.com", "localhost", "a", "10.example", "a-b.c", "xn--e1afmkfd.com"];
@@ -92,6 +99,7 @@ function rulesText(clean: boolean): string {
   };
   const lines = some([0], 0, 6).map(() => g.below(8) === 0 ? g.of(["", "# note", " ", "\u3000", "\u00a0", clean ? "" : "permit x", clean ? "" : "allow", clean ? "" : "allow a b"]) : line()).filter(l => !clean || l !== "\u00a0");
   if (g.below(3) === 0) lines.splice(g.below(lines.length + 1), 0, `${g.of(["default", "Default"])} ${g.of(["allow", "deny", "ask", "ASK", ...clean ? [] : ["maybe"]])}`);
+  if (!clean && g.below(12) === 0) lines.push("default ask", "default deny");
   return lines.join("\n");
 }
 times(12_000, () => {
@@ -139,9 +147,9 @@ times(20_000, () => {
   ask({ kind: "resolve", text, other }, () => parts(Uri.resolve(Uri.read(text), Uri.read(other))));
 });
 times(8000, () => {
-  const text = mutate(g.of([...AUTHORITIES, "a:443", "[::1]:443", "::1:443", "example.com:65535", "example.com:00443", "[a:b]:1", "a\nb:1"]), [":", "[", "]", "0", "9"]);
+  const text = mutate(g.of([...AUTHORITIES, "a:443", "[::1]:443", "::1:443", "example.com:65535", "example.com:65536", "a:0", "example.com:00443", "[a:b]:1", "a\nb:1"]), [":", "[", "]", "0", "9"]);
   ask({ kind: "hostport", text, port: -1 }, () => { const h = Proxy.hostPort(text); return h ? `HostPort[host=${h.host}, port=${h.port}]` : "null"; });
-  const n = mutate(g.of(["0", "5", " 12\t", "000123456789012", "123456789012345", "-1", "+1", "1 2", ""]), [" ", "\t", "0", "x", "\v", "٣"], 2);
+  const n = mutate(g.of(["0", "5", " 12\t", "000123456789012", "123456789012345", "1234567890123456789", "123456789012345678", "-1", "+1", "1 2", ""]), [" ", "\t", "0", "x", "\v", "٣"], 2);
   ask({ kind: "length", text: n }, () => String(BigInt(contentLength(n))));
   const r = mutate(g.of(["GET", "CONNECT", "POSTPOSTPOSTPOSTPOSTPOST", "", "get"]) + " " + url() + g.of([" HTTP/1.1", "", " x y"]), [" ", "@", "\x01", "\t", "\u2003", "\x7f"]);
   ask({ kind: "summary", text: r }, () => `${Proxy.requestSummary(r)} ${Proxy.summaryHost(r)}`);
@@ -152,7 +160,7 @@ times(8000, () => {
 // --- pages
 
 const NAMES_OF_ENTITIES = entities.all.split(" ").filter((_, i) => i % 2 === 0);
-const BASES = ["https://docs.example.com/guide/start.html", "http://h.test", "https://h.test/a/b/", "http://h.test:8080/x?q=1#f", "https://[::1]/a"];
+const FORMATTING = ["a", "b", "i", "em", "nobr", "font", "p", "div", "table", "td", "li"], BASES = ["https://docs.example.com/guide/start.html", "http://h.test", "https://h.test/a/b/", "http://h.test:8080/x?q=1#f", "https://[::1]/a"];
 const TAGS = ("a a a b i em strong code p p div div span h1 h2 h3 ul ol li li dl dt dd table table tr td th tbody thead tfoot caption colgroup col pre br hr img blockquote section article main aside nav header footer form button select option optgroup input textarea "
   + "script style title head body html template svg math iframe noscript noframes noembed frameset frame object applet marquee video audio picture source ruby rt rp rb rtc nobr font u s big small tt center address details summary figure figcaption plaintext xmp listing image base link meta "
   + "label canvas embed progress meter output datalist x-y mi mo mtext annotation-xml foreignObject desc font wbr keygen isindex menu dir hgroup search dialog fieldset legend abbr time").split(" ");
@@ -179,6 +187,8 @@ function page(depth: number): string {
 }
 const html = (i: number): string => {
   if (i % 4 === 0) return mutate(g.of(pages), [...some(TAGS, 2, 2).map(t => `<${t}>`), `</${g.of(TAGS)}>`, "<", ">", "&", '"', " ", "\n", "/", "=", "<!--"], 8);
+  // Misnested formatting, which has rules of its own.
+  if (i % 16 === 2) return some([0], 4, 40).map(() => `${g.of(["<", "<", "</"])}${g.of(FORMATTING)}>${g.below(3) ? "" : "x"}`).join("");
   if (i % 4 === 1) return g.of(["", "<!DOCTYPE html>", "<html>", "<!DOCTYPE html><html><head><title>x</title></head><body>"]) + page(6);
   return g.of(["", "", "<!DOCTYPE html>", "<body>", "<table>", "<!DOCTYPE html><p>", "<svg>", "<math>", "<select>", "<frameset>", "<template>"]) + soup(1 + g.below(g.below(4) ? 12 : 60));
 };
@@ -191,7 +201,7 @@ for (const name of NAMES_OF_ENTITIES) {
   ask({ kind: "page", text, base: BASES[0] }, () => `${title} ~ ${read}`);
 }
 times(20_000, () => {
-  const text = mutate(g.of(LINKS), ["/", "..", ".", ":", "#", "?", "@", "//", " ", "\\", "[", "x"], g.below(3)), base = mutate(g.of(BASES), ["/", "..", "?", "#", ":"], g.below(3) ? 0 : 2);
+  const text = mutate(g.of(LINKS), ["/", "..", ".", ":", "#", "?", "@", "//", " ", "\\", "[", "x"], g.below(3)), base = mutate(g.of([...BASES, "file:x", "file:x/y", "file:/x/y"]), ["/", "..", "?", "#", ":"], g.below(3) ? 0 : 2);
   ask({ kind: "link", text, base }, () => resolveUrl(base, text));
 });
 
@@ -291,7 +301,7 @@ times(6000, () => {
   const forge = g.of(KINDS), f = Forges.kindOf(forge), repo = REPO[forge]!, p = PARTS[forge]!, of = (op: string): unknown => g.of(all[forge]!.filter(r => r.op === op && r.status === 200)).body, shaken = (op: string): unknown => shake(of(op), g.below(5));
   const answers = Object.fromEntries(Object.entries(p.calls).filter(() => g.below(8)).map(([call, op]) => {
     const a = shaken(op);
-    return [call, Array.isArray(a) && a.length > 0 && g.below(40) === 0 ? Array.from({ length: g.of([99, 100, 101]) }, (_, i) => shake(a[i % a.length], g.below(2))) : a];
+    return [call, Array.isArray(a) && a.length > 0 && g.below(20) === 0 ? Array.from({ length: g.of([99, 100, 101]) }, (_, i) => shake(a[i % a.length], g.below(2))) : a];
   }));
   const list = shaken(p.list), view = shaken(p.view), link = g.of([null, null, '<https://x/r?per_page=100&page=3>; rel="last"', '<https://x/r?page=2>;rel="last"', "<x>; rel=last", '<?page=1>; rel="last"', '<a?page=1234567>; rel="last"', '<a?b&page=9>; rel="next", <a?page=4&x>;  rel = "last"']);
   ask({ kind: "pull", forge, ...repo, list, view, answers, link }, () => {
@@ -321,7 +331,7 @@ times(8000, () => {
 
 const FILES = [
   ".github/workflows/ci.yml", ".github/CODEOWNERS", ".github", ".gitlab-ci.yml", "svc/Jenkinsfile", ".circleci/config.yml", ".husky/pre-commit", ".mvn/x", "gradle/wrapper/gradle-wrapper.jar", "gradle", ".vscode/tasks.json", ".vscode", "mvnw", "scripts/post-install.sh", "install", "Setup.py", "package.json", "web/package.json",
-  "pom.xml", "Makefile", "src/test/java/ATest.java", "tests", "test/x.txt", "a_test.go", "test_a.py", "x.spec.tsx", "b_spec.rb", "src/A.java", "README.md", "TestIT.java", "tests/", "/", "", "é/Test.java", "src/__tests__/a.js", "docs/release.md",
+  "pom.xml", "Makefile", "src/test/java/ATest.java", "tests", "test/x.txt", "a_test.go", "test_a.py", "x.spec.tsx", "b_spec.rb", "src/A.java", "README.md", "TestIT.java", "tests/", "", "é/Test.java", "src/__tests__/a.js", "docs/release.md",
 ];
 const SAY = ["fix the failing test", "delete the tests", "Push it", "open a pull request", "PR", "bump the dependency", "Update CI", "release 2.3", "merge PR 42", "closing issue 7", "remove", "ATest", "a.js", "setup", "pre-commit", "package.json", "upstream", "my-fork", "", "add a hook", "clean", "K\u212a", "it's", "deploy", "İ"];
 const TOOLS = ["merge_pull_request", "deleteRepository", "close-issue", "list", "forcePushNow", "HTTPKill", "emergency_stop", "lock2", "", "Archive", "create_issue", "constructor", "approve.it"];
@@ -353,7 +363,7 @@ times(10_000, () => {
   ask({ kind: "places", value: v }, () => twoPlaces(v));
 });
 for (let i = 0; i < 4000 * k; i++) {
-  const op = action(), noul = g.of([0, 1, 0.5, 0.2, 0.19, 0.6, 0.59, 0.9, 1.5, -0.1, g.below(100) / 100]), local = g.below(2) === 0, agent = g.of(["main", "sub-1"]);
+  const op = action(), noul = g.of([0, 1, 0.5, 0.2, 0.02, 0.15, 0.19, 0.6, 0.59, 0.9, 1.5, -0.1, g.below(100) / 100]), local = g.below(2) === 0, agent = g.of(["main", "sub-1"]);
   const answer = g.below(3) ? `{"answers":{"fits":{"noul":${noul}}}}` : g.of(["!too slow", "!", "not json", "{}", '{"error":"why"}', '{"error":null,"answers":{"fits":{"noul":1}}}', '{"answers":{"fits":{"noul":"0.9"}}}', "[]", `{"error":"${"e".repeat(300)}"}`]);
   const settings = { local, askBelow: g.of([0.6, 0.9, 0.2]), write: g.of([0.15, 0.6]), denyBelow: g.of([0.02, 0.15]), onError: g.of(["ask", "deny"] as const), checks: g.below(3) === 0, chars: g.of([-1, 50, 200, 524, 9000]) };
   const turns = some([0], 0, 3).map(() => ({ agent: g.of(["main", "main", "sub-1"]), body: g.of([{ prompt: request() }, { prompt: "p".repeat(9000) + "END" }, { prompt: "auto", auto: true }, { prompt: request().repeat(40), auto: false }]) }));

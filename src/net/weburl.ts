@@ -83,11 +83,11 @@ function joined(base: string, s: string, server: boolean): string {
   const at = base.lastIndexOf("/");
   let path = (at < 0 && server ? "/" : base.slice(0, at + 1)) + s;
   path = path.replace(/\/(?:\.\/)+/g, "/");
-  // Each name before a /../ goes with it; one that has none stays.
+  // Java's: a name goes with the /../ after it, but the first of a path without a slash; so does a .. that isn't the first.
   const out: string[] = [], names = path.split("/"), last = names.pop()!;
-  for (const n of names) if (n === ".." && out.length > (out[0] === "" ? 1 : 0) && out.at(-1) !== "..") out.pop(); else out.push(n);
+  for (const n of names) if (n === ".." && out.length >= 2 && !(out.length === 2 && out[0] === "" && out[1] === "..")) out.pop(); else out.push(n);
   path = [...out, last].join("/");
-  // Java's: a /.. at the end cuts the path at the first name that starts with two dots.
+  // And a /.. at the end cuts the path at the first name that starts with two dots.
   while (path.endsWith("/..")) {
     const i = path.indexOf("/.."), cut = i > 0 ? path.lastIndexOf("/", i - 1) : -1;
     if (cut < 0) break;

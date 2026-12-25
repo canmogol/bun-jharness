@@ -44,9 +44,11 @@ export interface Options {
   /** The project's .jharness/network.rules, where "always" answers go (D-047). */
   readonly projectRules: string;
   readonly resolve?: Resolver;
+  /** How long a connection to a server may take to open, and a client to send the next bytes of its request; tests give less. */
+  readonly timeouts?: { readonly connect: number; readonly read: number };
 }
 
-const CONNECT_TIMEOUT_MS = 10_000, HEAD_TIMEOUT_MS = 30_000;
+const TIMEOUTS = { connect: 10_000, read: 30_000 };
 export const USER = "jharness";
 export const basic = ({ user, password }: Credentials): string => "Basic " + Buffer.from(`${user}:${password}`).toString("base64");
 
@@ -96,6 +98,7 @@ export class EgressProxy {
   readonly #o: Options;
   readonly #prompter: Prompter;
   readonly #resolve: Resolver;
+  readonly #timeouts: typeof TIMEOUTS;
   #rules: NetworkRules;
   /** A caller's name to its password; main's is the session's own. */
   readonly #tokens = new Map<string, string>([["main", randomBytes(32).toString("hex")]]);
@@ -123,6 +126,7 @@ export class EgressProxy {
     this.#rules = rules;
     this.#prompter = o.prompter ?? noPrompter;
     this.#resolve = o.resolve ?? systemResolver;
+    this.#timeouts = o.timeouts ?? TIMEOUTS;
   }
   static async start(o: Options): Promise<EgressProxy> {
     const rules = o.rules(), server = createServer({ allowHalfOpen: true }, s => proxy.#accept(s)), proxy = new EgressProxy(server, o, rules);
@@ -187,7 +191,7 @@ export class EgressProxy {
   }
   async #handle(client: Conn): Promise<void> {
     let head: Head | null;
-    try { head = await readHead(client, HEAD_TIMEOUT_MS); }
+    try { head = await readHead(client, this.#timeouts.read); }
     catch (e) {
       if (e instanceof BadHead) return this.#refuse(client, null, 400, "Bad Request", e.message, null);
       // No answer fits after a head this long, but the refusal is still logged.
@@ -274,7 +278,7 @@ export class EgressProxy {
         const kept = head.headers.filter(([n]) => !/^(proxy-.*|connection|keep-alive|host)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("");
         await up.write(Buffer.from(`${method} ${u.path || "/"}${u.query === null ? "" : "?" + u.query} ${version}\r\nHost: ${hostHeader(u)}\r\n${kept}Connection: close\r\n\r\n`, "latin1"));
         for (let left = length; left > 0;) {
-          const b = await client.read(left, HEAD_TIMEOUT_MS).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
+          const b = await client.read(left, this.#timeouts.read).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
           if (b === null) throw new ClientSide(BODY_SHORT);
           await up.write(b);
           left -= b.length;
@@ -302,7 +306,7 @@ export class EgressProxy {
         up = new Conn(s);
         this.#upstreams.add(up);
         if (this.#closed) up.destroy();
-        await connected(s, up);
+        await connected(s, up, this.#timeouts.connect);
         return up;
       });
     } finally {
@@ -507,11 +511,11 @@ async function pipe(from: Conn, to: Conn): Promise<void> {
   finally { to.end(); }
 }
 
-/** Waits until the socket is connected, for CONNECT_TIMEOUT_MS at most. */
-function connected(s: Socket, conn: Conn): Promise<void> {
+/** Waits until the socket is connected, for `ms` at most. */
+function connected(s: Socket, conn: Conn, ms: number): Promise<void> {
   return new Promise((done, failed) => {
     const no = (e: unknown): void => { clearTimeout(t); failed(e); };
-    const t = setTimeout(() => { no(new ConnError("Connect timed out", "timeout")); conn.destroy(); }, CONNECT_TIMEOUT_MS);
+    const t = setTimeout(() => { no(new ConnError("Connect timed out", "timeout")); conn.destroy(); }, ms);
     s.once("connect", () => { clearTimeout(t); done(); });
     s.once("error", e => no(connError(e, "refused")));
     void conn.closed.then(() => no(new ConnError("Socket closed")));

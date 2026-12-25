@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import * as Uri from "../../src/config/uri.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
@@ -522,6 +523,22 @@ describe("EgressProxyChaosTest", () => {
     await c.ended.promise;
     expect(got, "and nothing was lost").toBeGreaterThanOrEqual(total - (1 << 20));
   }, 30_000);
+  test("a client that stalls is given up on (new here)", async () => {
+    const silent = await listen(() => {}), s = await start("allow upstream.test", { timeouts: { connect: 200, read: 200 } }), a = auth(s.proxy.credentials);
+    for (const part of ["", "GET http://upstream", `GET http://upstream.test/ HTTP/1.1\r\n${a}`]) expect(await through(s.proxy, part), "inside the head: " + part).toBe("");
+    expect(await through(s.proxy, `POST http://upstream.test:${silent.port}/ HTTP/1.1\r\n${a}Content-Length: 9\r\n\r\nabc`), "inside the body").toStartWith("HTTP/1.1 400");
+    expect(reasons(s, "network.refused")).toEqual(["the request body stalled or broke off"]);
+    expect(s.types()).not.toContain("network.failed");
+    await until("the connections to end", () => s.proxy.openConnections === 0);
+  });
+  test("IPv6 too: by address, checked and connected to (new here)", async () => {
+    const server = createServer(c => { c.on("error", () => {}); c.once("data", () => c.end("HTTP/1.1 200 OK\r\n\r\nsix")); });
+    if (!await new Promise<boolean>(r => { server.once("error", () => r(false)); server.listen(0, "::1", () => r(true)); })) return;
+    later(() => server.close());
+    const { port } = server.address() as { port: number }, get = (s: Started, h: string): Promise<string> => through(s.proxy, `GET http://${h}:${port}/ HTTP/1.1\r\n${auth(s.proxy.credentials)}\r\n`);
+    expect(await get(await start("allow [::1]", { resolve: E.systemResolver }), "[0:0::1]")).toEndWith("six");
+    expect(await get(await start("default allow", { resolve: E.systemResolver }), "[::1]")).toStartWith("HTTP/1.1 403");
+  });
   test("peers that vanish at any point leave nothing behind (new here)", async () => {
     const { port } = await listen(async c => { await Bun.sleep(c.got.length % 7); if (Math.random() < 0.5) c.socket.resetAndDestroy(); else { c.send("HTTP/1.1 200 OK\r\n\r\nx"); await Bun.sleep(3); c.socket.destroy(); } });
     const { proxy } = await start("allow upstream.test\n"), a = auth(proxy.credentials);

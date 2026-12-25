@@ -31,6 +31,7 @@ bun check && bun test ./test
 - `JSON.parse` keeps the last of two equal keys, as Jackson does, but rejects text after the value, has no depth limit and turns big integers into doubles. Use `events/json.ts`: `parse` and `write` for values, `parseExact` where a number's text or the order of names matters.
 - A plain object takes `__proto__` as a key. For names from outside use a `Map` or `Object.create(null)`.
 - `Bun.spawn` inherits the environment unless `env` is given. Always give it.
+- Bun's `fetch` goes around the proxy it is given when `NO_PROXY` names the host. Requests go through `client()` in `src/net/httpclient.ts` (D-307); a test that talks to a server of its own calls `proxied()` from `test/support/proxied.ts` first.
 - Bun reads `.env` and `bunfig.toml` from the current folder when it runs a script. Built programs have that off; tests that start `bun` in a folder must know it.
 - A promise nobody awaits ends the program when it rejects. Await it, or catch it with a reason.
 
