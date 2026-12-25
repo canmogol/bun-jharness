@@ -53,6 +53,7 @@ import { HookRunner } from "./hookrunner.ts";
 import { MountStore } from "./mountstore.ts";
 import { Opening } from "./opening.ts";
 import { PlanState } from "./planstate.ts";
+import { plugins } from "./pluginrunner.ts";
 import { instructionsEvent, Session } from "./session.ts";
 import { forges, gitTokens, mcpSecrets, reviewerKey, startProxy, tellShortSecrets } from "./sessionnetwork.ts";
 import type { PluginsFactory, SubagentsFactory } from "./sessionparts.ts";
@@ -61,6 +62,7 @@ import { save, type Resume } from "./sessionstate.ts";
 import * as SessionTemp from "./sessiontemp.ts";
 import { SkillLibrary } from "./skilllibrary.ts";
 import { SkillStore } from "./skillstore.ts";
+import { subagents } from "./subagentrunner.ts";
 import * as SystemPrompt from "./systemprompt.ts";
 import { TurnCounter } from "./turncounter.ts";
 
@@ -91,9 +93,9 @@ export interface SessionOptions {
   /** Whether plugins load (the terminal UI without --no-plugins). */
   readonly plugins?: boolean;
   readonly opening?: Opening;
+  /** For tests: other subagents and plugins than the usual ones, or none. */
   readonly subagents?: SubagentsFactory | null;
   readonly pluginRunner?: PluginsFactory | null;
-  /** For tests. */
   readonly clock?: HostClock;
   readonly env?: Lookup;
   readonly engine?: EngineOptions;
@@ -246,7 +248,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.keep(() => s.hooks.close());
   const hooks = s.hooks.any ? s.hooks : null;
   s.pluginServices = { ...base, gate, hooks, planning: plans };
-  s.subagents = o.subagents?.(s) ?? null;
+  s.subagents = (o.subagents === undefined ? subagents() : o.subagents)?.(s) ?? null;
   s.services = { ...s.pluginServices, gate: narrowed, subagents: s.subagents, code: lsp.code };
 
   // ---- The main agent
@@ -297,8 +299,9 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   if (resume?.fork) await loop.saveState();
 
   // ---- Plugins, and what the agents and the user change
-  if (s.pluginsOff === null && o.pluginRunner) {
-    s.plugins = await opening.during(o.pluginRunner(s), late => late.close());
+  const pluginRunner = o.pluginRunner === undefined ? plugins() : o.pluginRunner;
+  if (s.pluginsOff === null && pluginRunner) {
+    s.plugins = await opening.during(pluginRunner(s), late => late.close());
     opening.keep(() => s.plugins?.close());
   }
   // The proxy's questions for a plugin's or a subagent's connection go where that one's other questions go.

@@ -246,8 +246,8 @@ export class Session implements SessionParts {
 
   // ---- Engines, providers and prompts, for every agent
 
-  engine(agent: string, turns: TurnCounter, profile: ProfileName): AgentEngine {
-    return agentEngine(agent, this.settings.sandbox[profile], this.bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions });
+  engine(agent: string, turns: TurnCounter, profile: ProfileName, bus = this.bus): AgentEngine {
+    return agentEngine(agent, this.settings.sandbox[profile], bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions });
   }
   /** What an engine misses is told once; each hook's run has an engine of its own. */
   readonly engineNotice = (notice: string): void => {
