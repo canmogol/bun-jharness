@@ -56,7 +56,7 @@ describe("HttpOperationsTest", () => {
     ops = operations();
   });
   afterEach(() => { Client.stopProxy(s.proxy.address); });
-  const http = (req: Fields, o = ops): Promise<Fields> => o.http(o.check(req)), page = (path: string): Promise<Fields> => ops.fetch(ops.checkFetch({ url: url(path) }));
+  const http = (req: Fields, o = ops): Promise<Fields> => o.http(o.check(req)), page = (path: string): Promise<Fields> => ops.fetchPage(ops.checkFetch({ url: url(path) }));
 
   test("requestsAreChecked", () => {
     const u = url("/json");

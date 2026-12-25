@@ -95,7 +95,7 @@ export class HttpOperations {
     };
   }
   /** Sends an api.fetch request and returns the page as text (AC-06). */
-  async fetch(r: Request, signal?: AbortSignal): Promise<Fields> {
+  async fetchPage(r: Request, signal?: AbortSignal): Promise<Fields> {
     const a = await this.#send(r, signal), max = this.settings.maxChars;
     if (a.binary) throw new HttpException(`not a text page (${a.contentType})`);
     const { title, text } = /^(text\/html|application\/xhtml\+xml)/i.test(a.contentType) ? await pageText(a.text, a.url) : { title: "", text: a.text };
