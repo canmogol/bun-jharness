@@ -179,3 +179,16 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `/checks`: a check's answer whose exit code is text, such as `"0"` | Read as a number | The check failed | Only an agent's helpers could make such an answer |
 | Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |
 | A file whose name holds `\`, such as `secrets\prod.key` | Named with `/` in results and rules, so a file that lies elsewhere | Named as it is; a deny rule covers it when it covers either reading, for processes too | Such files come out of archives made on Windows |
+| Esc between two requests of a turn, or between a reply and its code | The turn goes on until the next wait | It ends there | What the user stopped shouldn't act once more |
+| Esc while files named with `@` are read, or commands load | Waits for the read | Stops it | The same |
+| A turn after a model switch that waited for a compaction | The first request may be sent twice | Sent once | A mistake of the original's |
+| A hooks folder that can't be listed, or has more than 10,000 entries | Nothing is said | The start says so, and no hook of it runs | A guard that is silently off is worse than none |
+| An agents folder that can't be listed | Nothing is said | It is named among the agents that didn't load | The same |
+| Hooks of several agents at the same moment | One after the other in one isolate | Each call in a process of its own, so at once | Each run of agent code has its own process (D-301) |
+| Reloading extensions while agents work | Waits for the main agent's block | Waits for the blocks of all agents, and new ones wait for it | No block sees half of the old and half of the new |
+| A command's file that asks for the commands while they load | Waits for itself | An error that says so | It would never end |
+| A saved session's state that names another workspace | Opened when found by its id | Refused | Its conversation is about other files |
+| Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
+| Command line: several mistakes at once | At times names the one the parser finds last | Names the first that isn't an option, else the first wrong value | Another parser |
+| Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
+| The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |

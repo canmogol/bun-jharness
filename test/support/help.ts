@@ -30,8 +30,8 @@ function removed(d: string): void {
   }
 }
 /** A folder of its own, by its real path, gone after the test. */
-export function temp(): string {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), "bjh-")));
+export function temp(under = tmpdir()): string {
+  const d = realpathSync(mkdtempSync(join(under, "bjh-")));
   goesAfterTheTest(d);
   return d;
 }
