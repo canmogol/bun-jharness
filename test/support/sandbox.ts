@@ -1,27 +1,25 @@
-import { afterEach, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { expect } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { EventBus, type Event, type Origin } from "../../src/events/bus.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable } from "../../src/process/executables.ts";
 import { grants, sessionPolicy, type Policy } from "../../src/process/policy.ts";
 import { ProcessRunner, type ProcessResult, type RunOptions } from "../../src/process/runner.ts";
-import { dir, file, temp } from "./help.ts";
+import { dir, file, goesAfterTheTest, temp } from "./help.ts";
 
 export const LINUX = process.platform === "linux", MAC = process.platform === "darwin";
 export const PYTHON = "/usr/bin/python3";
 export const main: Origin = { agent: "main", turn: 1 };
 
-const bases: string[] = [];
 /** A folder outside /tmp, as a real home is: a bubblewrap child has its own /tmp. Gone after the test. */
 export function outsideTmp(): string {
   const root = join(import.meta.dir, "../../work/sandbox-test");
   mkdirSync(root, { recursive: true });
   const d = realpathSync(mkdtempSync(root + "/t-"));
-  bases.push(d);
+  goesAfterTheTest(d);
   return d;
 }
-afterEach(() => { for (const d of bases.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 export interface Box {
   /** Under /tmp, as is the workspace. */

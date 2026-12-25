@@ -5,8 +5,10 @@ import { descriptorBindsForTests, type ChildSandbox } from "../../src/process/ch
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, NO_GRANTS, type Grants } from "../../src/process/policy.ts";
 import type { Background } from "../../src/process/runner.ts";
-import { dir, file } from "../support/help.ts";
+import { cleanUp, dir, file } from "../support/help.ts";
 import { box, failure, LINUX, policyOf, runner, sandbox, script, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

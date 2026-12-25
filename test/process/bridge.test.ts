@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { connect, createServer, type AddressInfo, type NetConnectOpts, type Server, type Socket } from "node:net";
 import { authHeader, forward, MAX_HEAD, run, withAuth } from "../../src/process/bridge.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { checkFree, PortForward } from "../../src/process/portforward.ts";
-import { temp } from "../support/help.ts";
+import { cleanUp, temp } from "../support/help.ts";
 import { LINUX } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(30_000);
 let tmp: string;

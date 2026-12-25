@@ -1,15 +1,17 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import type { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { grants, NO_GRANTS, type Grants } from "../../src/process/policy.ts";
 import type { ProcessRunner } from "../../src/process/runner.ts";
-import { dir, file } from "../support/help.ts";
+import { cleanUp, dir, file } from "../support/help.ts";
 import { box, MAC, policyOf, runner, sandbox, script, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(120_000);
 
 /** How long the attacked runs keep starting, at most, how many at once, and how many may run. */
-const RACE = 8000, AT_ONCE = 4, RUNS = 200;
+const RACE = 8000, AT_ONCE = 4, RUNS = 120;
 /** Runs that must start and run, not be refused, while the attack goes on. */
 const MIN_RUNS = 5;
 

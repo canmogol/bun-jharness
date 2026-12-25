@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, existsSync, readdirSync, readlinkSync, rmdirSync, unlinkSync } from "node:fs";
 import type { Event } from "../../src/events/bus.ts";
 import type { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable } from "../../src/process/executables.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { Child, descendants, FULL_OUTPUT_CHARS, type ProcessResult, type ProcessRunner } from "../../src/process/runner.ts";
-import { dir, file } from "../support/help.ts";
+import { cleanUp, dir, file } from "../support/help.ts";
 import { box, failure, LINUX, policyOf, processesWith, runner, sandbox, until, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 
@@ -146,7 +148,8 @@ describe("ProcessChaosTest", () => {
       const p = new Child([argv[0]!, "--args", "0", ...argv.slice(split)], { cwd: b.ws, env: {}, pipeStdin: true, merge: true });
       const slow = Array.from({ length: 1000 }, (_, i) => ["--tmpfs", `/tmp/slow-${i}`]).flat();
       const fed = Bun.sleep(200).then(() => p.stdin!.write([...argv.slice(1, split), ...slow].map(a => a + "\0").join(""))).then(() => p.stdin!.end()).catch(() => {});
-      await p.killTree(true, () => { while (p.alive && descendants(p.pid).length === 0); });
+      const late = performance.now() + 3000; // this waits without giving others a turn
+      await p.killTree(true, () => { while (descendants(p.pid).length === 0 && performance.now() < late); });
       await fed;
       expect(p.alive).toBeFalse();
     }
@@ -210,13 +213,16 @@ describe("the port's own", () => {
   // The same child again and again, some timed out, some cancelled by a kill: no descriptor, process or file of theirs is left.
   test.if(LINUX)("nothing is left behind", async () => {
     await r.run(fixture("true"), [], b.ws, 5000);
-    const before = [readdirSync("/proc/self/fd").length, readdirSync(b.tmp).length];
+    /** By what they lead to: Bun keeps a few of its own for later. */
+    const open = (): string[] => readdirSync("/proc/self/fd").flatMap(fd => { try { return readlinkSync("/proc/self/fd/" + fd); } catch { return []; } }).filter(l => /^pipe:|^\/(tmp|home|dev\/null)/.test(l));
+    const before = new Set(open()), files = readdirSync(b.tmp);
     await Promise.all(Array.from({ length: 20 }, (_, i) => r.run(fixture(i % 2 ? "echo x" : "sleep 30"), [], b.ws, 300)));
     const l = await r.start(fixture("cat"), [], b.ws);
     await l.stdin.write("x");
     await l.close();
     await l.stdout.cancel();
-    expect([readdirSync("/proc/self/fd").length, readdirSync(b.tmp).length]).toEqual(before);
+    expect(open().filter(l => !before.has(l))).toEqual([]);
+    expect(readdirSync(b.tmp)).toEqual(files);
     expect(await processesWith(b.ws)).toEqual([]);
   });
 });

@@ -1,7 +1,9 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { MACH_ALLOWED, seatbeltProfile } from "../../src/process/seatbelt.ts";
-import { file } from "../support/help.ts";
+import { cleanUp, file } from "../support/help.ts";
 import { box, MAC, output, policyOf, PYTHON, sandbox } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

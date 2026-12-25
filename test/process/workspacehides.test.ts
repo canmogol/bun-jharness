@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { now } from "../../src/events/steps.ts";
@@ -8,7 +8,9 @@ import { hidden, type Hidden } from "../../src/process/hiding.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, sessionPolicy, type Policy } from "../../src/process/policy.ts";
 import { workspaceHides } from "../../src/process/workspacehides.ts";
-import { dir, file, Gen, temp } from "../support/help.ts";
+import { cleanUp, dir, file, Gen, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 let tmp: string;

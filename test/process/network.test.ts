@@ -7,9 +7,11 @@ import { Caller } from "../../src/security/permissions.ts";
 import { Executable } from "../../src/process/executables.ts";
 import { grants, NO_GRANTS, type Grants } from "../../src/process/policy.ts";
 import { ProcessRunner, proxyRefused, type Background, type ProcessResult } from "../../src/process/runner.ts";
-import { dir, file } from "../support/help.ts";
+import { cleanUp, dir, file } from "../support/help.ts";
 import { box, LINUX, MAC, main, policyOf, PYTHON, runner, sandbox, script, until, type Box } from "../support/sandbox.ts";
 import { BODY, TestProxy } from "../support/testproxy.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

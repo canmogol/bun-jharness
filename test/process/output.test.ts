@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync } from "node:fs";
 import type { Event } from "../../src/events/bus.ts";
 import { Cancel, Interrupted } from "../../src/process/cancel.ts";
@@ -7,8 +7,10 @@ import { Executable } from "../../src/process/executables.ts";
 import { ProxyRoute } from "../../src/process/policy.ts";
 import { FULL_OUTPUT_CHARS, type Background, type ProcessRunner, type Separate } from "../../src/process/runner.ts";
 import { MASK, MIN_SECRET, redact, StreamRedactor } from "../../src/process/streamredactor.ts";
-import { dir, file, forAll, Gen } from "../support/help.ts";
+import { cleanUp, dir, file, forAll, Gen } from "../support/help.ts";
 import { box, failure, policyOf, runner, sandbox, until, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

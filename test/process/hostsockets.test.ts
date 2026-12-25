@@ -9,8 +9,10 @@ import { HostSockets, parse, RUN, runtimeFolders, visible } from "../../src/proc
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, NO_GRANTS, ProxyRoute } from "../../src/process/policy.ts";
 import { probe, type RunOptions } from "../../src/process/runner.ts";
-import { dir, file, link } from "../support/help.ts";
+import { cleanUp, dir, file, link } from "../support/help.ts";
 import { box, LINUX, output, policyOf, PYTHON, sandbox, until, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

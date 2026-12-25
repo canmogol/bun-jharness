@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Subprocess } from "bun";
@@ -12,9 +12,11 @@ import { deniedInWorkspace, hidden } from "../../src/process/hiding.ts";
 import { underAny } from "../../src/process/hostpaths.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, NO_GRANTS, policy, sessionPolicy } from "../../src/process/policy.ts";
-import { dir, file, link, SecondPath } from "../support/help.ts";
+import { cleanUp, dir, file, link, SecondPath } from "../support/help.ts";
 import { box, host, LINUX, MAC, output, policyOf, PYTHON, runner, sandbox, script, type Box } from "../support/sandbox.ts";
 import { TestProxy } from "../support/testproxy.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 let b: Box;

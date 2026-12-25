@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { BUILT_IN, MODEL_HELPER, modelHelper, resolve } from "../../src/process/executables.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import { dir, file, link, MAC, SecondPath, temp } from "../support/help.ts";
+import { cleanUp, dir, file, link, MAC, SecondPath, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 let tmp: string;
 beforeEach(() => { tmp = temp(); });

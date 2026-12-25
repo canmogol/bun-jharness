@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
@@ -15,8 +15,11 @@ import { OperationException } from "../../src/process/operationexception.ts";
 import { DENIED_FILES, grants, MAX_HIDDEN_FILES, NO_GRANTS, policy, ProxyRoute, sessionPolicy, type Grants, type Policy, type Reads } from "../../src/process/policy.ts";
 import { RootAllowlist } from "../../src/process/rootallowlist.ts";
 import { machRule, quote, seatbeltProfile, userTemp } from "../../src/process/seatbelt.ts";
-import { dir, file, link } from "../support/help.ts";
+import { cleanUp, dir, file, link } from "../support/help.ts";
 import { box, failure, helperGrants, host, LINUX, MAC, output, policyOf, runner, runs, sandbox, script, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
+afterAll(() => rmSync(dirname(emptyFile()), { recursive: true })); // bun test ends without telling the program
 
 setDefaultTimeout(60_000);
 

@@ -8,7 +8,9 @@ import { envHidden } from "../../src/security/hiddenhome.ts";
 import * as P from "../../src/events/paths.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { Workspace } from "../../src/security/workspace.ts";
-import { CALLS, ask, dir, everyCallRefused, exists, file, forAll, type Gen, link, MAC, refusal, refused, SecondPath, temp } from "../support/help.ts";
+import { CALLS, ask, cleanUp, dir, everyCallRefused, exists, file, forAll, type Gen, link, MAC, refusal, refused, SecondPath, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 const OWN = "JHarness's own folder", CONFIG = "project configuration", CREDENTIAL = "credential file or folder";
 const policyOf = (ws: string, o: PolicyOptions = {}): FilePolicy => new FilePolicy(new Workspace(ws), o);

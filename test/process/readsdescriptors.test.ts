@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { closeSync, constants, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { MAX_HIDDEN_FILES } from "../../src/process/policy.ts";
 import { open, ReadsDescriptors, tooFewDescriptors, tooOld } from "../../src/process/readsdescriptors.ts";
-import { dir, file, link, temp } from "../support/help.ts";
+import { cleanUp, dir, file, link, temp } from "../support/help.ts";
 import { host, LINUX } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 let d: string;
 beforeEach(() => { d = dir(temp(), "d"); });

@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, renameSync } from "node:fs";
 import type { Event } from "../../src/events/bus.ts";
 import * as Environment from "../../src/events/environment.ts";
 import { Executable, resolve } from "../../src/process/executables.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { checkArgs, checkEnv, type ProcessRunner } from "../../src/process/runner.ts";
-import { dir, file } from "../support/help.ts";
+import { cleanUp, dir, file } from "../support/help.ts";
 import { box, failure, policyOf, runner, sandbox, type Box } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(60_000);
 

@@ -1,9 +1,11 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { closeSync, constants, openSync, readdirSync, readSync } from "node:fs";
 import { open } from "../../src/process/readsdescriptors.ts";
 import { Child, descendants, probe } from "../../src/process/runner.ts";
-import { dir, file, temp } from "../support/help.ts";
+import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { LINUX, until } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 setDefaultTimeout(20_000);
 const ENV = { PATH: "/usr/bin:/bin" };

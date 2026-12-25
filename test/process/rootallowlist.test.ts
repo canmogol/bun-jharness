@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync } from "node:fs";
 import { interpreter, RootAllowlist, type Asked } from "../../src/process/rootallowlist.ts";
-import { dir, file, link } from "../support/help.ts";
+import { cleanUp, dir, file, link } from "../support/help.ts";
 import { LINUX, outsideTmp } from "../support/sandbox.ts";
+
+afterEach(cleanUp);
 
 /** Outside /tmp, which the allowlist leaves to the private /tmp's own rule. */
 let base: string, home: string, sessionTmp: string;

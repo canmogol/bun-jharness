@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as Spelling from "../../src/security/spelling.ts";
 import { MAX_AT_RISK, Name, OtherSpellings, samePlace, type Lost } from "../../src/process/otherspellings.ts";
-import { dir, file, Gen, link, temp } from "../support/help.ts";
+import { cleanUp, dir, file, Gen, link, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 let top: string;
 beforeEach(() => { top = temp(); });
