@@ -6,7 +6,7 @@ import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { McpServers, type Server } from "../../src/mcp/mcpservers.ts";
-import { BuildOperations } from "../../src/process/buildoperations.ts";
+import { BuildOperations, findOnPath } from "../../src/process/buildoperations.ts";
 import { ProcessRunner } from "../../src/process/runner.ts";
 import { DEFAULTS as HTTP } from "../../src/config/httpsettings.ts";
 import { parse } from "../../src/events/json.ts";
@@ -20,9 +20,8 @@ import { sh } from "../support/git.ts";
 import { answer as mcpAnswer, stdio } from "../mcp/help.ts";
 import { Asked, Fixture } from "../support/fixture.ts";
 import { cleanUp, dir } from "../support/help.ts";
-import { PYTHON } from "../support/sandbox.ts";
 import { TestProxy } from "../support/testproxy.ts";
-import { defined, definitions, found } from "../support/tools.ts";
+import { defined, definitions } from "../support/tools.ts";
 
 setDefaultTimeout(60_000);
 let fx: Fixture;
@@ -44,7 +43,7 @@ describe("api.tool", () => {
   async function builds(d: ReturnType<typeof tool>): Promise<BuildOperations> {
     const net = await TestProxy.open(fx.runner.sandbox, fx.tmp, fx.bus);
     const ops = new BuildOperations({ runner: new ProcessRunner(fx.bus, fx.origin, 30_000, net.sandbox), workspace: fx.ws, timeouts: Timeouts.DEFAULTS, trusted: true,
-      home: fx.home, tools: d, onPath: found({ t: PYTHON }) });
+      home: fx.home, tools: d, onPath: findOnPath(d, fx.root) });
     ends.push(() => ops.close(), () => net.close());
     return ops;
   }
@@ -67,7 +66,7 @@ describe("api.tool", () => {
       const b = await builds(tool("print('APPROVED')", "h1", { wrapper: { file: "tw" } }));
       const gate = thenSoon(() => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); });
       const r = await call(fx.services(gate, { builds: b }), "tool", ["t", request]);
-      expect(gate.ops[0]!.detail).toMatchObject({ executable: PYTHON });
+      expect(gate.ops[0]!.detail).toMatchObject({ executable: expect.stringMatching(/^\/usr\/bin\/python3/) });
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
