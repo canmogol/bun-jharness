@@ -67,6 +67,13 @@ function tree(top: string): Tree {
   for (const [at, to] of [["home/me/.azure", "dot/azure"], ["home/me/.oci", "ws/a"], ["h", "home/me"], ["w", "home/me/ws"], ["tools/current", "../tools"], ["loop", "loop"], ["home/me/.npm", ".ssh"],
     ["c", "cache/one"]] as const) if (!chance(3)) make(() => { symlinkSync(to, join(top, at)); all.push(join(top, at)); });
   if (chance(6)) make(() => { rmSync(join(top, "home/me/.jharness"), { recursive: true }); mkdirSync(join(top, "home/me/dot/jh"), { recursive: true }); symlinkSync("dot/jh", join(top, "home/me/.jharness")); });
+  // A link further along the way there: ~/.jharness -> ~/ws/lnk/jh, ~/ws/lnk -> ~/ws/real.
+  else if (chance(6)) make(() => {
+    rmSync(join(top, "home/me/.jharness"), { recursive: true });
+    mkdirSync(join(top, "home/me/ws/real/jh"), { recursive: true });
+    symlinkSync(join(top, "home/me/ws/real"), join(top, "home/me/ws/lnk"));
+    symlinkSync(chance(2) ? "ws/lnk/jh" : join(top, "home/me/ws/lnk/jh"), join(top, "home/me/.jharness"));
+  });
   else if (chance(8)) make(() => rmSync(join(top, "home/me/.jharness"), { recursive: true }));
   if (chance(3)) make(() => { mkdirSync(join(top, "home/me/ws/locked"), { recursive: true }); writeFileSync(join(top, "home/me/ws/locked/x.key"), "x"); chmodSync(join(top, "home/me/ws/locked"), 0); });
   return { top, all };

@@ -159,24 +159,28 @@ interface Reading {
 }
 function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
   const r = Bun.file(fd).stream().getReader();
-  let stopped = false, pieces = 0;
+  let stopped: Promise<void> | null = null, pieces = 0;
   const read = async (): Promise<boolean> => {
     try {
       for (;;) {
         const { done, value } = await r.read();
-        if (done) return !stopped;
+        if (done) return stopped === null;
         pieces++;
         each(value);
       }
     } catch {
       await r.cancel().catch(() => {}); // the reader failed, or who takes the output
       return false;
-    } finally { closeSync(fd); }
+    } finally {
+      // Bun lets go of it first: its number may be another file's a moment after it is closed.
+      await stopped;
+      closeSync(fd);
+    }
   };
   return {
     done: read().then(whole => { last(); return whole; }),
     get pieces() { return pieces; },
-    stop: () => { stopped = true; void r.cancel().catch(() => {}); },
+    stop: () => { stopped ??= r.cancel().catch(() => {}); },
   };
 }
 /** The same for text, redacted. */
