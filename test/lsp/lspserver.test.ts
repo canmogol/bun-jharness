@@ -37,7 +37,8 @@ const last = (f: string): string | undefined => received(log).findLast(([u]) => 
 describe("LspServerTest", () => {
   // A text read before another agent's change never goes out after it: the server's last text is the one on disk. For each way a file's text
   // goes out: after a step, before a request about it, for a rename.
-  test.each([["a step", (f: string) => server.sync([f])], ["a request", (f: string) => server.ensureSynced(f)], ["a rename", (f: string) => server.borrow(f, new Set())]] as const)(
+  const uses = [["a step", (f: string) => server.sync([f])], ["a request", (f: string) => server.ensureSynced(f)], ["a rename", (f: string) => server.borrow(f, new Set())]] as const;
+  test.each(uses)(
     "anOlderTextNeverGoesOutLast", async (_, use) => {
       writeFileSync(a, "old\n");
       const read = Promise.withResolvers<void>(), changed = Promise.withResolvers<void>();

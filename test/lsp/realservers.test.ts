@@ -80,7 +80,7 @@ describe("RealServersTest", () => {
 
     // The real server renames a function in the file that declares it and in the one that imports it.
     test.skipIf(none || name === "go")("aRenameReachesEveryFile", async () => {
-      const tmp = temp(), ws = dir(tmp, "ws"), [[a], [b]] = TWO_FILES[name] as [[string], [string]];
+      const tmp = temp(), ws = dir(tmp, "ws"), [[a], [b]] = TWO_FILES[name] as unknown as [[string], [string]];
       project(ws, name, TWO_FILES[name]);
       await session(tmp, dir(tmp, "home"), ws, { [name]: { wait: "60s", start: "2m", request: "2m" } }, async (l, step) => {
         await step(b);
@@ -95,7 +95,7 @@ describe("RealServersTest", () => {
     // A rename that is the session's first use of the server, with no file opened before it, reaches the other file too, in every one of
     // several new sessions (it was a race with the server's loading of the project).
     test.skipIf(none)("aFirstUseRenameReachesEveryFile", async () => {
-      const tmp = temp(), [[a], [b]] = TWO_FILES[name] as [[string], [string]];
+      const tmp = temp(), [[a], [b]] = TWO_FILES[name] as unknown as [[string], [string]];
       for (let i = 1; i <= FIRST_USES; i++) {
         const ws = dir(tmp, "ws" + i);
         project(ws, name, TWO_FILES[name]);
@@ -110,7 +110,8 @@ describe("RealServersTest", () => {
 
   // A Go module whose dependency is in the module cache, as `go test` left it: no error that isn't the project's, and the server can't write
   // that folder. The cache is in its default place, or where the user's GOPATH or GOMODCACHE puts it.
-  test.skipIf(missing("gopls", "go")).each([["home/go/pkg/mod", null, ""], ["data/pkg/mod", "GOPATH", "data"], ["mods", "GOMODCACHE", "mods"]] as const)("goSeesTheModuleCache", async (cache, variable, value) => {
+  const noGo = missing(...NEEDS.go), caches = [["home/go/pkg/mod", null, ""], ["data/pkg/mod", "GOPATH", "data"], ["mods", "GOMODCACHE", "mods"]] as const;
+  test.skipIf(noGo).each(caches)("goSeesTheModuleCache", async (cache, variable, value) => {
     const base = outsideTmp(), home = dir(base, "home"), ws = dir(base, "ws"), mod = "module example.com/dep\n\ngo 1.21\n", proxy = join(base, "proxy/example.com/dep/@v");
     file(join(ws, "go.mod"), "module example.com/a\n\ngo 1.21\n\nrequire example.com/dep v1.0.0\n");
     file(join(ws, "a.go"), 'package a\n\nimport "example.com/dep"\n\nfunc total(x int) int {\n\treturn x + dep.One()\n}\n');
@@ -143,7 +144,8 @@ describe("RealServersTest", () => {
     return existsSync(d) ? readdirSync(d).filter(v => existsSync(join(d, v, `${P.fileName(d)}-${v}.jar`))).sort().at(-1) ?? null : null;
   };
   const compiler = version("org/apache/maven/plugins/maven-compiler-plugin"), resources = version("org/apache/maven/plugins/maven-resources-plugin"), jackson = version("com/fasterxml/jackson/core/jackson-core");
-  test.skipIf(missing("jdtls") || compiler === null || resources === null || jackson === null)("javaChecksAMavenProjectOffline", async () => {
+  const noJava = missing("jdtls") || compiler === null || resources === null || jackson === null;
+  test.skipIf(noJava)("javaChecksAMavenProjectOffline", async () => {
     // A home of the test's own whose repository is the real one.
     const base = outsideTmp(), home = dir(base, "home"), ws = dir(base, "ws"), A = "src/main/java/a/A.java", B = "src/main/java/a/B.java";
     symlinkSync(m2, join(dir(home, ".m2"), "repository"));
