@@ -50,5 +50,6 @@ bun check && bun test ./test
 - `scripts/worktree.sh BRANCH [BASE]` makes a worktree. Commit early and often, and push the branch: work that isn't pushed is lost when a session ends.
 - Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in your report. Don't port someone else's part.
 - A part's report says what was ported, how many of the original's tests have a counterpart (`scripts/test-map.py`), what the comparison asked and found, what differs, and what is left. It never claims a check that wasn't run.
+- Keep everything you generate (comparison output, compiled classes, scratch files) under `work/` in your own worktree. A shared scratch folder once let two builders overwrite each other's answers.
 - This machine is shared and has 8 cores. Don't leave processes behind, and end only your own.
 - Never change another repository. `third_party/jharness` stays as it was fetched.
