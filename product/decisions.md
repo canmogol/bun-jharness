@@ -5136,7 +5136,7 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 **2026-12-25, owner.** Tests first, then the same random input to the original's classes and to ours. The first ported module passed all its tests with a security bug in it that only the comparison found. Replaces Article XI's spec-before-code while the port lasts.
 
 ## D-305 · How this port is run
-**2026-12-25.** Small pull requests to `master`, each reviewed by an agent that didn't write it: deep for security code, normal for the rest. The lead session merges when CI is green and the findings are fixed or answered. At most three agents at once. CI runs on Linux x86-64 for each pull request; ARM64 and macOS are run by the lead session before a milestone, as this repository is private and its CI minutes are paid.
+**2026-12-25.** One branch for each part. An agent that didn't write it reviews it: deep for security code, normal for the rest. When its tests and comparison pass and the findings are fixed or answered, the lead session merges the branch into `port`. Only the owner merges into `master`, from pull requests at the milestones. At most three agents at once. CI runs on Linux x86-64; ARM64 and macOS are run by the lead session before a milestone, as this repository is private and its CI minutes are paid.
 
 ## D-306 · Existing files stay valid
 **2026-12-25, owner.** Settings, sessions, saved approvals, trust, network rules, tools, agents, skills, functions, hooks, plugins and themes of 0.0.4 load unchanged, and what the port writes can be read by 0.0.4.

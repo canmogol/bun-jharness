@@ -45,10 +45,12 @@ bun check && bun test ./test
 
 ## Work
 
-- Branches and pull requests to `master`; never push to `master`. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
+- One branch for each part, based on `port`. The lead session merges reviewed parts into `port`; only the owner merges into `master`. Don't open pull requests for parts, never push to `port` or `master`, and post nothing online. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
 - Builders and reviewers work in worktrees of their own. A reviewer changes nothing.
 - `scripts/worktree.sh BRANCH [BASE]` makes a worktree. Commit early and often, and push the branch: work that isn't pushed is lost when a session ends.
-- Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in the pull request. Don't port someone else's part.
-- A pull request says what was ported, how many of the original's tests have a counterpart (`scripts/test-map.py`), what the comparison asked and found, what differs, and what is left. It never claims a check that wasn't run.
+- Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in your report. Don't port someone else's part.
+- A part's report says what was ported, how many of the original's tests have a counterpart (`scripts/test-map.py`), what the comparison asked and found, what differs, and what is left. It never claims a check that wasn't run.
+- Keep everything you generate (comparison output, compiled classes, scratch files) under `work/` in your own worktree. A shared scratch folder once let two builders overwrite each other's answers.
+- Run test suites, comparisons and experiments through `scripts/capped.sh [SIZE] COMMAND...`, which gives them a memory limit of their own (4 GB unless you say otherwise). Once, a run without one used up the machine's memory, and the whole session with all its builders was ended.
 - This machine is shared and has 8 cores. Don't leave processes behind, and end only your own.
 - Never change another repository. `third_party/jharness` stays as it was fetched.
