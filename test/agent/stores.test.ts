@@ -2,7 +2,6 @@
 // what a session does with these are the session's; here a change is checked and then applied.
 import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import * as Agents from "../../src/agent/agentdefinition.ts";
 import { AgentStore } from "../../src/agent/agentstore.ts";
@@ -15,6 +14,7 @@ import * as Skills from "../../src/agent/skilllibrary.ts";
 import { SkillLibrary } from "../../src/agent/skilllibrary.ts";
 import { SkillStore } from "../../src/agent/skillstore.ts";
 import * as Prompt from "../../src/agent/systemprompt.ts";
+import { userName } from "../../src/events/files.ts";
 import * as ApiDocs from "../../src/host/apidocs.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
 import { mkfifo, text, watching } from "../support/files.ts";
@@ -497,7 +497,7 @@ describe("PluginLibraryTest", () => {
     chmod(join(p, "plugin.js"), 0o664);
     expect(names(await load(s, false)), "group write is allowed").toEqual(["planted"]);
     // Who runs this can't be another here; the check that the library asks can be told so.
-    if (process.getuid!() !== 0) expect(() => UserFiles.check([p, join(p, "plugin.js")], process.getuid!() + 1)).toThrow(`belongs to ${userInfo().username}, not you`);
+    if (process.getuid!() !== 0) expect(() => UserFiles.check([p, join(p, "plugin.js")], process.getuid!() + 1)).toThrow(`belongs to ${userName(process.getuid!())}, not you`);
     chmod(p, 0o777);
     const open = await load(s, false);
     expect([open.found.size, open.errors.get("~/.jharness/plugins/planted/")]).toEqual([0, "plugin.json: " + OPEN]);
