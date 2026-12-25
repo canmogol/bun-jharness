@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Answers to single questions of the brief about Bun, each by trying it. Writes results/facts.json."""
-import json, os, subprocess, tempfile
+import atexit, json, os, shutil, subprocess, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUN = ROOT + "/tools/bun-linux-x64/bun"
 rows = []
-T = tempfile.mkdtemp(prefix="facts-")
+T = tempfile.mkdtemp(prefix="facts-"); atexit.register(shutil.rmtree, T, True)
 def bun(name, code, env=None, limit="1G", args=()):
     f = T + "/f.js"; open(f, "w").write(code)
     if not os.path.exists(T + "/f") or open(T + "/last", "r").read() != code:

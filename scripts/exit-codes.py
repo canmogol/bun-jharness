@@ -35,7 +35,10 @@ with tempfile.TemporaryDirectory() as t:
 p = subprocess.Popen([ROOT + "/bin/jsbox", "--cpu", "2", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
 p.stdin.write("while (true) {}"); p.stdin.close(); time.sleep(1)
 kids = tree(p.pid); p.send_signal(signal.SIGSTOP); t0 = time.monotonic()
-def running(): return [k for k in kids if os.path.exists(f"/proc/{k}") and open(f"/proc/{k}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"]
+def alive(k):
+    try: return open(f"/proc/{k}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError: return False # it has just ended
+def running(): return [k for k in kids if alive(k)]
 while running() and time.monotonic() - t0 < 30: time.sleep(0.05)
 rows.append({"case": "a host that hangs (SIGSTOP), CPU limit 2 s", "processes": len(kids), "left": len(running()), "ended after s": round(time.monotonic() - t0, 1), "same": not running()}); print(rows[-1])
 p.send_signal(signal.SIGCONT); p.kill(); p.wait()

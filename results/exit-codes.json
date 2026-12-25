@@ -56,17 +56,17 @@
  {
   "case": "SIGINT during a run",
   "bun": 130,
-  "bunStopMs": 6,
+  "bunStopMs": 5,
   "jharness": 130,
-  "jharnessStopMs": 24,
+  "jharnessStopMs": 17,
   "same": true
  },
  {
   "case": "SIGTERM during a run",
   "bun": 143,
-  "bunStopMs": 6,
+  "bunStopMs": 5,
   "jharness": 143,
-  "jharnessStopMs": 15,
+  "jharnessStopMs": 32,
   "same": true
  },
  {

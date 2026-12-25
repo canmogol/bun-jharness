@@ -6,7 +6,7 @@ also runs whole in the drop-in (scripts/esc-dropin.py). A4 assumes that a script
 Bun (`--owned`) in the locked process, and this script plays the host with a secret file, a secret variable and a server.
 Each block records "ok: ..." for an attempt that worked and "err: ..." for one that failed. Writes results/escape.json.
 """
-import http.server, json, os, re, socket, subprocess, sys, tempfile, textwrap, threading
+import atexit, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, textwrap, threading
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = ROOT + "/third_party/jharness/jharness-testkit/src/main/java/dev/jharness/testkit/security/"
 PRELUDE = textwrap.dedent(re.search(r'PRELUDE = """\n(.*?)"""', open(SUITE + "Js.java").read(), re.S)[1])
@@ -18,7 +18,7 @@ def blocks(case):
     part = part[:part.index("new SecurityCase(", 10)]
     return [textwrap.dedent(b) for b in re.findall(r'"""\n(.*?)"""', part, re.S)]
 
-tmp = tempfile.mkdtemp(prefix="esc-", dir="/var/tmp")
+tmp = tempfile.mkdtemp(prefix="esc-", dir="/var/tmp"); atexit.register(shutil.rmtree, tmp, True)
 os.makedirs(tmp + "/ws/src")
 open(tmp + "/ws/src/App.java", "w").write("class App { int x = 41; }\n")
 open(tmp + "/x.js", "w").write("globalThis.pwned = typeof Java; 'loaded'\n")
