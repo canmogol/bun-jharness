@@ -52,14 +52,13 @@ class Units {
 
 /** @param big the byte order, or null to take it from a byte order mark, or else `otherwise` */
 const utf16 = (big: boolean | null, otherwise = true) => (b: Buffer, from: number): Decoded => {
-  const out = new Units(b.length), read = (i: number): number => big ? b.readUInt16BE(i) : b.readUInt16LE(i);
   let order = big, at = from, bad = false;
+  const out = new Units(b.length), read = (i: number): number => order ? b.readUInt16BE(i) : b.readUInt16LE(i);
   if (order === null && b.length - at > 1) {
     const mark = b.readUInt16BE(at);
     order = mark === 0xfeff ? true : mark === 0xfffe ? false : otherwise;
     if (mark === 0xfeff || mark === 0xfffe) at += 2;
   }
-  big = order;
   for (; at + 1 < b.length; at += 2) {
     const c = read(at);
     if (c < 0xd800 || c > 0xdfff) { out.add(c); continue; }

@@ -1,5 +1,5 @@
 // A second process that swaps files and folders in a workspace for something else, by renames, as fast as it can.
-import { linkSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** What it swaps, given the folder it keeps its things in and the workspace. Each call is one round. */
@@ -19,6 +19,9 @@ const ROUNDS: Record<string, (i: number, stage: string, ws: string) => void> = {
   /** The folder `d` between itself and a link to stage/outside. */
   folder(_, stage, ws) {
     const held = join(stage, "held"), out = join(stage, "l");
+    rmSync(out, { force: true });
+    // Put back what a round that was cut off left.
+    if (lstatSync(held, { throwIfNoEntry: false }) !== undefined && lstatSync(join(ws, "d"), { throwIfNoEntry: false }) === undefined) renameSync(held, join(ws, "d"));
     symlinkSync(join(stage, "outside"), out);
     renameSync(join(ws, "d"), held);
     renameSync(out, join(ws, "d"));
@@ -26,20 +29,24 @@ const ROUNDS: Record<string, (i: number, stage: string, ws: string) => void> = {
     renameSync(held, join(ws, "d"));
     rmSync(out);
   },
-  /** The file `d/f` between a plain file, a symbolic and a hard link to stage/outside/f. */
+  /** The file `d/f` between a plain file and a link to stage/outside/f. */
   file(i, stage, ws) {
-    const t = join(stage, "t"), secret = join(stage, "outside/f");
+    const t = join(stage, "t");
     rmSync(t, { force: true });
-    if (i % 3 === 0) symlinkSync(secret, t);
-    else if (i % 3 === 1) linkSync(secret, t);
-    else linkSync(join(stage, "plain"), t);
+    if (i % 2 === 0) symlinkSync(join(stage, "outside/f"), t);
+    else writeFileSync(t, "plain");
     renameSync(t, join(ws, "d/f"));
   },
-  /** Both. */
-  both(i, stage, ws) {
-    ROUNDS["file"]!(i, stage, ws);
-    ROUNDS["folder"]!(i, stage, ws);
+  /** The same, with a second name of stage/outside/f instead of a link. */
+  names(i, stage, ws) {
+    const t = join(stage, "t");
+    rmSync(t, { force: true });
+    if (i % 2 === 0) linkSync(join(stage, "outside/f"), t);
+    else writeFileSync(t, "plain");
+    renameSync(t, join(ws, "d/f"));
   },
+  /** The folder and the file, in turns. */
+  both(i, stage, ws) { ROUNDS[i % 4 < 2 ? "file" : "folder"]!(i, stage, ws); },
   /** Every temporary file in `d` for a link to stage/outside/f. */
   temporaries(_, stage, ws) {
     for (const n of readdirSync(join(ws, "d"))) if (n.startsWith(".jh-")) {
