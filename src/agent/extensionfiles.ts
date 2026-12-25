@@ -74,8 +74,8 @@ export function* gather(dir: Folder, wanted: (name: string) => boolean, most: nu
   return { names: found.slice(0, most), more, passed };
 }
 /** What can be an entry of each kind; the others don't count. */
-export const ENTRY: Readonly<Record<Exclude<Kind, "hooks">, RegExp>> = {
-  agents: /^[a-z0-9][a-z0-9-]{0,39}$/, skills: /^[^.]/, functions: /\.js$/, commands: /^[^\n\r\u0085\u2028\u2029]+\.(md|js)$/, plugins: /^[^.]/,
+export const ENTRY: Readonly<Record<Kind, RegExp>> = {
+  hooks: /\.js$/, agents: /^[a-z0-9][a-z0-9-]{0,39}$/, skills: /^[^.]/, functions: /\.js$/, commands: /^[^\n\r\u0085\u2028\u2029]+\.(md|js)$/, plugins: /^[^.]/,
 };
 /**
  * The projects' folders that couldn't be listed once: nothing in them loads while this program runs, even when they can be later. The question whether to trust
@@ -84,7 +84,7 @@ export const ENTRY: Readonly<Record<Exclude<Kind, "hooks">, RegExp>> = {
 const shut = new Set<string>();
 export class Unlisted extends Error {}
 /** The entries of a kind's open folder; an Unlisted when there are too many. */
-export function* entries(scope: Scope, base: string, kind: keyof typeof ENTRY, dir: Folder | null): Generator<void, string[]> {
+export function* entries(scope: Scope, base: string, kind: Kind, dir: Folder | null): Generator<void, string[]> {
   if (dir === null) return [];
   const key = `${base}\0${kind}`;
   if (scope === "user" || !shut.has(key)) {
@@ -104,7 +104,7 @@ export const notListed = (e: unknown): string => `(can't be listed, so nothing i
  */
 export const unlisted = (home: string, workspace: string): Promise<Kind[]> => inSlices((function* () {
   const out: Kind[] = [];
-  for (const kind of Object.keys(ENTRY) as (keyof typeof ENTRY)[]) {
+  for (const kind of Object.keys(ENTRY) as (Kind)[]) {
     if (!ProjectFolder.loads(home, workspace, kind)) continue;
     try {
       using dir = open("project", workspace, kind);
@@ -155,7 +155,7 @@ function stampOf(path: string): string {
   } catch { return "-"; }
 }
 /** The same of a kind's folder, its entries, and `files` in each of them. */
-export function* stamping(scope: Scope, base: string, kind: keyof typeof ENTRY, linked: boolean, files: readonly string[] = []): Generator<void, string> {
+export function* stamping(scope: Scope, base: string, kind: Kind, linked: boolean, files: readonly string[] = []): Generator<void, string> {
   const at = folder(base, kind);
   let list: string[] = [], out = stampOf(P.resolve(base, ".jharness")) + "|" + stampOf(at);
   try {
