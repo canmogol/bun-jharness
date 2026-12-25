@@ -209,7 +209,7 @@ for (let n = 0; n < 45 * k; n++) {
 // ---- Messages ----
 
 for (let i = 0; i < 8000 * k; i++) {
-  const s = text([...LINES(), "\n", "\n", "\r", "\u0085", "\"", "\\", "\\\"", "\u202e", "\ud83d", "\u{e0001}", "=>", "{", "}", ":", "@{", " ", "x".repeat(60),
+  const s = text([...LINES(), "\"\\056env\"", "\"v\\141ult/x\"", "\"\\303\\251.k\\145y\"", "\"\\056envs\"", "\"\\", "\n", "\n", "\r", "\u0085", "\"", "\\", "\\\"", "\u202e", "\ud83d", "\u{e0001}", "=>", "{", "}", ":", "@{", " ", "x".repeat(60),
     "local\tfilter.a.b.clean", "worktree\tcore.gitproxy ", "global\tfilter.x.y", "filter.", "local\t", "Permission to a/b denied", "returned error: 403",
     "opening a pull request on a/b needs a GitHub token, and none is mapped for github.com/a/b. ",
       "opening a merge request on x needs a Bitbucket Cloud token, and none is mapped for h:1/x. y"], 6),

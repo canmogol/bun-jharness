@@ -76,10 +76,17 @@ for (let n = 0; n < 60 * k; n++) {
       else writeFileSync(p, content(odd), { flag: "wx" });
     } catch { /* it is there already */ }
   }
+  // A build folder with a deny-listed file, whose names show there alone.
+  for (const f of ["node_modules/pkg/server.key", "node_modules/pkg/c.txt"]) try {
+    const p = join(at, f);
+    mkdirSync(P.parent(p)!, { recursive: true });
+    writeFileSync(p, content(false), { flag: "wx" });
+    folders.push(P.parent(p)!);
+  } catch { /* a file has the folder's name, or it is there already */ }
   if (chance(4)) writeFileSync(join(at, ".gitignore"), g.of(["*.txt\n", "d/\n", "/a\n!b\n"]));
   const ignored = existsSync(join(at, ".gitignore")), deny = times(g.below(3), () => g.of(DENY)), ws = new Workspace(at), list = new DenyList(deny),
     walk = new WalkSearch(ws, list, () => [mount]);
-  const locked = odd && chance(3) && folders.length > 2 ? folders.at(-1)! : null;
+  const locked = odd && chance(2) && folders.some(d => d.startsWith(at + "/")) ? g.of(folders.filter(d => d.startsWith(at + "/"))) : null;
   const box = await ChildSandbox.detect(sessionPolicy(at, join(work, "tmp"), join(work, "home"), deny)),
     rg = new RipgrepSearch(new ProcessRunner(new EventBus("s"), () => ({ agent: "main", turn: 1 }), 30_000, box), resolve("rg", at)!, ws, 60_000, list);
   if (locked) chmodSync(locked, 0);
