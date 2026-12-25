@@ -159,6 +159,8 @@ describe("api.git", () => {
     expect((await ran(fx.services(undefined, { checkpoints: fx.checkpoints() }), { op: "restore", paths: ["."] }, c)).error).toMatch(/^interrupted/);
     expect(fx.of("checkpoint.saved").length).toBe(1);
     for (let i = 0; i < 5; i++) expect(text(fx.path(`f${i}.txt`))).toBe("mine\n");
+    // The files are free for the next one.
+    for (let i = 0; i < 5; i++) expect(JSON.parse(await hostApi(fx.services())("writeFile", [`f${i}.txt`, "next"], new Clock(), new AbortController().signal)).error).toBeUndefined();
   });
 });
 
