@@ -353,7 +353,7 @@ const files = (): Entry[] => some(16, () => { const p = "ws/" + g.of(MARKDOWN), 
     ...g.below(9) ? [] : ["h".repeat((1 << 20) + 1)]]) }; });
 const PATHS = [...MARKDOWN, ".", "docs", "../elsewhere/x", "~/x", "BASE/elsewhere/x", "", "web\\AGENTS.md", "a\0b", "docs/../AGENTS.md", "none.md",
   "BASE/ws/AGENTS.md", "web/", "WEB/x.txt"];
-const MENTIONED = ["@", " @", ' @"', '"', " ", ...PATHS.filter(p => p !== "" && !/[\0\\]/.test(p)).map(p => " @" + p), ".", ",", "!)", " @BASE/mount",
+const MENTIONED = ["@", " @", ' @"', '"', " ", ...PATHS.filter(p => p !== "" && !p.includes("\0")).map(p => " @" + p), ".", ",", "!)", " @BASE/mount",
   " @BASE/mount/m.md", " @x"], DENY = [[], [], ["web/**"], ["*.txt"]];
 const settings = (): string => json({ ...maybe(2, () => ({ agent: { maxSteps: 5, z: [1, {}, [], "é"] } })),
   ...maybe(2, () => ({ files: { deny: ["x"], ...maybe(2, () =>
