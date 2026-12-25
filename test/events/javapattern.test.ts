@@ -13,7 +13,7 @@ describe("patterns of java.util.regex", () => {
       ["\\w+", "é", "none"], ["(?=.{2,3}$)[a-z]+", "abcd", "part"], ["(?=.{2,3}$)[a-z]+", "abc", "whole"],
       ["(?!x)\\w{2,}", "xy", "none"], ["\\Qa.b\\E", "a.b", "whole"], ["[^a]", "\n", "whole"], ["a{0}", "", "whole"], ["(a|b){2,3}", "abab", "part"],
         ["\\bfoo\\b", "a foo.", "part"], ["😀?", "😀", "whole"], [".", "😀", "whole"]] as const) expect(found(p, s), `${p} on ${JSON.stringify(s)}`).toBe(says);
-    expect([found("É", "é", true), found("k", "\u212a", true), found("ß", "SS", true)]).toEqual(["whole", "whole", "none"]);
+    expect([found("É", "é", true), found("k", "\u212a", true), found("ß", "SS", true), found("[a-z]i", "İİ", true)]).toEqual(["whole", "whole", "none", "whole"]);
   });
   test("a mistake has Java's words, and what isn't taken its name", () => {
     for (const [p, says] of [["(", "Unclosed group"], ["*a", "Dangling meta character '*'"], ["[a", "Unclosed character class"],

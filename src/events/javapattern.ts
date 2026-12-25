@@ -51,8 +51,10 @@ const CATEGORY = /^(?:Is)?(L[ultmoC]?|M[nec]?|N[dlo]?|Z[slp]?|C[cfosn]?|P[dsecoi
 const code = (c: string): number => c.codePointAt(0)!;
 const isAscii = (c: number): boolean => c < 128;
 const single = (s: string, otherwise: string): string => [...s].length === 1 ? s : otherwise;
-const cased = (c: number, how: "upper" | "lower", unicode: boolean): number => {
+export const cased = (c: number, how: "upper" | "lower", unicode: boolean): number => {
   if (!unicode && !isAscii(c)) return c;
+  // Java's one character for it; the whole mapping has two.
+  if (c === 0x130 && how === "lower") return 0x69;
   const s = String.fromCodePoint(c);
   return code(single(how === "upper" ? s.toUpperCase() : s.toLowerCase(), s));
 };

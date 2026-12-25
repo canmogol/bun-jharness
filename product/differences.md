@@ -22,7 +22,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Start-up notice about binding by descriptor | Also for glibc before 2.34, and says so | Only for bubblewrap before 0.8 | Bun hands descriptors on without glibc's help |
 | Messages that quote the system (`cannot start …`, `cannot list …`) | The JDK's words for the reason | Bun's, such as `EACCES: permission denied` | Another runtime |
 | Output of a program that left another holding its pipe (macOS) | Read until the program ends | Read until 0.3 s after it ends, or 5 s while more comes | The host has one thread and can't drain a pipe in one step |
-| Names compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
+| Names and patterns compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
 | Times in logs | Microseconds or nanoseconds | Milliseconds, in the same format (`2026-01-01T00:00:00.120Z`, no fraction when it is zero) | The clock here gives milliseconds; both versions read both |
 | Numbers and names in a guest's or plugin's event | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
 | Reading JSON | Refuses numbers over 1,000 digits, names over 50,000 characters and strings over 20 million | Reads them | Nothing depends on it |
@@ -45,6 +45,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Tool files: a `pattern` with a back-reference, a possessive repeat (`a++`), an atomic group, looking back, a class in a class or `&&`, `\R \X \N \G \b{g}`, the flags m, d, x, c and U, a `\p{...}` Java alone has, or more than 2,000 steps when written out | Works | The tool isn't loaded, and the message names the part | Patterns come from projects nobody has vouched for and the host has one thread, so they are matched in linear time by code of our own; none of the shipped files uses these |
 | Tool files: a counted group that may be empty, such as `(a?){2,3}b` | `java.util.regex` misses some matches | Matches | A mistake of Java's; the pattern means the same otherwise |
 | Search without `rg`: the same patterns | Work | Refused with a message that names the part (`rg` refuses most of them too); up to 10,000 steps | The same |
+| Search without `rg`: `\B` alone | Also found between the two halves of an emoji | Not there | Texts are read by characters |
 | Search without `rg`: `**` in a glob, and a name with a line break | Doesn't match past it | Does, as `rg` and the deny list do | One reading of globs |
 | Search without `rg`: a file replaced by a link, a pipe or a device since it was listed | Read, or waited for | Named in `unsearched` | Security, and one thread |
 | Git: a path or clone folder with `\` in it | Shown and passed with `/` | Kept | Java's code for Windows; on Linux and macOS it names another file |

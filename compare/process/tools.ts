@@ -181,6 +181,16 @@ const REQ = ["six", "a-b", "x.y", "Django", "_", "-", ".", "[", "]", ",", "==", 
   "python_version", "'3'", "\"3\"", "and", "or", "(", ")", "not in", "#", " # c", "\\\n", "\n", "\n", "\n", "\r", "\u2028", "\x0b", "\x85", "--hash=sha256:"
   + "ab".repeat(32), " --hash=sha256:ab",
   "-e", "-r x", "@", "http://x", "/", "é", "\u00a0", "\ufeff", "%", "${X}", "\\"];
+/** Nearly right ones. */
+const requirement = (): string => {
+  const hash = (): string => `${g.of([" ", "  ", "\t", " \\\n  ", ""])}--hash=${g.of(["sha256", "sha256", "sha384", "sha512", "md5"])}:${"aB".repeat(g.of([32, 32, 48, 64, 31, 65]))}`;
+  return g.of(["six", "zope.interface", "a_b-c", "-x", "x-", "é"]) + g.of(["", "", " ", "[a]", "[a, b-c]", "[]"]) + g.of(["", "==1.0", " >=1, <2", "(>1)", "==1.*", "== 1", "=1"])
+    + g.of(["", "", "; python_version < '3.8'", " ; os_name == \"nt\" and extra == 'x'", ";"]) + times(g.below(4), hash).join("") + g.of(["", "", " ", " # why", "#x", " x"]);
+};
+for (let i = 0; i < 20_000 * k; i++) {
+  const text = times(1 + g.below(3), requirement).join("\n");
+  ask({ kind: "requirements", text } as { kind: string }, atOnce(requirementsError(text)));
+}
 for (let i = 0; i < 40_000 * k; i++) { const text = times(g.below(12), () => g.of(REQ)).join("");
   ask({ kind: "requirements", text } as { kind: string }, atOnce(requirementsError(text))); }
 const YAML = ["plugins", "\"plugins\"", "'plugins'", "\"plugins'", ":", " :", " ", "\t", "\n", "\r", "\u2028", "\x85", "\x0c", "a: 1", "  ", "- x", "?", "#",
