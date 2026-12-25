@@ -1,6 +1,7 @@
 // What the model body log leaves out: the values and forms of secrets, also where a stream has them in pieces (spec 206, D-235).
-import { parseExact, Num, write, type Exact } from "./json.ts";
+import { Num, parseExact, parsing, write, writing, type Exact } from "./json.ts";
 import { strip } from "./paths.ts";
+import { atOnce, CHUNK, STEP } from "./slices.ts";
 
 export const REDACTED = "[redacted]";
 /** Shorter secret values aren't replaced in text: a 1-character one would mask every match (as spec 193). */
@@ -31,9 +32,24 @@ function variants(secrets: readonly string[]): string[] {
 }
 
 /** Every secret of at least MIN_SECRET characters replaced, in each of its forms. */
-export function redact(text: string, secrets: readonly string[]): string {
+export const redact = (text: string, secrets: readonly string[]): string => atOnce(redacting(text, secrets));
+/** The same for a large text, with pauses. */
+export function* redacting(text: string, secrets: readonly string[]): Generator<void, string> {
   let out = text;
-  for (const v of variants(secrets)) out = out.replaceAll(v, () => REDACTED);
+  for (const v of variants(secrets)) {
+    const parts: string[] = [];
+    let part = "", from = 0, n = 0;
+    for (let at = out.indexOf(v); at >= 0; at = out.indexOf(v, from)) {
+      part += out.slice(from, at) + REDACTED;
+      from = at + v.length;
+      if (part.length < CHUNK && ++n % STEP !== 0) continue;
+      parts.push(part);
+      part = "";
+      yield;
+    }
+    if (from > 0) out = parts.join("") + part + out.slice(from);
+    yield;
+  }
   return out;
 }
 
@@ -73,55 +89,70 @@ export function dropSecretPrefix(text: string, secrets: readonly string[]): stri
   return out;
 }
 
-/** One string in a stream: a JSON string value of a `data:` line, or a data line that isn't JSON (no root). */
-interface Piece {
-  readonly line: number;
+/** A `data:` line of a stream, from its start to before its line end. */
+interface Line {
+  readonly start: number;
+  readonly end: number;
+  /** Its JSON, or undefined when it isn't any. */
   readonly root: Exact | undefined;
-  readonly holder: Map<string, Exact> | Exact[] | undefined;
-  readonly key: string | number;
-  value: string;
+  /** What it says instead when it isn't JSON. */
+  payload: string;
   changed: boolean;
 }
+/** One string in a stream: a JSON string value of a line, or a line that isn't JSON (no holder). */
+interface Piece {
+  readonly line: Line;
+  readonly holder: Map<string, Exact> | Exact[] | undefined;
+  readonly key: string | number;
+  readonly value: string;
+}
 type Groups = Map<string, Piece[]>;
-/** How many lines or pieces are handled between two pauses. */
-const STEP = 256;
+type Span = [from: number, to: number];
+/** Stands for the JSON of a line that the stream ended in: it can't be read, so what of a key it holds can't be found either. */
+export const UNFINISHED = "(unfinished line, left out)";
 
 /**
  * Review F1 of #338: a key the model repeats comes split across stream events. Each `data:` line's JSON string values are joined,
  * in order, with the values at the same place in the other events (the JSON path, an object in a list or the event itself taken
  * by its `index` field when it has one: Anthropic's content blocks, OpenAI's choices and tool calls); data lines that aren't
  * JSON are joined with each other. A secret found in a joined text is cut out of every piece it spans, [redacted] going where it
- * starts; a joined text that ends in the first 4 or more characters of a secret loses them too. Other lines stay byte for byte.
+ * starts; a joined text that ends in the first 4 or more characters of a secret loses them too. A last line that ends inside its
+ * JSON (Esc, a lost connection) loses all of it. Other lines stay byte for byte.
  */
 export function* redactStream(text: string, secrets: readonly string[]): Generator<void, string> {
   const forms = variants(secrets);
   if (forms.length === 0 || !text.includes("data:")) return text;
-  const lines = text.split("\n"), groups: Groups = new Map();
-  for (const [i, l] of lines.entries()) {
-    if (i % STEP === 0) yield;
-    if (!l.startsWith("data:")) continue;
-    let payload = l.slice(5, l.endsWith("\r") ? -1 : undefined);
+  const lines: Line[] = [], groups: Groups = new Map();
+  for (let start = 0, n = 0, end = 0; start <= text.length; start = end + 1) {
+    end = text.indexOf("\n", start);
+    if (end < 0) end = text.length;
+    if (++n % STEP === 0) yield;
+    if (!text.startsWith("data:", start)) continue;
+    let payload = text.slice(start + 5, text[end - 1] === "\r" ? end - 1 : end), root: Exact | undefined;
     if (payload.startsWith(" ")) payload = payload.slice(1);
-    let root: Exact | undefined;
-    if (/^[{[]/.test(payload)) try { root = parseExact(payload); } catch { /* joined as it is */ }
-    if (root === undefined) add(groups, "raw", { line: i, root, holder: undefined, key: "", value: payload, changed: false });
-    else walk(i, root, root, index(root), groups);
+    const json = /^[{[]/.test(payload);
+    if (json) try { root = payload.length < CHUNK ? parseExact(payload) : yield* parsing(payload); } catch { /* handled as text */ }
+    const line = { start, end, root, payload, changed: false };
+    lines.push(line);
+    if (root !== undefined) yield* walk(line, root, groups);
+    else if (json && end === text.length && payload !== "[DONE]") { line.payload = UNFINISHED; line.changed = true; }
+    else add(groups, "raw", { line, holder: undefined, key: "", value: payload });
   }
-  for (const g of groups.values()) yield* cutSecrets(g, forms);
-  const changed = new Map<number, Piece>();
-  for (const g of groups.values())
-    for (const p of g) {
-      if (!p.changed) continue;
-      if (p.holder instanceof Map) p.holder.set(p.key as string, p.value);
-      else if (p.holder) p.holder[p.key as number] = p.value;
-      changed.set(p.line, p);
-    }
   let n = 0;
-  for (const [i, p] of changed) {
-    if (n++ % STEP === 0) yield;
-    lines[i] = `data: ${p.root === undefined ? p.value : write(p.root)}${lines[i]!.endsWith("\r") ? "\r" : ""}`;
+  for (const g of groups.values()) {
+    if (++n % STEP === 0) yield;
+    yield* cutSecrets(g, forms);
   }
-  return changed.size === 0 ? text : lines.join("\n");
+  const parts: string[] = [];
+  let from = 0;
+  for (const [n, l] of lines.entries()) {
+    if (n % STEP === 0) yield;
+    if (!l.changed) continue;
+    const json = l.root === undefined ? [l.payload] : l.end - l.start < CHUNK ? [write(l.root)] : yield* writing(l.root);
+    parts.push(text.slice(from, l.start), "data: ", ...json, text[l.end - 1] === "\r" ? "\r" : "");
+    from = l.end;
+  }
+  return parts.length === 0 ? text : parts.join("") + text.slice(from);
 }
 function add(groups: Groups, place: string, p: Piece): void {
   const g = groups.get(place);
@@ -132,48 +163,71 @@ function index(n: Exact): string {
   const i = n instanceof Map ? n.get("index") : undefined;
   return i instanceof Num && i.integral ? "#" + BigInt.asIntN(64, BigInt(i.text)) : "";
 }
-function walk(line: number, root: Exact, n: Exact, path: string, groups: Groups): void {
-  const list = Array.isArray(n);
-  if (!list && !(n instanceof Map)) return;
-  for (const [key, c] of n.entries() as Iterable<[string | number, Exact]>) {
-    if (typeof c === "string") { add(groups, `${path}/${key}`, { line, root, holder: n, key, value: c, changed: false }); continue; }
-    const at = index(c);
-    walk(line, root, c, list && at !== "" ? `${path}/${at}` : `${path}/${key}${at}`, groups);
+/** Adds each string in a line's JSON to the group of its place. */
+function* walk(line: Line, root: Exact, groups: Groups): Generator<void, void> {
+  const inside = (holder: Exact, path: string) => Array.isArray(holder) ? { holder, path, list: true, entries: holder.entries() as Iterator<[string | number, Exact]> }
+    : holder instanceof Map ? { holder, path, list: false, entries: holder.entries() as Iterator<[string | number, Exact]> } : null;
+  const stack = [inside(root, index(root))!];
+  for (let n = 1; stack.length > 0; n++) {
+    if (n % STEP === 0) yield;
+    const { holder, path, list, entries } = stack.at(-1)!, next = entries.next();
+    if (next.done) { stack.pop(); continue; }
+    const [key, c] = next.value;
+    if (typeof c === "string") { add(groups, `${path}/${key}`, { line, holder, key, value: c }); continue; }
+    const at = index(c), below = inside(c, list && at !== "" ? `${path}/${at}` : `${path}/${key}${at}`);
+    if (below) stack.push(below);
   }
 }
 
+/** Two lists of spans in order as one, with spans that meet made one. */
+function* union(a: readonly Span[], b: readonly Span[]): Generator<void, Span[]> {
+  if (b.length === 0) return a as Span[];
+  const out: Span[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if ((i + j) % STEP === 0) yield;
+    const [from, to] = j === b.length || i < a.length && a[i]![0] <= b[j]![0] ? a[i++]! : b[j++]!, last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
 /** Cuts each secret out of the pieces of one joined text. */
 function* cutSecrets(pieces: readonly Piece[], forms: readonly string[]): Generator<void, void> {
-  const joined = pieces.map(p => p.value).join(""), spans: [from: number, to: number][] = [];
+  const blocks: string[] = [];
+  for (let i = 0; i < pieces.length; i += STEP) { blocks.push(pieces.slice(i, i + STEP).map(p => p.value).join("")); if (i > 0) yield; }
+  const joined = blocks.join("");
+  let spans: Span[] = [];
   for (const f of forms) {
-    for (let at = joined.indexOf(f); at >= 0; at = joined.indexOf(f, at + 1)) spans.push([at, at + f.length]);
+    const found: Span[] = [];
+    for (let at = joined.indexOf(f); at >= 0; at = joined.indexOf(f, at + 1)) if (found.push([at, at + f.length]) % STEP === 0) yield;
+    spans = yield* union(spans, found);
     for (let k = Math.min(f.length - 1, joined.length); k >= MIN_SECRET; k--)
-      if (joined.endsWith(f.slice(0, k))) { spans.push([joined.length - k, joined.length]); break; }
+      if (joined.endsWith(f.slice(0, k))) { spans = yield* union(spans, [[joined.length - k, joined.length]]); break; }
+    if (joined.length > CHUNK) yield;
   }
   if (spans.length === 0) return;
-  yield;
-  const merged: [number, number][] = [];
-  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
-    const last = merged.at(-1);
-    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
-    else merged.push([from, to]);
-  }
   // Each piece's characters, kept or cut; [redacted] where a span starts. The spans are sorted and apart, and the pieces come in
   // order, so one cursor walks both (review R1 of #338: linear, not per character per span).
-  let start = 0, cursor = 0;
-  for (const [n, p] of pieces.entries()) {
-    if (n % STEP === 0) yield;
-    const end = start + p.value.length;
-    let out = "", i = start;
+  let start = 0, cursor = 0, n = 0;
+  for (const p of pieces) {
+    const end = start + p.value.length, parts: string[] = [];
+    let i = start;
     while (i < end) {
-      while (cursor < merged.length && merged[cursor]![1] <= i) cursor++;
-      const span = merged[cursor];
-      if (span === undefined || span[0] >= end) { out += joined.slice(i, end); break; }
-      if (i < span[0]) { out += joined.slice(i, span[0]); i = span[0]; }
-      if (i === span[0]) out += REDACTED;
+      if (++n % STEP === 0) yield;
+      while (cursor < spans.length && spans[cursor]![1] <= i) cursor++;
+      const span = spans[cursor];
+      if (span === undefined || span[0] >= end) { parts.push(joined.slice(i, end)); break; }
+      if (i < span[0]) { parts.push(joined.slice(i, span[0])); i = span[0]; }
+      if (i === span[0]) parts.push(REDACTED);
       i = Math.min(span[1], end);
     }
-    if (out !== p.value) { p.value = out; p.changed = true; }
+    const out = parts.join("");
+    if (out !== p.value) {
+      p.line.changed = true;
+      if (p.holder instanceof Map) p.holder.set(p.key as string, out);
+      else if (p.holder) p.holder[p.key as number] = out;
+      else p.line.payload = out;
+    }
     start = end;
   }
 }

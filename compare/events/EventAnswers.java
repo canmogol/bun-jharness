@@ -39,6 +39,34 @@ public final class EventAnswers {
         return n == null || n.isNull() ? null : n.asText();
     }
 
+    /**
+     * The one listed difference (product/differences.md): a stream that ends inside the JSON of its last line loses that line's
+     * payload. The original is asked with a line that it leaves alone in its place, which {@link #cutLine} then fills in.
+     */
+    static String withoutCutLine(String stream, List<String> secrets) {
+        int start = stream.lastIndexOf('\n') + 1;
+        String line = stream.substring(start);
+        if (secrets.stream().noneMatch(s -> s.length() >= BodyLog.MIN_SECRET) || !line.startsWith("data:")) {
+            return stream;
+        }
+        String cr = line.endsWith("\r") ? "\r" : "";
+        String payload = line.substring(5, line.length() - cr.length());
+        payload = payload.startsWith(" ") ? payload.substring(1) : payload;
+        if (!payload.startsWith("{") && !payload.startsWith("[") || payload.equals("[DONE]")) {
+            return stream;
+        }
+        try {
+            Json.parse(payload);
+            return stream;
+        } catch (IllegalArgumentException e) {
+            return stream.substring(0, start) + ":cut:" + cr;
+        }
+    }
+
+    static String cutLine(String answer) {
+        return answer.replace(":cut:", "data: (unfinished line, left out)");
+    }
+
     /** What differs in every run, replaced. */
     static String masked(String s) {
         return s.replaceAll("\"id\":\"[0-9a-f]{8}-", "\"id\":\"X-")
@@ -136,23 +164,27 @@ public final class EventAnswers {
                     return "not a URI";
                 }
             case "stream":
-                return BodyLog.redactStream(q.get("text").asText(), strings(q.get("secrets")));
+                return cutLine(BodyLog.redactStream(
+                        withoutCutLine(q.get("text").asText(), strings(q.get("secrets"))), strings(q.get("secrets"))));
             case "bodies": {
                 Path file = tree.resolve("bodies-" + q.get("n").asInt() + "/.jharness/s" + BodyLog.SUFFIX);
                 try (BodyLog log = BodyLog.at(file, q.get("max").asLong())) {
                     log.secrets(strings(q.get("session")));
+                    List<String> known = new ArrayList<>(strings(q.get("session")));
+                    known.addAll(strings(q.get("secrets")));
+                    known.removeIf(String::isBlank);
                     for (JsonNode r : q.get("requests")) {
                         BodyLog.Exchange x = log.request("main", "p", 1, "POST", URI.create("http://h/v1"), headers(r.get("headers")),
                                 text(r.get("body")), strings(q.get("secrets")));
                         x.received(r.get("status").asInt(), headers(r.get("answered")));
-                        byte[] all = r.get("stream").asText().getBytes(StandardCharsets.UTF_8);
+                        byte[] all = withoutCutLine(r.get("stream").asText(), known).getBytes(StandardCharsets.UTF_8);
                         try (var in = x.capture(new ByteArrayInputStream(all))) {
                             in.readNBytes(all.length);
                         }
                         x.ended(r.get("end").asText(), text(r.get("reason")));
                     }
                 }
-                return masked(Files.readString(file));
+                return cutLine(masked(Files.readString(file)));
             }
             default:
                 return null;

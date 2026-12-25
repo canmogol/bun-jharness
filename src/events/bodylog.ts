@@ -7,9 +7,10 @@ import { closeSync, constants as c, fstatSync, ftruncateSync, lstatSync, openSyn
 import { basename, dirname, join } from "node:path";
 import { instant } from "./clock.ts";
 import { isThere, reason } from "./files.ts";
-import { parseExact, utf8, write, type Exact } from "./json.ts";
+import { parsing, utf8, write, writing, type Exact, type Fields } from "./json.ts";
+import { Mutex } from "./mutex.ts";
 import * as P from "./paths.ts";
-import { dropSecretPrefix, redact, redactHeaders, redactStream, redactUrl } from "./redact.ts";
+import { dropSecretPrefix, redact, redactHeaders, redacting, redactStream, redactUrl } from "./redact.ts";
 import { bytes, code } from "./safefs.ts";
 import { createPrivateDirs, pathFor as sessionLogFor, writeAll } from "./sessionlog.ts";
 import { inSlices } from "./slices.ts";
@@ -41,6 +42,16 @@ export interface Request {
 /** The body log beside a session log file (ID.jsonl). */
 export const beside = (sessionLog: string): string => join(dirname(sessionLog), basename(sessionLog, ".jsonl") + SUFFIX);
 
+/** A request's body for its line: as JSON when it is, and cut when it is too large. */
+function* body(text: string | null, secrets: readonly string[]): Generator<void, Fields> {
+  if (text === null) return {};
+  const red = yield* redacting(text, secrets), b = utf8(red);
+  yield;
+  if (b.length > MAX_BODY) return { body: cut(b), truncated: true, size: utf8(text).length };
+  let json: Exact;
+  try { json = yield* parsing(red); } catch { json = red; }
+  return { body: json };
+}
 /** The first MAX_BODY bytes as text; a character cut in two is dropped. */
 function cut(b: Buffer): string {
   let n = Math.min(b.length, MAX_BODY);
@@ -62,13 +73,15 @@ export class BodyLog {
   #stopped = false;
   #failing = false;
   #closed = false;
-  /** Response lines being made. */
-  readonly #ending = new Set<Promise<void>>();
+  /** Lines are made and written one after the other, in the order they were asked for; a large one takes several turns of the event loop. */
+  readonly #lines = new Mutex();
+  readonly #append: (fd: number, b: Uint8Array) => void;
 
-  /** Tests give the cap; the file is made when the first line is written. */
-  constructor(path: string, maxFile = MAX_FILE) {
+  /** The file is made when the first line is written. Tests give the cap, and an `append` that fails. */
+  constructor(path: string, maxFile = MAX_FILE, append = writeAll) {
     this.path = P.resolve(process.cwd(), path);
     this.#maxFile = maxFile;
+    this.#append = append;
   }
   static open(home: string, workspace: string, session: string): BodyLog { return new BodyLog(beside(sessionLogFor(home, workspace, session))); }
 
@@ -82,41 +95,42 @@ export class BodyLog {
   /** Whether the log was written to. */
   get exists(): boolean { return isThere(this.path); }
 
-  /** Writes the request line and returns the exchange that its response belongs to. */
-  request(r: Request): Exchange {
+  /** Writes the request line and returns the exchange that its response belongs to. Await it before the request is sent, as its line then is in the file. */
+  async request(r: Request): Promise<Exchange> {
     if (this.#closed) return NONE;
     const secrets = [...this.#secrets, ...this.#fresh(r.secrets ?? [])], id = `${this.#prefix}-${++this.#next}`;
     const o: Record<string, unknown> = {
       kind: "request", id, time: instant(Date.now()), agent: r.agent, profile: r.profile, attempt: r.attempt, method: r.method,
       url: redactUrl(r.url, secrets), headers: redactHeaders(r.headers, secrets),
     };
-    if (r.body !== null) {
-      const text = redact(r.body, secrets), b = utf8(text);
-      if (b.length > MAX_BODY) Object.assign(o, { body: cut(b), truncated: true, size: utf8(r.body).length });
-      else {
-        let body: Exact;
-        try { body = parseExact(text); } catch { body = text; }
-        o["body"] = body;
-      }
-    }
-    return this.#write(o) ? new Exchange(id, secrets, o => this.#write(o), this.#ending) : NONE;
+    return await this.#line(o, body(r.body, secrets)) ? new Exchange(id, secrets, (line, more) => this.#line(line, more)) : NONE;
   }
 
-  /** Says whether the line was written. */
-  #write(line: Record<string, unknown>): boolean {
-    if (this.#stopped) return false;
+  /** Writes a line with the fields that `more` makes in its turn; says whether it was written. */
+  #line(line: Fields, more: Generator<void, Fields>): Promise<boolean> {
+    const log = this;
+    return this.#lines.run(() => this.#stopped ? false : inSlices(function* () { return yield* log.#write({ ...line, ...yield* more }); }()));
+  }
+  *#write(line: Fields): Generator<void, boolean> {
+    const parts: Buffer[] = [];
+    let length = 1;
+    for (const p of yield* writing(line)) {
+      yield;
+      length += parts[parts.push(utf8(p)) - 1]!.length;
+    }
+    parts.push(Buffer.from("\n"));
     try {
       if (this.#fd < 0) this.#open();
-      const b = utf8(write(line) + "\n");
-      if (this.#size + b.length > this.#maxFile) {
+      if (this.#size + length > this.#maxFile) {
         this.#stopped = true;
         const max = this.#maxFile, mib = max / (1024 * 1024);
         const notice = `the model body log reached ${Number.isInteger(mib) ? mib + " MiB" : max + " bytes"}; later bodies aren't logged`;
-        this.#append(utf8(write({ kind: "notice", time: instant(Date.now()), notice }) + "\n"));
+        this.#append(this.#fd, utf8(write({ kind: "notice", time: instant(Date.now()), notice }) + "\n"));
         this.#notices(notice);
         return false;
       }
-      this.#append(b);
+      for (const p of parts) { this.#append(this.#fd, p); yield; }
+      this.#size += length;
       this.#failing = false;
       return true;
     } catch (e) {
@@ -127,10 +141,6 @@ export class BodyLog {
       this.#failing = true;
       return false;
     }
-  }
-  #append(b: Uint8Array): void {
-    writeAll(this.#fd, b);
-    this.#size += b.length;
   }
   /**
    * Creates the file 0600 with O_EXCL, so that it never exists at a wider mode and a planted link is refused; a file already there
@@ -158,13 +168,14 @@ export class BodyLog {
     } catch (e) { closeSync(fd); throw e; }
   }
 
-  /** Waits for the responses that have ended, then writes nothing more. */
+  /** Waits for the lines that were asked for, then writes nothing more. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    await Promise.all(this.#ending);
-    this.#stopped = true;
-    if (this.#fd >= 0) closeSync(this.#fd);
+    await this.#lines.run(() => {
+      this.#stopped = true;
+      if (this.#fd >= 0) closeSync(this.#fd);
+    });
   }
 }
 const permissions = (s: Stats): string => [..."rwxrwxrwx"].map((l, i) => s.mode & (0o400 >> i) ? l : "-").join("");
@@ -174,6 +185,7 @@ function homeOf(folder: string): string {
   return folder;
 }
 
+type Write = (line: Fields, more: Generator<void, Fields>) => Promise<unknown>;
 /** One request and its response; NONE when nothing was logged. */
 export class Exchange {
   readonly #started = performance.now();
@@ -184,13 +196,11 @@ export class Exchange {
   #headers: HeaderList = [];
   #ended = false;
   readonly #secrets: readonly string[];
-  readonly #write: (line: Record<string, unknown>) => unknown;
-  readonly #ending: Set<Promise<void>>;
+  readonly #write: Write;
   /** @param id on both lines and on model.request and model.response, or null when nothing was logged */
-  constructor(readonly id: string | null, secrets: readonly string[], write: (line: Record<string, unknown>) => unknown, ending: Set<Promise<void>>) {
+  constructor(readonly id: string | null, secrets: readonly string[], write: Write) {
     this.#secrets = secrets;
     this.#write = write;
-    this.#ending = ending;
   }
 
   /** The response's status and headers, once they came. */
@@ -203,7 +213,7 @@ export class Exchange {
     if (this.id === null) return;
     this.#total += b.length;
     // Not slice(), which for a Buffer shares the memory that the reader may use again.
-    const part = Uint8Array.from(b.subarray(0, Math.max(0, MAX_BODY + SLACK - this.#kept)));
+    const part = new Uint8Array(b.subarray(0, Math.max(0, MAX_BODY + SLACK - this.#kept)));
     if (part.length > 0) this.#captured.push(part);
     this.#kept += part.length;
   }
@@ -215,30 +225,30 @@ export class Exchange {
     }
   }
 
-  /** Writes the response line, once; `why` is the reason of an error or a cancel. A long stream takes several turns of the event loop. */
-  ended(end: "complete" | "error" | "cancelled", why?: string | null): Promise<void> {
-    if (this.id === null || this.#ended) return Promise.resolve();
+  /** Writes the response line, once; `why` is the reason of an error or a cancel. */
+  async ended(end: "complete" | "error" | "cancelled", why?: string | null): Promise<void> {
+    if (this.id === null || this.#ended) return;
     this.#ended = true;
-    const o: Record<string, unknown> = {
+    await this.#write({
       kind: "response", id: this.id, time: instant(Date.now()), status: this.#status, headers: redactHeaders(this.#headers, this.#secrets),
       durationMs: Math.trunc(performance.now() - this.#started),
-    };
-    const p = this.#finish(o, end, why).finally(() => this.#ending.delete(p));
-    this.#ending.add(p);
-    return p;
+    }, this.#stream(end, why));
   }
-  async #finish(o: Record<string, unknown>, end: string, why: string | null | undefined): Promise<void> {
+  *#stream(end: string, why: string | null | undefined): Generator<void, Fields> {
     const raw = Buffer.concat(this.#captured.splice(0)), torn = this.#total > raw.length;
-    let text = redact(await inSlices(redactStream(raw.toString("utf8"), this.#secrets)), this.#secrets);
+    yield;
+    const received = raw.toString("utf8");
+    yield;
+    let text = yield* redacting(yield* redactStream(received, this.#secrets), this.#secrets);
     // The capture stopped inside the stream: a secret it ends in the middle of loses what it shows.
     if (torn) text = dropSecretPrefix(text, this.#secrets);
     const b = utf8(text);
-    if (b.length > MAX_BODY || this.#total > MAX_BODY) Object.assign(o, { stream: cut(b), truncated: true, size: this.#total });
-    else o["stream"] = text;
-    o["end"] = end;
-    if (end !== "complete" && typeof why === "string") o["reason"] = redact(why, this.#secrets);
-    this.#write(o);
+    yield;
+    return {
+      ...b.length > MAX_BODY || this.#total > MAX_BODY ? { stream: cut(b), truncated: true, size: this.#total } : { stream: text },
+      end, ...end !== "complete" && typeof why === "string" && { reason: redact(why, this.#secrets) },
+    };
   }
 }
 /** Logs nothing; its streams pass through. */
-export const NONE = new Exchange(null, [], () => {}, new Set());
+export const NONE = new Exchange(null, [], async () => {});

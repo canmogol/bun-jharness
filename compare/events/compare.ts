@@ -5,7 +5,7 @@ import { BodyLog, SUFFIX, type HeaderList } from "../../src/events/bodylog.ts";
 import { EventBus, toLine } from "../../src/events/bus.ts";
 import { levelOf, LEVELS, shows, stampLine } from "../../src/events/eventlevel.ts";
 import { DOUBLES, HOST_TYPES, type HostType } from "../../src/events/eventtypes.ts";
-import { double, parse, parseExact, parseObject, plain, utf8, write, type Fields } from "../../src/events/json.ts";
+import { double, parse, parseExact, parseObject, plain, utf8, write, writing, type Fields } from "../../src/events/json.ts";
 import { dropSecretPrefix, redact, redactStream, redactUrl } from "../../src/events/redact.ts";
 import { createPrivateDirs, folderFor, pathFor, projectFolder, read, SessionLog } from "../../src/events/sessionlog.ts";
 import * as SessionLogs from "../../src/events/sessionlogs.ts";
@@ -57,6 +57,12 @@ function broken(): string {
   }
   return t;
 }
+/** JSON with a string longer than one chunk of src/events/slices.ts, with what may lie across the chunk's end; some of it broken. */
+function long(): string {
+  const s = "x".repeat(65_536 - 24 + g.below(24)) + list(4, 14, () => g.of(["\\\\", "\\\"", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud83d", "😀", "é", "a", "\ud83d", "\ude00"])).join("");
+  const t = g.of([() => `"${s}"`, () => `{"a":"${s}","b":[1.0,"${s}"]}`, () => `["${s}`, () => `["${s}\\`, () => `["${s}\\u00"]`, () => `["${s}\\x"]`, () => `["${s}\n"]`])();
+  return g.below(3) === 0 ? t.slice(0, 65_530 + g.below(20)) : t;
+}
 const deep = (): string => { const n = 998 + g.below(5), o = g.below(2) === 0; return o ? '{"a":'.repeat(n) + "1" + "}".repeat(n) : "[".repeat(n) + "]".repeat(n); };
 
 // --- Events
@@ -106,6 +112,9 @@ function stream(secrets: string[]): string {
       () => `data: ${part.slice(1, -1)}${end}`, () => `: ping\n\n`, () => `data: [DONE]${end}`,
     ])();
   }
+  // At times cut short, as Esc or a lost connection does; at times with a line longer than one chunk of src/events/slices.ts.
+  if (g.below(3) === 0) events = events.slice(0, g.below(events.length + 1));
+  if (g.below(100) === 0) events = `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":${JSON.stringify(secretish(secrets) + ("y".repeat(g.below(300)) + secretish(secrets)).repeat(900))}}}\n\n${events}`;
   return events + maybe(4, () => broken(), () => "");
 }
 const URLS = ["https://h.example/v1", "http://user:pa%20ss@h:8080/a", "https://sk-key@h/p", "http://127.0.0.1:1/v1/models", "https://h/?", "file:///x", "https://a:b@h/a:b@c"];
@@ -138,10 +147,13 @@ const secrets = (): string[] => list(0, 3, () => g.of(SECRETS));
 const mask = (s: string): string => s.replace(/"id":"[0-9a-f]{8}-/g, '"id":"X-').replace(/"time":"[^"]*"/g, '"time":"T"').replace(/"durationMs":\d+/g, '"durationMs":0');
 
 const KINDS: Record<string, Kind> = {
-  json: { count: 60_000, ask: n => ({ text: n % 2000 === 0 ? deep() : n % 3 === 0 ? json(4) : broken() }), answer: q => {
+  json: { count: 60_000, ask: n => ({ text: n % 2000 === 0 ? deep() : n % 200 === 1 ? long() : n % 3 === 0 ? json(4) : broken() }), answer: q => {
     // Both readers accept and refuse the same.
     let e = "", p = "";
-    try { e = write(parseExact(q.text)); } catch (x) { e = "no: " + (x as Error).message; }
+    try {
+      e = write(parseExact(q.text));
+      if (atOnce(writing(parseExact(q.text))).join("") !== e) return "the writer with pauses writes something else";
+    } catch (x) { e = "no: " + (x as Error).message; }
     try { parse(q.text); } catch (x) { p = "no: " + (x as Error).message; }
     if (p !== "" && p !== e || p === "" && e.startsWith("no: ")) return `the quick reader: ${p}, the exact one: ${e}`;
     return e;
@@ -213,7 +225,7 @@ const KINDS: Record<string, Kind> = {
     const file = join(tree, `bodies-${q.n}/.jharness/s${SUFFIX}`), log = new BodyLog(file, q.max);
     log.secrets(q.session);
     for (const r of q.requests) {
-      const x = log.request({ agent: "main", profile: "p", attempt: 1, method: "POST", url: "http://h/v1", headers: r.headers as HeaderList, body: r.body, secrets: q.secrets });
+      const x = await log.request({ agent: "main", profile: "p", attempt: 1, method: "POST", url: "http://h/v1", headers: r.headers as HeaderList, body: r.body, secrets: q.secrets });
       x.received(r.status, r.answered);
       const all = utf8(r.stream);
       for (let at = 0; at < all.length; at += 100) x.bytes(all.subarray(at, at + 100));

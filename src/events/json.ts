@@ -2,7 +2,10 @@
 //
 // Unlike JSON.parse, Jackson ignores text after the first value, refuses more than 1000 levels and has its own messages. Unlike
 // JSON.stringify, it writes a double as Java does (1.0E7), a control character in capitals (\u001B), and a lone surrogate as it
-// is. Two checks of Jackson's are left out, as nothing depends on them: numbers over 1000 digits and strings over 20 million.
+// is. Three checks of Jackson's are left out, as nothing depends on them: numbers over 1000 digits, names over 50,000 characters
+// and strings over 20 million.
+import { atOnce, CHUNK, chunkEnd, STEP } from "./slices.ts";
+
 /** A JSON object. */
 export type Fields = Record<string, unknown>;
 /** The text isn't the JSON that was asked for; the message is shown to people and models. */
@@ -88,6 +91,48 @@ export function write(v: unknown): string {
     if (x !== undefined) out += `${out && ","}${quote(k)}:${write(x)}`;
   return `{${out}}`;
 }
+/** As `write`, for a large value: the text in parts, none of which ends inside a character, with a pause between them. */
+export function* writing(v: unknown): Generator<void, string[]> {
+  const parts: string[] = [];
+  let part = "", steps = 0;
+  /** Adds text; says whether it is time to pause. */
+  const add = (s: string): boolean => {
+    part += s;
+    if (part.length < CHUNK && ++steps < STEP) return false;
+    parts.push(part);
+    part = "";
+    steps = 0;
+    return true;
+  };
+  function* put(x: unknown): Generator<void, void> {
+    if (typeof x === "string") {
+      if (add('"')) yield;
+      for (let at = 0; at < x.length;) {
+        const end = chunkEnd(x, at);
+        if (add(quote(x.slice(at, end)).slice(1, -1))) yield;
+        at = end;
+      }
+      if (add('"')) yield;
+      return;
+    }
+    const list = Array.isArray(x);
+    let first = true;
+    if (add(list ? "[" : "{")) yield;
+    for (const [k, y] of list ? x.entries() : x instanceof Map ? x as Map<string, unknown> : Object.entries(x as Fields)) {
+      if (y === undefined && !list) continue;
+      if (add((first ? "" : ",") + (list ? "" : quote(k as string) + ":"))) yield;
+      first = false;
+      if (small(y)) { if (add(write(y))) yield; } else yield* put(y);
+    }
+    if (add(list ? "]" : "}")) yield;
+  }
+  if (small(v)) return [write(v)];
+  yield* put(v);
+  parts.push(part);
+  return parts;
+}
+const small = (v: unknown): boolean => typeof v === "string" ? v.length < CHUNK : typeof v !== "object" || v === null || v instanceof Num;
+
 /** As String.getBytes(UTF_8): a lone surrogate is a question mark. */
 export const utf8 = (s: string): Buffer => Buffer.from(s.isWellFormed() ? s : s.replace(/\p{Surrogate}/gu, "?"));
 
@@ -97,8 +142,16 @@ const START = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}]$/u, PART = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}\
 const NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
 
 /** The first JSON value in a text, by Jackson's rules and with its messages (ReaderBasedJsonParser 2.23). */
-export function parseExact(text: string): Exact {
-  let i = 0;
+export const parseExact = (text: string): Exact => atOnce(parsing(text));
+/** The same for a large text, with pauses. */
+export function* parsing(text: string): Generator<void, Exact> {
+  let i = 0, paused = 0, steps = 0;
+  const due = (): boolean => {
+    if (i - paused < CHUNK && ++steps < STEP) return false;
+    paused = i;
+    steps = 0;
+    return true;
+  };
   const n = text.length;
   const fail = (m: string): never => { throw new JsonError("invalid JSON: " + m); };
   const eof = (m: string): never => fail("Unexpected end-of-input" + m);
@@ -125,28 +178,53 @@ export function parseExact(text: string): Exact {
     const lines = text.slice(0, at).split(/\r\n|\r|\n/);
     return `[Source: REDACTED (\`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION\` disabled); line: ${lines.length}, column: ${lines.at(-1)!.length + 1}]`;
   }
-  /** A string after its first quote. `name` is set for a field's name. */
-  function string(name: boolean): string {
-    const from = i;
-    for (let q = text.indexOf('"', i); q >= 0; q = text.indexOf('"', q + 1)) {
-      let b = q;
-      while (b > from && text[b - 1] === "\\") b--;
-      if ((q - b) % 2 === 1) continue;
-      const s = text.slice(from, q);
-      if (/[\0-\x1f]/.test(s)) break;
-      if (!s.includes("\\")) { i = q + 1; return s; }
-      if (name && /\\u[dD][89a-fA-F]/.test(s)) break;
-      try {
-        const v = JSON.parse(`"${s}"`) as string;
-        i = q + 1;
-        return v;
-      } catch { break; }
+  /** The next quote at or after i; kept, so that a long text isn't searched again for each part. */
+  let quoteAt = -1;
+  /** Whether the string that is being read goes on after its last part. */
+  let open = false;
+  /** A string after its first quote, or its next part when it is long. `name` is set for a field's name. */
+  function part(name: boolean): string {
+    const from = i, limit = Math.min(n, from + CHUNK);
+    let end = limit;
+    open = true;
+    for (; ; quoteAt++) {
+      if (quoteAt < i || text[quoteAt] !== '"') quoteAt = text.indexOf('"', Math.max(i, quoteAt));
+      if (quoteAt < 0) quoteAt = n;
+      if (quoteAt >= limit) break;
+      if (escapes(from, quoteAt)) continue;
+      end = quoteAt;
+      open = false;
+      break;
     }
-    return slowly(name);
+    if (open && limit === n) return slowly(name);
+    if (open) {
+      // Not inside an escape, the longest of which is \\u and four digits.
+      const last = text.slice(limit - 6, limit).lastIndexOf("\\") + limit - 6;
+      if (last >= limit - 6 && escapes(from, last + 1) && last + (text[last + 1] === "u" ? 6 : 2) > limit) end = last;
+    }
+    const s = text.slice(from, end);
+    if (/[\0-\x1f]/.test(s) || name && /\\u[dD][89a-fA-F]/.test(s)) return slowly(name);
+    let v = s;
+    if (s.includes("\\")) try { v = JSON.parse(`"${s}"`) as string; } catch { return slowly(name); }
+    i = open ? end : end + 1;
+    return v;
   }
-  /** Character by character, to find what is wrong with it. */
+  /** Whether what stands at `at` is escaped by the backslash before it. */
+  function escapes(from: number, at: number): boolean {
+    let b = at;
+    while (b > from && text[b - 1] === "\\") b--;
+    return (at - b) % 2 === 1;
+  }
+  /** The rest of a long string. */
+  function* rest(first: string, name: boolean): Generator<void, string> {
+    const parts = [first];
+    while (open) { yield; parts.push(part(name)); }
+    return parts.join("");
+  }
+  /** Character by character to its end, to find what is wrong with it. */
   function slowly(name: boolean): string {
     let out = "";
+    open = false;
     for (;;) {
       let c = text[i++];
       if (c === undefined) return eof(name ? " in field name" : ": was expecting closing quote for a string value");
@@ -234,22 +312,26 @@ export function parseExact(text: string): Exact {
     const integral = m[1] === undefined && m[2] === undefined;
     return new Num(!integral ? double(Number(m[0])) : m[0] === "-0" ? "0" : m[0], integral);
   }
-  function value(c: string, depth: number): Exact {
+  /** A value that is read in one go, or undefined for a list, an object or a long string, whose start is then in `held`. */
+  let held = "";
+  function simple(c: string, depth: number): Exact | undefined {
     switch (c) {
-      case '"': return string(false);
-      case "{": case "[": return depth === MAX_DEPTH ? tooDeep(depth + 1) : c === "{" ? object(depth + 1) : array(depth + 1);
+      case '"': held = part(false); return open ? undefined : held;
+      case "{": case "[": return depth === MAX_DEPTH ? tooDeep(depth + 1) : undefined;
       case "t": match("true", 1); return true;
       case "f": match("false", 1); return false;
       case "n": match("null", 1); return null;
       default: return c === "-" || c >= "0" && c <= "9" ? numeric(depth === 0) : oddValue(c);
     }
   }
+  const more = (c: string, depth: number): Generator<void, Exact> => c === '"' ? rest(held, false) : c === "{" ? object(depth + 1) : array(depth + 1);
   const unclosed = (kind: string, from: number): never => eof(`: expected close marker for ${kind} (start marker at ${place(from)})`);
   const mismatch = (c: string, want: string, kind: string, from: number): never =>
     fail(`Unexpected close marker '${c}': expected '${want}' (for ${kind} starting at ${place(from)})`);
-  function array(depth: number): Exact {
+  function* array(depth: number): Generator<void, Exact> {
     const from = i - 1, out: Exact[] = [];
     for (;;) {
+      if (due()) yield;
       let c = next() || unclosed("Array", from);
       if (c === "]") return out;
       if (c === "}") mismatch(c, "]", "Array", from);
@@ -258,12 +340,14 @@ export function parseExact(text: string): Exact {
         c = next() || eof(" within/between Array entries");
         if (c === "}") odd(c, "expected a value");
       }
-      out.push(value(c, depth));
+      const v = simple(c, depth);
+      out.push(v === undefined ? yield* more(c, depth) : v);
     }
   }
-  function object(depth: number): Exact {
+  function* object(depth: number): Generator<void, Exact> {
     const from = i - 1, out = new Map<string, Exact>();
     for (let first = true; ; first = false) {
+      if (due()) yield;
       let c = next() || unclosed("Object", from);
       if (c === "}") return out;
       if (c === "]") mismatch(c, "}", "Object", from);
@@ -272,14 +356,18 @@ export function parseExact(text: string): Exact {
         c = next() || eof(" within/between Object entries");
       }
       if (c !== '"') odd(c, "was expecting double-quote to start field name");
-      const name = string(true);
+      let name = part(true);
+      if (open) name = yield* rest(name, true);
       c = next() || eof(" within/between Object entries");
       if (c !== ":") odd(c, "was expecting a colon to separate field name and value");
-      out.set(name, value(next() || eof(" within/between Object entries"), depth));
+      c = next() || eof(" within/between Object entries");
+      const v = simple(c, depth);
+      out.set(name, v === undefined ? yield* more(c, depth) : v);
     }
   }
   const c = next();
   if (c === "") throw new JsonError("empty JSON");
   if (c === "]" || c === "}") fail(`Unexpected close marker '${c}': no open ${c === "}" ? "Object" : "Array"} to close`);
-  return value(c, 0);
+  const v = simple(c, 0);
+  return v === undefined ? yield* more(c, 0) : v;
 }

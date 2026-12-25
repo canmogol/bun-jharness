@@ -1,6 +1,7 @@
 // Jackson's ways, which 0.0.4's files and messages have; compare/events asks Jackson itself.
 import { describe, expect, test } from "bun:test";
-import { double, parse, parseExact, parseObject, plain, utf8, write } from "../../src/events/json.ts";
+import { double, parse, parseExact, parseObject, plain, utf8, write, writing } from "../../src/events/json.ts";
+import { atOnce, CHUNK } from "../../src/events/slices.ts";
 
 describe("Json", () => {
   test("reads the first value and ignores what follows", () => {
@@ -27,6 +28,18 @@ describe("Json", () => {
   });
   test("an exact value keeps numbers and the order of names", () =>
     expect(write(parseExact('{"b":1.0,"1":12345678901234567890,"a":1e5,"c":-0,"b":2.50}'))).toBe('{"b":2.5,"1":12345678901234567890,"a":100000.0,"c":0}'));
+  test("long names and texts are the same wherever a chunk ends", () => {
+    for (const across of ["\\\\", '\\"', "\\n", "\\u00e9", "\\ud83d\\ude00", "😀", "\\\\\\\\\\\"", "plain"])
+      for (let before = CHUNK - 14; before <= CHUNK + 1; before++) {
+        const s = "x".repeat(before) + across + "y", text = `{"a":"${s}","${s}":["${s}"]}`, want = JSON.parse(text), at = `${across} after ${before}`;
+        const got = parseExact(text + " ");
+        expect(Bun.deepEquals(plain(got), want), at).toBe(true);
+        const parts = atOnce(writing(got));
+        expect(parts.join("") === write(want) && parts.every(p => p.isWellFormed()), at).toBe(true);
+      }
+    expect(() => parseExact(`"${"x".repeat(CHUNK - 3)}\\u12"`)).toThrow("expected a hex-digit");
+    expect(() => parseExact(`"${"x".repeat(3 * CHUNK)}`)).toThrow("was expecting closing quote");
+  });
   test("doubles and text are written as Java writes them", () => {
     expect([1, 0.1, -0, 1e7, 0.001, 0.0001, 5e-324, 2e23, 123456789.125].map(double)).toEqual(["1.0", "0.1", "-0.0", "1.0E7", "0.001", "1.0E-4", "4.9E-324", "2.0E23", "1.23456789125E8"]);
     expect(write({ a: 1e20, b: 1e21, c: NaN, d: undefined, e: null })).toBe('{"a":100000000000000000000,"b":1.0E21,"c":"NaN","e":null}');
