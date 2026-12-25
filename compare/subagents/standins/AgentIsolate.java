@@ -154,11 +154,11 @@ public final class AgentIsolate implements AutoCloseable {
         return out;
     }
 
-    private static String call(HostApi api, String name, JsonNode c) throws Exception {
+    private String call(HostApi api, String name, JsonNode c) throws Exception {
         Method m = METHODS.get(name);
         Object[] a = new Object[m.getParameterCount()];
         for (int i = 0; i < a.length; i++) {
-            a[i] = c.path(i + 1).isTextual() ? c.get(i + 1).asText() : null;
+            a[i] = c.path(i + 1).isTextual() ? c.get(i + 1).asText().replace("$me", agent) : null;
         }
         try {
             return (String) m.invoke(api, a);

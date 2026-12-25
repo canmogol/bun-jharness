@@ -36,17 +36,18 @@ const WORDS = ["read a.txt", "write it", "done", "the task", "sub-1", "failed", 
 const text = (most = 4): string => some(most, () => g.of(WORDS)).join(g.of(["", " ", "\n"]));
 const NAMES = ["sub-1", "sub-2", "sub-3", "sub-4", "sub-5"], AGENTS = ["reader", "writer", "planner", "loose", "tools", "big", "broken", "nope"];
 const block = (calls: readonly Call[]): string => "```js\n" + JSON.stringify(calls) + "\n```";
-const FILES = ["a.txt", "b.txt", "src/c.txt", ".env", "../x"];
+/** What an agent changes has its own name in it, `$me`: which of two that work at the same time comes first is chance. */
+const READ = ["a.txt", "src/c.txt", ".env", "../x", "$me.txt"], CHANGE = ["$me.txt", "src/$me.txt", ".env", "../x"];
 /** Calls that a subagent or a plugin makes: allowed, asked about, refused by its tools or mode. */
-const work = (): Call => one(2) ? ["writeFile", g.of(["a.txt", "b.txt", "src/c.txt"]), "x".repeat(g.below(40))] : g.of<() => Call>([
-  () => ["readFile", g.of(FILES)], () => ["writeFile", g.of(FILES), "x".repeat(g.below(40))], () => ["writeFile", g.of(FILES), "x".repeat(g.below(40))],
-    () => ["deleteFile", g.of(FILES)],
+const work = (): Call => one(2) ? ["writeFile", g.of(["$me.txt", "b-$me.txt"]), "x".repeat(g.below(40))] : g.of<() => Call>([
+  () => ["readFile", g.of(READ)], () => ["writeFile", g.of(CHANGE), "x".repeat(g.below(40))], () => ["writeFile", g.of(CHANGE), "x".repeat(g.below(40))],
+    () => ["deleteFile", g.of(CHANGE)],
   () => ["todos", g.of(['["a","b"]', "null", '[{"text":"a","status":"done"}]'])], () => ["mode"], () => ["emit", g.of(['{"type":"agent.note","n":1}',
     '{"type":"custom.x"}', '{"type":"turn.started"}'])],
   () => ["models"], () => ["agents"], () => ["stopAgent", "sub-1"], () => ["spawnAgent", '{"task":"nested"}'], () => ["messageAgent",
     '{"agent":"sub-1","message":"x"}'],
-  () => ["tool", '{"tool":"nothere","op":"x"}'], () => ["proposePlan", "my plan"], () => ["customAgents"],
-  () => ["saveAgent", JSON.stringify({ name: "made", description: "d", tools: g.of([["readFile"], ["readFile", "writeFile"], undefined]), scope: "user" })],
+  () => ["tool", '{"tool":"nothere","op":"x"}'], () => ["proposePlan", "my plan"],
+  () => ["saveAgent", JSON.stringify({ name: "made-$me", description: "d", tools: g.of([["readFile"], ["readFile", "writeFile"], undefined]), scope: "user" })],
 ])();
 const request = (background: boolean): Fields => {
   // Half of them as they should be.
@@ -72,7 +73,7 @@ function turn(q: Question): void {
   q.main.push(block(calls), "ok " + text(1));
   q.steps.push(["turn", text(2)]);
 }
-const reply = (): string => one(3) ? text() : one(4) ? block([["writeFile", g.of(["a.txt", "b.txt"]), "x".repeat(g.below(40))]]) : one(20)
+const reply = (): string => one(3) ? text() : one(4) ? block([["writeFile", "$me.txt", "x".repeat(g.below(40))]]) : one(20)
   ? "x".repeat(g.below(4000)) + "\ud83d\ude00end" : one(5) ? block([...some(2, work), ["spin"]]) : block([work(), ...some(2, work)]);
 function agentsQuestion(): Question {
   const q: Question = { kind: "agents", interactive: !one(4), trusted: true, agent: one(6) ? "lead" : null, main: [], subs: {}, steps: [], files: {
@@ -159,7 +160,8 @@ AgentEngine.prototype.close = function() { this.cancel(); };
 AgentEngine.prototype.run = async function(js, host) {
   const cut = new AbortController(), { signal } = cut, { agent } = this, clock = { pause() {}, resume() {} } as Parameters<typeof host>[2];
   cuts.set(this, cut);
-  const call = async (c: Call): Promise<{ value?: string; error?: string }> => JSON.parse(await host(c[0]!, c.slice(1), clock, signal));
+  const call = async (c: Call): Promise<{ value?: string; error?: string }> => JSON.parse(await host(c[0]!, c.slice(1).map(a => a?.replaceAll("$me",
+    agent) ?? null), clock, signal));
   const calls = async (all: readonly Call[]): Promise<string[] | null> => {
     const said: string[] = [];
     for (const c of all) {
