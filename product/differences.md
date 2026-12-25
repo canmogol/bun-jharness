@@ -56,3 +56,10 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `jar:`, `jrt:` and `jmod:` links in a page | Read as Java's own URLs | As the page has them | Nothing here opens them |
 | An answer of a System One server over 1 MB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
 | Esc during an action review | The review ends at once, as failed | It ends with its answer or its time limit | `ActionReviewer` has no signal yet |
+| A request that JHarness gives up, such as by Esc, to a server that says nothing | The egress proxy keeps its connection until the server speaks or closes | Closed at once | A local model stops working on a reply no one waits for |
+| A model server's 401 without `WWW-Authenticate` | "returned HTTP 401" | With the server's own message | Java's client hid the answer |
+| An API key with a character no header can hold, such as a line end | The call fails with an internal error that shows the key | A message that names its variable | Security |
+| An error answer whose body stalls, when bodies aren't logged | Waits without a limit | Its status is reported after `responseTimeout` | No fault may hang a turn |
+| Esc during the question for a model's context size | "The server didn't say" is kept for the session | Asked again the next time | It wasn't the server's answer |
+| `retry-after` with a date that doesn't exist, such as 30 Feb, or `NaN` milliseconds | The nearest date; no wait | JHarness's own back-off | The header says nothing usable |
+| Token counts whose sum passes 2^31 | Negative | The sum | Java's numbers wrap |
