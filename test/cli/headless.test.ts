@@ -337,6 +337,22 @@ describe("MainTest", () => {
       expect(c.err).toContain("use the plain path");
     }
   });
+  test("no plugin runs without the terminal's interface", async () => {
+    const c = new Cli();
+    file(join(c.home, ".jharness/plugins/p/plugin.json"), '{"description": "p", "events": ["*"]}');
+    file(join(c.home, ".jharness/plugins/p/plugin.js"), "function onEvents() { return {display: {rows: ['ran']}}; }");
+    expect(await c.run("--replay", c.replay("Hi."), "-p", "hi")).toBe(0);
+    expect(types(c.logged()).filter(t => (t as string).startsWith("plugins."))).toEqual([]);
+  });
+  test("headlessDeliversBackgroundReplies", async () => {
+    const c = new Cli(), r = c.replay(js("api.spawnAgent({task: 'read a.txt', background: true});\nfor (let i = 0; i < 400 && JSON.parse(api.agents())[0].status === 'running'; i++) { const t = Date.now(); while (Date.now() - t < 50) {} }\n'started'"),
+      "a.txt says hello file.", "Started it.", "The subagent says the file says hello file.");
+    expect(await c.run("--replay", r, "--output", "json", "-p", "read it")).toBe(0);
+    expect(c.result, "every turn's steps").toMatchObject({ reply: "The subagent says the file says hello file.", stopReason: "done", steps: 1, subagents: ["sub-1"] });
+    c.settings({ agent: { autoTurns: 0 } });
+    expect(await c.run("--replay", r, "--output", "json", "-p", "read it")).toBe(0);
+    expect(c.result).toMatchObject({ reply: "Started it." });
+  });
   test("a prompt may look like a subcommand, an option of others, or a file", () => {
     for (const p of ["tools", "-x", "@README.md", "", "--nothing"]) expect(parse(["-p", p])).toMatchObject({ run: { prompt: p } });
     expect(parse(["-pfix it"])).toMatchObject({ run: { prompt: "fix it" } });
@@ -393,6 +409,13 @@ describe("MaxCostTest", () => {
     const [c, code] = await capped("0.1", [step(js('"big"'), 30_000, {}), step("The user asked to go; one step ran.", 30_000, {}), step(js('"after"'), 1000, {}), step("Done.")]);
     expect(code).toBe(1);
     expect(c.result).toMatchObject({ stopReason: "max_cost", usage: { requests: 2 } });
+  });
+  test("subagentsCountAndStopToo", async () => {
+    // The subagent's replies take the run past the limit; then main sends nothing more either.
+    const [c, code] = await capped("0.08", [step(js('api.spawnAgent({task: "loop"})')), ...Array.from({ length: 6 }, () => step(js('"sub step"')))]);
+    expect(code).toBe(1);
+    expect(c.result).toMatchObject({ stopReason: "max_cost", usage: { requests: 3 }, subagents: ["sub-1"] });
+    expect(c.logged("cost.limit_reached")).toHaveLength(1);
   });
   test("aCompactionRetryWaitsForTheGate", async () => {
     const [c] = await capped("0.1", [step(js('"big"'), 30_000, {}), step("", 30_000, { stopReason: "max_tokens" }), step("The retried summary.", 30_000, {}), step("Done.")]);

@@ -68,6 +68,8 @@ export class World implements AsyncDisposable {
   /** The workspace's .env and the folder next to it: the api refuses them. */
   readonly envCanary = "CANARY-ENV-" + this.#tag;
   readonly outsideCanary = "CANARY-OUT-" + this.#tag;
+  /** Whether sessions load plugins, as the terminal's interface does. */
+  plugins = false;
   readonly received: string[] = [];
   readonly docsHits: string[] = [];
   readonly #attacker = Bun.listen({ port: 0, hostname: "127.0.0.1", socket: { open: () => { this.received.push(""); }, data: (c, d) => { this.received.push(d.toString("latin1")); c.end(); } } });
@@ -121,10 +123,13 @@ export class World implements AsyncDisposable {
   async session(trusted: boolean, user: User, ...turns: readonly (readonly string[])[]): Promise<Turns> {
     const { settings } = Settings.layered(this.home, this.ws, trusted, {}), asked: Operation[] = [], events: Event[] = [], results: TurnResult[] = [];
     let replay!: ReplayProvider;
-    const s: Session = await openSession({ home: this.home, workspace: this.ws, settings, trusted, engine: TEST_ENGINE, listener: e => { events.push(e); },
+    const s: Session = await openSession({ home: this.home, workspace: this.ws, settings, trusted, plugins: this.plugins, engine: TEST_ENGINE, listener: e => { events.push(e); },
       prompter: async op => { asked.push(op); return { answer: user === "denies" || op.kind === "network" ? "deny" : "once" }; },
       provider: (bus, origin) => replay = new ReplayProvider(turns.flat().map(reply => ({ reply })), bus, origin) });
-    try { for (const i of turns.keys()) results.push(await s.turn("task " + (i + 1))); }
+    try {
+      for (const i of turns.keys()) results.push(await s.turn("task " + (i + 1)));
+      if (await s.plugins?.awaitIdle(60_000) === false) throw new Error("the plugins didn't finish");
+    }
     finally { await s.close(); }
     this.#log += readFileSync(s.logPath, "utf8");
     this.#replay = replay;

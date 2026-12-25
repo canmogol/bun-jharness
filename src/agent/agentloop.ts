@@ -205,8 +205,6 @@ export class AgentLoop {
   stepFeedback: StepFeedback | null = null;
   /** Spec 165: instruction files of the subfolders this agent works in; null for none. */
   folders: FolderInstructions | null = null;
-  /** The subagent that runs inside this loop's block, which Esc stops too (spec 026). */
-  child: AgentLoop | null = null;
   /** Runs one block of this agent; the session has what a block needs read before it, and keeps reloads out of it. */
   around: (block: () => Promise<RunResult>) => Promise<RunResult> = block => block();
   /** Called with a snapshot after each turn, compaction, undo and rewind; the session writes it to disk. */
@@ -309,7 +307,6 @@ export class AgentLoop {
     // Before anything ends: what the stop ends doesn't move where the turn stood.
     this.#stops?.stopping();
     r.interrupted = true;
-    this.child?.interrupt();
     (this.#calling ?? this.#provider).cancel();
     this.engine.cancel();
     r.cut.abort();

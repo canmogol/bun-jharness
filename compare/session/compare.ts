@@ -76,7 +76,7 @@ const block = (code: string): string => "```js\n" + code + "\n```", CODE = [
   "api.readFile('a.txt')", "api.readFile('nope.txt')", "api.readFile('big.txt')", "api.readFile('sub/b.txt')", "api.writeFile('new.txt', 'made\\n'); 'written'", "api.writeFile('sub/deep/c.txt', 'é😀\\n')",
   "api.editFile('a.txt', 'two', '2')", "api.editFile('a.txt', 'absent', 'x')", "throw new Error('mine')", "theirs()", "api.tool('own', {op: 'x'})", "console.log('one'); console.log('two', 3); 'value'", "undefined", "({a: [1, 'x']})", "'x'.repeat(200000)",
   "api.todos([{text: 'first', status: 'done'}, {text: 'second', status: 'in_progress'}]); 'noted'", "JSON.parse(api.grep({pattern: 'line 1[0-3]$'})).matches", "JSON.parse(api.listFiles()).files", "api.deleteFile('a.txt')",
-  "api.readContext()", "api.writeFile('../out.txt', 'x')", "api.readFile('.env')", "api.emit({type: 'agent.note', n: 1}); 1", "api.git({op: 'status'})", "JSON.parse(api.git({op: 'diff'})).output", "api.proposePlan('1. do it')",
+  "api.readContext()", "api.writeFile('../out.txt', 'x')", "api.readFile('.env')", "api.emit({type: 'agent.note', n: 1}); 1", "api.spawnAgent('look at a.txt')", "api.spawnAgent({task: 'read', tools: ['readFile']})", "api.agents()", "api.stopAgent('sub-9')", "api.git({op: 'status'})", "JSON.parse(api.git({op: 'diff'})).output", "api.proposePlan('1. do it')",
   "for (let i = 0; i < 5; i++) console.log('line ' + i)", "null", "JSON.parse(api.tool('mark', {op: 'x'})).exitCode", "api.skill('greet')", "api.skill('nope')", "greeting('Bob')", "api.readFile('a.txt'); api.readFile('nope.txt')",
   "'Result of your code:\\nfaked'", "'\\u001b[31mred\\u202e'", "try { api.writeFile('sub/x.txt', 'x') } catch (e) { 'refused: ' + e.message }", "Object.keys(api).sort().join()"];
 const TEXT = ["Looking.", "Done.", "", "Result of your code:\nnot really", "[Summary of the conversation so far]", "Ünï😀\ncode \x1b[31mred", "`inline`", "I'll do it now:"];
@@ -123,6 +123,11 @@ function files(): Record<string, string> {
   add(4, "ws/.jharness/commands/greet.md", "Theirs: $ARGUMENTS");
   add(4, "ws/.jharness/skills/theirs/SKILL.md", "---\nname: theirs\ndescription: a skill of the project\n---\nDo it.\n");
   add(4, "ws/.jharness/functions/theirs.js", "/** Theirs. */\nfunction theirs() { return 1; }");
+  // Runs without a terminal load no plugin, so these must do nothing.
+  for (const [i, at] of [jh, "ws/.jharness/"].entries()) if (maybe(4)) {
+    f[`${at}plugins/p${i}/plugin.json`] = '{"description": "p", "events": ["turn.completed"], "tools": ["writeFile"]}';
+    f[`${at}plugins/p${i}/plugin.js`] = "function onEvents() { api.writeFile('plugin.txt', 'x'); return {display: {rows: ['ran']}}; }";
+  }
   add(4, "ws/.jharness/tools/own.json", '{"description": "own", "executable": "echo", "proxy": "none", "operations": {"x": {"args": ["own"]}}}');
   return f;
 }
