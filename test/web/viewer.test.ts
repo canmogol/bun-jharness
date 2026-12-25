@@ -1,3 +1,4 @@
+import { heapSize } from "bun:jsc";
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -267,8 +268,8 @@ describe("SessionViewerTest", () => {
     expect(got.length, "every line").toBe(lines.length);
     expect(Bun.deepEquals(got, lines.map(stampLine)), "in order").toBe(true);
   });
-  /** A viewer that asks for the events and then reads nothing. */
-  const stuck = async (feed: EventFeed, clock?: SimClock): Promise<{ closed: () => boolean; destroy: () => void }> => {
+  /** A viewer that asks for the events and then reads nothing. What it returns waits for the server to end the connection, still without reading. */
+  const stuck = async (feed: EventFeed, clock?: SimClock): Promise<() => Promise<void>> => {
     start(clock ? { clock } : {}, feed);
     let over = false;
     const c = connect(viewer.port, "127.0.0.1", () => c.write(`GET /events?t=${viewer.token} HTTP/1.1\r\nHost: 127.0.0.1:${viewer.port}\r\n\r\n`));
@@ -276,21 +277,32 @@ describe("SessionViewerTest", () => {
     c.on("error", () => {});
     c.on("close", () => { over = true; });
     await until("the stuck viewer took a slot", () => viewer.viewers === 1);
-    return { closed: () => over, destroy: () => c.destroy() };
+    return async () => {
+      // Only a write tells one that doesn't read that the other side is gone. It also starts the server's timer again, so it comes
+      // after a wait that is longer than Bun's timer takes for a second, which is up to about 4.
+      for (const wait of [5000, 9000]) {
+        await Bun.sleep(wait);
+        c.write("\r\n");
+        await Bun.sleep(200);
+        if (over) return;
+      }
+      c.destroy();
+      throw new Error("the server left the stuck connection open");
+    };
   };
   const line = `{"type":"model.delta","level":"none","text":"${"x".repeat(100)}"}`;
   test("aViewerThatStopsReadingIsCutAndFreesItsSlot", async () => {
-    const feed = new EventFeed(), s = await stuck(feed);
+    const feed = new EventFeed(), ended = await stuck(feed);
     // More lines than the queue and the connection's buffers hold.
     for (let i = 0; i < 3 * (MAX_BACKLOG + CLIENT_QUEUE) && viewer.viewers > 0; i++) { feed.add(line); if (i % 10_000 === 0) await Bun.sleep(1); }
     expect(viewer.viewers).toBe(0);
     const r = await fetch(at("/events?t=" + viewer.token));
     expect(r.status, "a new viewer gets the slot").toBe(200);
     await r.body!.cancel();
-    s.destroy();
-  });
+    await ended();
+  }, 30_000);
   test("a write that is stuck for 15 seconds cuts the viewer when the next line comes", async () => {
-    const feed = new EventFeed(), clock = new SimClock(), s = await stuck(feed, clock);
+    const feed = new EventFeed(), clock = new SimClock(), ended = await stuck(feed, clock);
     for (let i = 0; i < 100_000; i++) feed.add(line);
     // The connection takes some of it, then no more.
     await Bun.sleep(300);
@@ -300,8 +312,8 @@ describe("SessionViewerTest", () => {
     clock.advance(1);
     feed.add(line);
     expect(viewer.viewers).toBe(0);
-    s.destroy();
-  });
+    await ended();
+  }, 30_000);
   test("a quiet stream has a ping every 15 seconds", async () => {
     const clock = new SimClock();
     start({ clock });
@@ -328,6 +340,29 @@ describe("SessionViewerTest", () => {
     const seen: string[] = [];
     feed.attach(l => seen.push(l));
     expect([seen.length, seen[0], seen.at(-1)]).toEqual([MAX_BACKLOG, `{"i":${n - MAX_BACKLOG}}`, `{"i":${n - 1}}`]);
+  });
+
+  test("a line that is dropped is freed", () => {
+    // A line of its own memory each; twice as many as are kept, but one.
+    const feed = new EventFeed(), add = (n: number): void => { for (let i = 0; i < n; i++) feed.add(`{"i":${i},"t":"${String(i % 10).repeat(500)}","level":"all"}`); };
+    const used = (): number => { Bun.gc(true); return heapSize(); };
+    const empty = used();
+    add(MAX_BACKLOG);
+    const full = used() - empty;
+    add(MAX_BACKLOG - 1);
+    expect(feed.dropped).toBe(MAX_BACKLOG - 1);
+    expect((used() - empty) / full).toBeLessThan(1.3);
+  });
+  test("the built program takes request headers of 100 kB, as cookies of other ports on this host come along", async () => {
+    // Bun has this limit for the whole program only, so build.sh gives it.
+    const flag = /--compile-exec-argv=(--max-http-header-size=\d+)/.exec(readFileSync(join(import.meta.dir, "../../build.sh"), "utf8"))?.[1], dir = temp();
+    expect(flag).toBeDefined();
+    const main = file(join(dir, "main.ts"), `import { EventFeed } from ${JSON.stringify(join(import.meta.dir, "../../src/web/eventfeed.ts"))};
+      import { SessionViewer } from ${JSON.stringify(join(import.meta.dir, "../../src/web/viewer.ts"))};
+      const v = new SessionViewer(new EventFeed(), 0), r = await fetch(v.url, { headers: { Cookie: "a=" + "x".repeat(100_000) } });
+      console.log(r.status); await v.close();`);
+    const p = Bun.spawn([process.execPath, flag!, main], { cwd: dir, env: {}, stdout: "pipe", stderr: "inherit" });
+    expect((await p.stdout.text()).trim()).toBe("200");
   });
 
   // --- Spec 100: remote access through Tailscale Serve

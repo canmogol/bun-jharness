@@ -8,8 +8,8 @@ export const MAX_BACKLOG = 100_000;
 export type Listener = (line: string) => void;
 
 export class EventFeed {
-  /** The backlog from #first on; what lies before is cut away now and then, as a shift per line would move them all. */
-  #lines: string[] = [];
+  /** The backlog. Once it is full it is a ring, whose oldest line is at #first, so that a line takes the place of the one it drops. */
+  readonly #lines: string[] = [];
   #first = 0;
   #dropped = 0;
   readonly #listeners = new Set<Listener>();
@@ -17,20 +17,20 @@ export class EventFeed {
   /** Adds one JSON line; spec 176: one without a level (an older log's) gets it. */
   add(line: string): void {
     const stamped = stampLine(line);
-    this.#lines.push(stamped);
-    if (this.size > MAX_BACKLOG) {
-      this.#first++;
+    if (this.#lines.length < MAX_BACKLOG) this.#lines.push(stamped);
+    else {
+      this.#lines[this.#first] = stamped;
+      this.#first = (this.#first + 1) % MAX_BACKLOG;
       this.#dropped++;
-      if (this.#first === MAX_BACKLOG) { this.#lines = this.#lines.slice(this.#first); this.#first = 0; }
     }
     for (const l of [...this.#listeners]) l(stamped);
   }
   /** Sends the backlog to the listener, then every new line, until `detach`. */
   attach(listener: Listener): void {
-    for (let i = this.#first; i < this.#lines.length; i++) listener(this.#lines[i]!);
+    for (let i = 0; i < this.size; i++) listener(this.#lines[(this.#first + i) % MAX_BACKLOG]!);
     this.#listeners.add(listener);
   }
   detach(listener: Listener): void { this.#listeners.delete(listener); }
-  get size(): number { return this.#lines.length - this.#first; }
+  get size(): number { return this.#lines.length; }
   get dropped(): number { return this.#dropped; }
 }
