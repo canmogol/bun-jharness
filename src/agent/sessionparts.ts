@@ -37,6 +37,8 @@ export interface SessionParts extends Places {
   readonly skills: SkillLibrary;
   /** Null when folder instructions are off. */
   readonly folders: FolderInstructions | null;
+  /** The custom agent that main runs as, whose tools bind its subagents too. */
+  readonly agent: AgentDefinition | null;
   /** The model profile now, which /model changes; null in a session that was given a provider (a replay). */
   readonly profile: string | null;
   /** The main agent's services and loop. Not there yet while a runner is made: ask for them when a subagent starts. */
@@ -45,8 +47,8 @@ export interface SessionParts extends Places {
   /** What plugins' calls go through (spec 128): the session's own gate, not what a custom agent narrowed, with hooks, planning and MCP. */
   readonly pluginServices: ApiServices;
 
-  /** An engine with a sandbox profile's limits; the caller closes it. */
-  engine(agent: string, turns: TurnCounter, profile: ProfileName): AgentEngine;
+  /** An engine with a sandbox profile's limits; the caller closes it. Its runs' events go to `bus`, the session's unless one is given. */
+  engine(agent: string, turns: TurnCounter, profile: ProfileName, bus?: EventBus): AgentEngine;
   /** A client of its own for a model profile, whose events carry that agent's name; the caller closes it. */
   provider(profile: string, turns: TurnCounter): ModelProvider;
   /** The system prompt for an agent on a model profile, as it is now, up to what only a subagent is told. */
@@ -107,7 +109,7 @@ export interface SessionSubagents extends Subagents, Holding {
   /** A finished one's reply, or null while it runs. */
   reply(name: string): string | null;
   /** A message of the user's to an idle one (spec 032). */
-  talk(name: string, message: string, onDelta: OnDelta): Promise<TurnResult>;
+  talk(name: string, message: string, onDelta?: OnDelta): Promise<TurnResult>;
   /** Esc while the user talks to it. */
   interrupt(name: string): void;
   /** The one the user switched to, or null. */

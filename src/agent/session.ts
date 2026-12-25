@@ -247,8 +247,8 @@ export class Session implements SessionParts {
 
   // ---- Engines, providers and prompts, for every agent
 
-  engine(agent: string, turns: TurnCounter, profile: ProfileName): AgentEngine {
-    return agentEngine(agent, this.settings.sandbox[profile], this.bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions });
+  engine(agent: string, turns: TurnCounter, profile: ProfileName, bus = this.bus): AgentEngine {
+    return agentEngine(agent, this.settings.sandbox[profile], bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions });
   }
   /** What an engine misses is told once; each hook's run has an engine of its own. */
   readonly engineNotice = (notice: string): void => {
@@ -392,7 +392,7 @@ export class Session implements SessionParts {
   // ---- Questions that background subagents and plugins hold
 
   #holders(): Holding[] { return [this.subagents, this.plugins].filter(h => h !== null); }
-  #holder(agent: string): Holding { return this.#holders().find(h => h.owns(agent)) ?? fails(`no subagent ${agent} in this session`); }
+  #holder(agent: string): Holding { return this.#holders().find(h => h.owns(agent)) ?? this.subagents ?? fails(`no subagent ${agent} in this session`); }
   /** The agents that hold a question for the user, oldest first. */
   held(): string[] { return this.#holders().flatMap(h => h.held()); }
   heldQuestions(): Map<string, Operation> { return new Map(this.#holders().flatMap(h => [...h.heldQuestions()])); }

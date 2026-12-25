@@ -191,4 +191,17 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
 | Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
 | The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |
+| Subagents: a hook that asks something during a background subagent's or a plugin's call | Asked in the terminal at once, as if by main | Held with that agent's own questions, named after it | Nobody watches those calls |
+| Subagents: a custom main agent's subagent that saves an agent | May give it methods that main itself may not use, after the user's yes | Held to what both main and the subagent may use | No agent has more rights than the one that started it |
+| Subagents: the block that waits for one ends for another reason than Esc, such as its process dying | The subagent goes on | It ends too | Nothing may go on in the name of a run that is over |
+| Subagents: a question about a connection of a background subagent's process, asked after its turn | `/answer` and the browser don't find it, until its time is over | They answer it as any other; it ends when the subagent is closed | Someone has to be able to answer it |
+| Subagents and plugins: two questions of one at the same moment, such as for two connections | The later one takes the place of the first | One after the other, each within its own time | An answer could go to the wrong one |
+| Subagents and plugins: the browser answers while the terminal asks | "Already answered in the terminal." | "NAME's question is being asked in the terminal; answer it there." | It isn't answered yet |
+| Subagents: `http.request` and `http.response` of `api.http` and `api.fetch` in a subagent or a plugin | Carry main's name | Carry its own | The log says who sent it |
+| Subagents: the card's reply line, when the first 64 KB of a reply hold no text | The first line after them | Empty | One thread |
+| Plugins: turned off in the middle of a run | The run goes on, its calls too, and what it returns counts | The run ends and changes nothing | The user said stop |
+| Plugins: a run cut short by a reload or the session's end | `plugins.failed` with "interrupted" | Only `plugins.ran` | It didn't fail |
+| Plugins: events for one run | Up to 200, however long | Up to 200, and no more once they pass 1 MB; the rest go to the next run | One message to the engine has a limit |
+| Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
+| Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
