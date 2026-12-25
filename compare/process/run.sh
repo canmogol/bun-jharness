@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Compares the port's rules for child processes with JHarness's own Java classes on random questions:
 #   compare/process/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [PART]
-# PART is child (runs, the default) or git. Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
+# PART is child (runs, the default), git or pattern. Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
 # the JACKSON variable.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); src=$(cd "$1" && pwd); out=$2; seed=${3:-1}; size=${4:-1}; part=${5:-child}
-case $part in child) main=Answers;; git) main=GitAnswers;; *) echo "no part $part" >&2; exit 2;; esac
+case $part in child) main=Answers;; git) main=GitAnswers;; pattern) main=PatternAnswers;; *) echo "no part $part" >&2; exit 2;; esac
 jar() { find ~/.m2/repository/com/fasterxml/jackson/core/"$1" -name "$1-*.jar" | sort -V | tail -1; }
 jsoup=$(find ~/.m2/repository/org/jsoup/jsoup -name "jsoup-*.jar" 2>/dev/null | sort -V | tail -1) # only so that net compiles
 cp=${JACKSON:-$(jar jackson-core):$(jar jackson-databind):$(jar jackson-annotations)}${jsoup:+:$jsoup}

@@ -178,7 +178,9 @@ export function cloneUrl(req: Fields): Uri.Uri {
   if (u.scheme?.toLowerCase() !== "https" || u.host === null || u.path === "") no("\"url\" must be an https:// URL with a host and a path (ssh and http remotes aren't allowed)");
   if (u.userInfo !== null) no("\"url\" must not contain a user name or password; map a token in git.credentials instead");
   if (u.query !== null || u.fragment !== null) no("\"url\" must not have a query or fragment");
-  return Uri.normalize(u);
+  const n = Uri.normalize(u);
+  // As java.net.URI writes one it changed: without an empty port.
+  return n.path === u.path ? u : { ...n, authority: u.host + (u.port === -1 ? "" : ":" + u.port) };
 }
 /** The new folder for a clone, relative to the workspace: dir, or the URL's last segment without .git (AC-01). */
 export function cloneDir(req: Fields, u: Uri.Uri, workspace: Workspace): string {
