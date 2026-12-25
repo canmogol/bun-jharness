@@ -25,4 +25,4 @@ The host has one thread for everything. What blocked a thread in Java is a promi
 - What Java kept per thread (`Caller`, `Unattended`) follows a chain of calls through `AsyncLocalStorage`.
 - `synchronized` around code that awaits becomes `Mutex` (`src/events/mutex.ts`); around code that doesn't, nothing.
 - Anything that can take longer than about 20 ms on 5 MB of input (diffs, pattern search, parsing big files) must yield, stream, or run in a child or the engine, so that the prompt stays live.
-- An untrusted regular expression never runs in the host: JavaScript patterns can't be stopped. Use `rg`, or the engine.
+- An untrusted regular expression never becomes a `RegExp` in the host, as those can't be stopped. Use `rg`, the engine, or `src/events/javapattern.ts`, which reads Java's patterns and takes linear time.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { atOnce } from "../../src/events/slices.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { MAX_AT_RISK, Name, OtherSpellings, samePlace, type Lost } from "../../src/process/otherspellings.ts";
 import { cleanUp, dir, file, Gen, link, temp } from "../support/help.ts";
@@ -17,7 +18,7 @@ function ask(added: string[], entries: string[], changed: string[] = [], same = 
   for (const e of entries) o.entry(bytes(e));
   if (o.meets) for (const c of changed) o.changed(bytes(c));
   for (const a of added) o.replacing(bytes(a));
-  return o.lost(top, same);
+  return atOnce(o.lost(top, same));
 }
 
 // What the original asks of this class through git (OtherSpellingsTest) is asked in git's tests.
@@ -25,12 +26,14 @@ describe("other spellings", () => {
   beforeEach(() => { for (const f of ["sub/s.txt", "sub/deep/d.txt", "conf/.jharness/settings.json", "a.txt"]) file(`${top}/${f}`); });
 
   test("a project folder is never replaced, changed or not", () => {
-    for (const at of ["CONF", "Conf"]) expect(ask([at], ["H conf/.jharness/settings.json", "H sub/s.txt"])).toEqual({ entry: "conf/.jharness/settings.json", place: "conf", by: at, project: true });
+    for (const at of ["CONF", "Conf"]) expect(ask([at], ["H conf/.jharness/settings.json", "H sub/s.txt"])).toEqual({ entry: "conf/.jharness/settings.json",
+      place: "conf", by: at, project: true });
     expect(ask(["CONF", "SUB"], ["h sub/s.txt", "H conf/.jharness/settings.json"])!.project).toBeTrue(); // before the others
   });
 
   test("uncommitted changes aren't lost", () => {
-    for (const [entry, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
+    for (const [entry, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"],
+      ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
       ["sub/s.txt", "SUB/S.TXT", "sub/s.txt", "SUB/S.TXT"], ["a.txt", "A.TXT", "a.txt", "A.TXT"], ["a.txt", "A.TXT/x", "a.txt", "A.TXT"]] as const) {
       const lost = { entry, place, by, project: false };
       expect(ask([at], ["H " + entry], [entry]), at).toEqual(lost);
