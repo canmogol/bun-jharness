@@ -94,10 +94,12 @@ export const waiting = <T>(p: Promise<T>, ms: number, signal?: AbortSignal): Pro
 
 /** Where messages go: a process's stdin. */
 export interface Sink { write(data: Uint8Array): Promise<void>; end(): Promise<void> }
+/** A server's whole answer, and how long it was. */
+export interface Answer { readonly message: Exact; readonly size: number }
 /** A request that was sent, or will be when it is its turn. */
 export interface Pending {
-  /** The whole answer; fails with a ConnError when the connection ends first. */
-  readonly answer: Promise<Exact>;
+  /** Fails with a ConnError when the connection ends first. */
+  readonly answer: Promise<Answer>;
   /** Nobody waits for it any more; it isn't sent if it wasn't yet. */
   drop(): void;
 }
@@ -120,7 +122,7 @@ export class Peer {
   readonly #to: Sink;
   readonly #length: boolean;
   readonly #sending = new Mutex();
-  readonly #waiting = new Map<number, PromiseWithResolvers<Exact>>();
+  readonly #waiting = new Map<number, PromiseWithResolvers<Answer>>();
   #replies = 0;
   /** Why nothing comes any more, or null. */
   closed: string | null = null;
@@ -145,7 +147,7 @@ export class Peer {
     });
   }
   ask(id: number, method: string, params: unknown): Pending {
-    const r = Promise.withResolvers<Exact>();
+    const r = Promise.withResolvers<Answer>();
     r.promise.catch(() => {}); // for one that was dropped
     this.#waiting.set(id, r);
     if (this.closed !== null) { this.#waiting.delete(id); r.reject(new ConnError(this.closed)); }
@@ -153,11 +155,11 @@ export class Peer {
     return { answer: r.promise, drop: () => { this.#waiting.delete(id); } };
   }
   /** Gives an answer to the request it is for, if there is one. */
-  answered(m: Exact): void {
-    const id = answers(at(m, "id")), r = id === null ? undefined : this.#waiting.get(id);
+  answered(message: Exact, size: number): void {
+    const id = answers(at(message, "id")), r = id === null ? undefined : this.#waiting.get(id);
     if (r === undefined) return;
     this.#waiting.delete(id!);
-    r.resolve(m);
+    r.resolve({ message, size });
   }
   /** Answers a request of the server's. Await it before the next is read: it takes time only when the server doesn't read its answers. */
   reply(id: Exact, body: { result: unknown } | { error: Fields }): Promise<void> {
