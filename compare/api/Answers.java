@@ -396,7 +396,18 @@ public final class Answers {
             for (int i = 0; i < a.length; i++) {
                 a[i] = c.path(i + 1).isTextual() ? c.get(i + 1).asText() : null;
             }
-            said.add("= " + answer(api, m, a, bus, origin));
+            int from = said.size();
+            String answer = answer(api, m, a, bus, origin);
+            // An intended difference: a file that was refused right before its change keeps its copy in the original, and /undo then puts that over what the
+            // user writes later. With that copy gone, everything else that /undo does must be the same.
+            if (cp != null && REFUSED.matcher(answer).find()) {
+                // The last one saved is the one that was refused.
+                said.subList(from, said.size()).stream()
+                        .filter(l -> l.contains(" checkpoint.saved ") && !l.contains("on the deny list"))
+                        .reduce((x, y) -> y)
+                        .ifPresent(l -> cp.forget(turn, ws.resolve(Json.parse(l.substring(l.indexOf('{'))).get("path").asText())));
+            }
+            said.add("= " + answer);
         }
         // How a server ends that is closed and stopped at once is a race of its own, on both sides.
         over = true;
@@ -420,6 +431,8 @@ public final class Answers {
         }
         return said;
     }
+
+    static final java.util.regex.Pattern REFUSED = java.util.regex.Pattern.compile("changed after it was checked \\(.*\\); nothing was (written|deleted)");
 
     String answer(HostApi api, Method m, Object[] a, EventBus bus, Origin origin) throws Exception {
         try {
