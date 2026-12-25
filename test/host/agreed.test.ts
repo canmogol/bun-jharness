@@ -61,10 +61,11 @@ describe("api.tool", () => {
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
-    test(`a wrapper that appears then doesn't run instead of the program shown, ${how}`, async () => {
+    for (const when of ["then", "while the question waits"]) test(`a wrapper that appears ${when} doesn't run instead of the program shown, ${how}`, async () => {
       script();
       const b = await builds(tool("print('APPROVED')", "h1", { wrapper: { file: "tw" } }));
-      const gate = yesThen(b, () => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); });
+      const appears = (): void => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); };
+      const gate = when === "then" ? yesThen(b, appears) : new Asked(() => { appears(); return true; });
       const r = await call(fx.services(gate, { builds: b }), "tool", ["t", request]);
       expect(gate.ops[0]!.detail).toMatchObject({ executable: expect.stringMatching(/\/python3[^/]*$/) });
       expect(r.error).toContain("tool t changed while");
