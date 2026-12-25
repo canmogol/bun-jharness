@@ -15,6 +15,12 @@ describe("patterns of java.util.regex", () => {
         ["\\bfoo\\b", "a foo.", "part"], ["😀?", "😀", "whole"], [".", "😀", "whole"]] as const) expect(found(p, s), `${p} on ${JSON.stringify(s)}`).toBe(says);
     expect([found("É", "é", true), found("k", "\u212a", true), found("ß", "SS", true), found("[a-z]i", "İİ", true)]).toEqual(["whole", "whole", "none", "whole"]);
   });
+  // Of a character and its cases, whichever of them stands in the pattern.
+  test("where case is ignored all forms of a letter are one", () => {
+    for (const all of ["\u00b5\u03bc\u039c", "\u03c2\u03c3\u03a3", "Kk\u212a", "\u00c5\u00e5\u212b", "s\u017fS", "\u01c4\u01c5\u01c6", "\u03d1\u03b8\u0398\u03f4", "iI\u0130\u0131"]) for (const a of all) for (const b of all)
+      expect([found(a, b, true), found(`[${a}]`, b, true), found(`x${a}`, "x" + b, true), found(`(?iu:${a})`, b)], `${a} ${b}`).toEqual(Array(4).fill("whole"));
+    expect([found("\u00df", "\u1e9e", true), found("a\u00df", "a\u1e9e", true)]).toEqual(["none", "whole"]); // as Java has it
+  });
   test("a mistake has Java's words, and what isn't taken its name", () => {
     for (const [p, says] of [["(", "Unclosed group"], ["*a", "Dangling meta character '*'"], ["[a", "Unclosed character class"],
       ["a{2,1}", "Illegal repetition range"]] as const) {
@@ -22,7 +28,7 @@ describe("patterns of java.util.regex", () => {
       expect(() => new JavaPattern(p), p).toThrow(says);
     }
     for (const [p, says] of [["(a)\\1", "\\1"], ["a*+", "a possessive repeat"], ["(?>a)", "an atomic group"], ["(?<=a)b", "looking back"], ["[a&&b]", "&&"],
-      ["(ab){9000}", "2000 steps"]] as const) {
+      ["(ab){9000}", "2000 steps"], ["(".repeat(501) + ")".repeat(501), "more than 500 groups in each other"]] as const) {
       expect(() => new JavaPattern(p), p).toThrow(Unsupported);
       expect(() => new JavaPattern(p), p).toThrow(says);
     }

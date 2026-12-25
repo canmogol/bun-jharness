@@ -197,6 +197,9 @@ export class Folder implements Disposable {
     return tried(name, () => attributesOf(at.stat(this.fd, name)));
   }
 
+  /** Every name in it, read at once; one that isn't valid text is given with U+FFFD in it, and opens nothing. */
+  names(): string[] { return tried(".", () => at.list(this.#still())).map(String); }
+
   /** A new file, for writing; refused when anything has the name. The umask may narrow its `permissions`. */
   createNew(name: string, permissions = 0o666): OpenFile {
     this.#one(name);

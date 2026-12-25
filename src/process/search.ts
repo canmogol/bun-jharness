@@ -50,7 +50,7 @@ export interface Search {
 export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () =>
   []): Search {
   const rg = resolve("rg", ws.root);
-  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny) : new WalkSearch(ws, deny, mounts);
+  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny) : new WalkSearch(ws, timeouts.rg, deny, mounts);
 }
 
 /**

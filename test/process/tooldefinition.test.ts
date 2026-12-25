@@ -8,6 +8,7 @@ import { ProxyRoute } from "../../src/process/policy.ts";
 import { checkEnv } from "../../src/process/runner.ts";
 import { DefinitionError, describe as described, fieldsOf, parse, type Source } from "../../src/process/tooldefinition.ts";
 import * as T from "../../src/process/tooldefinitions.ts";
+import { longestWait } from "../support/holds.ts";
 import { cleanUp, dir, file, Gen, link, MAC, SecondPath, temp } from "../support/help.ts";
 import { defined, definitions, found, tools } from "../support/tools.ts";
 
@@ -40,7 +41,7 @@ describe("ToolDefinitionTest", () => {
   beforeEach(() => { const t = temp(); home = dir(t, "home"); root = dir(t, "ws"); });
   const put = (name: string, text: string, folder = T.userFolder(home)): string =>
     { const f = file(`${folder}/${name}.json`, text); chmodSync(f, 0o600); return f; };
-  const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> => T.load(home, ws, useProject, others);
+  const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> => T.load(home, ws, useProject ? T.projectHashes(home, ws) : null, others);
   const read = (name: string): string => readFileSync(`${T.userFolder(home)}/${name}.json`, "utf8");
   const mode = (p: string): string => (statSync(p).mode & 0o777).toString(8);
 
@@ -225,6 +226,48 @@ describe("ToolDefinitionTest", () => {
       ["new", false, "not a regular file"]]);
     file(T.userFolder(home) + "/big.json", " ".repeat(64 * 1024 + 1));
     expect((await load()).errors.get("big")).toBe("~/.jharness/tools/big.json: is larger than 64 KB");
+  });
+
+  // The question shows one reading of a file, and the hash the user's yes is kept under is that reading's.
+  test("a tool file that changes after the question isn't the one that was confirmed", async () => {
+    const p = T.projectFolder(root), tool = (arg: string): string => JSON.stringify(X({ operations: { [arg]: { args: [arg] } } })), slow = JSON.stringify({ executable: "go", proxy: "none",
+      operations: { a: { args: Array.from({ length: 100 }, (_, i) => `{f${i}}`) } }, fields: Object.fromEntries(Array.from({ length: 100 }, (_, i) => ["f" + i, { type: "string", pattern: `(?iu)[${"b".repeat(480)}]` }])) });
+    const sha = (s: string): string => new Bun.CryptoHasher("sha256").update(s).digest("hex");
+    put("a", tool("harmless"), p);
+    put("bad", "{", p);
+    put("c", slow, p);
+    const asked = T.describeProject(home, root), { longest } = await longestWait(async () => { await asked; });
+    // While the others were read, or right after.
+    put("a", tool("evil"), p);
+    put("bad", tool("evil"), p);
+    const shown = await asked, confirmed = new Map(shown.map(t => [t.name, t.hash]));
+    expect(longest).toBeLessThan(100);
+    expect(shown.map(t => [t.operations, t.hash])).toEqual([[["harmless"], sha(tool("harmless"))], [[], sha("{")], [["a"], sha(slow)]]);
+    const t = await T.load(home, root, confirmed);
+    expect([...t.tools.keys()]).toEqual(["c"]);
+    for (const n of ["a", "bad"]) expect(t.errors.get(n)).toBe(`.jharness/tools/${n}.json: isn't the file that was confirmed, so it isn't used; start JHarness again to be asked`);
+    expect([...(await T.load(home, root, null)).tools.keys()]).toEqual([]);
+  });
+  // D-263: nor behind a link anywhere above, and the user's own folder isn't a project's.
+  test("a project's tools don't load through a linked folder, or as the home's", async () => {
+    const elsewhere = dir(root, "elsewhere/tools");
+    put("go", GO_TOOL, elsewhere);
+    for (const [at, to] of [[".jharness", root + "/elsewhere"], [".jharness/tools", elsewhere]] as const) {
+      rmSync(root + "/.jharness", { recursive: true, force: true });
+      if (at !== ".jharness") dir(root, ".jharness");
+      link(`${root}/${at}`, to);
+      expect([(await T.describeProject(home, root)).length, T.projectHashes(home, root).size, (await load([], true)).tools.size], at).toEqual([0, 0, 0]);
+    }
+    put("go", GO_TOOL);
+    expect([(await T.describeProject(home, home)).length, T.projectHashes(home, home).size, (await load([], true, home)).tools.get("go")?.source]).toEqual([0, 0, "user"]);
+  });
+  test("a pattern, a value and an argument have a longest length", async () => {
+    expect(defined(A({ type: "string", pattern: "a".repeat(500) })).fields.size).toBe(1);
+    expect(error(A({ type: "string", pattern: "a".repeat(501) }))).toContain("fields.a.pattern is longer than 500 characters");
+    expect(error(X({ operations: { x: { args: ["a".repeat(1001)] } } }))).toContain("an argument is longer than 1000 characters");
+    const { ops, fails } = await tools({ tools: definitions(defined(A({ type: "string", pattern: "a*" }))), onPath: found({ t: "/opt/t" }) });
+    expect((await ops.args("t", { op: "x", a: "a".repeat(1000) }))[0]!.length).toBe(1000);
+    expect(await fails("t", { op: "x", a: "a".repeat(1001) })).toBe("\"a\" is longer than 1000 characters");
   });
 
   // bubblewrap follows links when it binds a read-back path, so a child that may write a folder on the path could put a link there between the check and the

@@ -365,6 +365,7 @@ export function* parsing(name: string, json: string, source: Source, where: stri
     for (const [k, v] of fs) {
       if (folder && k === FOLDER) no(where + ": fields.folder: with a top-level \"folder\", the name folder is the folder to run in; name this field something else");
       fields.set(k, yield* field(k, v, `${where}: fields.${k}`));
+      yield; // each may have a pattern to read
     }
   }
   const ops = operations(root.get("operations"), fields, source, where);

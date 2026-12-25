@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { watchOpens } from "../../src/events/safefs.ts";
 import { DenyList } from "../../src/security/denylist.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { Workspace } from "../../src/security/workspace.ts";
+import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import { Executable, resolve } from "../../src/process/executables.ts";
 import { hidden } from "../../src/process/hiding.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
@@ -12,6 +14,7 @@ import { MAX_FILE_BYTES, WalkSearch } from "../../src/process/walksearch.ts";
 import { FILES, RG_ALSO_FINDS, TABLE } from "../support/denytable.ts";
 import { gitIn, repository, sh } from "../support/git.ts";
 import { cleanUp, dir, file, link } from "../support/help.ts";
+import { longestWait } from "../support/holds.ts";
 import { box, failure, policyOf, runner, sandbox, type Box } from "../support/sandbox.ts";
 
 afterEach(cleanUp);
@@ -21,7 +24,7 @@ const RG = resolve("rg", null), NONE = new DenyList([]);
 let b: Box, ws: Workspace;
 const rg = async (deny = NONE, exe = RG!): Promise<RipgrepSearch> => new RipgrepSearch(runner(await sandbox(policyOf(b))), exe, ws, 60_000, deny);
 /** Both engines, or the one that is here. */
-const engines = async (deny = NONE): Promise<Search[]> => [new WalkSearch(ws, deny), ...RG ? [await rg(deny)] : []];
+const engines = async (deny = NONE): Promise<Search[]> => [new WalkSearch(ws, 60_000, deny), ...RG ? [await rg(deny)] : []];
 beforeEach(() => { b = box(); ws = new Workspace(b.ws); });
 const refused = async (call: () => unknown): Promise<string> => { const e = await failure(call); expect(e).toBeInstanceOf(OperationException); return e.message;
   };
@@ -54,7 +57,7 @@ describe("SearchTest", () => {
     expect(await s.listFiles(ws.root, { max: 2 })).toEqual({ files: ["README.md", "bin.dat"], truncated: true });
   }
   test("javaFallback", async () => {
-    const s = new WalkSearch(ws, NONE);
+    const s = new WalkSearch(ws, 60_000, NONE);
     await sameShape(s);
     expect(await refused(() => s.grep("(", ws.root))).toBe("bad pattern: Unclosed group");
     expect(await refused(() => s.grep("(a)\\1",
@@ -70,7 +73,7 @@ describe("SearchTest", () => {
   // Spec 225: a file that isn't UTF-8 is searched as rg does, and one that can't be looked into is named, so a caller knows the matches may not be all.
   test("javaFallbackSaysWhatItDidntSearch", async () => {
     writeFileSync(ws.root + "/latin.txt", Buffer.from("caf\u00e9\nTODO \u00e9\n", "latin1"));
-    const s = new WalkSearch(ws, NONE);
+    const s = new WalkSearch(ws, 60_000, NONE);
     expect(await s.grep("TODO", ws.root, { glob: "*.txt" })).toEqual({ matches: [{ path: "latin.txt", line: 2, text: "TODO \u00e9" }], truncated: false });
     truncateSync(file(ws.root + "/big.txt", "TODO\n".repeat(2000)), MAX_FILE_BYTES + 1); // text at its start, so not binary
     for (const max of [1, 100]) expect((await s.grep("TODO", ws.root, { max })).unsearched).toEqual(["big.txt"]);
@@ -79,7 +82,7 @@ describe("SearchTest", () => {
     const wide = Buffer.from("\ufeffone\nTODO \u00e9\n", "utf16le");
     writeFileSync(ws.root + "/le.txt", wide);
     writeFileSync(ws.root + "/be.txt", Buffer.from(wide).swap16());
-    const s = new WalkSearch(ws, NONE), m = await s.grep("TODO", ws.root, { glob: "*.txt" });
+    const s = new WalkSearch(ws, 60_000, NONE), m = await s.grep("TODO", ws.root, { glob: "*.txt" });
     expect(m.matches).toEqual(["be.txt", "le.txt"].map(path => ({ path, line: 2, text: "TODO \u00e9" })));
     if (RG) expect((await (await rg()).grep("TODO", ws.root, { glob: "*.txt" })).matches).toEqual(m.matches);
     file(ws.root + "/.git/closed/x", "TODO");
@@ -87,7 +90,7 @@ describe("SearchTest", () => {
     // not the hidden one
   });
   test("the walk takes no link, pipe or other odd file, and orders names by their bytes", async () => {
-    const s = new WalkSearch(ws, NONE), at = dir(ws.root, "odd");
+    const s = new WalkSearch(ws, 60_000, NONE), at = dir(ws.root, "odd");
     link(at + "/link", b.outside);
     link(at + "/file", file(b.outside + "/x", "TODO"));
     Bun.spawnSync(["/usr/bin/mkfifo", at + "/pipe"]);
@@ -96,16 +99,68 @@ describe("SearchTest", () => {
     expect((await s.grep("^TODO$", at, { glob: "é" })).matches.map(m => m.line)).toEqual([1, 2]);
     expect((await s.listFiles(ws.root + "/none")).files).toEqual([]);
   });
-  test("a hostile pattern or file can't hold up the host", async () => {
-    file(ws.root + "/long.txt", "a".repeat(3 << 20));
-    file(ws.root + "/lines.txt", "aaaa aaaa\n".repeat(200_000));
-    const s = new WalkSearch(ws, NONE);
-    for (const p of ["(a+)+b", "(a|aa)+$b", "(?=(a+)+b)a+", "\\bxx\\b", "zz"]) {
-      let longest = 0, last = performance.now();
-      const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 1);
-      expect((await s.grep(p, ws.root, { glob: "l*.txt" })).matches, p).toEqual([]);
-      clearInterval(beat);
-      expect(longest, p).toBeLessThan(100);
+  /** The search's end, how long it held everything else up at most, and by how much the program grew. */
+  async function held(call: (s: WalkSearch) => Promise<unknown>, ms = 3000): Promise<{ said: string; longest: number; turns: number; grew: number }> {
+    const s = new WalkSearch(ws, ms, NONE);
+    Bun.gc(true);
+    let said = "", most = process.memoryUsage.rss();
+    const before = most, look = setInterval(() => { most = Math.max(most, process.memoryUsage.rss()); }, 5);
+    const wait = await longestWait(async () => { said = await call(s).then(r => JSON.stringify(r).slice(0, 200), (e: Error) => e.message); });
+    clearInterval(look);
+    return { said, ...wait, grew: (Math.max(most, process.memoryUsage.rss()) - before) / 2 ** 20 };
+  }
+  const HOSTILE: [string, string, string][] = [
+    ["a+ in a+", "(a+)+b", "a".repeat(3 << 20)], ["ways in ways", "(a|aa)+$b", "a".repeat(1 << 20)], ["looking ahead for that", "(?=(a+)+b)a+", "a".repeat(1 << 20)], ["words", "\\bxx\\b", "aaaa aaaa\n".repeat(200_000)],
+    ["plain text", "zz", "aaaa aaaa\n".repeat(200_000)], ["many parts in many short lines", "a?".repeat(900) + "b$", ("a".repeat(100) + "\n").repeat(5000)], ["looking ahead often in short lines", "(?=.*x)".repeat(1400) + "b", ("a".repeat(100) + "\n").repeat(500)],
+    ["a class of twenty thousand characters", `[${Array.from({ length: 9000 }, (_, i) => String.fromCodePoint(0x4e00 + 2 * i)).join("")}]zz`, ("\u00e9".repeat(99) + "\n").repeat(5000)], ["many classes", "[\\p{L}\\p{N}\\p{P}\\p{S}\\p{Z}]?".repeat(330) + "\u4e00\u4e00", ("\u00e9".repeat(99) + "\n").repeat(5000)],
+    ["counted repeats", "(?:" + Array(400).fill("a{1,9999999}").join("c|") + "c)", "a".repeat(1 << 20)], ["counted repeats that begin everywhere", "(?:" + Array(400).fill("(?:ab)*[ab]{1,99999}").join("c|") + "c)", "ab".repeat(1 << 19)],
+    ["looking ahead often in a long line", "(?=b)".repeat(1900) + "b", "a".repeat(1 << 20)], ["a class where case is ignored", `(?iu)[${"b".repeat(9900)}]x`, "\u00e9".repeat(1 << 20)],
+  ];
+  for (const [what, pattern, text] of HOSTILE) test("a hostile pattern can't freeze or fill the host: " + what, async () => {
+    file(ws.root + "/x.txt", text);
+    const { said, longest, turns, grew } = await held(s => s.grep(pattern, ws.root, { glob: "x.txt" }));
+    expect(said).toMatch(/^\{"matches":\[\],"truncated":false\}$|^the search timed out after 3 s$|which the search doesn't take where rg isn't installed; write it another way$/);
+    expect(longest, said).toBeLessThan(150);
+    if (what !== "plain text" && !said.startsWith("bad pattern")) expect(turns).toBeGreaterThan(3);
+    expect(grew, said).toBeLessThan(400);
+  });
+  test("a pattern or glob that is too long is refused, and a hostile glob holds nothing up", async () => {
+    const s = new WalkSearch(ws, 3000, NONE);
+    expect(await refused(() => s.grep("ab".repeat(5001), ws.root))).toBe("bad pattern: it is longer than 10000 characters, the most the search takes where rg isn't installed");
+    for (const call of [() => s.listFiles(ws.root, { glob: "a".repeat(501) }), () => s.grep("a", ws.root, { glob: "a".repeat(501) })]) expect(await refused(call)).toContain("the glob is longer than 500 characters");
+    for (let i = 0; i < 1500; i++) file(`${ws.root}/${"a".repeat(200)}${i}`);
+    const { said, longest, turns } = await held(x => x.listFiles(ws.root, { glob: `{${"*a?".repeat(160)}q,z}` }), 30_000);
+    expect(said).toBe("{\"files\":[],\"truncated\":false}");
+    expect(longest).toBeLessThan(100);
+    expect(turns).toBeGreaterThan(3);
+  });
+  test("a search ends with its time and when the call is cancelled", async () => {
+    file(ws.root + "/x.txt", ("a".repeat(100) + "\n").repeat(50_000));
+    const slow = "a?".repeat(900) + "b$";
+    expect(await refused(() => new WalkSearch(ws, 1000, NONE).grep(slow, ws.root))).toBe("the search timed out after 1 s");
+    const stop = new AbortController(), t0 = performance.now();
+    setTimeout(() => { stop.abort(); }, 200);
+    expect(await failure(() => Cancel.by(stop.signal, () => new WalkSearch(ws, 60_000, NONE).grep(slow, ws.root)))).toBeInstanceOf(Interrupted);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
+  // Between the list and the reading another process puts something else there.
+  test("what was swapped in since the list is not read", async () => {
+    const out = dir(b.outside, "o"), at = dir(ws.root, "swap/in");
+    file(out + "/f.txt", "SECRET outside\n");
+    const again = (): void => { rmSync(ws.root + "/swap", { recursive: true }); file(at + "/f.txt", "nothing\n"); };
+    const swaps: [string, () => void][] = [
+      ["the folder for a link", () => { renameSync(at, ws.root + "/swap/.old"); link(at, out); }], ["a folder above it for a link", () => { rmSync(ws.root + "/swap", { recursive: true }); dir(b.outside, "p"); renameSync(out, b.outside + "/p/in"); link(ws.root + "/swap", b.outside + "/p"); }],
+      ["the file for a link", () => { rmSync(at + "/f.txt"); link(at + "/f.txt", b.outside + "/p/in/f.txt"); }], ["the file for a pipe", () => { rmSync(at + "/f.txt"); Bun.spawnSync(["/usr/bin/mkfifo", at + "/f.txt"]); }], ["the file for a folder", () => { rmSync(at + "/f.txt"); dir(at, "f.txt"); }],
+    ];
+    for (const [what, swap] of swaps) {
+      again();
+      let opens = 0;
+      // The first opens are the folders of the list, swap and in; the next is on the way to the file.
+      watchOpens(() => { if (++opens === 3) { watchOpens(null); swap(); } });
+      const r = await new WalkSearch(ws, 5000, NONE).grep("SECRET|nothing", ws.root + "/swap").finally(() => { watchOpens(null); });
+      expect(JSON.stringify(r), what).not.toContain("SECRET");
+      expect(r.unsearched, what).toEqual(["swap/in/f.txt"]);
     }
   });
 
@@ -249,7 +304,7 @@ describe("DenyListAgreementTest", () => {
     return files.sort();
   }
   test("theJavaSearch", async () => {
-    for (const [glob, denied] of TABLE) expect(await found(new WalkSearch(ws, policy(glob).denyList), ws.root), glob).toEqual(without(denied));
+    for (const [glob, denied] of TABLE) expect(await found(new WalkSearch(ws, 60_000, policy(glob).denyList), ws.root), glob).toEqual(without(denied));
   });
   test.if(RG !== null)("ripgrep", async () => {
     for (const [glob, denied] of TABLE) {
@@ -274,7 +329,7 @@ describe("DenyListAgreementTest", () => {
     const mount = dir(b.tmp, "docs");
     plant(mount);
     for (const [glob, denied] of TABLE) {
-      const p = policy(glob, [mount]), s = new WalkSearch(ws, p.denyList, () => p.mounts);
+      const p = policy(glob, [mount]), s = new WalkSearch(ws, 60_000, p.denyList, () => p.mounts);
       expect(FILES.filter(f => p.hidden(`${mount}/${f}`)), glob).toEqual(denied);
       for (const d of ["", "/a", "/b"]) {
         if (d && p.hidden(mount + d)) continue;

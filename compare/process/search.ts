@@ -85,7 +85,7 @@ for (let n = 0; n < 60 * k; n++) {
   } catch { /* a file has the folder's name, or it is there already */ }
   if (chance(4)) writeFileSync(join(at, ".gitignore"), g.of(["*.txt\n", "d/\n", "/a\n!b\n"]));
   const ignored = existsSync(join(at, ".gitignore")), deny = times(g.below(3), () => g.of(DENY)), ws = new Workspace(at), list = new DenyList(deny),
-    walk = new WalkSearch(ws, list, () => [mount]);
+    walk = new WalkSearch(ws, 60_000, list, () => [mount]);
   const locked = odd && chance(2) && folders.some(d => d.startsWith(at + "/")) ? g.of(folders.filter(d => d.startsWith(at + "/"))) : null;
   const box = await ChildSandbox.detect(sessionPolicy(at, join(work, "tmp"), join(work, "home"), deny)),
     rg = new RipgrepSearch(new ProcessRunner(new EventBus("s"), () => ({ agent: "main", turn: 1 }), 30_000, box), resolve("rg", at)!, ws, 60_000, list);
@@ -115,7 +115,7 @@ for (let n = 0; n < 60 * k; n++) {
     files = ["c.txt", "a", "App.java"].map(f => join(at, f)).filter(f => existsSync(f) && !lstatSync(f).isSymbolicLink() && !folders.includes(f));
   for (let i = 0; i < 60; i++) await one("walk", walk, [...folders, ...files], PATTERNS, globs);
   for (let i = 0; i < 8; i++) await one("rg", rg, [at, ...inWs], PATTERNS, globs);
-  if (!odd && !ignored) for (let i = 0; i < 6; i++) await one("cross", new WalkSearch(ws, new DenyList(deny.filter(d => !d.includes("/")))), [at], SAME,
+  if (!odd && !ignored) for (let i = 0; i < 6; i++) await one("cross", new WalkSearch(ws, 60_000, new DenyList(deny.filter(d => !d.includes("/")))), [at], SAME,
     [null, null, "*.txt", "*.java"]);
 }
 for (let i = 0; i < 2000; i++) { const s = times(g.below(6), () => g.of(["\r", "\n", "x", "y".repeat(498), "😀"])).join("");
