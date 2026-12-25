@@ -88,3 +88,4 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A language server that asks for more than 10 edits during a command | The later ones are refused in their turn | At once | They needn't wait in memory while the user is asked |
 | `api.code`: a URI over 12 KB from a server, or a path over 4,096 bytes | Looked at, however long that takes | Refused: "isn't a file: URI", "File name too long" | One thread; there is no such file |
 | `api.code` rename: a name over 1,000 characters | In the title, and searched for | "the symbol", and the note says to search for the old name | One thread |
+| `api.code`: a server's column near 2^31 | Wraps when the line's start is added: refused with a misleading reason | The line's end, as for any column past it | They are JavaScript numbers |

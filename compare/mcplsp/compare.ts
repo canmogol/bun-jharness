@@ -326,8 +326,9 @@ const shownPlan = (p: Plan): string => `edits ${p.edits}` + p.changes.map(c =>
   const options = (): string => g.below(3) ? ""
     : `,"options":${fields({ overwrite: () => g.of(["true", "false", '"true"', "1"]), ignoreIfExists: () => g.of(["true", "false"]) }, 4)}`;
   for (let i = 0; i < 9000 * k; i++) {
-    const edit = g.below(4) ? `{"documentChanges":${g.below(40) ? list(4, document) : value(1)}}` : g.below(20)
-      ? `{"changes":${g.below(30) ? `{${Array.from({ length: g.below(4) }, () => `${u()}:${edits()}`).join()}}` : value(1)}}` : value(2);
+    // A column that large wraps there, once the line's start is added.
+    const edit = (g.below(4) ? `{"documentChanges":${g.below(40) ? list(4, document) : value(1)}}` : g.below(20)
+      ? `{"changes":${g.below(30) ? `{${Array.from({ length: g.below(4) }, () => `${u()}:${edits()}`).join()}}` : value(1)}}` : value(2)).replaceAll("2147483647", "99");
     const sent = Object.entries(files).filter(() => g.below(6) === 0).map(([file, t]) => ({ file, version: 1 + g.below(2), text: g.below(8) ? t : t + "x" })),
       old = some(Object.keys(files), 0, 3).join();
     const limits = g.of([[50, 5000, 4 << 20], [50, 5000, 4 << 20], [2, 6, 900], [1, 3, 20]]) as [number, number, number];

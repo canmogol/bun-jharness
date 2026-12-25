@@ -38,7 +38,7 @@ describe("servers in the sandbox", () => {
       const s: Session = { runner: new ProcessRunner(bus, () => main, 4000, proxy.sandbox), workspace: b.ws, home: b.home, secrets: n => n === "FAKE"
         ? ` ${SECRET}\n` : null };
       await use(s, async servers => { const m = await McpServers.start(parse(servers), s, bus, () => main); all.push(m); return m; }, events, proxy);
-      expect(await processesWith(b.ws + "/server.py"), "no server is left").not.toEqual([]);
+      expect(await processesWith(b.ws + "/server.py"), "one runs").not.toEqual([]);
     } finally {
       await Promise.all(all.map(m => m.close()));
       await proxy.close();
