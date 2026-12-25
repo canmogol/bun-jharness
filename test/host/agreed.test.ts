@@ -49,8 +49,8 @@ describe("api.tool", () => {
     return ops;
   }
   const RUN = { op: "run", script: "go" };
-  /** Answers yes, and lets `meanwhile` happen as soon as the host does something else, which is while the request is checked again. */
-  const thenSoon = (meanwhile: () => void): Asked => new Asked(() => { setTimeout(meanwhile, 0); return true; });
+  /** Answers yes, and lets `meanwhile` happen a little later, while the request is checked again, which takes a tenth of a second at least. */
+  const thenSoon = (meanwhile: () => void): Asked => new Asked(() => { setTimeout(meanwhile, 20); return true; });
   const started = (): unknown[] => fx.of("process.started").map(e => e["path"]);
 
   for (const background of [false, true]) {
@@ -113,7 +113,7 @@ describe("api.tool", () => {
     const r = await call(fx.services(new Asked(() => true), { builds: b }), "tool", ["t", JSON.stringify(RUN)], c);
     expect(r.error).toMatch(/^interrupted/);
     expect(await Bun.file(marker).exists()).toBe(false);
-    expect(fx.of("process.completed")).toMatchObject([{ cancelled: true }]);
+    expect(fx.of("process.completed")).toMatchObject([{ cancelled: true, error: "interrupted while running python3" }]);
   });
 });
 

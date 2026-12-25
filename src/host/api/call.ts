@@ -11,7 +11,7 @@ import * as P from "../../events/paths.ts";
 import { code, FileError, NotAFile, NotTheFileChecked } from "../../events/safefs.ts";
 import { reason } from "../../events/files.ts";
 import { CHUNK, chunkEnd, inSlices } from "../../events/slices.ts";
-import { Interrupted } from "../../process/cancel.ts";
+import { Interrupted } from "../../events/cancel.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
 import { Caller, type Decision } from "../../security/permissions.ts";
@@ -53,8 +53,8 @@ export class Call {
     try { return await body(); }
     finally { this.clock.resume(); }
   }
-  /** The same for what may not notice the run's end: then nobody waits for it any more. */
-  #asking<T>(body: () => Promise<T>): Promise<T> {
+  /** The same for what may not notice the run's end, as questions: then nobody waits for it any more. */
+  asking<T>(body: () => Later<T>): Promise<T> {
     return this.outside(async () => {
       this.live();
       const over = Promise.withResolvers<never>(), stop = (): void => over.reject(new Interrupted("interrupted"));
@@ -72,17 +72,17 @@ export class Call {
     const ended = async (status: Status, result: string | null, error: string | null, more: Fields = {}): Promise<void> => {
       this.publish("api.call", { api, status, summary, ...more });
       // Not in the name of a run that is over; the event says how the call ended. These hooks only watch: one that fails changes nothing that was done.
-      if (hooks && !this.signal.aborted) await this.#asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
+      if (hooks && !this.signal.aborted) await this.asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
     };
     if (hooks) {
       // Before the gate, so that a blocked call asks nobody (spec 034).
-      const blocked = await this.#asking(() => hooks.preTool(agent, api, kind, summary, detail));
+      const blocked = await this.asking(() => hooks.preTool(agent, api, kind, summary, detail));
       if (blocked !== null) {
         await ended("blocked", null, blocked, { error: blocked });
         return { error: "blocked by hook " + blocked };
       }
     }
-    const d = await this.#asking(() => gate.decide({ api, kind, summary, detail }));
+    const d = await this.asking(() => gate.decide({ api, kind, summary, detail }));
     // Spec 120: `by` is who answered the question.
     this.publish("permission.decided", { api, kind, allowed: d.allowed, reason: d.reason, summary, ...d.by !== null && { by: d.by } });
     if (!d.allowed) {
@@ -112,7 +112,6 @@ export class Call {
   }
   /** For failures before the gate: bad arguments, paths outside the workspace. */
   reject(e: unknown): Answer {
-    this.#folders = new Set();
     const error = this.said(e);
     this.publish("api.call", { api: this.api, status: "error", summary: this.api, error });
     return { error };

@@ -10,8 +10,10 @@ import { suggestedSecret, unmapped } from "../../process/forge.ts";
 import * as Git from "../../process/gitoperations.ts";
 import { OperationException } from "../../process/operationexception.ts";
 import type { ProcessResult } from "../../process/runner.ts";
+import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
 import { MAX_BYTES, type Checkpoints } from "../checkpoints.ts";
+import { lock } from "../filelocks.ts";
 import { ApiError, json, message, type Answer, type Call } from "./call.ts";
 import { MAX_DELETE_FILES } from "./files.ts";
 
@@ -24,21 +26,30 @@ class GitUndo implements Git.Undo {
   readonly #files: string[] = [];
   /** Those that this call saved first; a file saved earlier in the turn keeps that copy whatever git does. */
   readonly #saved: string[] = [];
+  /** Lets go of the files, which no other agent changes until git is done with them. */
+  #letGo: () => void = () => {};
   constructor(private readonly c: Call, private readonly checkpoints: Checkpoints) {}
 
   changedSince(file: string): Promise<boolean> { return this.checkpoints.changedSince(this.c.turn, P.resolve(this.c.root, file)); }
   async save(names: readonly string[]): Promise<void> {
+    const turn = pacer(), all: Target[] = [];
     for (const n of names) {
+      await turn();
+      all.push(this.c.s.files.write(n));
+    }
+    this.#letGo = await lock(all.map(t => t.path));
+    for (const t of all) {
       this.c.live();
-      const t = this.c.s.files.write(n);
       if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.push(t.path);
       this.#files.push(t.path);
     }
   }
   /** Records what git left. */
   async done(): Promise<void> {
-    for (const p of this.#files) await this.checkpoints.afterChange(this.c.turn, p);
-    for (const p of this.#saved) await this.checkpoints.forgetUnchanged(this.c.turn, p);
+    try {
+      for (const p of this.#files) await this.checkpoints.afterChange(this.c.turn, p);
+      for (const p of this.#saved) await this.checkpoints.forgetUnchanged(this.c.turn, p);
+    } finally { this.#letGo(); }
   }
 }
 

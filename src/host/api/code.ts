@@ -13,6 +13,7 @@ import type { Target } from "../../security/filepolicy.ts";
 import { PathError } from "../../security/workspace.ts";
 import { MAX_BYTES } from "../checkpoints.ts";
 import * as Diffs from "../diffs.ts";
+import { locked } from "../filelocks.ts";
 import * as Plain from "../plainfiles.ts";
 import { ApiError, json, optText, type Answer, type Call } from "./call.ts";
 import { holds, MAX_WRITE_BYTES } from "./files.ts";
@@ -163,7 +164,7 @@ async function apply(c: Call, e: Edit): Promise<Answer> {
       edits: sum(all), ...note,
     };
     const r = await c.run("write", `${title} by ${server}: ${short(all)}`, await detail(c, all), async () => {
-      await writePlan(c, e, all);
+      await locked(all.map(f => f.path), () => writePlan(c, e, all));
       return json(result);
     });
     if ("error" in r || e.commandName === null) return r;
@@ -203,7 +204,7 @@ async function serverEdit(c: Call, e: Edit, edit: Json, done: { edits: number })
   }
   if (all.length === 0) return { applied: true };
   const r = await c.run("write", `apply ${e.server}'s edit from its command ${e.commandName}: ${short(all)}`, await detail(c, all), async () => {
-    await writePlan(c, e, all);
+    await locked(all.map(f => f.path), () => writePlan(c, e, all));
     return "applied";
   });
   if ("error" in r) return { applied: false, failureReason: r.error };
