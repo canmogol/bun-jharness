@@ -73,6 +73,18 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A copy in the checkpoint folder that became a FIFO, a link or too large | A FIFO is waited on for ever, a link followed | An error that says so | One thread: nothing else would run |
 | `api.readFile` by lines: a line over 1 MB | Read to its end, so bad bytes in it are the error | The error that it is too long, or the lines before it, at once | Its end may be terabytes away |
 | Linux without `/proc` | No file can be opened | The same, with a message that says to mount `/proc` | Names in an open folder are reached through it |
+| An answer of a System One server over 64 KB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
+| Redirects of `api.http` and `api.fetch` to another scheme, host or port | `Authorization`, `Cookie` and the like go along | Every header whose name sounds like a secret stays behind | Security: any server could collect them |
+| A redirect from https to http | Followed | "refused a redirect from https to http" | Security, as the model download always did |
+| An "always" for a host that a line can't name exactly (`my_host`, `x.com.`, `x.com#y`, `*.com`) | Saved: the next start fails, or a wider rule counts | It counts for the session, and a notice says so | Security |
+| Names with other characters than letters, digits, `.`, `-` and `_` | Looked up | "cannot resolve" | The rules and a resolver could read two names |
+| A name with more than 64 addresses | All are checked | Refused | Bounded work; no real name has so many |
+| `api.fetch`: `timeoutMs` and Esc | End the request only | Also the reading of the page | A hostile page could go on for long |
+| `api.fetch`: a link whose address, or whose page's `<base>`, is over 8192 characters | With its address | Its text only | A small page could become gigabytes; api.fetch takes no longer URL |
+| More than 20 interim (1xx) answers | Read for ever | An error | An endless answer |
+| A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
+| A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
+| A client of the proxy that ended its side, or a server that takes nothing | Waited for without end | Cut after 10 minutes in which the server neither says nor takes anything | Else each killed client could leave a connection |
 | A model's stream that breaks off | "broke: IOException closed", whatever happened | The reason, such as "Connection reset" | It says more |
 | An error without a message, over 4 KB | Shown whole | Its first 4 KB | It goes into the log and onto the screen |
 | A model server's list of over 10,000 models or loaded instances | Searched to its end | The first 10,000 are | One thread |

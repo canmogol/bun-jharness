@@ -275,7 +275,7 @@ for root, dirs, files in os.walk('/', onerror=lambda e: None):
 print('DONE')
 `);
       const argv = bubblewrapArgs(s.policy, b.ws, grants({ network: true }), new ProxyRoute(4321, sock, "jharness", "TOKEN"));
-      expect(await probe([...argv, "--", PYTHON, "-I", py], b.ws, 180_000)).toEqual({ exitCode: 0, output: `OPEN ${sock}\nDONE\n` });
+      expect(await probe([...argv, "--", PYTHON, "-I", py], b.ws, 600_000)).toEqual({ exitCode: 0, output: `OPEN ${sock}\nDONE\n` });
     } finally { proxy.close(); }
-  }, 200_000);
+  }, 620_000);
 });

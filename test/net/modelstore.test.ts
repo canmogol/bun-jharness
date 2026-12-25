@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +8,9 @@ import * as M from "../../src/net/modelstore.ts";
 import { parse } from "../../src/net/networkrules.ts";
 import { temp } from "../support/help.ts";
 import { proxied } from "../support/proxied.ts";
-import { later } from "./help.ts";
+import { later, closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 describe("ModelStoreTest", () => {
   const body = Buffer.from("laya weights, or a stand-in"), sha = createHash("sha256").update(body).digest("hex");

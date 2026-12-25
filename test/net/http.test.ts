@@ -13,7 +13,9 @@ import * as Http from "../../src/net/httpoperations.ts";
 import { Caller } from "../../src/security/permissions.ts";
 import { changesState } from "../../src/security/operation.ts";
 import { until } from "../support/until.ts";
-import { later, listen, requestOf, start, type Started } from "./help.ts";
+import { later, listen, requestOf, start, type Started, closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 /** The message of the error of a kind that a call must end in. */
 async function failure(call: () => unknown, kind: new (...a: never[]) => Error = Client.HttpException): Promise<string> {
@@ -223,7 +225,7 @@ describe("the HTTP client (new here)", () => {
     const { address, heads } = await fake("HTTP/1.1 502 Bad Gateway\r\n\r\n");
     Client.useProxy(address, MAIN);
     await expect(get("https://secure.test/x?token=t", [["Authorization", "Bearer t"]])).rejects.toThrow("Tunnel failed, got: 502");
-    expect(heads).toEqual([`CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\nProxy-Authorization: ${basic(MAIN)}\r\n\r\n`]);
+    expect(heads).toEqual([`CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\nProxy-Authorization: ${basic(MAIN)}\r\nProxy-No-Half-Close: 1\r\n\r\n`]);
   });
   test("refuses headers that would be read as something else", async () => {
     const { address, heads } = await fake(OK);

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -12,7 +12,9 @@ import { Caller, type Answer, type Prompter } from "../../src/security/permissio
 import type { Operation } from "../../src/security/operation.ts";
 import { dir, file, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
-import { always, auth, Client, closedPort, later, listen, requestOf, resolve, start, through, upstream, type Started } from "./help.ts";
+import { always, auth, Client, closeAll, closedPort, later, listen, requestOf, resolve, start, through, upstream, type Started } from "./help.ts";
+
+afterEach(closeAll);
 
 const WRONG = `Proxy-Authorization: ${E.basic({ user: "jharness", password: "wrong" })}\r\n`;
 const refused = (s: Started, status: number): string[] => s.of("network.refused").filter(e => e.body["status"] === status).map(e => String(e.body["reason"]));

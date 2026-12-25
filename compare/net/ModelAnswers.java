@@ -11,8 +11,9 @@ public final class ModelAnswers {
             return null;
         }
         try {
-            // An empty authority shows only in a text that was read, not in one that was put together.
-            return ("" + ModelStore.follow(URI.create(q.get("text").asText()), q.get("to").asText())).replaceFirst("^([^:/]+:)///", "$1/");
+            // An empty authority or port shows only in a text that was read, not in one that was put together.
+            return ("" + ModelStore.follow(URI.create(q.get("text").asText()), q.get("to").asText())).replaceFirst("^([^:/]+:)//(?=[/?#]|$)", "$1")
+                    .replaceFirst("(//[^/?#]*):(?=[/?#]|$)", "$1");
         } catch (IOException e) {
             return "no: " + e.getMessage();
         } catch (IllegalArgumentException e) {

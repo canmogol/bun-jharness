@@ -8,6 +8,7 @@ import * as HiddenHome from "../../src/security/hiddenhome.ts";
 import { Caller } from "../../src/security/permissions.ts";
 import { ChildSandbox, volumeType } from "../../src/process/childsandbox.ts";
 import { bubblewrapArgs, emptyFile, namedUnder, SOCKET_FOLDERS, socketFolderCovers, type ArgsOptions } from "../../src/process/bubblewrap.ts";
+import { probe } from "../../src/process/runner.ts";
 import { deniedInWorkspace, hidden, hides, hidesWorkspace, jharnessFolder, pins, replaceableLinks } from "../../src/process/hiding.ts";
 import { sorted, TMP, userHome, userHomeForTests } from "../../src/process/hostpaths.ts";
 import { HostSockets } from "../../src/process/hostsockets.ts";
@@ -833,6 +834,16 @@ describe("ChildSandboxTest", () => {
     expect(socketFolderCovers(root, [sys], [sys])).toEqual([]);
     expect(socketFolderCovers(new RootAllowlist(["/usr"]), [], [sys])).toEqual([]); // not in the root: nothing to cover
     expect(SOCKET_FOLDERS).toContain("/nix/var/nix/daemon-socket");
+  });
+  test.if(LINUX)("an emptied system socket folder shows a run nothing", async () => {
+    const sys = dir(b.outside, "nix/daemon-socket");
+    const root = RootAllowlist.of({ home: b.home, sessionTmp: b.tmp, runtime: [], readable: [b.outside + "/nix"], commands: [["/bin/ls"]], workspace: b.ws });
+    file(sys + "/socket", "");
+    dir(b.ws, ".jharness");
+    for (const [socketFolders, says] of [[[], "socket\n"], [[sys], ""]] as const) {
+      const argv = [...bubblewrapArgs(policyOf(b), b.ws, NO_GRANTS, null, { root, socketFolders }), "--", "/bin/ls", sys];
+      expect(await probe(argv, b.ws, 30_000)).toEqual({ exitCode: 0, output: says });
+    }
   });
 
   test.if(LINUX)("aFailedRunNamesTheFoldersItsRootLacks", async () => {

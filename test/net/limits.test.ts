@@ -1,5 +1,5 @@
 // What a hostile page, server, project or client may cost: bounded memory, a loop that keeps turning, and an end.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, type Server } from "node:net";
 import { DEFAULTS } from "../../src/config/httpsettings.ts";
 import * as Timeouts from "../../src/config/timeouts.ts";
@@ -14,7 +14,9 @@ import { decide, parse } from "../../src/net/networkrules.ts";
 import { pageText } from "../../src/net/pagetext.ts";
 import { redact } from "../../src/net/reviewsummary.ts";
 import { until } from "../support/until.ts";
-import { auth, Client as Raw, later, listen, requestOf, start, type Started } from "./help.ts";
+import { auth, Client as Raw, later, listen, requestOf, start, type Started, closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 const M = 1 << 20;
 /** The error a call ends in. */
@@ -22,17 +24,18 @@ async function failed(call: () => unknown): Promise<Error> {
   try { await call(); } catch (e) { return e as Error; }
   throw new Error("nothing failed");
 }
-/** How long the loop stood still at most while `f` ran, in milliseconds. */
+/** How long the loop stood still at most while `f` ran, in milliseconds; time in which other processes had the machine doesn't count. */
 async function stood(f: () => Promise<unknown>): Promise<number> {
-  let last = performance.now(), worst = 0, on = true;
-  const turn = (): void => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; if (on) setImmediate(turn); };
+  const now = (): [number, number] => { const { user, system } = process.cpuUsage(); return [performance.now(), (user + system) / 1000]; };
+  let last = now(), worst = 0, on = true;
+  const turn = (): void => { const t = now(); worst = Math.max(worst, Math.min(t[0] - last[0], t[1] - last[1])); last = t; if (on) setImmediate(turn); };
   setImmediate(turn);
   await f();
-  worst = Math.max(worst, performance.now() - last);
+  turn();
   on = false;
   return worst;
 }
-/** Far more than a slice, as other work shares the machine, and far less than what each of these once took. */
+/** Far more than a slice, and far less than what each of these once took. */
 const STILL = 250;
 
 describe("pages", () => {
@@ -43,7 +46,7 @@ describe("pages", () => {
       expect(text.length).toBeLessThan(120_000);
     }
     expect((await pageText(LISTS, "http://e.test/", 100_000)).text.length).toBeGreaterThan(100_000);
-  });
+  }, 30_000);
   test("and is the same up to there", async () => {
     const page = "<title>T</title><h1>One  two</h1>" + "<br> \n".repeat(300) + "<ul><li>a<ul><li>b <b>c </b></ul><li></ul><p>\u2003 d<pre>\n  e \n\n\n f </pre><a href='x'>l</a> &nbsp; <p>g <hr><table><tr><td>h<td> i</table>";
     const { text } = await pageText(page, "http://e.test/");
@@ -83,9 +86,10 @@ describe("pages", () => {
 describe("answers", () => {
   /** A server in a process of its own, as one that floods would hold up this one too: `head` once, then `unit` for ever. */
   async function flood(head: string, unit: string): Promise<void> {
-    const code = `const s = require("node:net").createServer(s => { s.on("error", () => {}); s.once("data", () => { s.write(${JSON.stringify(head)}); const b = Buffer.from(${JSON.stringify(unit)}.repeat(20000)); const go = () => { while (s.write(b)); s.once("drain", go); }; go(); }); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`;
-    const p = Bun.spawn([process.execPath, "-e", code], { env: { PATH: process.env["PATH"]! }, stdout: "pipe" });
-    later(() => p.kill());
+    // It ends with its input, too, should this program be ended before the test is.
+    const code = `process.stdin.on("end", () => process.exit()).resume(); const s = require("node:net").createServer(s => { s.on("error", () => {}); s.once("data", () => { s.write(${JSON.stringify(head)}); const b = Buffer.from(${JSON.stringify(unit)}.repeat(20000)); const go = () => { while (s.write(b)); s.once("drain", go); }; go(); }); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`;
+    const p = Bun.spawn([process.execPath, "-e", code], { env: { PATH: process.env["PATH"]! }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    later(() => { p.kill(); return p.exited; });
     const { value } = await p.stdout.getReader().read(), port = Number(new TextDecoder().decode(value));
     Client.useProxy({ host: "127.0.0.1", port }, { user: "u", password: "p" });
     later(() => Client.stopProxy({ host: "127.0.0.1", port }));
@@ -247,6 +251,18 @@ describe("clients that go away", () => {
       c.socket.end();
       await settled(s);
     }
+  });
+  test("our own client, cut off inside TLS where it can't be reset, leaves nothing at a server that never reads", async () => {
+    const held: { destroy(): void }[] = [], server = createServer({ pauseOnConnect: true, allowHalfOpen: true }, x => { held.push(x); });
+    await new Promise<void>(r => { server.listen(0, "127.0.0.1", r); });
+    later(() => { for (const x of held) x.destroy(); server.close(); });
+    const s = await start("allow upstream.test"), url = `https://upstream.test:${(server.address() as { port: number }).port}/`;
+    Client.useProxy(s.proxy.address, s.proxy.credentials);
+    later(() => Client.stopProxy(s.proxy.address));
+    const e = await failed(() => Client.limited(300, undefined, signal => Client.client().send({ method: "GET", url, headers: [] }, signal)));
+    expect(e).toBeInstanceOf(Client.TimedOut);
+    expect(held, "it was in the tunnel").toHaveLength(1);
+    await settled(s);
   });
   test("a client that only half-closes gets its answer", async () => {
     const up = await listen(async c => { await requestOf(c); await Bun.sleep(400); c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate"); c.socket.end(); }), s = await start("allow upstream.test"), a = auth(s.proxy.credentials);

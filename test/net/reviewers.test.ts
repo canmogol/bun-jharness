@@ -17,7 +17,9 @@ import { parse } from "../config/help.ts";
 import { temp } from "../support/help.ts";
 import { proxied } from "../support/proxied.ts";
 import { pick } from "./forgehelp.ts";
-import { closedPort } from "./help.ts";
+import { closeAll, closedPort } from "./help.ts";
+
+afterEach(closeAll);
 
 const op = (api: string, kind: Kind, summary: string, detail: Fields | null): Operation => ({ api, kind, summary, detail });
 const writes = (path: string): Operation => op("writeFile", "write", `write ${path} (10 bytes)`, { path, bytes: 10 }), edits = (path: string): Operation => op("editFile", "write", "edit " + path, { path, diff: "@@" });

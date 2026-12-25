@@ -31,7 +31,6 @@ bun check && bun test ./test
 - `JSON.parse` keeps the last of two equal keys, as Jackson does, but rejects text after the value, has no depth limit and turns big integers into doubles. Use `events/json.ts`: `parse` and `write` for values, `parseExact` where a number's text or the order of names matters.
 - A plain object takes `__proto__` as a key. For names from outside use a `Map` or `Object.create(null)`.
 - `Bun.spawn` inherits the environment unless `env` is given. Always give it.
-- Bun's `fetch` goes around the proxy it is given when `NO_PROXY` names the host. Requests go through `client()` in `src/net/httpclient.ts` (D-307); a test that talks to a server of its own calls `proxied()` from `test/support/proxied.ts` first.
 - Bun reads `.env` and `bunfig.toml` from the current folder when it runs a script. Built programs have that off; tests that start `bun` in a folder must know it.
 - A promise nobody awaits ends the program when it rejects. Await it, or catch it with a reason.
 
@@ -46,7 +45,7 @@ bun check && bun test ./test
 
 ## Work
 
-- One branch for each part, based on `port`. The lead session merges reviewed parts into `port`; only the owner merges into `master`. Don't open pull requests for parts, never push to `port` or `master`, and post nothing online. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
+- One branch for each part, based on `port`. The lead session merges reviewed parts into `port`, and `port` into `master` by a pull request when CI is green (the owner asked for that on 25 Dec 2026). Don't open pull requests for parts, builders never push to `port` or `master`, and nobody posts anything else online. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
 - Builders and reviewers work in worktrees of their own. A reviewer changes nothing.
 - `scripts/worktree.sh BRANCH [BASE]` makes a worktree. Commit early and often, and push the branch: work that isn't pushed is lost when a session ends.
 - Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in your report. Don't port someone else's part.

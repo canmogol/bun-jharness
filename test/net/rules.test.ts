@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +7,9 @@ import * as A from "../../src/net/address.ts";
 import { decide, isLocal, line, load, loadProject, parse, rule, type Action, type NetworkRules } from "../../src/net/networkrules.ts";
 import * as Editor from "../../src/net/ruleseditor.ts";
 import { refusal } from "../config/help.ts";
-import { file, Gen, link, temp } from "../support/help.ts";
+import { cleanUp, file, Gen, link, temp } from "../support/help.ts";
+
+afterEach(cleanUp);
 
 const ip = A.literal, PUBLIC = ip("93.184.216.34"), F = "/home/u/.jharness/network.rules";
 const EXAMPLE = `# ~/.jharness/network.rules

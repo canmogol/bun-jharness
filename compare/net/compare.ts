@@ -364,7 +364,7 @@ times(10_000, () => {
   const text = mutate(g.of(["ghp_" + "a".repeat(20), "github_pat_" + "a".repeat(20), "glpat-" + "a".repeat(20), "sk-" + "a".repeat(16), "sk_live_" + "a".repeat(8), "xoxb-" + "1".repeat(10), "AKIA" + "C".repeat(16), "AIza" + "f".repeat(35), "eyJ" + "a".repeat(8) + "." + "b".repeat(8) + "." + "c".repeat(8), "BeaRer  abcdefgh", "https://u:p@h/x",
     "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\nrest", "-----BEGIN PRIVATE KEY-----\nabc\n", "://a:b@c://d:e@f"]) + g.of(["", " tail", "é", "_x"]), ["a", " ", "\n", "-", "é", "_", "@", ":", "\r\n"], 3);
   ask({ kind: "redact", text: "x " + text }, () => redact("x " + text));
-  const tokens = some(["eyJ", "eyJ", "aaaaaaaa", "aaaaaaaa", "bbbbbbb", ".", ".", ".", "-", " ", "_", "\u00e9", "sk-", "bearer ", "://", ":", "@"], 3, 14).join("");
+  const tokens = some([...g.below(3) ? [] : ["eyJaaaaaaaa.bbbbbbbb.cccccccc", "bearer ", "://", ":x@"], "eyJ", "eyJ", "aaaaaaaa", "aaaaaaaa", "bbbbbbb", ".", ".", ".", "-", " ", "_", "\u00e9", "sk-", "bearer ", "://", ":", "@"], 3, 14).join("");
   ask({ kind: "redact", text: tokens }, () => redact(tokens));
   const long = Array.from({ length: g.below(200) }, () => g.of(["a", "b ", "😀", "\ud83d", "\ude00", "word"])).join("").repeat(g.of([1, 1, 1, 30])), max = g.of([0, 1, 20, 40, 41, 42, 50, 200, 1000, g.below(300)]);
   if (max > 0 || long === "") ask({ kind: "shorten", text: long, max }, () => shorten(long, max));
@@ -441,7 +441,7 @@ times(8000, () => {
   const text = g.below(2) ? address() : mutate(g.of([...HOSTS, "my_host", "example.com.", "good.com#.evil.test", "*.com", "a b", "x:443\nallow y", "10.0.0.0/8"]), ["#", "*", ".", "_", "@", ",", " ", ":", "\n", "/8", "-", "A"], 1), port = g.of([443, 80, 1, 65535, 0]);
   ask({ kind: "always", text, port }, () => Proxy.lineFor(text, port) ?? "not this");
   const from = g.of(["https://huggingface.co/a/b/c.bin", "http://h:80/x?y#z", "HTTPS://H/"]), to = url();
-  ask({ kind: "follow", text: from, to }, () => { try { return follow(from, to).replace(/^([^:/]+:)\/\/\//, "$1/"); } catch (e) { return e instanceof Uri.UriError ? "not one" : "no: " + (e as Error).message; } });
+  ask({ kind: "follow", text: from, to }, () => { try { return follow(from, to).replace(/^([^:/]+:)\/\/(?=[/?#]|$)/, "$1").replace(/(\/\/[^/?#]*):(?=[/?#]|$)/, "$1"); } catch (e) { return e instanceof Uri.UriError ? "not one" : "no: " + (e as Error).message; } });
 });
 
 rmSync(tmp, { force: true });

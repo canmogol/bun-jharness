@@ -106,7 +106,8 @@ export class HttpOperations {
   }
 
   /** @param read makes a page's text, which the time limit and a cancel cut off too */
-  async #send(r: Request, signal?: AbortSignal, read?: (a: Answer, signal: AbortSignal) => PageText | Promise<PageText> | null): Promise<{ a: Answer; page: PageText | null }> {
+  async #send(r: Request, signal?: AbortSignal,
+    read?: (a: Answer, signal: AbortSignal) => PageText | Promise<PageText> | null): Promise<{ a: Answer; page: PageText | null }> {
     const from = performance.now(), { logHeaders, logBodies } = this.settings;
     const sent = new Map([["user-agent", USER_AGENT], ...r.headers.map(([n, v]) => [n.toLowerCase(), v] as const)]);
     this.bus.publish(this.origin(), "http.request", { method: r.method, url: r.url, ...logHeaders && { headers: this.#shown(sent) }, ...logBodies

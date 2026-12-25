@@ -126,7 +126,8 @@ function createFile(dir: Folder, name: string, file: string, data: Uint8Array, p
   let made: OpenFile;
   try { made = dir.createNew(name, permissions ?? undefined); }
   catch (e) { throw code(e) === "EEXIST" ? new NotPlain(file + " appeared while the edit waited") : e; }
-  const key = fill(dir, name, made, data);
+  using open = made;
+  const key = fill(dir, name, open, data);
   at("created");
   if (!ours(dir, name, key)) {
     unlinkIfNotAFile(dir, name);
@@ -151,7 +152,8 @@ function replace(dir: Folder, name: string, file: string, data: Uint8Array, rest
   if (!restoring) at("read");
   using old = restoring ? null : openPlain(dir, name, file, before.key, MAX_WHOLE);
   // Short and fixed in length, so a long file name can't make it too long for the system.
-  const tmp = `.jh-${randomBytes(8).toString("hex")}.tmp`, written = dir.createNew(tmp, permissions);
+  const tmp = `.jh-${randomBytes(8).toString("hex")}.tmp`;
+  using written = dir.createNew(tmp, permissions);
   const refused = (): NotPlain => new NotPlain(file + "'s new text was swapped before it replaced the file; nothing was replaced");
   let moved = false;
   try {
@@ -210,16 +212,19 @@ function unlinkIfNotAFile(dir: Folder, name: string): void {
 function putOldBack(dir: Folder, name: string, old: Uint8Array | OpenFile, permissions: number): string | null {
   unlinkIfNotAFile(dir, name);
   try {
-    fill(dir, name, dir.createNew(name, permissions), old);
+    using made = dir.createNew(name, permissions);
+    fill(dir, name, made, old);
     return null;
   } catch (e) { return code(e) === "EEXIST" ? "something else has the name now, left as it is" : (e as Error).message; }
 }
 /** How much of a file is copied at a time. */
 const COPY_BYTES = 1 << 20;
-/** Writes a file this call just created, and closes it; removes it again if that fails. Returns its key. */
-function fill(dir: Folder, name: string, made: OpenFile, data: Uint8Array | OpenFile): string {
+/**
+ * Writes a file this call just created; removes it again if that fails. Returns its key, which names it only while it is open: once
+ * a deleted file is closed, a disk may give its number to the next new one.
+ */
+function fill(dir: Folder, name: string, f: OpenFile, data: Uint8Array | OpenFile): string {
   try {
-    using f = made;
     if (data instanceof Uint8Array) f.write(data);
     else for (let at = 0, { size } = data; at < size; at += COPY_BYTES) f.write(data.read(at, Math.min(COPY_BYTES, size - at)));
     return f.attributes().key;

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { write, type Fields } from "../../src/events/json.ts";
 import { API as CLOUD_API, BITBUCKET_CLOUD } from "../../src/net/bitbucketcloud.ts";
 import { BITBUCKET_DATA_CENTER } from "../../src/net/bitbucketdatacenter.ts";
@@ -13,6 +13,9 @@ import { client, CONNECT_TIMED_OUT, HttpException, TimedOut, type HttpClient } f
 import * as V from "../../src/net/pullview.ts";
 import { until } from "../support/until.ts";
 import { answer, asked, FakeForge, parsed, pick, proposal, refusal, REPOS, SOURCE, TOKEN } from "./forgehelp.ts";
+import { closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 let fake: FakeForge;
 beforeEach(async () => { fake = await FakeForge.start(); fake.status = 404; fake.answer = '{"message": "Not Found"}'; });
