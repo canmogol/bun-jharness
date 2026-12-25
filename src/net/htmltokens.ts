@@ -1,6 +1,6 @@
 // The tokens of an HTML page, as jsoup 1.24.1 reads them, which is nearly the HTML standard. Only what can show in a page's text
 // is kept: a comment is only its place, and a script's text only where it ends.
-import { CHUNK } from "../events/slices.ts";
+import { atOnce, CHUNK } from "../events/slices.ts";
 import entities from "../../assets/entities.json" with { type: "json" };
 
 export type Attributes = Map<string, string | null>;
@@ -15,7 +15,7 @@ export const lower = (s: string): string => /[A-Z]/.test(s) ? s.replace(/[A-Z]+/
 /** HTML's white space, which is less than Java's. */
 export const isBlank = (s: string): boolean => /^[\t\n\f\r ]*$/.test(s);
 const MAX_ATTRIBUTES = 512;
-/** How many attributes are read in one go. */
+/** How many attributes, references or other small things are read in one go. */
 const AT_ONCE = 2000;
 
 /** Where a NUL isn't left out, another character stands for it. */
@@ -58,11 +58,12 @@ function reference(s: string, from: number, inAttribute: boolean): { text: strin
   return { text: all.get(name)!, end: s[end] === ";" ? end + 1 : end };
 }
 /** A text with its character references read. */
-function unescaped(s: string, inAttribute = false): string {
-  let amp = s.indexOf("&"), done = 0;
-  if (amp < 0) return s;
+const unescaped = (s: string, inAttribute = false): string => s.includes("&") ? atOnce(unescaping(s, inAttribute)) : s;
+function* unescaping(s: string, inAttribute: boolean): Generator<void, string> {
   const parts: string[] = [];
-  for (; amp >= 0; amp = s.indexOf("&", Math.max(amp + 1, done))) {
+  let done = 0, n = 0;
+  for (let amp = s.indexOf("&"); amp >= 0; amp = s.indexOf("&", Math.max(amp + 1, done))) {
+    if (++n % AT_ONCE === 0) yield;
     const r = reference(s, amp + 1, inAttribute);
     if (!r) continue;
     parts.push(s.slice(done, amp), r.text);
@@ -71,21 +72,25 @@ function unescaped(s: string, inAttribute = false): string {
   return parts.join("") + s.slice(done);
 }
 
-interface Tagging { readonly type: Tag["type"]; readonly name: string; readonly attrs: Attributes; readonly at: number }
+interface Tagging { readonly type: Tag["type"]; readonly name: string; readonly attrs: Attributes; readonly at: number;
+  /** A long value that is still being read, and whose it is. */
+  readonly value?: { readonly key: string; readonly text: Generator<void, string> } }
 export class Tokens {
   readonly #s: string;
   #at = 0;
   #mode: TextMode = "data";
   /** The last start tag, whose end tag ends a text that isn't markup. */
   #last = "";
-  /** Characters read and not given yet, and what is to be given after them. */
+  /** Characters read and not given yet, those before the last pause apart, and what is to be given after them. */
+  #before = "";
   #chars = "";
   #next: Token | null = null;
   /** A tag whose attributes go on, and where a text that isn't markup ends: a long one is read in pieces. */
   #tagging: Tagging | null = null;
   #textEnd = -1;
-  /** Whether the last read stopped in the middle of something long. */
+  /** Whether the last read stopped in the middle of something long, and whether that was white space of its own token. */
   #paused = false;
+  #inWhite = false;
   /** Whether a [CDATA[ section is one here: only inside SVG and MathML. */
   readonly #cdata: () => boolean;
   constructor(s: string, cdata: () => boolean) { this.#s = s; this.#cdata = cdata; }
@@ -104,37 +109,47 @@ export class Tokens {
    * text is a token of its own.
    */
   read(whiteFirst: boolean): Token | null {
-    let white = whiteFirst && this.#mode === "data" && this.#next === null && !this.#paused;
+    let white = this.#inWhite || whiteFirst && this.#mode === "data" && this.#next === null && !this.#paused;
     this.#paused = false;
-    while (this.#next === null) {
+    for (let n = 0; this.#next === null; n++) {
+      if (n === AT_ONCE) {
+        // Put together now, as a text of a million parts would take long to put together at its end.
+        this.#before += /^/.test(this.#chars) ? this.#chars : "";
+        this.#chars = "";
+        this.#paused = true;
+        return null;
+      }
       if (white) {
-        this.#white();
+        this.#inWhite = !this.#white();
+        if (this.#inWhite) { this.#paused = true; return null; }
         white = false;
-        if (this.#chars !== "" && this.#s[this.#at] !== "\0") return this.#text();
+        if (this.#any() && this.#s[this.#at] !== "\0") return this.#text();
       }
       this.#step();
       if (this.#paused) return null;
     }
-    if (this.#chars !== "") return this.#text();
+    if (this.#any()) return this.#text();
     const t = this.#next;
     this.#next = null;
     return t;
   }
+  #any(): boolean { return this.#chars !== "" || this.#before !== ""; }
   #text(): Chars {
-    const data = this.#chars;
-    this.#chars = "";
+    const data = this.#before + this.#chars;
+    this.#before = this.#chars = "";
     return { type: "chars", data };
   }
-  /** White space, written out or as references. */
-  #white(): void {
-    for (;;) {
+  /** White space, written out or as references; false when there may be more. */
+  #white(): boolean {
+    for (let n = 0; n < AT_ONCE; n++) {
       const run = at(/[\t\n\f\r ]*/y, this.#s, this.#at)![0], after = this.#at += run.length, r = this.#s[after] === "&" ? reference(this.#s, after + 1, false)
         : null;
       this.#chars += run;
-      if (!r || !isBlank(r.text)) return;
+      if (!r || !isBlank(r.text)) return true;
       this.#chars += r.text;
       this.#at = r.end;
     }
+    return false;
   }
 
   #step(): void {
@@ -224,6 +239,11 @@ export class Tokens {
   #attributes(tag: Tagging): void {
     const s = this.#s, { type, attrs } = tag;
     let p = tag.at;
+    if (tag.value) {
+      const v = tag.value.text.next();
+      if (!v.done) { this.#tagging = tag; this.#paused = true; return; }
+      attrs.set(tag.value.key, v.value);
+    }
     this.#tagging = null;
     const done = (selfClosing: boolean, end: number): void => {
       this.#at = end;
@@ -231,7 +251,7 @@ export class Tokens {
       if (type === "start") this.#last = tag.name;
     };
     for (let n = 0; ; n++) {
-      if (n === AT_ONCE) { this.#tagging = { ...tag, at: p }; this.#paused = true; return; }
+      if (n === AT_ONCE) { this.#tagging = { type, name: tag.name, attrs, at: p }; this.#paused = true; return; }
       p += at(/(?:[\t\n\f\r ]|\/(?!>))*/y, s, p)![0].length;
       const c = s[p];
       if (c === undefined) { this.#at = s.length; return; }
@@ -256,7 +276,11 @@ export class Tokens {
         }
       }
       const key = lower(name.replace(/[\t\n\f\r ]*\0/g, "\ufffd"));
-      if (attrs.size < MAX_ATTRIBUTES && !attrs.has(key)) attrs.set(key, value === null ? null : unescaped(shown(value), true));
+      if (attrs.size >= MAX_ATTRIBUTES || attrs.has(key)) continue;
+      if (value === null || value.length < CHUNK) { attrs.set(key, value === null ? null : unescaped(shown(value), true)); continue; }
+      this.#tagging = { type, name: tag.name, attrs, at: p, value: { key, text: unescaping(shown(value), true) } };
+      this.#paused = true;
+      return;
     }
   }
 }

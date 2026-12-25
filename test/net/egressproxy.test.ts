@@ -246,6 +246,18 @@ describe("EgressProxyTest", () => {
     expect(readFileSync(s.project, "utf8")).toBe("deny tracker.example.com\nallow api.example.com:443\n");
     expect(decide(s.proxy.rules, "api.example.com", 443, PUBLIC).action, "reloaded: the new rule decides now").toBe("allow");
   });
+  test("an always is saved only when its line reads back as what was asked (new here)", async () => {
+    for (const [host, saved] of [
+      ["my_bucket.example.com", null], ["example.com.", null], ["good.com#.evil.test", null], ["*.com", null], ["a b.test", null], ["x.test:443\nallow y.test", null], ["fe80::1%1", null],
+      ["1.2.3.4", "1.2.3.4:443"], ["2606:4700::1111", "[2606:4700::1111]:443"], ["Xn--e1.Test", "xn--e1.test:443"],
+    ] as const) {
+      const s = await start("", { prompter: always("always") });
+      expect(await s.proxy.check(host, 443), host).not.toBeNull();
+      expect(await s.proxy.check(host, 443), "for the session at least").not.toBeNull();
+      expect(existsSync(s.project) ? readFileSync(s.project, "utf8") : null, host).toBe(saved && `allow ${saved}\n`);
+      if (saved === null) expect(s.of("session.log_notice").at(-1)!.body["notice"]).toBe(`The rule for ${E.keyOf(host, 443)} wasn't saved, so it counts for this session only: a line of a rules file can't name exactly this host`);
+    }
+  });
   test("alwaysInAnUntrustedProjectIsWrittenButInactive", async () => {
     const s = await start("", { trusted: false, prompter: always("always") });
     expect(await s.proxy.check("api.example.com", 443), "allowed for this session").not.toBeNull();

@@ -15,15 +15,19 @@ const BLOCK = new Set("p div section article main aside table tr blockquote figu
 const isHidden = (e: Element): boolean => e.attrs.has("hidden") || e.attr("aria-hidden").toLowerCase() === "true"
   || /display:[ \t\n\v\f\r]*none/i.test(e.attr("style"));
 
-/** The page's title and text; a large page is read in slices, so that the prompt stays live. */
-export const pageText = (html: string, base: string): Promise<PageText> => inSlices(reading(html, base));
+/**
+ * The page's title and text; a large page is read in slices, so that the prompt stays live. The text ends a little after `max`
+ * characters, when there are more: a small page can say something long, such as its base address, again and again.
+ */
+export const pageText = (html: string, base: string, max = Infinity, signal?: AbortSignal): Promise<PageText> => inSlices(reading(html, base, max), signal);
 
-function* reading(html: string, base: string): Generator<void, PageText> {
+function* reading(html: string, base: string, max: number): Generator<void, PageText> {
   const page = yield* parse(html, base), root = childOf(page.root, "html"), title = first(childOf(root, "head"), "title");
   const titled = title ? strip(trim(spaced(yield* textOf(title)))) : "";
   yield* prune(page.root);
-  const out = new Out(), walker = new Walker(out, page.base);
-  yield* walker.children(childOf(childOf(page.root, "html"), "body", "frameset"), 0);
+  const out = new Out(max), walker = new Walker(out, page.base);
+  try { yield* walker.children(childOf(childOf(page.root, "html"), "body", "frameset"), 0); }
+  catch (e) { if (!(e instanceof Enough)) throw e; }
   return { title: titled, text: yield* tidy(out.text()) };
 }
 
@@ -93,12 +97,26 @@ function wholeText(e: Element): string {
 
 /** How much of the end is kept apart: little, as looking at it after each addition copies it. */
 const REACH = 512;
+/** The longest address of a link that is shown: api.fetch takes none that is longer. */
+const MAX_LINK = 8192;
+/** What a line or the text may lose at its ends, beyond ASCII. */
+const WHITE = new Set([0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i)]);
+/** The text is as long as was asked for. */
+class Enough extends Error {}
 /** Text that grows at its end, where alone it is looked at and cut. */
 class Out {
   readonly #done: string[] = [];
+  readonly #max: number;
+  /** How many characters `tidy` will surely leave. */
+  #sure = 0;
   #end = "";
-  add(s: string): void {
-    this.#end += s;
+  constructor(max: number) { this.#max = max; }
+  /** @param indent spaces before it, which stay as `s` starts with something else */
+  add(s: string, indent = 0): void {
+    if (this.#sure > this.#max) throw new Enough();
+    this.#sure += indent;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c > 32 && (c < 128 || !WHITE.has(c))) this.#sure++; }
+    this.#end += " ".repeat(indent) + s;
     if (this.#end.length < REACH) return;
     // The last character that isn't a space, the one before it and all after them stay within reach.
     let keep = this.#end.length - 1;
@@ -138,6 +156,11 @@ class Walker {
       } else if (c instanceof Element) yield* this.#element(c, depth);
     }
   }
+  #address(link: string): string {
+    if (link.length > MAX_LINK || this.#base.length > MAX_LINK) return "";
+    const href = resolveUrl(this.#base, link);
+    return href.length > MAX_LINK ? "" : href;
+  }
   *#element(e: Element, depth: number): Generator<void, void> {
     const out = this.#out, { name } = e;
     switch (name) {
@@ -155,7 +178,9 @@ class Walker {
       }
       case "code": return out.add(`\`${yield* textOf(e)}\``);
       case "a": {
-        const text = strip(yield* textOf(e)), href = e.attrs.has("href") ? resolveUrl(this.#base, e.attr("href")) : "";
+        // Each link can cost as much as the base address is long.
+        yield;
+        const text = strip(yield* textOf(e)), href = e.attrs.has("href") ? this.#address(e.attr("href")) : "";
         return out.add(href === "" || href.startsWith("javascript:") ? text : text === "" ? `<${href}>` : `[${text}](${href})`);
       }
       case "img": {
@@ -176,7 +201,7 @@ class Walker {
         for (const li of e.children) {
           if (!(li instanceof Element) || li.name !== "li") continue;
           out.line();
-          out.add("  ".repeat(depth) + (name === "ol" ? `${n++}. ` : "- "));
+          out.add(name === "ol" ? `${n++}. ` : "- ", 2 * depth);
           yield* this.children(li, depth + 1);
         }
         return nested ? undefined : out.block();

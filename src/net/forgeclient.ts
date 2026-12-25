@@ -1,10 +1,10 @@
 // Opens, lists and shows pull requests with an adapter (specs 172 and 200, D-208). The requests go through the session's proxy and
 // its rules to the adapter's API for the repository's host only; redirects are never followed, answers are read up to a limit,
 // and the token never appears in a result or an error.
-import { normalize, parse as parseUri, read as readUri, type Uri } from "../config/uri.ts";
-import { parse as parseJson, write, type Fields } from "../events/json.ts";
+import { normalize, parse as parseUri, read as readUri } from "../config/uri.ts";
+import { JsonError, parse as parseJson, parseInSlices, write, type Fields } from "../events/json.ts";
 import { isBlank, withoutSlashes } from "../events/paths.ts";
-import { ConnError, header, type Header } from "./conn.ts";
+import { ConnError, header, sameServer, type Header } from "./conn.ts";
 import { type Call, type Forge, type ForgeRepo, fullName, type Proposal, under } from "./forge.ts";
 import { Cancelled, check, client as proxied, HttpException, limited, TimedOut, type HttpClient, type HttpRequest } from "./httpclient.ts";
 import { line, listedJson, NAME_CHARS, PullView, TITLE_CHARS } from "./pullview.ts";
@@ -178,11 +178,14 @@ function checked(r: HttpRequest, { forge: f, token }: Doing): void {
 /** Sends a request and reads its answer, all before the deadline; the token is in no message. */
 async function send(d: Doing, r: HttpRequest, doing: string, cap: number): Promise<Answer> {
   const { forge: { product, noun }, token } = d, no = (why: string): HttpException => new HttpException(redact(why, token));
-  let status: number, headers: readonly Header[], got: { bytes: Buffer; truncated: boolean };
+  let status: number, headers: readonly Header[], truncated: boolean, raw: string, json: unknown;
   try {
-    [status, headers, got] = await limited(left(d), d.signal, async signal => {
-      const a = await d.client.send(r, signal);
-      return [a.status, a.headers, await a.body.take(cap)];
+    [status, headers, truncated, raw, json] = await limited(left(d), d.signal, async signal => {
+      const a = await d.client.send(r, signal), got = await a.body.take(cap);
+      if (got.truncated) return [a.status, a.headers, true, "", null];
+      // Before anything is read from it or cut, so that a token across a field's bound leaves no part of itself.
+      const raw = redact(got.bytes.toString("utf8"), token);
+      return [a.status, a.headers, false, raw, await jsonOf(raw, signal)];
     });
   } catch (e) {
     if (e instanceof TimedOut) throw past(`${product} timed out after ${d.timeout} ms while ${doing}`);
@@ -192,15 +195,13 @@ async function send(d: Doing, r: HttpRequest, doing: string, cap: number): Promi
     throw no(e.kind !== "refused" ? why : `${why} (no connection was made, so nothing was ${r.method === "GET" ? "read" : "sent"}${r.method === "POST"
       ? ": nothing was opened" : ""})`);
   }
-  if (got.truncated) {
+  if (truncated) {
     throw new HttpException(cap === OPEN_BYTES && status >= 200 && status < 300
       ? `${product} answered ${status}: the ${noun} was opened, but its answer is over ${cap} bytes, so its number and URL weren't read; find it with`
         + ` api.git({op: "prList"})`
       : `${product}'s answer while ${doing} is over http.maxResponseBytes (${cap} bytes)`);
   }
-  // Before anything is read from it or cut, so that a token across a field's bound leaves no part of itself.
-  const raw = redact(got.bytes.toString("utf8"), token);
-  return { status, raw, json: jsonOf(raw), link: header(headers, "link") };
+  return { status, raw, json, link: header(headers, "link") };
 }
 /** A refusal of the proxy is the network rules' or the user's answer, not the host's: say how to allow it. */
 export function unanswered(product: string, url: string, e: ConnError): string {
@@ -209,10 +210,10 @@ export function unanswered(product: string, url: string, e: ConnError): string {
   return `the proxy refused ${host}: the network rules don't allow it, or it was denied when asked; allow it with /network allow ${host} (an allow line in`
     + ` ~/.jharness/network.rules), then try again`;
 }
-/** An answer as JSON; an empty object when it is none. */
-export function jsonOf(body: string): unknown {
-  try { return isBlank(body) ? {} : parseJson(body); }
-  catch { return {}; }
+/** An answer as JSON; an empty object when it is none. A large one is read in slices. */
+export async function jsonOf(body: string, signal?: AbortSignal): Promise<unknown> {
+  try { return isBlank(body) ? {} : await parseInSlices(body, signal); }
+  catch (e) { if (e instanceof JsonError) return {}; throw e; }
 }
 
 /** A refused read in the product's words, with what to do for the usual statuses. */
@@ -235,9 +236,6 @@ function withoutToken(result: Fields, token: string | null): Fields {
   return text.includes(written) ? parseJson(text.replaceAll(written, "***")) as Fields : result;
 }
 
-const portOf = (u: Uri): number => u.port !== -1 ? u.port : u.scheme?.toLowerCase() === "https" ? 443 : 80;
-const sameServer = (a: Uri, b: Uri): boolean => a.host !== null && a.scheme?.toLowerCase() === b.scheme?.toLowerCase()
-  && a.host.toLowerCase() === b.host?.toLowerCase() && portOf(a) === portOf(b);
 /** Whether a request goes to the API's server, under its path. */
 export function sameOrigin(url: string, api: string): boolean {
   const a = readUri(url), b = readUri(api);

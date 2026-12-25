@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import { link } from "../config/projectfolder.ts";
 import * as Uri from "../config/uri.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
-import { SYSTEM, within } from "../events/clock.ts";
+import { sleep, SYSTEM, within } from "../events/clock.ts";
 import type { HostType } from "../events/eventtypes.ts";
 import { exists } from "../events/files.ts";
 import type { Fields } from "../events/json.ts";
@@ -23,7 +23,7 @@ import {
   BadHead, BAD_HEADER_NAME, Conn, ConnError, connError, contentLength, FOLDED_HEADER, header, HEAD_TOO_LONG, isToken, NO_HEADER_NAME, readHead,
     TWO_AUTHORIZATIONS, type Head,
 } from "./conn.ts";
-import { decide, type NetworkRules } from "./networkrules.ts";
+import { decide, parse, type NetworkRules } from "./networkrules.ts";
 import { refuseLink } from "./ruleseditor.ts";
 
 /** Turns a host name into addresses; tests replace the system's. */
@@ -45,11 +45,19 @@ export interface Options {
   /** The project's .jharness/network.rules, where "always" answers go (D-047). */
   readonly projectRules: string;
   readonly resolve?: Resolver;
-  /** How long a connection to a server may take to open, and a client to send the next bytes of its request; tests give less. */
-  readonly timeouts?: { readonly connect: number; readonly read: number };
+  /** Tests give less. */
+  readonly timeouts?: Partial<typeof TIMEOUTS>;
 }
 
-const TIMEOUTS = { connect: 10_000, read: 30_000 };
+/**
+ * How long a connection to a server may take to open, a client to send the next bytes of its request, and a server to say or take
+ * something for a client that has ended its side: that client may be gone, which its end alone doesn't tell.
+ */
+const TIMEOUTS = { connect: 10_000, read: 30_000, silent: 600_000 };
+/** How long the last bytes of a client that is gone may take to the server. */
+const GONE_MS = 1000;
+/** The most addresses of a name that are checked, as each is before any is connected to. */
+const MAX_ADDRESSES = 64;
 export const USER = "jharness";
 export const basic = ({ user, password }: Credentials): string => "Basic " + Buffer.from(`${user}:${password}`).toString("base64");
 
@@ -91,8 +99,8 @@ type Always = "session" | "project" | "every project";
 export const systemResolver: Resolver = async host => {
   const ip = A.parse(host);
   if (ip) return [ip];
-  // 0x7f.1 is an address to some and a name to none; anything beyond printable ASCII would be looked up under another name than the rules saw.
-  if (!/^[!-~]+$/.test(host) || /[:%[\]]/.test(host) || /^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+))*$/i.test(host)) return [];
+  // 0x7f.1 is an address to some and a name to none; with other characters than a name's, a resolver and the rules could read two names.
+  if (!/^[A-Za-z0-9._-]+$/.test(host) || /^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+))*$/i.test(host)) return [];
   return (await lookup(host, { all: true, order: "ipv4first" })).map(a => A.literal(a.address));
 };
 
@@ -129,7 +137,7 @@ export class EgressProxy {
     this.#rules = rules;
     this.#prompter = o.prompter ?? noPrompter;
     this.#resolve = o.resolve ?? systemResolver;
-    this.#timeouts = o.timeouts ?? TIMEOUTS;
+    this.#timeouts = { ...TIMEOUTS, ...o.timeouts };
   }
   static async start(o: Options): Promise<EgressProxy> {
     const rules = o.rules(), server = createServer({ allowHalfOpen: true }, s => proxy.#accept(s)), proxy = new EgressProxy(server, o, rules);
@@ -249,10 +257,13 @@ export class EgressProxy {
         return;
       }
       await client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      const toUp = pipe(client, up);
-      await pipe(up, client);
-      // Once the server has said all, the client has a moment to say the rest.
-      await within(SYSTEM, 1000, toUp);
+      const idle = new Idle(this.#timeouts.silent, () => up.destroy());
+      try {
+        const toUp = pipe(client, up, b => idle.during(() => up.write(b))).then(() => idle.start());
+        await pipe(up, client, b => idle.not(() => client.write(b)));
+        // Once the server has said all, the client has a moment to say the rest.
+        await within(SYSTEM, GONE_MS, toUp);
+      } finally { idle.end(); }
     });
   }
 
@@ -275,9 +286,12 @@ export class EgressProxy {
     }
     /** Set once the answer's head is on its way: after that a 502 would land inside the body, and a failure to write is the client's. */
     let answering = false;
+    /** A look for a client that is gone, which nothing else may be written into. */
+    let looking: Promise<unknown> = Promise.resolve(), idle: Idle | undefined;
     try {
       await this.#withUpstream(client, async open => {
         const up = await open(ip, to.port);
+        const silence = idle = new Idle(this.#timeouts.silent, () => up.destroy());
         // The Host is the target that the rules checked, never one the client sent.
         const kept = head.headers.filter(([n]) => !/^(proxy-.*|connection|keep-alive|host)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("");
         await up.write(Buffer.from(`${method} ${u.path || "/"}${u.query === null ? "" : "?"
@@ -285,39 +299,49 @@ export class EgressProxy {
         for (let left = length; left > 0;) {
           const b = await client.read(left, this.#timeouts.read).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
           if (b === null) throw new ClientSide(BODY_SHORT);
-          await up.write(b);
+          await silence.during(() => up.write(b));
           left -= b.length;
         }
+        void drained(client).then(ended => {
+          if (!ended) return;
+          silence.start();
+          if (!answering && version === "HTTP/1.1") looking = probe(client);
+        });
         const answer = await readHead(up);
         if (answer === null) throw new ConnError("the server closed the connection without an answer");
         answering = true;
+        await looking;
         await client.write(Buffer.from(answer.start + "\r\n"
           + answer.headers.filter(([n]) => !/^(connection|keep-alive)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("") + "Connection: close\r\n\r\n",
           "latin1"));
-        for (let b = await up.read(); b !== null; b = await up.read()) await client.write(b);
+        for (let b = await up.read(); b !== null; b = await up.read()) await silence.not(() => client.write(b!));
       });
     } catch (e) {
       if (answering) return;
+      answering = true;
+      await looking;
       // The client's body ended early or stalled: the host did nothing wrong. A connection that the close cut isn't answered.
       if (e instanceof ClientSide) return this.#closed || client.destroyed ? undefined : bad(e.message);
       this.#failed(caller, to, e as Error);
       if (!this.#closed && !client.destroyed) await client.write(badGateway(to.host + ":" + to.port, e as Error));
-    }
+    } finally { idle?.end(); }
   }
-  /** Runs `body` with a way to open one connection to a checked address, which ends with it, or as soon as the client is gone. */
+  /** Runs `body` with a way to open one connection to a checked address, which ends with it, or a moment after the client is gone. */
   async #withUpstream(client: Conn, body: (open: (ip: A.Address, port: number) => Promise<Conn>) => Promise<void>): Promise<void> {
-    let up: Conn | undefined;
+    let up: Conn | undefined, cancel = (): void => {}, over = false;
     try {
       await body(async (ip, port) => {
         const s = dial({ host: A.text(ip), port, allowHalfOpen: true, noDelay: true });
         up = new Conn(s);
         this.#upstreams.add(up);
         if (this.#closed || client.destroyed) up.destroy();
-        void client.closed.then(() => up!.destroy());
+        void client.closed.then(() => { if (!over) cancel = SYSTEM.after(GONE_MS, () => up!.destroy()); });
         await connected(s, up, this.#timeouts.connect);
         return up;
       });
     } finally {
+      over = true;
+      cancel();
       if (up) { up.destroy(); this.#upstreams.delete(up); }
     }
   }
@@ -328,6 +352,7 @@ export class EgressProxy {
   async check(host: string, port: number, caller = "main"): Promise<A.Address | null> {
     const ips = await this.#resolve(host).catch(() => []), [pinned] = ips;
     if (!pinned) return this.#blocked(caller, host, port, null, "cannot resolve " + host);
+    if (ips.length > MAX_ADDRESSES) return this.#blocked(caller, host, port, pinned, `${host} has ${ips.length} addresses, more than the ${MAX_ADDRESSES} that are checked`);
     let ask = false, reason: string | null = null;
     for (const ip of ips) {
       const d = decide(this.#rules, host, port, ip);
@@ -373,7 +398,9 @@ export class EgressProxy {
           refuseLink(file);
           // The files may have changed while the question waited.
           if (this.#always() !== offered) throw new Error(file + " changed while the question waited");
-          appendRule(file, "allow " + keyOf(host.toLowerCase(), port));
+          const line = lineFor(host, port);
+          if (line === null) throw new Error("a line of a rules file can't name exactly this host");
+          appendRule(file, line);
         } catch (e) {
           const why = fileReason(e, file);
           notice(`The rule for ${key} wasn't saved, so it counts for this session only: ${why}`);
@@ -468,6 +495,20 @@ export function hostPort(s: string): ProxyAddress | null {
   return host !== "" && port >= 1 && port <= 65535 ? { host, port } : null;
 }
 
+/**
+ * The line that allows exactly this, or null when it would be read as something else, or not at all: a host can come as `x.com#y`,
+ * `*.com` or `my_host`, and a file with a line that can't be read stops the next start.
+ */
+export function lineFor(host: string, port: number): string | null {
+  const name = host.toLowerCase(), written = "allow " + keyOf(name, port);
+  try {
+    const { rules, defaultAction } = parse(written, "the new line"), [r] = rules, ip = A.parse(host);
+    if (!r || rules.length > 1 || defaultAction !== null || r.port !== port) return null;
+    const same = "range" in r.target ? ip !== null && ip.zone === undefined && r.target.range.bits === ip.bytes.length * 8 && Buffer.compare(r.target.range.base, ip.bytes) === 0
+      : "host" in r.target && r.target.host === name;
+    return same ? written : null;
+  } catch { return null; }
+}
 /** Appends a line to the project's rules file (D-047); never through a link, which a project could bring. */
 function appendRule(file: string, line: string): void {
   mkdirSync(dirname(file), { recursive: true });
@@ -519,10 +560,57 @@ async function drain(client: Conn, { headers }: Head): Promise<void> {
   }
 }
 /** Copies until the end, then ends the other side, so that the peer sees it. */
-async function pipe(from: Conn, to: Conn): Promise<void> {
-  try { for (let b = await from.read(); b !== null; b = await from.read()) await to.write(b); }
+async function pipe(from: Conn, to: Conn, write: (b: Buffer) => Promise<void>): Promise<void> {
+  try { for (let b = await from.read(); b !== null; b = await from.read()) await write(b); }
   catch { /* either side closed */ }
   finally { to.end(); }
+}
+/** Reads what a client still sends after its request, which means nothing; says whether it ended its side, and not the connection. */
+async function drained(client: Conn): Promise<boolean> {
+  try {
+    while (await client.read() !== null) { /* nothing to do with it */ }
+    return !client.destroyed;
+  } catch { return false; }
+}
+/**
+ * Finds out whether a client that ended its side is gone, as one that was killed is, or waits for its answer: to a connection that no
+ * one has any more, a second write fails. An interim answer in two parts is what every HTTP/1.1 client has to pass over.
+ */
+async function probe(client: Conn): Promise<void> {
+  try {
+    await client.write("HTTP/1.1 100 Continue\r\n");
+    await sleep(SYSTEM, 50);
+    await client.write("\r\n");
+  } catch { client.destroy(); }
+}
+/** Ends a connection to a server that neither says nor takes anything for `ms`, once `start` was called or while `during` runs. */
+class Idle {
+  readonly #ms: number;
+  readonly #over: () => void;
+  #cancel = (): void => {};
+  #started = false;
+  #ended = false;
+  /** Whether bytes are on their way to the server, and to the client: then it is the client that is waited for. */
+  #up = false;
+  #down = false;
+  constructor(ms: number, over: () => void) { this.#ms = ms; this.#over = over; }
+  /** Counts from now on, or not at all. */
+  #again(): void {
+    this.#cancel();
+    this.#cancel = (this.#started || this.#up) && !this.#down && !this.#ended ? SYSTEM.after(this.#ms, this.#over) : () => {};
+  }
+  start(): void { this.#started = true; this.#again(); }
+  end(): void { this.#ended = true; this.#again(); }
+  async during(f: () => Promise<void>): Promise<void> {
+    this.#up = true;
+    this.#again();
+    try { await f(); } finally { this.#up = false; this.#again(); }
+  }
+  async not(f: () => Promise<void>): Promise<void> {
+    this.#down = true;
+    this.#again();
+    try { await f(); } finally { this.#down = false; this.#again(); }
+  }
 }
 
 /** Waits until the socket is connected, for `ms` at most. */
