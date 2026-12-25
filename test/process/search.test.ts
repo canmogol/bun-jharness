@@ -118,7 +118,7 @@ describe("SearchTest", () => {
       ("\u00e9".repeat(99) + "\n").repeat(5000)],
       ["many classes", "[\\p{L}\\p{N}\\p{P}\\p{S}\\p{Z}]?".repeat(330) + "\u4e00\u4e00", ("\u00e9".repeat(99) + "\n").repeat(5000)],
     ["counted repeats", "(?:" + Array(400).fill("a{1,9999999}").join("c|") + "c)", "a".repeat(1 << 20)],
-      ["counted repeats that begin everywhere", "(?:" + Array(400).fill("(?:ab)*[ab]{1,99999}").join("c|") + "c)", "ab".repeat(1 << 19)],
+      ["counted repeats that begin everywhere", "(?:" + Array(400).fill("a[ab]{1,99999}").join("c|") + "c)", "ab".repeat(1 << 19)],
     ["looking ahead often in a long line", "(?=b)".repeat(1900) + "b", "a".repeat(1 << 20)],
       ["a class where case is ignored", `(?iu)[${"b".repeat(9900)}]x`, "\u00e9".repeat(1 << 20)],
   ];

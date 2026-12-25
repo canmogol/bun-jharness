@@ -144,6 +144,7 @@ export class GitRuns {
    * Paths from the repository's top, null for one that isn't UTF-8.
    */
   async nested(rev: string | null): Promise<(string | null)[]> {
+    if (!await this.inRepository()) return [];
     const found = new Map<string, string | null>(), link = Buffer.from("160000 ");
     const take = (name: Uint8Array): void => { found.set(Buffer.from(name).toString("latin1"), utf8(name)); };
     await this.eachName(b => { if (b.subarray(0, link.length).equals(link)) take(b.subarray(b.indexOf(9) + 1)); }, "ls-files", "-s", "-z", "--full-name", "--",
@@ -159,6 +160,13 @@ export class GitRuns {
     return [...found.values()].filter(n => n === null || F.isThere(P.resolve(top, n + "/.git")));
   }
 
+  /** Whether there is a repository; where there is none, the operation gives git's own message. */
+  async inRepository(): Promise<boolean> {
+    const r = await this.asked("rev-parse", "--git-dir");
+    if (!r.timedOut && r.exitCode === 128 && r.output.includes("not a git repository")) return false;
+    answered(r);
+    return true;
+  }
   /** The commit a full ref name points at, or null when git says there is no such ref; any other answer throws. */
   async commitOf(ref: string): Promise<string | null> {
     const r = await this.asked("rev-parse", "--verify", "--quiet", ref + "^{commit}");

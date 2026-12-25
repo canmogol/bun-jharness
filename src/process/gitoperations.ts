@@ -266,9 +266,7 @@ export class GitOperations {
    */
   async #refuseConfigRestore(g: GitRuns, paths: readonly string[]): Promise<void> {
     if (!paths.some(p => p === "" || p === "." || Spelling.inAnyProjectFolder(p))) return;
-    const repo = await g.asked("rev-parse", "--git-dir");
-    if (!repo.timedOut && repo.exitCode === 128 && repo.output.includes("not a git repository")) return; // the restore gives git's own message
-    answered(repo);
+    if (!await g.inRepository()) return;
     const changed = await changedProjectFile(g, []);
     if (changed !== null)
       no(`restoring ${paths.join(" ")} would change .jharness/ (${changed}), JHarness project configuration, which the agent can't change; name the files to restore, or ask the user`);

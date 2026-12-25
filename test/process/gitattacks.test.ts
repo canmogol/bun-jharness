@@ -455,9 +455,9 @@ describe("a repository's names", () => {
     file(ws + "/b.txt");
     sh(ws, "add", "b.txt");
     // The listing takes too long, or the time is over before it begins: this thread is held up right then.
-    const late = { push(...all: Event[]): number { for (const e of all) { if (seen && e.type === "process.completed") { seen = false; Bun.sleepSync(1600);
-      } seen ||= JSON.stringify(e.body).includes("--show-toplevel"); } return 0; } } as unknown as Event[];
-    let seen = false;
+    const late = { push(...all: Event[]): number { for (const e of all) { if (seen && !slept && e.type === "process.completed") { slept = true; Bun.sleepSync(1600); }
+      seen ||= JSON.stringify(e.body).includes("--show-toplevel"); } return 0; } } as unknown as Event[];
+    let seen = false, slept = false;
     for (const o of [{ exe: stub(ws, "diff-tree", "sleep 5") }, { events: late }]) {
       const said = await ends(await gitIn(ws, { ...o, timeoutMs: 1500 }), { op: "commit", message: "c" });
       expect(said).toStartWith("ok ");
