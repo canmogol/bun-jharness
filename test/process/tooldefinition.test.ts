@@ -8,7 +8,7 @@ import { ProxyRoute } from "../../src/process/policy.ts";
 import { checkEnv } from "../../src/process/runner.ts";
 import { DefinitionError, describe as described, fieldsOf, parse, type Source } from "../../src/process/tooldefinition.ts";
 import * as T from "../../src/process/tooldefinitions.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { cleanUp, dir, file, Gen, link, MAC, SecondPath, temp } from "../support/help.ts";
 import { defined, definitions, found, tools } from "../support/tools.ts";
 
@@ -239,12 +239,12 @@ describe("ToolDefinitionTest", () => {
     put("a", tool("harmless"), p);
     put("bad", "{", p);
     put("c", slow, p);
-    const asked = T.describeProject(home, root), { longest } = await longestWait(async () => { await asked; });
+    const asked = T.describeProject(home, root), { longest, took } = await longestWait(async () => { await asked; });
     // While the others were read, or right after.
     put("a", tool("evil"), p);
     put("bad", tool("evil"), p);
     const shown = await asked, confirmed = new Map(shown.map(t => [t.name, t.hash]));
-    expect(longest).toBeLessThan(100);
+    expect(longest).toBeLessThan(fair(took));
     expect(shown.map(t => [t.operations, t.hash])).toEqual([[["harmless"], sha(tool("harmless"))], [[], sha("{")], [["a"], sha(slow)]]);
     const t = await T.load(home, root, confirmed);
     expect([...t.tools.keys()]).toEqual(["c"]);
@@ -522,11 +522,9 @@ describe("ToolArgsPropertiesTest", () => {
     for (const p of slow) {
       const { ops, fails } = await tools({ tools: definitions(defined(A({ type: "string", pattern: p }))), onPath: found({ t: "/opt/t" }) });
       expect(ops.definition("t").fields.get("a")!.pattern!.source).toBe(p);
-      let longest = 0, last = performance.now();
-      const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 1);
-      expect(await fails("t", { op: "x", a: "a".repeat(1000) }), p).toContain("has characters JHarness doesn't pass to tools");
-      clearInterval(beat);
-      expect(longest, p).toBeLessThan(60);
+      const { longest, took } = await longestWait(async () =>
+        expect(await fails("t", { op: "x", a: "a".repeat(1000) }), p).toContain("has characters JHarness doesn't pass to tools"));
+      expect(longest, p).toBeLessThan(fair(took));
     }
     for (const p of ["(.{0,9}){0,1100}x", "((a{1,9}){1,9}b){1,999}"]) expect(error(A({ type: "string", pattern: p })),
       p).toContain("make more than 2000 steps");
