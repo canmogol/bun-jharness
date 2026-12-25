@@ -27,7 +27,8 @@ const onSaved = (f: (path: string) => void): void => fx.bus.subscribe(e => { if 
 
 describe("Esc between the steps of a change", () => {
   test("a write, an edit and a deletion that didn't begin change nothing, and leave /undo nothing", async () => {
-    for (const [method, ...args] of [["writeFile", "a.txt", "agent"], ["editFile", "a.txt", "user", "agent"], ["deleteFile", "a.txt"], ["moveFile", "a.txt", "b.txt"]] as const) {
+    for (const [method, ...args] of [["writeFile", "a.txt", "agent"], ["editFile", "a.txt", "user", "agent"], ["deleteFile", "a.txt"], ["moveFile", "a.txt",
+      "b.txt"]] as const) {
       const stop = new AbortController(), own = fx.checkpoints();
       let on = true;
       onSaved(() => { if (on) stop.abort(); });
@@ -44,7 +45,8 @@ describe("Esc between the steps of a change", () => {
   test("a write that is refused leaves /undo nothing either", async () => {
     fx.write("d/a.txt", "one");
     onSaved(() => { renameSync(fx.path("d"), fx.path("was")); symlinkSync("was", fx.path("d")); });
-    expect((await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "writeFile", "d/a.txt", "agent")).error).toContain("nothing was written");
+    expect((await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "writeFile", "d/a.txt",
+      "agent")).error).toContain("nothing was written");
     expect((await cp.restore(0, true)).restored).toEqual([]);
     expect(read("was/a.txt")).toBe("one");
   });
@@ -73,7 +75,8 @@ describe("Esc between the steps of a change", () => {
 
   /** Wherever Esc comes, the files are as before or as asked, nothing changes once the call has ended, and /undo gives back what was. */
   test("at every wait", async () => {
-    const CALLS: [string[], (string | null)[][]][] = [[["writeFile", "a.txt", "new"], [["old", null], ["new", null]]], [["editFile", "a.txt", "old", "new"], [["old", null], ["new", null]]],
+    const CALLS: [string[], (string | null)[][]][] = [[["writeFile", "a.txt", "new"], [["old", null], ["new", null]]], [["editFile", "a.txt", "old", "new"],
+      [["old", null], ["new", null]]],
       [["moveFile", "a.txt", "b.txt"], [["old", null], [null, "old"]]], [["deleteFile", "a.txt"], [["old", null], [null, null]]]];
     for (const [[method, ...args], fine] of CALLS) {
       let ended = false, stops = 0;
@@ -102,7 +105,8 @@ describe("Esc between the steps of a change", () => {
     }
   });
   test("before the question: nobody is asked, and no hook runs", async () => {
-    const no = new Asked(), seen: string[] = [], hooks = { preTool: async () => { seen.push("pre"); return null; }, postTool: async () => { seen.push("post"); } }, stop = new AbortController();
+    const no = new Asked(), seen: string[] = [], hooks = { preTool: async () => { seen.push("pre"); return null; }, postTool: async () => { seen.push("post");
+      } }, stop = new AbortController();
     stop.abort();
     expect((await call(fx.services(no, { hooks }), stop, "readContext")).error).toBe("interrupted");
     expect((await call(fx.services(no), stop, "readContext")).error).toBe("interrupted");
@@ -129,7 +133,8 @@ describe("an answer that comes too late", () => {
     const later = Promise.withResolvers<Reply>();
     let asked = false;
     const prompter = (): Promise<Reply> => { asked = true; return later.promise; };
-    return { engine: new PermissionEngine(mode, ProjectRules.load(fx.home, fx.root), prompter, fx.bus, fx.origin), prompter, asked: () => asked, answer: later.resolve };
+    return { engine: new PermissionEngine(mode, ProjectRules.load(fx.home, fx.root), prompter, fx.bus, fx.origin), prompter, asked: () => asked,
+      answer: later.resolve };
   }
   const until = async (f: () => boolean): Promise<void> => { while (!f()) await Bun.sleep(5); };
   test("always saves no rule", async () => {
@@ -182,15 +187,18 @@ describe("a move", () => {
       fx.write("x.txt", "x");
       fx.write("y.txt", "y");
       const s = fx.services(undefined, { checkpoints: cp }), stop = new AbortController();
-      await Promise.all([call(s, stop, "moveFile", "x.txt", "y.txt"), call(s, stop, "moveFile", "y.txt", "x.txt"), call(s, stop, "deleteFile", "x.txt"), call(s, stop, "writeFile", "y.txt", "z")]);
+      await Promise.all([call(s, stop, "moveFile", "x.txt", "y.txt"), call(s, stop, "moveFile", "y.txt", "x.txt"), call(s, stop, "deleteFile", "x.txt"), call(s,
+        stop, "writeFile", "y.txt", "z")]);
     }
   });
 });
 
 describe("what a call may go without asking, and what never", () => {
-  const planning = (user: boolean): Planning => ({ functionChange: async () => ({ summary: "save fn.x", path: "p", user }), applyFunctionChange: async () => "{}" }) as unknown as Planning;
+  const planning = (user: boolean): Planning => ({ functionChange: async () => ({ summary: "save fn.x", path: "p", user }),
+    applyFunctionChange: async () => "{}" }) as unknown as Planning;
   test("the user's own function always asks; a project's is decided like a write", async () => {
-    for (const [mode, user, asks] of [["ask", true, 1], ["accept-edits", true, 1], ["auto", true, 1], ["ask", false, 1], ["accept-edits", false, 0], ["auto", false, 0]] as const) {
+    for (const [mode, user, asks] of [["ask", true, 1], ["accept-edits", true, 1], ["auto", true, 1], ["ask", false, 1], ["accept-edits", false, 0], ["auto",
+      false, 0]] as const) {
       let asked = 0;
       const engine = new PermissionEngine(mode, ProjectRules.load(fx.home, fx.root), async () => { asked++; return { answer: "once" }; }, fx.bus, fx.origin);
       for (const method of ["saveFunction", "deleteFunction"]) {
@@ -212,11 +220,15 @@ describe("what a call may go without asking, and what never", () => {
     expect(fx.of("api.call").length).toBe(1);
   });
   test("the clock stands still for what has a time of its own, or waits for a person", async () => {
-    const clock = new Clock(), stood: string[] = [], note = (what: string) => async (): Promise<any> => { if (clock.isPaused) stood.push(what); return { summary: "s", user: true }; };
-    const p = { proposePlan: note("proposePlan"), commandChange: note("commandChange"), functionChange: note("functionChange"), applyCommandChange: async () => "", applyFunctionChange: async () => "" };
+    const clock = new Clock(), stood: string[] = [], note = (what: string) => async (): Promise<any> => { if (clock.isPaused) stood.push(what);
+      return { summary: "s", user: true }; };
+    const p = { proposePlan: note("proposePlan"), commandChange: note("commandChange"), functionChange: note("functionChange"),
+      applyCommandChange: async () => "", applyFunctionChange: async () => "" };
     const subagents = { spawn: note("spawn"), stopAgent: note("stopAgent"), message: note("message") } as unknown as Subagents;
-    const api = hostApi(fx.services({ decide: async () => { if (clock.isPaused) stood.push("gate"); return allow("y"); } }, { planning: p as unknown as Planning, subagents }));
-    for (const [m, a] of [["proposePlan", "x"], ["saveCommand", "{}"], ["saveFunction", "{}"], ["spawnAgent", '{"task":"x"}'], ["stopAgent", "s"], ["messageAgent", '{"agent":"s"}']] as const)
+    const api = hostApi(fx.services({ decide: async () => { if (clock.isPaused) stood.push("gate"); return allow("y"); } },
+      { planning: p as unknown as Planning, subagents }));
+    for (const [m, a] of [["proposePlan", "x"], ["saveCommand", "{}"], ["saveFunction", "{}"], ["spawnAgent", '{"task":"x"}'], ["stopAgent", "s"],
+      ["messageAgent", '{"agent":"s"}']] as const)
       await api(m, [a], clock, new AbortController().signal);
     expect(stood).toEqual(["gate", "proposePlan", "commandChange", "gate", "functionChange", "gate", "gate", "spawn", "gate", "stopAgent", "gate", "message"]);
     expect(clock.isPaused).toBe(false);
@@ -234,9 +246,11 @@ describe("what a call may go without asking, and what never", () => {
       fx.write("app/target/prod.key", "decoy");
       fx.write("conf/secrets/prod.key", "SECRET");
       let n = 0;
-      const gate = new Asked(() => { renameSync(fx.path("app/target"), fx.path("app/was" + ++n + Boolean(checkpoints))); symlinkSync(fx.path("conf/secrets"), fx.path("app/target")); return true; });
+      const gate = new Asked(() => { renameSync(fx.path("app/target"), fx.path("app/was" + ++n + Boolean(checkpoints))); symlinkSync(fx.path("conf/secrets"),
+        fx.path("app/target")); return true; });
       const { error } = await call(fx.services(gate, { checkpoints }), new AbortController(), "deleteFile", "app/target/prod.key");
-      expect(error).toContain(checkpoints ? "cannot save checkpoint for app/target/(file on the deny list 1)" : "a file on the deny list changed after it was checked; it was not deleted");
+      expect(error).toContain(checkpoints ? "cannot save checkpoint for app/target/(file on the deny list 1)"
+        : "a file on the deny list changed after it was checked; it was not deleted");
       expect(error).not.toContain("prod.key");
       expect(read("conf/secrets/prod.key")).toBe("SECRET");
       renameSync(fx.path("app/target"), fx.path("app/link" + Boolean(checkpoints)));

@@ -84,14 +84,16 @@ describe("the one thread", () => {
     return best;
   }
   test("whatever agent code gives, what is done with it before the gate is bounded", async () => {
-    const no = new Asked(), api = hostApi(fx.services(no)), many = (n: number, f = (i: number) => "src/p" + i): string[] => Array.from({ length: n }, (_, i) => f(i));
+    const no = new Asked(), api = hostApi(fx.services(no)), many = (n: number, f = (i: number) => "src/p" + i): string[] => Array.from({ length: n }, (_,
+      i) => f(i));
     const call = (method: string, ...args: string[]) => async (): Promise<{ error?: string }> => {
       const r = JSON.parse(await api(method, args, new Clock(), new AbortController().signal)) as { error?: string };
       said = r.error ?? "";
       return {};
     };
     let said = "";
-    const git = (request: object) => call("git", JSON.stringify(request)), paths = ["a".repeat(5 << 20), "a/".repeat(2 << 20), "../".repeat(1 << 20), " ".repeat(5 << 20)];
+    const git = (request: object) => call("git", JSON.stringify(request)), paths = ["a".repeat(5 << 20), "a/".repeat(2 << 20), "../".repeat(1 << 20),
+      " ".repeat(5 << 20)];
     const takes = async (what: string, work: () => Promise<{ error?: string }>, says: string, asked: boolean, ms = 60): Promise<void> => {
       no.ops.length = 0;
       const longestWait = await longest(work);
@@ -101,9 +103,11 @@ describe("the one thread", () => {
     };
     const tooLong = "; the longest path there is has 4096";
     for (const p of paths) {
-      for (const [method, ...args] of [["readFile", p], ["writeFile", p, "x"], ["editFile", p, "a", "b"], ["moveFile", "src/App.java", p], ["deleteFolder", p], ["stat", p]] as const)
+      for (const [method, ...args] of [["readFile", p], ["writeFile", p, "x"], ["editFile", p, "a", "b"], ["moveFile", "src/App.java", p], ["deleteFolder", p],
+        ["stat", p]] as const)
         await takes(`${method} ${p.slice(0, 4)}`, call(method, ...args), tooLong, false);
-      for (const r of [{ op: "status", paths: [p] }, { op: "clone", url: "https://example.com/a", dir: p }]) await takes(`git ${r.op} ${p.slice(0, 4)}`, git(r), tooLong, false);
+      for (const r of [{ op: "status", paths: [p] }, { op: "clone", url: "https://example.com/a", dir: p }]) await takes(`git ${r.op} ${p.slice(0, 4)}`, git(r),
+        tooLong, false);
       await takes("listFiles", call("listFiles", JSON.stringify({ path: p })), tooLong, false);
     }
     // As long as a path can be, and as many as a process takes.
@@ -111,7 +115,8 @@ describe("the one thread", () => {
     await takes("4,000 paths", git({ op: "status", paths: many(4000) }), "permission denied", true);
     await takes("4,000 deep paths", git({ op: "status", paths: many(4000, i => "a/".repeat(100) + i) }), "permission denied", true);
     await takes("100,000 paths", git({ op: "status", paths: many(100_000) }), "too many arguments: 100000 (at most 4096)", false);
-    await takes("300,000 fields", call("listFiles", JSON.stringify(Object.fromEntries(many(300_000).map(p => [p, 1])))), "the request has 300000 fields; a call takes up to 1000", false);
+    await takes("300,000 fields", call("listFiles", JSON.stringify(Object.fromEntries(many(300_000).map(p => [p, 1])))),
+      "the request has 300000 fields; a call takes up to 1000", false);
   }, 120_000);
   test("a workspace with a great many files at its top, and halves of characters, hold it no longer", async () => {
     const api = agent("main"), names: string[] = [];

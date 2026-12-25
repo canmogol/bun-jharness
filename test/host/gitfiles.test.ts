@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FILES } from "../../src/host/api/files.ts";
@@ -8,6 +8,9 @@ import { isLink, isThere, text } from "../support/files.ts";
 import { Asked, Fixture } from "../support/fixture.ts";
 import { sh, tryGit } from "../support/git.ts";
 import { cleanUp, mode } from "../support/help.ts";
+
+// Each call of git's starts several processes, before the question and after it.
+setDefaultTimeout(60_000);
 
 /**
  * Spec 227: what api.git add, commit, restore, switch and api.moveFile do to files the agent can't see and to work that isn't committed, and what /undo brings

@@ -206,7 +206,8 @@ describe("ToolApiTest", () => {
         operations: { version: { args: ["-c", "print(1)"] } } }, "ticker", "user", "other")));
       return true;
     });
-    expect(await fx.fails("api.tool('ticker', 'version')", fx.services(asked, { builds }))).toContain("changed while its question waited; nothing was run");
+    expect(await fx.fails("api.tool('ticker', 'version')", fx.services(asked,
+      { builds }))).toContain("changed while its question waited, or while its run was set up; nothing was run");
     expect(fx.types()).not.toContain("process.started");
   });
 });
@@ -397,7 +398,8 @@ describe("GitTokensTest", () => {
 describe("GitHostsSessionTest", () => {
   test("aBitbucketPullRequestWithoutItsTokenSaysHow", () =>
     saysHow("https://bitbucket.org/acme/menu.git", "Bitbucket Cloud", "pull request", "bitbucket.org/acme/menu", "BITBUCKET_TOKEN"));
-  test("aMergeRequestWithoutItsTokenSaysHow", () => saysHow("https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu", "GITLAB_TOKEN"));
+  test("aMergeRequestWithoutItsTokenSaysHow", () => saysHow("https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu",
+    "GITLAB_TOKEN"));
 });
 
 describe("one call", () => {

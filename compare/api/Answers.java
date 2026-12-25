@@ -135,7 +135,8 @@ public final class Answers {
                     return;
                 }
                 Files.createDirectories(p.getParent());
-                Files.write(p, s.has("size") ? new byte[s.get("size").asInt()] : s.get("text").asText().getBytes(s.has("latin1") ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8));
+                Files.write(p, s.has("size") ? new byte[s.get("size").asInt()] : s.get("text").asText().getBytes(s.has("latin1") ? StandardCharsets.ISO_8859_1
+                        : StandardCharsets.UTF_8));
             }
             case "many" -> {
                 Files.createDirectories(p);
@@ -219,7 +220,8 @@ public final class Answers {
             Path dir = Files.createTempDirectory(Path.of(System.getenv("COMPARE_NET")), "j");
             Path general = Files.writeString(dir.resolve("general"), "default deny\nallow site.test\n");
             proxy = EgressProxy.start(
-                    () -> new NetworkRules(RulesFile.load(general), RulesFile.empty(dir.resolve("project")), true, List.of()), null, new EventBus("s-net"), () -> Origin.main(1),
+                    () -> new NetworkRules(RulesFile.load(general), RulesFile.empty(dir.resolve("project")), true, List.of()), null, new EventBus("s-net"),
+                            () -> Origin.main(1),
                     dir.resolve("project"),
                     h -> new InetAddress[] {h.equals("site.test") ? InetAddress.getLoopbackAddress() : InetAddress.ofLiteral("93.184.216.34")});
             proxy.serveUnix(dir.resolve("s"));
@@ -238,7 +240,8 @@ public final class Answers {
         public Decision decide(Operation op) {
             JsonNode all = q.get("gate");
             JsonNode a = all.get(asked++ % all.size());
-            said.add("asked " + Caller.current() + " " + op.api() + " " + op.kind().wire() + " " + op.summary() + " " + (op.detail() == null ? "null" : Json.write(op.detail())));
+            said.add("asked " + Caller.current() + " " + op.api() + " " + op.kind().wire() + " " + op.summary() + " " + (op.detail() == null ? "null"
+                    : Json.write(op.detail())));
             tried(a.path("then"));
             try {
                 for (JsonNode s : a.path("then")) {
@@ -253,7 +256,8 @@ public final class Answers {
                 throw new IllegalStateException(e);
             }
             String by = a.path("by").asText(null);
-            return a.get("allow").asBoolean() ? by == null ? Decision.allow("yes") : new Decision(true, "yes", by) : by == null ? Decision.deny("no") : new Decision(false, "no", by);
+            return a.get("allow").asBoolean() ? by == null ? Decision.allow("yes") : new Decision(true, "yes", by) : by == null ? Decision.deny("no")
+                    : new Decision(false, "no", by);
         }
 
         @Override
@@ -298,15 +302,19 @@ public final class Answers {
         @Override public String mode(String agent) { return "{\"mode\":\"ask\"}"; }
         @Override public String commands() { return "[\"commands\"]"; }
         @Override public ObjectNode commandChange(String json, boolean delete, PermissionGate gate) { return changed("command" + delete, json); }
-        @Override public String applyCommandChange(String json, boolean delete, PermissionGate gate, ObjectNode asked) throws IOException { return applied("command" + delete, asked); }
+        @Override public String applyCommandChange(String json, boolean delete, PermissionGate gate,
+                ObjectNode asked) throws IOException { return applied("command" + delete, asked); }
         @Override public ObjectNode mountRequest(String json) { return changed("mount", json); }
         @Override public String applyMount(String json, ObjectNode asked) throws IOException { return applied("mount", asked); }
         @Override public String customAgents() { return "[\"agents\"]"; }
         @Override public ObjectNode agentChange(String json, boolean delete, String caller) { return changed("agent" + delete + caller, json); }
-        @Override public String applyAgentChange(String json, boolean delete, String caller, ObjectNode asked) throws IOException { return applied("agent" + delete + caller, asked); }
+        @Override public String applyAgentChange(String json, boolean delete, String caller,
+                ObjectNode asked) throws IOException { return applied("agent" + delete + caller, asked); }
         @Override public String functions() { return "[\"functions\"]"; }
-        @Override public ObjectNode functionChange(String json, boolean delete, PermissionGate gate) { return changed("function" + delete, json).put("user", json != null && json.contains("user")); }
-        @Override public String applyFunctionChange(String json, boolean delete, PermissionGate gate, ObjectNode asked) throws IOException { return applied("function" + delete, asked); }
+        @Override public ObjectNode functionChange(String json, boolean delete, PermissionGate gate) { return changed("function" + delete, json).put("user",
+                json != null && json.contains("user")); }
+        @Override public String applyFunctionChange(String json, boolean delete, PermissionGate gate,
+                ObjectNode asked) throws IOException { return applied("function" + delete, asked); }
         @Override public String skills() { return "[\"skills\"]"; }
         @Override public String skill(String agent, String name, String file) { return agent + " " + name + " " + file; }
         @Override public ObjectNode skillChange(String json) { return changed("skill", json); }
@@ -368,13 +376,15 @@ public final class Answers {
         });
         bus.subscribe(e -> {
             boolean tool = e.type().startsWith("process.") && e.body().path("executable").asText().matches("python3|tw");
-            if (!over && (tool && !e.body().toString().contains("fake_") || !e.type().startsWith("process.") && !e.type().startsWith("lsp.") && !e.type().startsWith("mcp.stopped") && !e.type().startsWith("mcp.connected"))) {
+            if (!over && (tool && !e.body().toString().contains("fake_") || !e.type().startsWith("process.") && !e.type().startsWith("lsp.")
+                    && !e.type().startsWith("mcp.stopped") && !e.type().startsWith("mcp.connected"))) {
                 said.add("! " + e.agent() + " " + e.turn() + " " + e.source() + " " + e.type() + " " + Json.write(e.body()));
             }
         });
         ApiServices s = new ApiServices(
                 files, new Gate(), bus, () -> origin,
-                q.path("walks").asBoolean() ? new JavaSearch(w, files.denyList()) : Search.create(w, runner, Settings.parse("{\"timeouts\": {\"rg\": \"700ms\"}}", "test").timeouts(), files.denyList()),
+                q.path("walks").asBoolean() ? new JavaSearch(w, files.denyList()) : Search.create(w, runner,
+                        Settings.parse("{\"timeouts\": {\"rg\": \"700ms\"}}", "test").timeouts(), files.denyList()),
                 has.contains("git") ? new GitOperations(runner, Executables.resolve("git", ws).orElseThrow(), w, Duration.ofSeconds(30)) : null,
                 cp, builds, has.contains("http") ? new HttpOperations(bus, () -> origin, HttpSettings.defaults(), Timeouts.defaults()) : null,
                 has.contains("subagents") ? new Others() : null, q.has("hooks") ? new Watching() : null, has.contains("planning") ? new Plans() : null,
@@ -417,7 +427,8 @@ public final class Answers {
             return m.getName().equals("emit") && r.startsWith("{\"value\"") ? "an id" : r;
         } catch (InvocationTargetException e) {
             if (m.getName().equals("mcp") && e.getCause() instanceof IllegalArgumentException x) {
-                // A wrong type of `server` or `tool` leaves the original as an exception of the host, which the agent's code sees too; the port refuses it as any other.
+                // A wrong type of `server` or `tool` leaves the original as an exception of the host, which the agent's code sees too; the port refuses it as
+                // any other.
                 bus.publish(origin, "api.call", Json.object().put("api", "mcp").put("status", "error").put("summary", "mcp").put("error", x.getMessage()));
                 return Json.write(Json.object().put("error", x.getMessage()));
             }

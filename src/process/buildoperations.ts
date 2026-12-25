@@ -271,14 +271,15 @@ export class BuildOperations {
   async check(tool: string, req: Fields): Promise<void> { await this.#plan(this.definition(tool), req); }
   async #plan(d: ToolDefinition, req: Fields): Promise<Plan> {
     if (!this.#o.trusted) no(d.name + " runs the project's own code; trust this project first (JHarness asks when it opens a folder; see ~/.jharness/trusted.json)");
-    const o = op(d, req), values = await this.#values(d, o, req), dir = this.dir(d, req), argv = this.#argv(d, o, values, null, []), exe = this.executable(d, dir);
+    const o = op(d, req), values = await this.#values(d, o, req), dir = this.dir(d, req), argv = this.#argv(d, o, values, null, []), exe = this.executable(d,
+      dir);
     this.#timeout(req);
     const serves = d.serves.get(o) ?? null, port = typeof serves !== "string" ? serves : values.has(serves) ? Number(values.get(serves)) : null;
     return { def: d, exe, dir, values, argv, port };
   }
   /**
-   * Checks a request as `check` does and gives what its question shows. The definition, the program, the folder and the arguments come along: a file may be loaded
-   * anew or a folder swapped while the user thinks, and while the host works the request out again.
+   * Checks a request as `check` does and gives what its question shows. The definition, the program, the folder and the arguments come along: a file may be
+   * loaded anew or a folder swapped while the user thinks, and while the host works the request out again.
    */
   async question(tool: string, req: Fields, background = false): Promise<Agreed> {
     const p = await this.#plan(this.definition(tool), req);
@@ -490,7 +491,8 @@ export class BuildOperations {
   }
   /** Everything for a start, made in one go, once it is sure that what starts is what was worked out, and what the user agreed to. */
   #ready(p: Plan, req: Fields, agreed: Agreed | null): Prepared {
-    const { def: d, dir, exe, values } = p, { sandbox } = this.#o.runner, route = sandbox.route() ?? no(d.name + " needs the egress proxy, and this session has none");
+    const { def: d, dir, exe, values } = p, { sandbox } = this.#o.runner,
+      route = sandbox.route() ?? no(d.name + " needs the egress proxy, and this session has none");
     const settings = d.proxy === "maven-settings" ? writeMavenSettings(route) : null, fromModel: string[] = [],
       argv = this.#argv(d, op(d, req), values, settings, fromModel), caches = this.caches(d);
     for (const c of caches) makeFolder(c);
@@ -550,7 +552,8 @@ export class BuildOperations {
     // Others may have started, or the session ended, while this one was checked.
     ending();
     this.checkRoom();
-    const r = this.#ready(p, req, agreed), id = "p" + this.#nextProcess++, summary = this.summary(r.def, req), g = { ...r.grants, serves: port ?? 0 }, who = `the background process ${id} (${tool})`;
+    const r = this.#ready(p, req, agreed), id = "p" + this.#nextProcess++, summary = this.summary(r.def, req), g = { ...r.grants, serves: port ?? 0 },
+      who = `the background process ${id} (${tool})`;
     // Held before the child starts, so a reload never misses one already running.
     this.#hold(id, who, g.writable);
     let started: Started | null = null, b: Background;
@@ -656,7 +659,8 @@ export class BuildOperations {
   }
   #writeHint(d: ToolDefinition, r: ProcessResult): string | null {
     if (!WRITE_REFUSED.test(r.output)) return null;
-    const tool = d.name, { home } = this.#o, where = ["the workspace (except .jharness/)", "a private temp folder ($TMPDIR)", ...this.caches(d).map(c => P.startsWith(c, home) ? "~/" + P.relativize(home, c) : c)];
+    const tool = d.name, { home } = this.#o, where = ["the workspace (except .jharness/)", "a private temp folder ($TMPDIR)",
+      ...this.caches(d).map(c => P.startsWith(c, home) ? "~/" + P.relativize(home, c) : c)];
     return `If this failed on a refused write: the OS sandbox lets ${tool} write only to ${where.join(", ")}. Other folders, such as a default cache elsewhere in the home, are refused, and no api call can change that. `
       + `Tell the user: the folders and variables come from the tool's definition (jharness tools show ${tool}), and jharness tools reset ${tool} writes the one this JHarness ships.`;
   }
@@ -669,7 +673,8 @@ export class BuildOperations {
    */
   detail(tool: string | ToolDefinition, req: Fields): Fields {
     const d = this.#of(tool), o = op(d, req), dir = this.dir(d, req), { path } = this.executable(d, dir);
-    return { tool: d.name, source: d.source, executable: path, op: `${d.name} ${o} (${path})`, ...dir === this.#root ? {} : { folder: this.#o.workspace.relative(dir) } };
+    return { tool: d.name, source: d.source, executable: path, op: `${d.name} ${o} (${path})`, ...dir === this.#root ? {}
+      : { folder: this.#o.workspace.relative(dir) } };
   }
   /**
    * What the approval question shows (spec 023): the operation and the fields that change it, such as `maven package · skipTests, profiles dev`; a project's

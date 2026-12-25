@@ -4,7 +4,10 @@ import { Mutex } from "../events/mutex.ts";
 
 const waiting = new Map<string, { readonly mutex: Mutex; users: number }>();
 
-/** Waits until no one else changes any of these files, by their real paths; gives what lets them go. All in one order, so that two that want the same can't block each other; so ask once, for all. */
+/**
+ * Waits until no one else changes any of these files, by their real paths; gives what lets them go. All in one order, so that two that want the same can't
+ * block each other; so ask once, for all.
+ */
 export async function lock(paths: Iterable<string>): Promise<() => void> {
   const all = [...new Set(paths)].sort(), done = Promise.withResolvers<void>();
   for (const p of all) {
