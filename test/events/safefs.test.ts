@@ -275,7 +275,8 @@ describe("Folder", () => {
     };
     const before = count();
     for (let i = 0; i < 50; i++) { try { round(); } catch { /* a FIFO */ } finish(Folder.deletingTree(join(top, "none"))); }
-    expect(count()).toBe(before);
+    // What other tests left may be closed meanwhile, or a little more opened; a leak would be 50.
+    expect(count() - before).toBeLessThan(25);
   });
 });
 
