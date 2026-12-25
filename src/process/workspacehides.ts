@@ -5,9 +5,10 @@
 //
 // Two rules hold whatever files.deny and reads say: another deny glob never shows a file that was hidden without it, and a
 // reads glob never shows what the home's hidden list holds.
-import { closeSync, constants, lstatSync, openSync, readdirSync, realpathSync, type Stats } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
+import * as RealPath from "../events/realpath.ts";
 import { BUILD_FOLDERS, DenyList } from "../security/denylist.ts";
 import { linkFreeBelow, realOrAbsolute, TMP, underAny } from "./hostpaths.ts";
 import { OperationException } from "./operationexception.ts";
@@ -42,8 +43,13 @@ const message = (e: unknown): string => (e as Error).message;
 
 const unnameable = (path: string, why: string): OperationException => new OperationException(`${path} ${why}, and its name isn't valid Unicode,`
   + " so the OS sandbox can't hide it and nothing runs. Rename it, or move it out of the workspace");
-/** Where a link leads, asked and answered in bytes; null when that is nowhere. */
+/** Where a link leads, asked and answered in bytes; null when that is nowhere. Refuses a place that no rule can name. */
 function target(link: Buffer, rel: string): string | null {
+  // On macOS a link through /.nofollow and the like opens nothing, but it names a file to hide all the same.
+  for (let at = link.toString(), hops = 0; process.platform === "darwin" && F.isLink(at) && hops < 40; hops++) {
+    at = P.normalize(P.resolve(P.parent(at)!, readlinkSync(at)));
+    if (RealPath.reserved(at)) throw new OperationException(`the OS sandbox can't hide where the deny-listed link ${rel} leads: ${new RealPath.Reserved(at).message}`);
+  }
   let real: Buffer;
   try { real = realpathSync.native(link, "buffer"); }
   catch { return null; }

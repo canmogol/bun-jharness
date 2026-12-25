@@ -127,24 +127,29 @@ cat .env`);
   const runs = (ws: string, tmp: string, home: string): Promise<boolean> => ChildSandbox.detect(sessionPolicy(ws, tmp, home)).then(s => s.available, () => false);
 
   test("nothingRunsByAPathTheProfileCantName", async () => {
-    const { ws, childTmp: t, home } = b, aws = file(home + "/.aws/credentials", "SECRET-aws\n");
+    const { ws, childTmp: t, home } = b;
     file(ws + "/.env", "SECRET-env\n");
     for (const a of otherNames(ws)) expect(await runs(a, t, home), a).toBeFalse();
     for (const a of otherNames(t)) expect(await runs(ws, a, home), a).toBeFalse();
     for (const a of otherNames(home)) expect(await runs(ws, t, a), a).toBeFalse();
-    // A denied link that leads through one: Bun resolves it to the plain path (Java doesn't, and refuses), which is then hidden.
-    for (const via of ["/.nofollow", "/.nofollow" + DATA, "/.resolve/1", DATA]) {
-      const secret = file(`${b.outside}/s-${via.replaceAll("/", "")}`, "SECRET-linked\n"), l = link(ws + "/x.pem", via + secret);
-      expect(await output(await sandbox(sessionPolicy(ws, t, home)), `cat x.pem ${secret} ${DATA}${secret} ${via}${secret} 2>/dev/null; echo x >> ${secret}; echo done`), via).not.toContain("SECRET");
-      expect(deniedInWorkspace(sessionPolicy(ws, t, home)).hide, via).toContain(secret);
+    // A denied link that leads through one: what to hide can't be named either.
+    const s = await sandbox(sessionPolicy(ws, t, home)), secret = file(b.outside + "/s", "SECRET-linked\n");
+    for (const via of ["/.nofollow", "/.nofollow" + DATA, "/.resolve/1"]) {
+      const l = link(ws + "/x.pem", via + secret), l2 = link(ws + "/y.pem", "x.pem");
+      expect(() => s.wrap(["/usr/bin/true"], ws), via).toThrow(OperationException);
       unlinkSync(l);
+      unlinkSync(l2);
     }
+    // One by the data volume's path is, and what it leads to is hidden by every name.
+    link(ws + "/x.pem", DATA + secret);
+    expect(await output(s, `for f in x.pem ${secret} ${DATA}${secret} /.nofollow${secret} /.nofollow${DATA}${secret} /.resolve/1${secret}; do cat $f; done 2>/dev/null; echo done`)).toBe("done\n");
   });
 
   // A second path that JHarness doesn't know by name: Bun resolves the one that macOS has, so the rules name the plain path. (Where
   // Java leaves it as it is, Seatbelt is asked and nothing runs; `detect` still asks.)
   test("nothingRunsByAPathSeatbeltDoesntMatch", async () => {
-    const { ws, childTmp: t, home } = b, unknown = new SecondPath(dir(b.tmp, "other"), false), env = file(ws + "/.env", "SECRET-env\n"), aws = file(home + "/.aws/credentials", "SECRET-aws\n");
+    const { ws, childTmp: t, home } = b, unknown = new SecondPath(dir(b.tmp, "other"), false), env = file(ws + "/.env", "SECRET-env\n");
+    const aws = file(home + "/.aws/credentials", "SECRET-aws\n");
     try {
       expect(RealPath.of(DATA + ws)).toBe(ws);
       for (const [w, x, h] of [[DATA + ws, t, home], [ws, DATA + t, home], [ws, t, DATA + home]] as const) {
