@@ -20,8 +20,12 @@ const ROUNDS: Record<string, (i: number, stage: string, ws: string) => void> = {
   folder(_, stage, ws) {
     const held = join(stage, "held"), out = join(stage, "l");
     rmSync(out, { force: true });
-    // Put back what a round that was cut off left.
-    if (lstatSync(held, { throwIfNoEntry: false }) !== undefined && lstatSync(join(ws, "d"), { throwIfNoEntry: false }) === undefined) renameSync(held, join(ws, "d"));
+    // Put back what a round that was cut off left; or drop it, when the tested program has made the folder anew: nothing would be
+    // swapped any more.
+    if (lstatSync(held, { throwIfNoEntry: false }) !== undefined) {
+      if (lstatSync(join(ws, "d"), { throwIfNoEntry: false }) === undefined) renameSync(held, join(ws, "d"));
+      else rmSync(held, { recursive: true });
+    }
     symlinkSync(join(stage, "outside"), out);
     renameSync(join(ws, "d"), held);
     renameSync(out, join(ws, "d"));
