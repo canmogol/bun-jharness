@@ -24,7 +24,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Output of a program that left another holding its pipe (macOS) | Read until the program ends | Read until 0.3 s after it ends, or 5 s while more comes | The host has one thread and can't drain a pipe in one step |
 | Names compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
 | Times in logs | Microseconds or nanoseconds | Milliseconds, in the same format (`2026-01-01T00:00:00.120Z`, no fraction when it is zero) | The clock here gives milliseconds; both versions read both |
-| Numbers and names in a guest's or plugin's event | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
+| Numbers and names in a guest's or plugin's event, in an agent the model saves, and in a case for a hook made from a rule | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
 | Reading JSON | Refuses numbers over 1,000 digits, names over 50,000 characters and strings over 20 million | Reads them | Nothing depends on it |
 | Notices about a log that can't be written | Java's wording, at times with the path twice | The system's words once | Another runtime |
 | Browser view: an error in the host's own code | The connection ends | `500 internal error`, with the same headers | A browser shows it better than a dropped connection |
@@ -104,3 +104,19 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `api.code` actions: the diagnostics of one action; the lines when a name has many symbols in a file | All of them | The first 100; the first 20 and how many more | Neither the model nor one thread has use for a million |
 | `api.code`: a language server that doesn't take the text after an edit of its command within `request` | The command waits for ever | The edit stays applied, and the command's later ones are refused | They would be made for the text before, and garble the file |
 | `api.code`: a language server that sends another edit of the same file before it has the text that the one before left, without a version | Applied to the new text, whatever it was made for | Refused, and `code.refused` says so. With the right version, or for other files, it is applied | It would garble the file without a word |
+| Skills, functions, commands, agents and mounts asked for with a request over 1 MB | The message for the field that is too large | "the request is larger than 1 MB" | One thread; nothing that large can be saved |
+| Text with half a surrogate pair, saved as a skill, function, command or agent | An error after the user's yes; at times with some files written | Refused before the question: `"body" isn't valid Unicode text` | No file can hold it |
+| A session's saved state whose conversation has half a surrogate pair | Can't be written, so the session can't be resumed | Written with `?` in its place | A model's reply may end inside a pair |
+| `agent.json` over 256 KB; a folder of functions, skills, commands, plugins or agents with over 10,000 entries | Read | Doesn't load; but for a folder of agents, an error says why | One thread; the folder may be a stranger's |
+| A folder of commands or plugins that can't be listed | Nothing is said | An error says why | As for functions and skills |
+| A question about deleting or replacing a file over 256 KB | Its whole text | Its size | One thread |
+| Functions and skills: a dangling link or an unreadable file in the folder | No later change in the folder is seen | It is seen | The original's stamp of the folder fails then |
+| Functions, skills and agents: a file changed to one of the same size and time | Isn't seen | It is | More is compared: which file it is and its last change of any kind |
+| A project's extension or instruction file, or a mentioned file, swapped for a link between the check and the reading | Read through the link | Refused | Security: what is read is at the path that was checked |
+| `@` mentions: over 1,000 different ones, one over 4,096 characters, or over 20 punctuation marks at a path's end | All are looked at, and each shorter form | The first 1,000; "File name too long"; 20 marks | One thread; a paste may have a million |
+| A mentioned folder with over 10,000 entries | Counted exactly | "… and over N more" | One thread |
+| Tab completion after `@` in a folder with over 200 matches | 200 as the disk gives them | The first 200 by name | It is the same each time |
+| A plan the user approves after changing the mode while the question waited | The mode from before plan mode | The mode the user chose | It could be a looser one |
+| A mount added while someone else changes the settings file | Their change is lost | The mount lasts the session, and says that the file changed | It is the user's file |
+| `/checks`: a check's answer whose exit code isn't a number | Read as one where it looks like one | The check failed | Only the engine's own code writes it |
+| Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |

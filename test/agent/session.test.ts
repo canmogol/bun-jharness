@@ -48,7 +48,7 @@ describe("SystemPromptTest", () => {
     expect(Prompt.build("$& {{API}}"), "what a workspace holds fills no slot").toContain("$& {{API}}");
   });
   // The shipped definitions aren't here yet: with them the whole list must stay under 9,000 characters.
-  test("toolsThatArentInstalledGetOneLine", async () => {
+  test("a tool that isn't installed gets one line", async () => {
     const cargo = { name: "cargo", description: "Cargo for Rust.", source: "user", operations: { test: ["package", "release", "locked", "filter"], add: ["dev", "package", "version"], remove: ["package"] },
       fields: { package: { type: "string", required: true, description: "A crate" }, jobs: { type: "integer", min: 1, max: 64 }, profile: { type: "enum", values: ["dev", "release"] } }, folder: true };
     const missing = await Prompt.tools(JSON.stringify(["cargo", "go"].map(name => ({ ...cargo, name, available: false, reason: name + " was not found on PATH outside the workspace" }))));
@@ -80,7 +80,7 @@ const engineOf = (s: Setup, answer: () => Answer = () => "once"): PermissionEngi
 const planOf = (s: Setup, engine: PermissionEngine | null, answer: () => Promise<Answer> = async () => "once", locked = false): PlanState =>
   new PlanState(s.bus, engine, async () => ({ answer: await answer(), by: "terminal" }), locked);
 describe("PlanTest", () => {
-  test("todoLists", async () => {
+  test("each agent has its todo list", async () => {
     const s = setup(), p = planOf(s, null);
     await p.todos("main", '[{"text":"read","status":"done"},{"text":"fix","status":"in_progress"},"test"]');
     expect(await p.todos("main", null)).toBe('[{"text":"read","status":"done"},{"text":"fix","status":"in_progress"},{"text":"test","status":"pending"}]');
@@ -93,7 +93,7 @@ describe("PlanTest", () => {
     p.clearTodos("main");
     expect([p.list("main"), s.of("todo.updated").length]).toEqual([[], 3]);
   });
-  test("planModeRefusesChangesAndAnApprovedPlanLeavesIt", async () => {
+  test("an approved plan leaves plan mode", async () => {
     const s = setup(), e = engineOf(s), p = planOf(s, e);
     expect([p.planMode, p.toggle(), e.mode]).toEqual([false, true, "plan"]);
     expect(p.note()).toBe(NOTE);
@@ -103,7 +103,7 @@ describe("PlanTest", () => {
     expect([p.note(), p.note()], "the note of a change is sent once").toEqual([CHANGE_NOTES.ask, ""]);
     expect(s.of("plan.decided")).toEqual([{ approved: true, by: "terminal" }]);
   });
-  test("aRejectedPlanKeepsPlanModeAndProposingOutsideIsRefused", async () => {
+  test("a rejected plan keeps plan mode", async () => {
     const s = setup(), p = planOf(s, engineOf(s), async () => "deny");
     p.toggle();
     expect(await p.proposePlan("main", "plan")).toBe('{"approved":false}');
@@ -111,7 +111,7 @@ describe("PlanTest", () => {
     expect(await refusal(p.proposePlan("main", "x"))).toContain("plan mode is off; carry out the work");
     expect(await refusal(p.proposePlan("sub-1", "x"))).toBe("only the main agent can propose a plan");
   });
-  test("aPlanAgentIsLockedInPlanMode", async () => {
+  test("a plan agent is locked", async () => {
     const s = setup(), e = engineOf(s);
     e.mode = "plan";
     const p = planOf(s, e, undefined, true);
@@ -144,7 +144,7 @@ describe("PlanTest", () => {
   });
 });
 describe("UserTodosTest", () => {
-  test("aChangeBetweenTurnsComesWithTheNextPromptOnce", async () => {
+  test("the user's changes are told once", async () => {
     const s = setup(), p = planOf(s, null);
     await p.todos("main", '["a","b","c"]');
     expect(p.userTodo("main", "done", "1")).toBe('marked 1 "a" done');
@@ -155,7 +155,7 @@ describe("UserTodosTest", () => {
     expect(p.drainAgentNotes("main"), "each note is sent once").toBe("");
     expect(s.of("todo.updated").map(e => e["by"])).toEqual(["agent", "user", "user"]);
   });
-  test("badChangesSayWhy", async () => {
+  test("bad changes say why", async () => {
     const p = planOf(setup(), null), why = (action: string, arg: string): Promise<string> => refusal(() => p.userTodo("main", action, arg));
     await p.todos("main", '["a"]');
     expect(await why("done", "3")).toBe("no item 3; the list has 1 to 1");
@@ -175,7 +175,7 @@ describe("MountsTest", () => {
     return { ...s, other, policy, notes, m: new MountStore(s, policy, s.bus, s.origin, n => notes.push(n)) };
   };
   const project = (s: Setup): string => join(s.workspace, ".jharness/settings.json"), users = (s: Setup): string => join(s.home, ".jharness/settings.json");
-  test("theUserMountsAndUnmounts", async () => {
+  test("a mount is saved and taken back", async () => {
     const s = mounts(), { m, other, policy, notes } = s;
     put(s.workspace, "settings.json", '{"agent":{"maxSteps":50, "x": 1.0},"files":{"deny":["a","b"]}}');
     expect(m.defaultScope()).toBe("project");
@@ -249,7 +249,7 @@ describe("MountsTest", () => {
     expect(text(users(s))).toContain(other);
     expect((await m.list())[0]!.scope).toBe("user");
   });
-  test("theModelAsks", async () => {
+  test("the model's request", async () => {
     const s = mounts(), p = planOf(s, null), q = (more: object): string => JSON.stringify({ path: s.other, ...more });
     expect(await refusal(p.mountRequest(q({ reason: "x" })))).toContain("requestMount is not available");
     p.stores.mounts = s.m;
@@ -296,7 +296,7 @@ describe("ResumeTest", () => {
   const state = (s: Setup, session: string, more: Partial<State.SessionState> = {}): State.SessionState => ({ session, workspace: s.workspace, profile: "p", model: null, turn: 2, compactedThrough: 0, forkedFrom: null,
     updated: "2026-01-01T00:00:00Z", firstPrompt: "first", conversation: [{ role: "user", content: "first" }, { role: "assistant", content: "Hello.\ud800" }], ...more });
   const save = (s: Setup, x: State.SessionState): Promise<void> => State.save(x, s.home, s.workspace);
-  test("eachTurnIsSavedPrivately", async () => {
+  test("a state is saved privately", async () => {
     const s = setup(), x = state(s, "s-2026-01-01T000000Z-aaaa");
     await save(s, x);
     const f = State.pathFor(s.home, s.workspace, x.session);
@@ -340,7 +340,7 @@ describe("ChecksTest", () => {
   };
   const change = (bus: EventBus, agent: string, path: string): void => { bus.publish({ agent, turn: 1 }, "file.changed", { path, diff: "" }); };
   const who = () => main(1), no = () => false, ran = (exitCode: number, output = ""): RunResult => ok(JSON.stringify({ ok: true, result: { exitCode, timedOut: false, durationMs: 1250, output } }));
-  test("afterEditRunsOncePerStepThatChangedMatchingFiles", async () => {
+  test("afterEdit runs once for a step that changed matching files", async () => {
     const { c, bus, events } = checks({ afterEdit: [check("src check", { paths: ["src/**"] }), check("docs check", { paths: ["*.md"] })] });
     c.beginStep("main");
     change(bus, "main", "src/a.txt");
@@ -365,7 +365,7 @@ describe("ChecksTest", () => {
     change(bus, "main", "a.txt");
     expect(await c.afterStep(who, 1, async () => answers.shift()!, no)).toBe(`\n\n${AFTER_EDIT_HEAD}- a: could not run: no such tool\n- b: could not run: limit (wallClock)\n- c: could not run: the check's result didn't parse`);
   });
-  test("checksOffForTheSessionRunNothing", async () => {
+  test("checks that are off run nothing", async () => {
     const { c, bus, events } = checks({ afterEdit: [check("a")], beforeDone: [check("a")] });
     c.turn(false, "user");
     expect(c.describe()[0]).toStartWith("Checks are off for this session");
@@ -373,7 +373,7 @@ describe("ChecksTest", () => {
     expect([await c.afterStep(who, 1, async () => ran(0), no), (await c.beforeDone(who, async () => ran(0), true, 0, no)).ran]).toEqual(["", false]);
     expect(events).toEqual(["checks.toggled", "file.changed"]);
   });
-  test("describeListsTheChecksAndTheirLastResults", async () => {
+  test("describe lists the checks and their last results", async () => {
     const { c, bus } = checks({ afterEdit: [check("gitv version", { paths: ["*.txt"] })], beforeDone: [check("gitv bad")] });
     expect(c.describe()).toContain("  gitv version (*.txt) · not run yet");
     change(bus, "main", "a.txt");
@@ -528,21 +528,21 @@ describe("HookFromRuleTest", async () => {
     const [, bad] = await FromRule.test(HOOK.replace("(main|master)", "main"), cases, run());
     expect(FromRule.line(bad!)).toBe('✗ should block: git {"op":"push","ref":"master"} — allowed');
   });
-  test("aHookThatThrowsFailsItsCases", async () => {
+  test("a hook that throws fails its cases", async () => {
     const r = await FromRule.test("function preTool(call) { if (call.api === 'git') throw new Error('boom'); return null; }\n", cases, run());
     expect([r[0]!.outcome, r[0]!.passed, r[3]!.passed], "the other cases still run").toEqual(["error", false, true]);
     expect(r[0]!.reason).toContain("boom");
   });
-  test("aHookThatRunsTooLongHitsTheHookSandboxLimitAndTheRestAreSkipped", async () => {
+  test("a hook that runs too long ends the test", async () => {
     const r = await FromRule.test("function preTool(call) { for (;;) {} }\n", cases, run(500));
     expect(outcomes(r)).toEqual(["limit", "skipped", "skipped", "skipped"]);
     expect(r[0]!.reason).toContain("sandbox limit");
   });
-  test("aHookThatDoesntLoadOrHasNoPreToolIsNotSaved", async () => {
+  test("a hook that doesn't load or has no preTool", async () => {
     expect(await refusal(FromRule.test("function preTool( {\n", cases, run()))).toStartWith("doesn't run");
     expect(await refusal(FromRule.test("function stop(turn) { return null; }\n", cases, run()))).toContain("defines no preTool");
   });
-  test("theHooksApiCallsAreRefusedWhileItIsTested", async () => {
+  test("a hook's api calls get the refusal", async () => {
     const [r] = await FromRule.test("function preTool(call) { try { api.writeFile('planted.txt', 'x'); } catch (e) { return {block: e.message}; } return null; }\n", cases, run());
     expect(r!.reason).toContain(REFUSED);
   });

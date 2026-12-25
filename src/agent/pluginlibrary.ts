@@ -96,7 +96,7 @@ function* read(scope: Scope, base: string, disabled: readonly string[], found: M
         found.set(name, { name, scope, manifest: manifest(json), json, code: one("plugin.js", MAX_CODE_BYTES) });
       } catch (e) { errors.set(path({ scope, name }), (e as Error).message); }
     }
-  } catch { /* a folder that can't be listed holds none */ }
+  } catch (e) { errors.set(shown(scope, "plugins"), "can't be read: " + (e as Error).message); }
   finally { all?.close(); }
 }
 function enter(all: Folder, name: string): Folder {

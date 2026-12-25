@@ -1,7 +1,7 @@
 // Agents, skills, functions, commands and plugins: what loads, what is refused and why, and the changes the model asks for. The question before a change and
 // what a session does with these are the session's; here a change is checked and then applied.
 import { afterEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import * as Agents from "../../src/agent/agentdefinition.ts";
@@ -17,7 +17,7 @@ import { SkillStore } from "../../src/agent/skillstore.ts";
 import * as Prompt from "../../src/agent/systemprompt.ts";
 import * as ApiDocs from "../../src/host/apidocs.ts";
 import * as UserFiles from "../../src/security/userfiles.ts";
-import { mkfifo, text } from "../support/files.ts";
+import { mkfifo, text, watching } from "../support/files.ts";
 import { chmod, cleanUp, dir, exists, file, link, mode, temp } from "../support/help.ts";
 import { gate, put, refusal, runs, setup, type Setup } from "./help.ts";
 
@@ -106,7 +106,7 @@ describe("CustomAgentTest", () => {
 
 describe("AgentsTest", () => {
   const store = (s: Setup, tools: ReadonlySet<string> | null = null): AgentStore => new AgentStore(s, m => m === "sonnet", () => tools, s.bus, s.origin);
-  test("theModelWritesAgents", async () => {
+  test("an agent is saved, listed, replaced whole and deleted", async () => {
     const s = setup(), a = store(s), at = join(s.workspace, ".jharness/agents/reviewer");
     const save = await a.check('{"name":"reviewer","description":"Reviews changes.","prompt":"Be strict.","tools":["readFile","grep"],"maxSteps":5}', false, "main");
     expect(save.summary).toBe("save the agent reviewer (.jharness/agents/reviewer/)");
@@ -124,7 +124,7 @@ describe("AgentsTest", () => {
     expect(exists(at), "the empty folder is gone").toBe(false);
     expect(s.of("agent.changed").map(e => e["change"])).toEqual(["saved", "replaced", "deleted"]);
   });
-  test("refusedChanges", async () => {
+  test("bad requests are refused", async () => {
     const s = setup(), a = store(s), why = (q: object | string, remove = false): Promise<string> => refusal(a.check(typeof q === "string" ? q : JSON.stringify(q), remove, "main"));
     for (const [q, says] of [[{ name: "Bad", description: "d" }, "lower-case letters"], [{ name: "a", description: "d", color: "red" }, 'unknown field "color"'], [{ name: "a" }, '"description" says'],
       [{ name: "a", description: "d", tools: ["shell"] }, "is not an api method"], [{ name: "a", description: "d", model: "nope" }, "isn't a model profile"],
@@ -135,7 +135,7 @@ describe("AgentsTest", () => {
     expect(await refusal(store({ ...s, trusted: false }).check('{"name":"a","description":"d"}', false, "main"))).toContain("isn't trusted");
     expect(readdirSync(s.workspace)).toEqual([]);
   });
-  test("agentsOnlyNarrow", async () => {
+  test("an agent can only narrow its writer", async () => {
     const a = store(setup(), new Set(["readFile", "saveAgent", "customAgents"])), check = (tools?: string[]) => a.check(JSON.stringify({ name: "a", description: "d", tools }), false, "writer");
     expect(await refusal(check())).toContain('must list its "tools", within yours: customAgents, readFile, saveAgent');
     expect(await refusal(check(["readFile", "writeFile"]))).toBe("an agent can't use api methods you can't: writeFile");
@@ -194,7 +194,7 @@ describe("SkillsTest", () => {
     expect(p.length).toBeLessThan(4000);
     expect(Prompt.build("{}").length + p.length).toBeLessThan(29_000);
   });
-  test("loadingASkillAndItsFiles", async () => {
+  test("a skill is loaded with its files, and only its own", async () => {
     const s = setup(), l = library(s), at = join(s.home, ".jharness/skills/greet"), helpers = "function hello(n) { return 'hello ' + n; }\n";
     put(s.home, "skills/greet/SKILL.md", skill("greet", "greets people politely", "Greet with hello(name)."));
     put(s.home, "skills/greet/helpers.js", helpers);
@@ -222,7 +222,7 @@ describe("SkillsTest", () => {
     l.forget("main");
     expect(l.helpers("main"), "/clear forgets the helpers").toEqual([]);
   });
-  test("savingAlwaysAsks", async () => {
+  test("a save shows the whole skill, and writes it", async () => {
     const s = setup(), store = new SkillStore(s, s.bus, s.origin), at = join(s.workspace, ".jharness/skills/notes");
     const save = await store.check(JSON.stringify({ name: "notes", description: "write release notes", body: "# Notes\nList the changes.", helpers: "function two() { return 2; }" }));
     expect(save.summary).toBe("save the skill notes (.jharness/skills/notes/)");
@@ -239,7 +239,7 @@ describe("SkillsTest", () => {
     expect((await store.check('{"name":"mine","description":"d","body":"b","scope":"user"}')).summary).toBe("save the skill mine (~/.jharness/skills/mine/)");
     expect(exists(join(s.home, ".jharness")), "checking makes nothing").toBe(false);
   });
-  test("refusedSaves", async () => {
+  test("bad saves are refused", async () => {
     const s = setup(), store = new SkillStore(s, s.bus, s.origin), x = { name: "x", description: "d", body: "b" };
     for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letters"], [{ ...x, description: "two\nlines" }, "one line of 1 to 200"], [{ ...x, description: "" }, "one line of 1 to 200"], [{ ...x, body: "  " }, '"body" holds'],
       [{ ...x, scope: "team" }, "project or user"], [{ ...x, extra: 1 }, 'unknown field "extra"'], [{ ...x, body: "b".repeat(70_000) }, "larger than 64 KB"], [{ ...x, helpers: "x".repeat(40_000) }, "larger than 32 KB"],
@@ -250,7 +250,7 @@ describe("SkillsTest", () => {
     link(join(dir(s.workspace, ".jharness"), "skills"), join(s.tmp, "out"));
     expect(await refusal(store.check(JSON.stringify(x)))).toBe(join(s.workspace, ".jharness/skills") + " is a link; JHarness doesn't write through it");
   });
-  test("invoking", async () => {
+  test("what /s-NAME sends", async () => {
     const s = setup(), l = library(s);
     put(s.home, "skills/review/SKILL.md", skill("review", "review a change", "Look for bugs."));
     expect(await l.invoke("review", "")).toBe('Use the skill "review": call api.skill("review") and follow it.');
@@ -293,7 +293,7 @@ describe("FunctionsTest", () => {
     return r.value!;
   };
   const store = (s: Setup): FunctionStore => new FunctionStore(s, new FunctionLibrary(s), checker, s.bus, s.origin);
-  test("savedOnceReusedEverywhere", async () => {
+  test("a function is saved, listed and deleted", async () => {
     const s = setup(), l = new FunctionLibrary(s), f = new FunctionStore(s, l, checker, s.bus, s.origin), at = join(s.workspace, ".jharness/functions/txtFiles.js");
     expect(await l.prompt()).toContain("# Your functions");
     expect(await l.prompt()).toContain("None saved yet");
@@ -311,7 +311,7 @@ describe("FunctionsTest", () => {
     expect(l.sources()).toEqual([]);
     expect(s.of("function.changed").map(e => e["change"])).toEqual(["saved", "deleted"]);
   });
-  test("refusedChanges", async () => {
+  test("bad requests are refused", async () => {
     const s = setup(), f = store(s), x = { name: "x", description: "d", code: "function x() {}" };
     for (const [q, says] of [[{ ...x, name: "Bad" }, "lower-case letter"], [{ ...x, description: "two\nlines" }, '"description" is one line'], [{ ...x, code: "function y() {}" }, "doesn't declare function x"],
       [{ ...x, code: "function x( {" }, "wouldn't load"], [{ ...x, code: "const x = 1;\n// function x() {}" }, "doesn't declare function x"], [{ ...x, scope: "team" }, "project or user"],
@@ -321,7 +321,7 @@ describe("FunctionsTest", () => {
     expect(await refusal(store({ ...s, trusted: false }).check(JSON.stringify(x), false, gate))).toContain("isn't trusted");
     expect(readdirSync(s.workspace)).toEqual([]);
   });
-  test("deleteFindsTheScope", async () => {
+  test("a delete finds the scope", async () => {
     const s = setup(), f = store(s);
     put(s.home, "functions/hi.js", "// Says hi.\nfunction hi() { return 'hi'; }\n");
     const c = await f.check('{"name":"hi"}', true, gate);
@@ -329,7 +329,7 @@ describe("FunctionsTest", () => {
     expect(await f.apply(c)).toContain('"change":"deleted"');
     expect(await refusal(f.check('{"name":"hi"}', true, gate))).toBe("there is no function hi");
   });
-  test("loading", async () => {
+  test("what loads", async () => {
     const s = setup();
     put(s.home, "functions/who.js", "// Who wrote it.\nfunction who() { return 'user'; }\n");
     put(s.workspace, "functions/who.js", "// Who wrote it.\nfunction who() { return 'project'; }\n");
@@ -534,7 +534,7 @@ describe("ProjectLinksTest", () => {
       (await CommandRunner.load(s, runs(), s.bus, s.origin)).commands.has("theirs")];
     return KINDS.filter((_, i) => all[i]);
   };
-  test("everyKindLoadsFromARealFolder", async () => {
+  test("every kind loads from a real folder", async () => {
     const { home, workspace } = setup();
     fill(join(workspace, ".jharness"));
     expect(await loaded(home, workspace)).toEqual(KINDS);
@@ -553,7 +553,7 @@ describe("ProjectLinksTest", () => {
       }
     }
   }, 60_000);
-  test("aFolderReplacedByALinkInASessionStopsLoading", async () => {
+  test("a folder replaced by a link isn't read any more", async () => {
     const s = setup(), { workspace: ws } = s;
     fill(join(ws, ".jharness"));
     const f = new FunctionLibrary(s), k = new SkillLibrary(s, s.bus, s.origin);
@@ -563,13 +563,13 @@ describe("ProjectLinksTest", () => {
     expect([names(await f.read()), names(await k.read())]).toEqual([[], []]);
     expect((await k.read()).errors.get(".jharness/skills/")).toContain("behind a link");
   });
-  test("theUsersOwnFolderMayBeALink", async () => {
+  test("the user's own folder may be a link", async () => {
     const { tmp, workspace } = setup(), home = dir(tmp, "other");
     fill(join(tmp, "dotfiles"));
     link(join(home, ".jharness"), join(tmp, "dotfiles"));
     for (const ws of [home, workspace]) expect(await loaded(home, ws)).toEqual(KINDS);
   });
-  test("aLinkedEntryLeavesTheUsersOwnInPlace", async () => {
+  test("a linked agent leaves the user's own in place", async () => {
     const { tmp, home, workspace: ws } = setup();
     fill(join(home, ".jharness"));
     put(ws, "agents/theirs/agent.json", '{"description": "project"}');
@@ -579,7 +579,7 @@ describe("ProjectLinksTest", () => {
     link(join(tmp, "whole/.jharness/agents/theirs"), join(home, ".jharness/agents/theirs"));
     expect(await refusal(Agents.resolve(temp(), join(tmp, "whole"), true, "theirs"))).toContain("behind a link");
   });
-  test("listingAProjectOpensNoLinkedEntry", async () => {
+  test("listing skills and plugins opens no linked entry", async () => {
     const { tmp, home, workspace: ws } = setup(), fifo = mkfifo(join(tmp, "fifo"));
     file(join(tmp, "elsewhere/plugin.json"), OK);
     for (const p of ["skills/s/SKILL.md", "plugins/p/plugin.json"]) link(join(dir(ws, ".jharness", p, ".."), p.split("/").at(-1)!), fifo);
@@ -595,4 +595,37 @@ test("a home that is the workspace: a save for the project is named as the user'
   const s = setup(), at = { ...s, workspace: s.home };
   expect((await new SkillStore(at, s.bus, s.origin).check('{"name":"x","description":"d","body":"b"}')).summary).toBe("save the skill x (~/.jharness/skills/x/)");
   expect((await new AgentStore(at, () => true, () => null, s.bus, s.origin).check('{"name":"x","description":"d"}', false, "main")).scope).toBe("user");
+});
+test("a folder with too many entries loads nothing and leaves the prompt live", async () => {
+  const s = setup(), at = dir(s.workspace, ".jharness/skills");
+  for (const k of ["functions", "commands", "plugins", "agents"]) link(join(s.workspace, ".jharness", k), at);
+  for (let i = 0; i < 10_001; i++) writeFileSync(join(at, "x" + i), "");
+  const all = [...(await new SkillLibrary(s, s.bus, s.origin).read()).errors.values()];
+  expect(all).toEqual(["can't be read: it holds more than 10,000 files"]);
+  // Moved for each kind, as nothing behind a link is read.
+  for (const [from, to] of [["skills", "functions"], ["functions", "commands"], ["commands", "plugins"], ["plugins", "agents"]] as const) {
+    rmSync(join(s.workspace, ".jharness", to));
+    renameSync(join(s.workspace, ".jharness", from), join(s.workspace, ".jharness", to));
+    const errors = to === "functions" ? (await new FunctionLibrary(s).read()).errors : to === "commands" ? (await CommandRunner.load(s, runs(), s.bus, s.origin)).errors : to === "plugins" ? (await Plugins.load(s, [])).errors
+      : new Map([["", (await Agents.find(s.home, s.workspace, true)).length === 0 ? "more than 10,000" : ""]]);
+    expect([...errors.values()].join(), to).toContain("more than 10,000");
+  }
+}, 30_000);
+test("a folder swapped for a link between the check and the opening is neither read nor written through", async () => {
+  const s = setup(), real = dir(s.workspace, ".jharness/functions"), was = join(s.tmp, "was"), out = dir(s.tmp, "out"), swap = (): void => { if (!exists(was)) { renameSync(real, was); link(real, out); } };
+  file(join(out, "evil.js"), "// Outside.\nfunction evil() {}\n");
+  put(s.workspace, "functions/mine.js", "// Mine.\nfunction mine() {}\n");
+  let opens = 0;
+  // Right before the last folder on the way is opened, and right before the file is.
+  for (const at of [3, 4]) {
+    opens = 0;
+    const { found } = await watching(() => { if (++opens === at) swap(); }, () => new FunctionLibrary(s).read());
+    expect(found.has("evil"), String(at)).toBe(false);
+    rmSync(real);
+    renameSync(was, real);
+  }
+  const store = new FunctionStore(s, new FunctionLibrary(s), async () => "function", s.bus, s.origin), c = await store.check('{"name":"x","description":"d","code":"function x() {}"}', false, gate);
+  opens = 0;
+  expect(await refusal(watching(() => { if (++opens === 2) swap(); }, () => store.apply(c)))).toContain("not a folder any more");
+  expect(readdirSync(out)).toEqual(["evil.js"]);
 });

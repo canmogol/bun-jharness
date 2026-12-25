@@ -63,7 +63,11 @@ export class CommandRunner {
     let files: { name: string; text: string | Error }[];
     // All of a folder at once: running the scripts takes long, and what was looked at first and last would be from different times.
     try { files = await this.#texts(source, base, at, signal); }
-    catch { signal?.throwIfAborted(); return; }
+    catch (e) {
+      signal?.throwIfAborted();
+      this.#errors.set(shown(source, "commands"), "can't be read: " + (e as Error).message);
+      return;
+    }
     for (const { name: fn, text: t } of files) {
       signal?.throwIfAborted();
       const kind = fn.endsWith(".md") ? "md" : "js", name = fn.slice(0, -3);
