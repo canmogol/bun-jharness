@@ -313,16 +313,17 @@ export class LspServer {
    * too, or that an agent uses by now.
    */
   async giveBack(borrowed: ReadonlySet<string>): Promise<void> {
-    for (const f of borrowed) {
-      const back = this.#sending.run(async () => {
+    // After what is still on its way for the request: a file may be added to the set only then.
+    const back = this.#sending.run(async () => {
+      for (const f of borrowed) {
         const by = this.#borrowers.get(f), c = this.#conn;
-        if (!by?.delete(borrowed) || by.size > 0) return;
+        if (!by?.delete(borrowed) || by.size > 0) continue;
         this.#borrowers.delete(f);
         if (c && this.#docs.get(f)?.kept === false) await this.#give(c, f, null);
-      });
-      // It ended, and so did its open files; or it reads nothing now, and the rest goes on without the caller.
-      try { await waiting(back, this.config.edits.request); } catch { /* as said */ }
-    }
+      }
+    });
+    // It ended, and so did its open files; or it reads nothing now, and the rest goes on without the caller.
+    try { await waiting(back, this.config.edits.request); } catch { /* as said */ }
   }
   /**
    * Spec 225: whether a file the server doesn't have open changed on disk since the server started or was last told so here, so that it

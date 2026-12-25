@@ -5,6 +5,7 @@ import { parse, write, type Fields } from "../../src/events/json.ts";
 import { uri } from "../../src/lsp/documents.ts";
 import { readMessage } from "../../src/lsp/lspconnection.ts";
 import { LspServer } from "../../src/lsp/lspserver.ts";
+import { Cancel } from "../../src/process/cancel.ts";
 import type { Live } from "../../src/process/runner.ts";
 import { Input } from "../../src/process/serverpipe.ts";
 import { cleanUp, file, temp } from "../support/help.ts";
@@ -116,6 +117,25 @@ describe("a hostile language server", () => {
     expect(performance.now() - t0).toBeLessThan(6000);
     void sent; // it goes with the process, which this one doesn't have
   }, 20_000);
+
+  test("a file that reaches it only after the request gave up is closed again", async () => {
+    let reading = true;
+    const { s, ws } = await started(() => {}, { reads: () => reading }), a = file(join(ws, "a.fake"), "text\n"), borrowed = new Set<string>(), esc = new AbortController();
+    let go = (): void => {};
+    const held = new Promise<void>(r => { go = r; });
+    s.live!.stdin.write = async () => { if (!reading) await held; };
+    reading = false;
+    const borrow = Cancel.by(esc.signal, () => failure(() => s.borrow(a, borrowed)));
+    await Bun.sleep(50);
+    esc.abort();
+    expect((await borrow).message).toBe("interrupted");
+    const back = s.giveBack(borrowed);
+    go();
+    await back;
+    expect(s.sent(a)).toBeNull();
+    expect((await Cancel.by(esc.signal, () => failure(() => s.ensureSynced(a)))).message, "nor is a call that was cancelled before").toBe("interrupted");
+    await s.stop();
+  });
 
   test("one that is killed over a limit says so once", async () => {
     const { s, ended, say } = await started(() => {});

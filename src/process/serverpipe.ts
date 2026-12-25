@@ -82,10 +82,13 @@ export class Input {
 export const withoutCr = (b: Buffer): Buffer => b.at(-1) === 13 ? b.subarray(0, -1) : b;
 
 /** What `p` gives, unless `ms` pass first (a TimedOut) or the call is cancelled (a Cancelled). */
-export const waiting = <T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> => limited(ms, signal, cut => new Promise((done, failed) => {
-  p.then(done, failed);
-  cut.addEventListener("abort", () => failed(cut.reason), { once: true });
-}));
+export function waiting<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  p.catch(() => {}); // for a call that was cancelled before it waits
+  return limited(ms, signal, cut => new Promise((done, failed) => {
+    p.then(done, failed);
+    cut.addEventListener("abort", () => failed(cut.reason), { once: true });
+  }));
+}
 
 /** Where messages go: a process's stdin. */
 export interface Sink { write(data: Uint8Array): Promise<void>; end(): Promise<void> }
