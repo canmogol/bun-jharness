@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BUILD_FOLDERS, BUILT_IN, DenyList, IGNORE_CASE, isBuildFolder } from "../../src/security/denylist.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
-import { GlobError } from "../../src/events/glob.ts";
+import { canonical, glob, GlobError } from "../../src/events/glob.ts";
 import * as P from "../../src/events/paths.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { all, dir, file, Gen, link, MAC, none, refused, temp } from "../support/help.ts";
@@ -371,5 +371,22 @@ describe("new here", () => {
     dir(t, "real/target");
     link(t + "/lnk", "real");
     expect([isBuildFolder(t, "real/target"), isBuildFolder(t, "lnk/target"), isBuildFolder(t, "/real/target")]).toEqual([true, false, false]);
+  });
+});
+
+describe("the globs' own matcher", () => {
+  test("folds case as the patterns that ignore it do", () => {
+    const cased: string[] = [];
+    for (let c = 0; c < 0x20000; c++) { const s = String.fromCodePoint(c); if (/\p{Changes_When_Casemapped}/u.test(s)) cased.push(s); }
+    const text = cased.join(""), forms = Map.groupBy(cased, canonical);
+    for (const c of cased) expect(text.match(new RegExp(`\\u{${c.codePointAt(0)!.toString(16)}}`, "giu"))!.join(""), c).toBe(forms.get(canonical(c))!.join(""));
+  }, 30_000);
+  test("reads runs, classes and groups", () => {
+    for (const [g, yes, no] of [
+      ["a**b*c", ["abc", "a/b/bxc"], ["a/b/c/", "ab/c", "xabc"]], ["{*.pem,,a/**}x", ["x", "k.pemx", "a/x", "a/b/x"], ["pemx", "k/.pemx", "ax"]],
+      ["[!a-c]?", ["d😀", "😀d"], ["ax", "/x", "d", "d/"]], ["[a-]*", ["a", "-", "-x"], ["b", "a/"]], ["*a*a*b", ["aab", "xaxaxb"], ["ab", "a/ab"]], ["**", ["", "a/b\n"], []], ["\ude00", [], ["😀"]], ["*\ude00", [], ["😀"]],
+    ] as const) { const m = glob(g); for (const s of yes) expect(m(s), `${g} ${s}`).toBe(true); for (const s of no) expect(m(s), `${g} ${s}`).toBe(false); }
+    const m = glob("[\u2100-\u2130]\u00c9[!s]", true);
+    expect(["k\u00e9x", "K\u00c9X", "\u212a\u00e9x", "k\u00e9\u017f", "j\u00e9x"].map(m)).toEqual([true, true, true, false, false]);
   });
 });
