@@ -1,5 +1,5 @@
 // What a hostile page, server, project or client may cost: bounded memory, a loop that keeps turning, and an end.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, type Server } from "node:net";
 import { DEFAULTS } from "../../src/config/httpsettings.ts";
 import * as Timeouts from "../../src/config/timeouts.ts";
@@ -14,7 +14,9 @@ import { decide, parse } from "../../src/net/networkrules.ts";
 import { pageText } from "../../src/net/pagetext.ts";
 import { redact } from "../../src/net/reviewsummary.ts";
 import { until } from "../support/until.ts";
-import { auth, Client as Raw, later, listen, requestOf, start, type Started } from "./help.ts";
+import { auth, Client as Raw, later, listen, requestOf, start, type Started, closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 const M = 1 << 20;
 /** The error a call ends in. */
@@ -84,9 +86,10 @@ describe("pages", () => {
 describe("answers", () => {
   /** A server in a process of its own, as one that floods would hold up this one too: `head` once, then `unit` for ever. */
   async function flood(head: string, unit: string): Promise<void> {
-    const code = `const s = require("node:net").createServer(s => { s.on("error", () => {}); s.once("data", () => { s.write(${JSON.stringify(head)}); const b = Buffer.from(${JSON.stringify(unit)}.repeat(20000)); const go = () => { while (s.write(b)); s.once("drain", go); }; go(); }); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`;
-    const p = Bun.spawn([process.execPath, "-e", code], { env: { PATH: process.env["PATH"]! }, stdout: "pipe" });
-    later(() => p.kill());
+    // It ends with its input, too, should this program be ended before the test is.
+    const code = `process.stdin.on("end", () => process.exit()).resume(); const s = require("node:net").createServer(s => { s.on("error", () => {}); s.once("data", () => { s.write(${JSON.stringify(head)}); const b = Buffer.from(${JSON.stringify(unit)}.repeat(20000)); const go = () => { while (s.write(b)); s.once("drain", go); }; go(); }); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`;
+    const p = Bun.spawn([process.execPath, "-e", code], { env: { PATH: process.env["PATH"]! }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    later(() => { p.kill(); return p.exited; });
     const { value } = await p.stdout.getReader().read(), port = Number(new TextDecoder().decode(value));
     Client.useProxy({ host: "127.0.0.1", port }, { user: "u", password: "p" });
     later(() => Client.stopProxy({ host: "127.0.0.1", port }));

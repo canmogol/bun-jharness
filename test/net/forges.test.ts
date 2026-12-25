@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as Credentials from "../../src/config/gitcredentials.ts";
 import { KINDS } from "../../src/config/gitsettings.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -18,7 +18,9 @@ import * as Contracts from "../support/contracts.ts";
 import { JsonSchema } from "../support/jsonschema.ts";
 import * as H from "./forgehelp.ts";
 import { FakeForge, pick, proposal, refusal } from "./forgehelp.ts";
-import { later, listen, requestOf } from "./help.ts";
+import { later, listen, requestOf, closeAll } from "./help.ts";
+
+afterEach(closeAll);
 
 const { GITLAB } = GitLab, { BITBUCKET_CLOUD } = Cloud, { BITBUCKET_DATA_CENTER } = Dc;
 const BUILT_IN = forges(), of = (url: string, all: Forges = BUILT_IN): ReturnType<typeof find> => find(all, parse(url));

@@ -1,5 +1,4 @@
 import { createServer, connect as dial, type Server, type Socket } from "node:net";
-import { afterEach } from "bun:test";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
 import { literal } from "../../src/net/address.ts";
@@ -9,9 +8,10 @@ import type { Answer, Prompter } from "../../src/security/permissions.ts";
 import { file, temp } from "../support/help.ts";
 
 const closing: (() => unknown)[] = [];
-/** Runs `f` after the test. */
+/** Runs `f` after the test, in a file that has `afterEach(closeAll)`. */
 export const later = (f: () => unknown): void => { closing.push(f); };
-afterEach(async () => { for (const f of closing.splice(0).reverse()) await f(); });
+/** For each test file's afterEach: a hook made in a file that is only imported holds for the first test file alone. */
+export const closeAll = async (): Promise<void> => { for (const f of closing.splice(0).reverse()) await f(); };
 
 /** upstream.test, echo.test and site.test are this machine; bad.test is nothing; every other name has a public address. */
 export const resolve: NonNullable<Options["resolve"]> = async host => {
