@@ -45,7 +45,7 @@ bun check && bun test ./test
 
 ## Work
 
-- One branch for each part, based on `port`. The lead session merges reviewed parts into `port`; only the owner merges into `master`. Don't open pull requests for parts, never push to `port` or `master`, and post nothing online. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
+- One branch for each part, based on `port`. The lead session merges reviewed parts into `port`, and `port` into `master` by a pull request when CI is green (the owner asked for that on 25 Dec 2026). Don't open pull requests for parts, builders never push to `port` or `master`, and nobody posts anything else online. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
 - Builders and reviewers work in worktrees of their own. A reviewer changes nothing.
 - `scripts/worktree.sh BRANCH [BASE]` makes a worktree. Commit early and often, and push the branch: work that isn't pushed is lost when a session ends.
 - Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in your report. Don't port someone else's part.
