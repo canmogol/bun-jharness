@@ -22,6 +22,15 @@ const deniedEveryWay = (d: DenyList, p: string): void => {
 /** Whether a walk that asks about each folder on the way, then the entry itself, finds one denied. */
 const walked = (d: DenyList, p: string): boolean => P.names(p).some((_, i, n) => d.deniedEntry(n.slice(0, i + 1).join("/")));
 
+// Such names come out of archives made on Windows.
+test("a name with a backslash is also read as a path", () => {
+  const d = list("secrets/**", "conf/db.yml");
+  for (const p of ["secrets\\prod.key", "secrets\\old\\a", "a\\.env", "x/a\\id_rsa", "conf\\db.yml", "a/secrets\\b"]) deniedEveryWay(d, p);
+  for (const p of ["secrets2\\a", "a\\b", "x\\conf", "\\"]) open(d, p);
+  // Not where a match gives something back, or in a list that means only what it says.
+  expect(DenyList.only(["secrets/**"]).denied("secrets\\prod.key")).toBe(false);
+});
+
 describe("DenyListUnicodeTest", () => {
   test("theFormsDiffer", () => {
     expect(nfc("données")).not.toBe(nfd("données"));
