@@ -6,7 +6,7 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "n
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
-import { now, soon, type Steps } from "../events/steps.ts";
+import { atOnce, inSlices } from "../events/slices.ts";
 import { Caller } from "../security/permissions.ts";
 import { AUTH, SERVE } from "./bridge.ts";
 import { BWRAP, bubblewrapArgs, namedUnder, writableAsGiven } from "./bubblewrap.ts";
@@ -149,7 +149,7 @@ export class ChildSandbox {
 
   /** The argv that runs `argv` inside the sandbox, with `cwd` as its working folder; every bind by path. */
   wrap(argv: readonly string[], cwd: string, g: Grants = NO_GRANTS, env: Env = {}): readonly string[] {
-    return now(this.#launch(argv, cwd, g, env, null, false)).argv;
+    return atOnce(this.#launch(argv, cwd, g, env, null, false)).argv;
   }
   /**
    * Spec 201: what ProcessRunner starts. The argv as `wrap` gives it, but on Linux the paths the run reads back (reads,
@@ -159,10 +159,10 @@ export class ChildSandbox {
    * @param beforeOpen runs before each of those opens (a test hook)
    */
   async prepare(argv: readonly string[], cwd: string, g: Grants, env: Env, beforeOpen: () => void = () => {}): Promise<Launch> {
-    if (this.mechanism !== "bubblewrap") return soon(this.#launch(argv, cwd, g, env, null, false));
+    if (this.mechanism !== "bubblewrap") return inSlices(this.#launch(argv, cwd, g, env, null, false));
     const why = await descriptorBindsUnsupported(), fds = new ReadsDescriptors(beforeOpen);
     try {
-      const launch = await soon(this.#launch(argv, cwd, g, env, fds, why === null));
+      const launch = await inSlices(this.#launch(argv, cwd, g, env, fds, why === null));
       if (fds.descriptors.length > 0 && why !== null) throw new OperationException("cannot run a program that reads back paths here: " + why);
       return launch;
     } catch (e) {
@@ -171,7 +171,7 @@ export class ChildSandbox {
     }
   }
 
-  *#launch(argv: readonly string[], cwd: string, g: Grants, env: Env, fds: ReadsDescriptors | null, byDescriptor: boolean): Steps<Launch> {
+  *#launch(argv: readonly string[], cwd: string, g: Grants, env: Env, fds: ReadsDescriptors | null, byDescriptor: boolean): Generator<void, Launch> {
     // The caller's route, taken once: the binds, the profile and the bridge all follow the caller, as the run's environment and
     // Maven settings do.
     const route = this.route(), p = this.policy, { bridge } = this.#parts;

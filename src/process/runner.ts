@@ -7,6 +7,7 @@ import { constants } from "node:os";
 import type { FileSink, Subprocess } from "bun";
 import type { EventBus, Origin } from "../events/bus.ts";
 import * as F from "../events/files.ts";
+import type { HostType } from "../events/eventtypes.ts";
 import type { Fields } from "../events/json.ts";
 import { pipe } from "../events/libc.ts";
 import * as P from "../events/paths.ts";
@@ -368,7 +369,7 @@ export class ProcessRunner {
     this.#bus = bus;
     this.#origin = origin;
   }
-  #publish(type: string, body: Fields, by = this.#origin()): void { this.#bus.publish(by, type, body); }
+  #publish(type: HostType, body: Fields, by = this.#origin()): void { this.#bus.publish(by, type, body); }
   get #wraps(): boolean { return this.sandbox.mechanism === "bubblewrap"; }
 
   /** Kills every process that runs, with its tree, and starts no other: the session is breaking off. */

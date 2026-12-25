@@ -57,10 +57,10 @@ export class TestProxy {
       }
       const url = new URL(method === "CONNECT" ? "http://" + to : to!), port = Number(url.port);
       if (port !== this.stubPort) {
-        this.#bus.publish(main, "network.blocked", { host: url.host });
+        this.#bus.publish(main, "network.blocked", { host: url.hostname, port, reason: "test" });
         return void c.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
       }
-      this.#bus.publish(main, "network.allowed", { host: url.host });
+      this.#bus.publish(main, "network.allowed", { host: url.hostname, port, reason: "test" });
       const up = connect({ host: "127.0.0.1", port });
       if (method === "CONNECT") c.write("HTTP/1.1 200 OK\r\n\r\n");
       else up.write(`${method} ${url.pathname} HTTP/1.1\r\nHost: ${url.host}\r\n\r\n`);

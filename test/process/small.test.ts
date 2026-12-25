@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { now, soon, type Steps } from "../../src/events/steps.ts";
 import { callTimeout } from "../../src/process/calltimeout.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { MAX_LOOKS, NameChecks } from "../../src/process/namechecks.ts";
@@ -41,20 +40,4 @@ test("output that may come from a keychain read, on macOS only", () => {
   for (const o of ["Can't get password from keychain: (-50, 'x')", "failed to get: -50", "A default keychain could not be found", "An unknown error occurred.", "error -25300"])
     expect([keychainMentioned("seatbelt", o), keychainMentioned("bubblewrap", o)], o).toEqual([true, false]);
   for (const o of ["x-50", "1-50", "-500", "all good"]) expect(keychainMentioned("seatbelt", o), o).toBeFalse();
-});
-
-test("work in steps gives others their turn", async () => {
-  function* work(): Steps<number> {
-    for (let i = 0; i < 10; i++) {
-      for (const end = performance.now() + 5; performance.now() < end;);
-      yield;
-    }
-    return 7;
-  }
-  expect(now(work())).toBe(7);
-  let turns = 0;
-  const other = setInterval(() => turns++, 1);
-  expect(await soon(work())).toBe(7);
-  clearInterval(other);
-  expect(turns).toBeGreaterThan(1);
 });

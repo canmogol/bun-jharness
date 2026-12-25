@@ -1,6 +1,7 @@
+import { MIN_SECRET } from "../events/redact.ts";
+
 export const MASK = "***";
-/** Shorter secrets aren't redacted (the session names them at start): a 1-character one would mask every match. */
-export const MIN_SECRET = 4;
+export { MIN_SECRET };
 
 /**
  * Spec 193 (D-225): replaces secrets in a stream of output read in pieces, before anything cuts it. Every character that belongs

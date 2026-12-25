@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { DenyList } from "../../src/security/denylist.ts";
 import { FilePolicy, type Target } from "../../src/security/filepolicy.ts";
-import { GlobError } from "../../src/security/glob.ts";
+import { GlobError } from "../../src/events/glob.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { PathError, Workspace } from "../../src/security/workspace.ts";
 import { Gen } from "../../test/support/gen.ts";

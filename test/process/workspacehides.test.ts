@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { now } from "../../src/events/steps.ts";
+import { atOnce } from "../../src/events/slices.ts";
 import { BUILD_FOLDERS, DenyList } from "../../src/security/denylist.ts";
 import { deepest, underAny } from "../../src/process/hostpaths.ts";
 import { hidden, type Hidden } from "../../src/process/hiding.ts";
@@ -109,7 +109,7 @@ describe("WorkspaceHidesTest", () => {
         if (names.includes("in")) throw new Error("Input/output error");
         return names.filter(n => n === name);
       };
-      const run = (): unknown => now(workspaceHides(policy(ws, ["denied", "back"]), ["back"], [], [], failing));
+      const run = (): unknown => atOnce(workspaceHides(policy(ws, ["denied", "back"]), ["back"], [], [], failing));
       expect(run, name).toThrow(OperationException);
       expect(run, name).toThrow(/Input\/output error.*nothing runs/);
     }

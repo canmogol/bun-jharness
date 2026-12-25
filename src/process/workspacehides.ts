@@ -8,7 +8,6 @@
 import { closeSync, constants, lstatSync, openSync, readdirSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
-import type { Steps } from "../events/steps.ts";
 import { BUILD_FOLDERS, DenyList } from "../security/denylist.ts";
 import { linkFreeBelow, realOrAbsolute, TMP, underAny } from "./hostpaths.ts";
 import { OperationException } from "./operationexception.ts";
@@ -74,7 +73,7 @@ class Walk {
 
   #relative(path: string): string { return path.slice(this.#ws === "/" ? 1 : this.#ws.length + 1); }
 
-  *run(): Steps<WorkspaceHides> {
+  *run(): Generator<void, WorkspaceHides> {
     const open: { readonly dir: string; readonly names: string[]; at: number }[] = [];
     let seen = 0;
     const enter = (dir: string): void => {
@@ -268,4 +267,4 @@ class Walk {
  */
 export const workspaceHides = (
   p: Policy, reads: readonly string[], homeHidden: readonly string[], homeBack: readonly string[], names = (dir: string): string[] => readdirSync(dir),
-): Steps<WorkspaceHides> => new Walk(p, reads, homeHidden, homeBack, names).run();
+): Generator<void, WorkspaceHides> => new Walk(p, reads, homeHidden, homeBack, names).run();

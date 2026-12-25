@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { closeSync, constants, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, constants, openSync, readdirSync, readlinkSync, readSync } from "node:fs";
 import { open } from "../../src/process/readsdescriptors.ts";
 import { Child, descendants, probe } from "../../src/process/runner.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
@@ -48,7 +48,10 @@ describe("DescriptorSpawnTest", () => {
   });
 
   test.if(LINUX)("onlyTheGivenDescriptorsReachTheChild", async () => {
-    const tmp = temp(), leak = file(tmp + "/held-open-by-jharness.txt"), held = openSync(leak, "r"), before = readdirSync("/proc/self/fd").length;
+    const tmp = temp(), leak = file(tmp + "/held-open-by-jharness.txt"), held = openSync(leak, "r");
+    /** Pipes and the test's files; Bun keeps some of its own for later. */
+    const ours = (): string[] => readdirSync("/proc/self/fd").flatMap(n => { try { return readlinkSync("/proc/self/fd/" + n); } catch { return []; } }).filter(l => l.startsWith("pipe:") || l.startsWith(tmp)).toSorted();
+    const before = ours();
     // Enough that some are numbered below 3 + their count, so the start moves them before the copies.
     const dirs = Array.from({ length: 40 }, (_, i) => dir(tmp, "d" + i)), fds = dirs.map(open);
     try {
@@ -62,7 +65,7 @@ describe("DescriptorSpawnTest", () => {
     } finally {
       fds.forEach(fd => closeSync(fd));
     }
-    expect(readdirSync("/proc/self/fd").length).toBe(before); // and nothing of the run stays open
+    expect(ours()).toEqual(before); // and nothing of the run stays open
     closeSync(held);
     // One that Bun opened for something else, without O_CLOEXEC, doesn't get through either.
     const plain = openSync(leak, constants.O_RDONLY);

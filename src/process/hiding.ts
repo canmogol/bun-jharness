@@ -2,7 +2,7 @@
 import { readlinkSync } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
-import { now, type Steps } from "../events/steps.ts";
+import { atOnce } from "../events/slices.ts";
 import { under } from "../security/filepolicy.ts";
 import { deepest, entry, linkFreeBelow, realOrAbsolute, resolvedToo, sorted, userHome } from "./hostpaths.ts";
 import { OperationException } from "./operationexception.ts";
@@ -45,7 +45,7 @@ export function foldersAbove(paths: Iterable<string>): Set<string> {
   return above;
 }
 
-export function* hiding(p: Policy, g: Grants, hideWorkspace: boolean): Steps<Hidden> {
+export function* hiding(p: Policy, g: Grants, hideWorkspace: boolean): Generator<void, Hidden> {
   // An entry un-hides only as written, through no link below the home; a link a build planted (~/.npm/extra -> ~/.ssh) would
   // otherwise choose what it un-hides. Other entries only add to a Linux child's root.
   const home = p.state !== null ? P.parent(p.state)! : userHome();
@@ -78,10 +78,10 @@ export function* hiding(p: Policy, g: Grants, hideWorkspace: boolean): Steps<Hid
       + " files out of the workspace");
   return { paths, back: [...back], readOnly: [...readOnly], pins: held, writable };
 }
-export const hidden = (p: Policy, g: Grants, hideWorkspace: boolean): Hidden => now(hiding(p, g, hideWorkspace));
+export const hidden = (p: Policy, g: Grants, hideWorkspace: boolean): Hidden => atOnce(hiding(p, g, hideWorkspace));
 
 /** What the walk hides of the workspace from a run that reads `keep` back, and what `keep` gives back. */
-export const deniedInWorkspace = (p: Policy, keep: readonly string[] = []): WorkspaceHides => now(workspaceHides(p, keep, p.hidden, []));
+export const deniedInWorkspace = (p: Policy, keep: readonly string[] = []): WorkspaceHides => atOnce(workspaceHides(p, keep, p.hidden, []));
 
 /**
  * Spec 210 (D-247): each folder strictly between a folder in `writable` and one of `paths`, parents first, none in
