@@ -27,7 +27,7 @@ export const FULL_OUTPUT_CHARS = 1 << 20;
 const STREAMED_KEPT = 65_536;
 /** How long a kill waits for bubblewrap to start its sandbox child before it kills what there is. */
 const WRAPPER_START = 2000;
-/** How long the last output of a process that ended is waited for, and a killed one's end. */
+/** How long the last output of a process that ended is waited for at most, and a killed one's end. */
 const GRACE = 5000;
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -153,16 +153,19 @@ export function descendants(pid: number): number[] {
 interface Reading {
   /** Whether the end was reached; settles once the last piece was given out and the pipe closed. */
   readonly done: Promise<boolean>;
+  /** The pieces read so far. */
+  readonly pieces: number;
   stop(): void;
 }
 function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
   const r = Bun.file(fd).stream().getReader();
-  let stopped = false;
+  let stopped = false, pieces = 0;
   const read = async (): Promise<boolean> => {
     try {
       for (;;) {
         const { done, value } = await r.read();
         if (done) return !stopped;
+        pieces++;
         each(value);
       }
     } catch {
@@ -170,16 +173,26 @@ function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): R
       return false;
     } finally { closeSync(fd); }
   };
-  return { done: read().then(whole => { last(); return whole; }), stop: () => { stopped = true; void r.cancel().catch(() => {}); } };
+  return {
+    done: read().then(whole => { last(); return whole; }),
+    get pieces() { return pieces; },
+    stop: () => { stopped = true; void r.cancel().catch(() => {}); },
+  };
 }
 /** The same for text, redacted. */
 function readingText(fd: number, r: StreamRedactor, each: (s: string) => void): Reading {
   const d = new TextDecoder("utf-8", { ignoreBOM: true });
   return reading(fd, b => each(r.feed(d.decode(b, { stream: true }))), () => each(r.feed(d.decode()) + r.finish()));
 }
-/** A process that ended may have left one that holds its pipe: what it wrote is waited for, but not for ever. */
+/**
+ * Waits for the last output of a process that ended. On macOS it may have left one that holds its pipe: what it wrote is taken,
+ * but the other isn't waited for. Several quiet looks, as one may come late when the thread was busy.
+ */
 async function finished(r: Reading): Promise<boolean> {
-  if (await within(r.done, GRACE)) return r.done;
+  for (let quiet = 0, seen = r.pieces, end = performance.now() + GRACE; quiet < 3 && performance.now() < end; seen = r.pieces) {
+    if (await within(r.done, 100)) return r.done;
+    quiet = r.pieces === seen ? quiet + 1 : 0;
+  }
   r.stop();
   return false;
 }

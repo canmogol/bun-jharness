@@ -59,7 +59,10 @@ class Walk {
   /** DenyList.each, made when the first link needs it. */
   #each: DenyList[] | null = null;
 
-  constructor(p: Policy, reads: readonly string[], homeHidden: readonly string[], homeBack: readonly string[]) {
+  readonly #names: (dir: string) => string[];
+
+  constructor(p: Policy, reads: readonly string[], homeHidden: readonly string[], homeBack: readonly string[], names: (dir: string) => string[]) {
+    this.#names = names;
     this.#ws = p.workspace;
     this.#tmp = p.tmp;
     this.#deny = p.deny;
@@ -110,7 +113,7 @@ class Walk {
   #list(dir: string): string[] {
     const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
-      const at = process.platform === "linux" ? "/proc/self/fd/" + fd : dir, names = readdirSync(at);
+      const at = process.platform === "linux" ? "/proc/self/fd/" + fd : dir, names = this.#names(at);
       return names.some(n => n.includes("\ufffd")) ? this.#nameable(dir, readdirSync(at, "buffer")) : names;
     } catch (e) {
       if (e instanceof OperationException) throw e;
@@ -261,6 +264,8 @@ class Walk {
  * @param reads the deny globs of workspace files the run reads back, matched as written
  * @param homeHidden the hidden home paths this run can't read, of which nothing is given back here
  * @param homeBack the paths inside those that the run reads back by ~/PATH
+ * @param names lists a folder; for tests, which make it fail
  */
-export const workspaceHides = (p: Policy, reads: readonly string[], homeHidden: readonly string[], homeBack: readonly string[]): Steps<WorkspaceHides> =>
-  new Walk(p, reads, homeHidden, homeBack).run();
+export const workspaceHides = (
+  p: Policy, reads: readonly string[], homeHidden: readonly string[], homeBack: readonly string[], names = (dir: string): string[] => readdirSync(dir),
+): Steps<WorkspaceHides> => new Walk(p, reads, homeHidden, homeBack, names).run();
