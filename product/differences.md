@@ -134,3 +134,12 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `api.code`: a URI over 12 KB from a server, or a path over 4,096 bytes | Looked at, however long that takes | Refused: "isn't a file: URI", "File name too long" | One thread; there is no such file |
 | `api.code` rename: a name over 1,000 characters | In the title, and searched for | "the symbol", and the note says to search for the old name | One thread |
 | `api.code`: a server's column near 2^31 | Wraps when the line's start is added: refused with a misleading reason | The line's end, as for any column past it | They are JavaScript numbers |
+| `api`: Esc, or a limit, while a call is under way | The call goes on until it notices | It ends at its next step: a late yes to its question does nothing, its processes end, a folder's deletion stops at the next file (/undo brings back what went), no hook runs for it. A change that has begun is finished, so no file is half changed | One thread; nothing may go on in the name of a run that is over |
+| `api`: a result over 16,777,216 characters | Whole, as far as the memory goes | An error that says how long it is | One message to the engine has a limit |
+| `api`: a path, pattern or other text of the agent's over 65,536 characters | Whole in the call's summary and errors, several times in the log | Cut there; what is done keeps the whole | The host's memory and the log |
+| `api`: a request that agent code writes as JSON text itself: `1.0`, whole numbers over 2^53 | `1.0` isn't a whole number; large ones are exact | `1.0` is one; large ones are rounded, in what is shown and in what is done | JavaScript's numbers, as in the agent's own code |
+| `api.mcp` with a `server` or `tool` that isn't text | An error of the host's own, and no event | The error that other wrong fields give, with its `api.call` | A mistake of the original's |
+| `api.tool`: the tool's file is loaded anew while the question waits | The new one runs | Refused | The user approved something else |
+| `api.git` `pr`: the remote or the branch changes between the question's text and the request | The request goes to the new one | The request is the very one that the question shows | The same |
+| `api.deleteFolder`: a folder with names that aren't valid Unicode | Deleted | Refused | As for file names |
+| Errors of the file system that no check foresaw, such as an unreadable folder | Java's name for them and its words | The same names where the same call failed, else the system's words | Another runtime |
