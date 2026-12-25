@@ -110,9 +110,13 @@ describe("LspConnectionTest", () => {
 
   test("a large message doesn't hold the thread, nor do its answers to a server that doesn't read them", async () => {
     const big = frame(`{"method":"x","params":[${Array.from({ length: 100_000 }, (_, i) => `{"line":${i},"message":"some text here"}`).join()}]}`);
-    const { longest } = await longestWait(async () => { await server.write(big); await until("it", () => notes.length > 0); });
-    expect(longest).toBeLessThan(100); // the test's own write(p) is part of it
-    let written = 0;
+    const large = pipe();
+    let heard = 0, written = 0;
+    const reads = new LspConnection(large.from, pipe().to, { notification: () => { heard++; }, closed: () => {} }, []);
+    const { longest } = await longestWait(async () => { await large.to.write(big); await until("it", () => heard > 0); });
+    expect(longest).toBeLessThan(80);
+    reads.close();
+    await large.to.end();
     const up = pipe(), stuck = new LspConnection(up.from, { write: () => { written++; return new Promise(() => {}); }, end: async () => {} },
       { notification: () => { notes.push("late"); }, closed: () => {} }, []);
     for (let i = 0; i < 40; i++) await up.to.write(frame(`{"id":${i},"method":"workspace/configuration","params":{"items":[{}]}}`));
