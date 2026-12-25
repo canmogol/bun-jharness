@@ -7,7 +7,7 @@
 //      child would see it. Children have network namespaces of their own, so each socket listed there was bound by a process
 //      outside every sandbox; only the session's proxy socket is let through.
 // Abstract sockets need nothing: they belong to the network namespace, and each child has its own.
-import { opendirSync, readFileSync, readlinkSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { deepest, entry, isSocket, resolved, sorted, underAny } from "./hostpaths.ts";
@@ -129,13 +129,12 @@ export class HostSockets {
       // Spec 197: a folder the child's root doesn't hold; nothing in it can be in reach.
       if (!seen(dir)) continue;
       try {
-        const d = opendirSync(dir);
-        try {
-          for (let i = 0, e = d.readSync(); e !== null && i < 4 * MAX_COVERED; i++, e = d.readSync()) {
-            const f = P.resolve(dir, e.name);
-            if (socket(f)) out.push(resolved(f));
-          }
-        } finally { d.closeSync(); }
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          // The listing says what most entries are; asking the disk for each takes long in a big folder.
+          if (e.isFile() || e.isDirectory() || e.isSymbolicLink()) continue;
+          const f = P.resolve(dir, e.name);
+          if (socket(f)) out.push(resolved(f));
+        }
       } catch { /* a folder this user can't list holds nothing it can reach by name either, unless it knows the name */ }
     }
     return sorted(out);

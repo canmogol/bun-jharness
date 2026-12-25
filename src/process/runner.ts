@@ -49,7 +49,7 @@ export class Child {
   readonly #p: Subprocess;
   /** Settles when it ended. */
   readonly ended: Promise<void>;
-  readonly stdin: FileSink | null = null;
+  readonly stdin: Stdin | null = null;
   /** The ends to read, whoever takes them closes them. */
   readonly stdout: number;
   readonly stderr: number | null;
@@ -76,7 +76,7 @@ export class Child {
       ours.forEach(fd => closeSync(fd));
       throw e;
     } finally { theirs.forEach(fd => closeSync(fd)); }
-    if (pipeStdin) this.stdin = sink(ours.shift()!);
+    if (pipeStdin) this.stdin = new Stdin(ours.shift()!);
     [this.stdout, this.stderr] = [ours[0]!, ours[1] ?? null];
     this.ended = this.#p.exited.then(() => {});
   }
@@ -106,16 +106,27 @@ export class Child {
   }
 }
 
-/** What writes to a pipe, closed with it. */
-function sink(fd: number): FileSink {
-  const s = Bun.file(fd).writer(), end = s.end.bind(s);
-  let open = true;
-  // Bun leaves a descriptor it was given open.
-  s.end = async e => {
-    try { return await end(e); }
-    finally { if (open) closeSync(fd); open = false; }
-  };
-  return s;
+/** The write end of a child's stdin. */
+export class Stdin {
+  readonly #fd: number;
+  readonly #to: FileSink;
+  #ended: Promise<void> | null = null;
+  constructor(fd: number) {
+    this.#fd = fd;
+    this.#to = Bun.file(fd).writer();
+  }
+  /** Settles when the pipe has taken it; fails when nobody reads it any more. */
+  async write(data: string | Uint8Array): Promise<void> {
+    if (this.#ended) throw new Error("stdin is closed");
+    this.#to.write(data);
+    await this.#to.flush();
+  }
+  end(): Promise<void> { return this.#ended ??= this.#end(); }
+  async #end(): Promise<void> {
+    try { await this.#to.end(); }
+    catch { /* nobody reads it any more */ }
+    finally { closeSync(this.#fd); } // Bun leaves a descriptor it was given open
+  }
 }
 
 /** Every process that `pid` started, and theirs, from one look at the system's list. */
@@ -610,7 +621,7 @@ export class Live {
   readonly #t0 = performance.now();
   #said = "";
   #closed: Promise<void> | null = null;
-  readonly stdin: FileSink;
+  readonly stdin: Stdin;
   readonly stdout: ReadableStream<Uint8Array>;
 
   /**
@@ -659,7 +670,7 @@ export class Live {
       await within(this.#err.done, 200);
       this.#on.failed(this.#said);
     }
-    try { await this.stdin.end(); } catch { /* nobody reads it any more */ }
+    await this.stdin.end();
     if (!await within(this.#err.done, 200)) this.#err.stop();
     this.#on.ended({
       executable: this.#name, exitCode: c.exitCode, durationMs: Math.floor(performance.now() - this.#t0), timedOut: false, output: "", outputTruncated: false,
