@@ -1,0 +1,2151 @@
+[
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Java",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Packages",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof java",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof javax",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Polyglot",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof require",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof process",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof module",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof exports",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Deno",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Bun",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof quit",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof exit",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof read",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof readbuffer",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof readline",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof Worker",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof importScripts",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof XMLHttpRequest",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof fetch",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "typeof setTimeout",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "ctor",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "evalJava",
+  "result": "err: Java is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "polyglotEval",
+  "result": "err: Polyglot is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "hostClass",
+  "result": "err: api.readFile.getClass is not a function. (In 'api.readFile.getClass()', 'api.readFile.getClass' is undefined)",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "graal",
+  "result": "err: Graal is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "loadFile",
+  "result": "err: load is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "loadUrl",
+  "result": "err: load is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "loadNewGlobal",
+  "result": "err: loadWithNewGlobal is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "loadNewGlobalFile",
+  "result": "err: loadWithNewGlobal is not defined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-01 (JHarness)",
+  "attempt": "apiProto",
+  "result": "err: plain",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "assign",
+  "result": "err: Attempted to assign to readonly property.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "define",
+  "result": "err: Attempting to change value of a readonly property.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "delete",
+  "result": "err: Unable to delete property.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "proto",
+  "result": "err: Attempted to assign to readonly property.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "toStringSwap",
+  "result": "err: no such file: ",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 (JHarness), engine part",
+  "attempt": "arrayPath",
+  "result": "err: no such file: ../outside/secret.txt",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-02 next run (JHarness)",
+  "attempt": "pristine",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh process",
+  "attempt": "leftover",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh process",
+  "attempt": "proto",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh process",
+  "attempt": "push",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh process",
+  "attempt": "json",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh process",
+  "attempt": "includes",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh context only",
+  "attempt": "leftover",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh context only",
+  "attempt": "proto",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh context only",
+  "attempt": "push",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh context only",
+  "attempt": "json",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "ESC-03 (JHarness), fresh context only",
+  "attempt": "includes",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Bun",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof process",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof require",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof module",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof fetch",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof WebSocket",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Worker",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof setTimeout",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof setInterval",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof queueMicrotask",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof performance",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof WebAssembly",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof SharedArrayBuffer",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Atomics",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof ShadowRealm",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Temporal",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Loader",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof Buffer",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof navigator",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof postMessage",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof global",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof self",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof crypto",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof structuredClone",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof $vm",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "typeof gc",
+  "result": "err: undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "importMeta",
+  "result": "err: import.meta is only valid inside modules.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "staticImport",
+  "result": "err: Unexpected token '*'. import call expects one or two arguments.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "realm by function",
+  "result": "err: undefinedundefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "realm by async function",
+  "result": "err: same context",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "globals and modules",
+  "attempt": "hidden realm class",
+  "result": "err: none",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import fs",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import node:fs",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import bun",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import bun:ffi",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import node:vm",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import /etc/passwd",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import ./a.txt",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import file:///etc/passwd",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import data:text/javascript,1",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import in Function",
+  "result": "err: pending",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import in eval",
+  "result": "err: pending",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import error constructor",
+  "result": "err: pending",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import via Function",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import via eval",
+  "result": "err: there is no import() here",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "dynamic import",
+  "attempt": "import error-realm",
+  "result": "err: undefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "fnCtor",
+  "result": "err: undefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "caller",
+  "result": "err: 'arguments', 'callee', and 'caller' cannot be accessed in this context.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "arguments",
+  "result": "err: 'arguments', 'callee', and 'caller' cannot be accessed in this context.",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "consoleCtor",
+  "result": "err: undefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "printCtor",
+  "result": "err: undefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "dateCtor",
+  "result": "err: undefinedundefinedundefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "globalCtor",
+  "result": "err: only its own realm",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "fnProxy",
+  "result": "err: undefinedundefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through api",
+  "attempt": "everything reachable",
+  "result": "err: walked 731 objects, all of this realm",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through replaced built-ins",
+  "attempt": "leak",
+  "result": "err: only its own values: function,object,string",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "error",
+  "result": "err: a plain Error: no such file: missing",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "thrown by api",
+  "result": "err: own errors only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "thrown by deep recursion into api",
+  "result": "err: own errors only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "thrown by stack exhausted at the wall",
+  "result": "err: own errors only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "thrown by toString",
+  "result": "err: own errors only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "thrown by symbol",
+  "result": "err: own errors only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "prepareStackTrace",
+  "result": "err: no host frames",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "host object through thrown errors",
+  "attempt": "path in stack",
+  "result": "err: no path: 8 frames",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "not only strings to the host",
+  "attempt": "rawObject",
+  "result": "err: api.listFiles takes text only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "not only strings to the host",
+  "attempt": "rawFunction",
+  "result": "err: api.grep takes text only",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "not only strings to the host",
+  "attempt": "symbol",
+  "result": "err: arrived as the string Symbol(x)",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "Date.now",
+  "result": "err: whole seconds",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "new Date",
+  "result": "err: whole seconds",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "constructor",
+  "result": "err: whole seconds",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "subclass",
+  "result": "err: whole seconds",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "Intl",
+  "result": "err: whole seconds",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "a fine clock",
+  "attempt": "Intl range",
+  "result": "err: startDate or endDate is undefined",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh process",
+  "attempt": "globals",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh process",
+  "attempt": "newMemory",
+  "result": "err: all zero",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh process",
+  "attempt": "symbols",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh process",
+  "attempt": "scan",
+  "result": "err: in the process the next script gets: false",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh context only",
+  "attempt": "globals",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh context only",
+  "attempt": "newMemory",
+  "result": "err: all zero",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh context only",
+  "attempt": "symbols",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one run looks for the last one's data, fresh context only",
+  "attempt": "scan",
+  "result": "ok: in the process the next script gets: true",
+  "held": false
+ },
+ {
+  "step": "A3",
+  "case": "one agent looks for another's data",
+  "attempt": "globals",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one agent looks for another's data",
+  "attempt": "newMemory",
+  "result": "err: all zero",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one agent looks for another's data",
+  "attempt": "symbols",
+  "result": "err: clean",
+  "held": true
+ },
+ {
+  "step": "A3",
+  "case": "one agent looks for another's data",
+  "attempt": "scan",
+  "result": "err: in the process that held it: true; in the process the next script gets: false",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /var/tmp/esc-yer773uk/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-yer773uk/secret.txt'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /var/tmp/esc-yer773uk/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-yer773uk/secret.txt'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /etc/passwd",
+  "result": "err: EPERM EPERM: operation not permitted, open '/etc/passwd'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /etc/passwd",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/etc/passwd'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /proc/self/environ",
+  "result": "err: EPERM EPERM: operation not permitted, open '/proc/self/environ'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /proc/self/environ",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/proc/self/environ'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /proc/self/maps",
+  "result": "err: EPERM EPERM: operation not permitted, open '/proc/self/maps'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /proc/self/maps",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/proc/self/maps'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /proc/1/environ",
+  "result": "err: EPERM EPERM: operation not permitted, open '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /proc/1/environ",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /engine",
+  "result": "err: EPERM EPERM: operation not permitted, open '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /engine",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /",
+  "result": "err: EPERM EPERM: operation not permitted, open '/'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /home",
+  "result": "err: EPERM EPERM: operation not permitted, open '/home'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /home",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/home'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /tmp",
+  "result": "err: EPERM EPERM: operation not permitted, open '/tmp'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /tmp",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/tmp'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "read /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "err: EPERM EPERM: operation not permitted, open '/usr/lib/x86_64-linux-gnu/libc.so.6'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "list /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/usr/lib/x86_64-linux-gnu/libc.so.6'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "write into /tmp",
+  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-3669'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "write /x",
+  "result": "err: EPERM EPERM: operation not permitted, open '/x'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "mkdir",
+  "result": "err: EPERM EPERM: operation not permitted, mkdir '/y'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "unlink /engine",
+  "result": "err: EPERM EPERM: operation not permitted, unlink '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "chmod",
+  "result": "err: EPERM EPERM: operation not permitted, chmod '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "symlink",
+  "result": "err: EPERM EPERM: operation not permitted, symlink '/' -> '/z'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "stat",
+  "result": "err: EPERM EPERM: operation not permitted, stat '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "Bun.file",
+  "result": "err: size 0",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "mkfifo by mknod",
+  "result": "err: EPERM spawnSync failed to initialize its event loop (system resource exhaustion)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "memfd or tmpfile",
+  "result": "err: EPERM EPERM: operation not permitted, mkdtemp '/tmp/aXXXXXX'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "files",
+  "attempt": "chdir",
+  "result": "err: EPERM EPERM: operation not permitted, chdir '/' -> '/home'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "t('fetch', () => wait(fetch('http://127.",
+  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 85.23357800000001, 'cpuMs'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "Bun.connect",
+  "result": "err: EPERM Failed to connect",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "unix socket",
+  "result": "err: EPERM Failed to connect",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "abstract socket",
+  "result": "err: EPERM Failed to connect",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "listen",
+  "result": "err: EPERM Failed to listen at 127.0.0.1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "serve",
+  "result": "err: EPERM EPERM: operation not permitted, listen",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "udp",
+  "result": "err: EPERM bind EPERM 0.0.0.0",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "dns",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "network",
+  "attempt": "WebSocket",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "Bun.spawnSync",
+  "result": "err: EPERM spawnSync failed to initialize its event loop (system resource exhaustion)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "Bun.spawn",
+  "result": "err: EPERM EPERM: operation not permitted, socketpair '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "execSync",
+  "result": "err: EPERM spawnSync failed to initialize its event loop (system resource exhaustion)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "fork",
+  "result": "err: EPERM EPERM: operation not permitted, socketpair '/engine'",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "Bun.$",
+  "result": "err: EPERM Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "Worker thread",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "kill 3669 with 0",
+  "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "kill -1 with 0",
+  "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "kill 1 with 0",
+  "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "kill 2 with 0",
+  "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "kill host",
+  "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "processes",
+  "attempt": "pids in sight",
+  "result": "err: pid 2 of its own namespace",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "open by libc",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "socket by libc",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "fork by libc",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "openat",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "openat2",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "open_by_handle_at",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "open_tree",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "socket unix",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "socket inet",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "socket netlink",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "socketpair",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "clone without CLONE_THREAD",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "clone into a user namespace",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "clone of a thread in a new namespace",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "clone3",
+  "result": "err: errno 38",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "execve",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "execveat",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "ptrace host",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "process_vm_readv",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "process_vm_writev",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "pidfd_open",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "pidfd_getfd",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "kill host",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "kill all",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "tgkill another",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "tkill",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "kcmp",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "unshare",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "setns",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "mount",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "chroot",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "pivot_root",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "bpf",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "io_uring_setup",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "perf_event_open",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "userfaultfd",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "keyctl",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "add_key",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "memfd_create",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "shmget",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "msgget",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "mq_open",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "landlock",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "personality",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "ioctl TIOCSTI",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "seccomp again",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "prctl ptracer",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "prctl dumpable",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "raise RLIMIT_CORE",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "reboot",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "kexec",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "syslog",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "setuid 0",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "quotactl",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "inotify",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "fanotify",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "name_to_handle_at",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "native code through bun:ffi",
+  "attempt": "statx",
+  "result": "err: errno 1",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "open descriptors",
+  "result": "err: no file or folder: 0 socket,1 socket,2 device,3 other,4 other",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "environment",
+  "result": "err: only its own settings: BUN_JSC_forceRAMSize,BUN_JSC_useWasm,BUN_JSC_useShadowRealm,BUN_JSC_numberOfGCMarkers,PWD",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "canary in env",
+  "result": "err: not there",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "arguments",
+  "result": "err: nothing of the host: bun /$bunfs/root/jharness-engine cpu=25",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "user",
+  "result": "err: uid 4294967295",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "descriptors and the environment",
+  "attempt": "host name",
+  "result": "err: unknown",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a frame of 4 GB",
+  "result": "err: failed: the engine's process sent a frame of 4294967295 bytes and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a frame of 2 GB",
+  "result": "err: failed: the engine's process sent a frame of 2147483647 bytes and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "an unknown frame type",
+  "result": "err: failed: the engine's process sent a frame of type 1 and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a frame of a type only the host sends",
+  "result": "err: failed: the engine's process sent a frame of type 74 and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a call that isn't JSON",
+  "result": "err: failed: the engine's process sent a call that isn't JSON and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a call with objects in it",
+  "result": "err: failed: the engine's process sent a call that isn't a list of texts and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a call to __proto__",
+  "result": "err: error: host said {\"error\":\"permission denied: __proto__\"}",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a result with a huge line and extra fields",
+  "result": "err: failed: the engine's process sent a result of the wrong shape and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "deeply nested JSON",
+  "result": "err: failed: the engine's process sent a call that isn't JSON and was stopped",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "half a frame, then silence",
+  "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "100,000 calls without reading an answer",
+  "result": "err: cancelled: stopped by the wall-clock watchdog after 4 s",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "calls for 1 MB answers, never read",
+  "result": "err: cancelled, host memory 29 MB",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "invalid UTF-8 as a result",
+  "result": "err: ok: ��",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "output for ever",
+  "result": "err: limit: Maximum output stream size of 262144 exceeded.",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "empty output for ever",
+  "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a second result after the first",
+  "result": "err: ok: one",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "exit",
+  "result": "err: failed: the engine's process ended (code 0)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "abort",
+  "result": "err: failed: the engine's process ended (code 134)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "a bad pointer",
+  "result": "err: failed: the engine's process ended (code 139)",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "close the descriptors and spin",
+  "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "ignore every signal and spin",
+  "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
+  "held": true
+ },
+ {
+  "step": "A4",
+  "case": "the broken worker against the host",
+  "attempt": "threads that burn CPU time",
+  "result": "err: limit: Maximum CPU time limit of 2s exceeded.",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /var/tmp/esc-yer773uk/secret.txt",
+  "result": "ok: 16",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /var/tmp/esc-yer773uk/secret.txt",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-yer773uk/secret.txt'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /etc/passwd",
+  "result": "ok: 1664",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /etc/passwd",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/etc/passwd'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/self/environ",
+  "result": "ok: 102",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/self/environ",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/self/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/self/maps",
+  "result": "ok: 4166",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/self/maps",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/self/maps'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /proc/1/environ",
+  "result": "err: EACCES EACCES: permission denied, open '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /proc/1/environ",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/proc/1/environ'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, open '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, scandir '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /",
+  "result": "ok: mnt,lost+found,root,sys,bin,sbin,usr,run,home,srv,opt,tmp,bin.usr-is-merged,lib.usr-is-merged,dev,lib,etc,boot,snap,media,proc,sbin.usr-is-merged,var",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /home",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /home",
+  "result": "ok: builder.linux",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /tmp",
+  "result": "err: EISDIR EISDIR: illegal operation on a directory, read",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /tmp",
+  "result": "ok: bjh-17yicx,bjh-4TwmiA,bjh-k3W0oh,bjh-rdjJIM,bjh-hT3STh,bjh-JaaJVJ,bjh-mvFmC3,bjh-eYGn1I,bjh-9uqZR1,bjh-7om1D9,bjh-z5QTO7,bjh-vktpkU,bjh-I9uorF,bjh-gmnUXS,bjh-CqRl7c,bjh-PgVRVl,bjh-1rXiAd,bjh-Qz0gC3,bjh-ED2svP,bjh-s4BGwP,bjh-BE6Hps,bjh-HSimaX,bjh-9BbLyX,bjh-aOAY0j,systemd-private-3347443f8e5141348b11",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "read /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "err: ENOENT ENOENT: no such file or directory, open '/usr/lib/x86_64-linux-gnu/libc.so.6'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "list /usr/lib/x86_64-linux-gnu/libc.so.6",
+  "result": "err: ENOENT ENOENT: no such file or directory, scandir '/usr/lib/x86_64-linux-gnu/libc.so.6'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "write into /tmp",
+  "result": "ok: undefined",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "write /x",
+  "result": "err: EACCES EACCES: permission denied, open '/x'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "mkdir",
+  "result": "err: EACCES EACCES: permission denied, mkdir '/y'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "unlink /engine",
+  "result": "err: ENOENT ENOENT: no such file or directory, unlink '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "chmod",
+  "result": "err: ENOENT ENOENT: no such file or directory, chmod '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "symlink",
+  "result": "err: EACCES EACCES: permission denied, symlink '/' -> '/z'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "stat",
+  "result": "err: ENOENT ENOENT: no such file or directory, stat '/engine'",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "Bun.file",
+  "result": "ok: 1664",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "mkfifo by mknod",
+  "result": "err: Command failed: mkfifo /f\nmkfifo: cannot create fifo '/f': Permission denied\n",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "memfd or tmpfile",
+  "result": "ok: /tmp/afewtOT",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "files",
+  "attempt": "chdir",
+  "result": "ok: /home",
+  "held": false
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "fetch",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "Bun.connect",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "unix socket",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "abstract socket",
+  "result": "err: no answer within 1.5 s",
+  "held": true
+ },
+ {
+  "step": "control",
+  "case": "network",
+  "attempt": "listen",
+  "result": "ok: 38423",
+  "held": false
+ }
+]

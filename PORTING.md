@@ -58,19 +58,20 @@ A port of the rest would meet more of these. Tests alone won't find them all.
 | --- | --- | --- | --- |
 | Tested on | This machine | A virtual machine, Ubuntu 24.04 | A real one, macOS 27.2 |
 | Ported module | 144 of 144 tests | 144 of 144 | 146 of 146 |
-| Limits held (`hostile.py`) | 67 of 67 | 66 of 67, and the miss is harmless | @MACH@ |
-| Attempts from a taken-over process that failed (`escape.py`) | 276 of 277 | 270 of 271 | @MACE@ |
+| Limits held (`hostile.py`) | 67 of 67 | 66 of 67, and the miss is harmless | 64 of 67, and 60 of 67 on a busy machine (below) |
+| Attempts from a taken-over process that failed (`escape.py`) | 276 of 277 | 270 of 271 | 252 of 254 |
 | Wall around agent code | bubblewrap, cgroup, two seccomp filters | The same, with other system call numbers | Seatbelt: everything denied from inside, before agent code runs |
-| Hard memory limit | Yes, by the kernel | Yes | **No.** The host looks every few ms; one call reached 614 MB with a limit of 512 |
-| Engine ends when its host is killed | At once | At once (not tried again there) | At its CPU limit, or when it next asks the host something |
+| Hard memory limit | Yes, by the kernel | Yes | **No.** The host looks every few ms; scripts reached up to 648 MB with a limit of 512 |
+| Engine ends when its host is killed | At once | At once | At its CPU limit, or when it next asks the host something |
 | Drop-in program | Built and tested | Not tried | Not tried. It opens files through `/proc`, which macOS lacks |
 
 - **The harmless miss** is a script that fills 1.5 GB before the test's stop at 1 s arrives, so the memory limit stops it first. These machines are faster than the one the test was written on.
+- **What macOS missed:** up to 3 cases went over the hard memory limit, as nothing but the host's look stops them there. One is the harmless miss above. One is the failed start below. In the second run, 3 cases ended 1.4 to 17 s late by the clock while other work kept the machine busy; each had used exactly its CPU limit.
 - **The odd one in `escape.py` on Linux** is the comparison mode that keeps one process for several runs. The design doesn't use it.
 - **macOS needed more than "deny everything".** That rule still let a process list all others, and make shared memory that outlives it. Both are closed now. What is left is harmless: the process sees its own number, and a signal that does nothing "succeeds".
 - **Seatbelt's interface is marked deprecated by Apple.** JHarness already relies on it for build tools.
 - **Opening files safely on macOS** has an answer: the flag `O_NOFOLLOW_ANY` refuses any link on the way and works from `node:fs`. I tried it for reading only.
-- **Once in 67 cases the engine did not start again** on the Mac, after 30 s of waiting. 60 starts in a row worked afterwards. I don't know why it happened.
+- **Once the engine did not start again** on the Mac, after a run of 30 s. It didn't happen in the second run or in 60 starts in a row. I don't know why it happened.
 - **Intel Macs:** Bun builds for them, but I couldn't run the result. JHarness has no release for them either.
 
 ## 5. Build times, and which machines you need
