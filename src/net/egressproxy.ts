@@ -89,6 +89,12 @@ const DRAIN_MS = 2000, DRAIN_BYTES = 16 * 1024 * 1024;
 /** Marks the proxy's own refusals, so that a client can tell them from a server's 403 (spec 016). */
 export const DENIED = "X-JHarness-Proxy";
 
+/**
+ * In a CONNECT request: the client never ends only its side, so its end means that it is gone. Our own says so, as inside TLS Bun
+ * can't reset a connection, and an end would leave the proxy waiting for a server that says nothing.
+ */
+export const NO_HALF_CLOSE = "Proxy-No-Half-Close";
+
 /** Reading the client's request body failed: the client's fault, not the host's. */
 class ClientSide extends Error {}
 interface Counts { logged: number; left: number; readonly hosts: Set<string> }
@@ -228,7 +234,7 @@ export class EgressProxy {
     if (parts.length !== 3) return bad(BAD_REQUEST_LINE);
     if (method === "" || !isToken(method)) return bad(METHOD_NOT_TOKEN);
     if (version !== "HTTP/1.1" && version !== "HTTP/1.0") return bad(BAD_VERSION);
-    if (method === "CONNECT") return this.#connect(client, target, caller);
+    if (method === "CONNECT") return this.#connect(client, target, caller, header(headers, NO_HALF_CLOSE.toLowerCase()) !== null);
     if (/^http:\/\//i.test(target)) return this.#plain(client, head, method, target, version, caller);
     return bad(NOT_PROXIED);
   }
@@ -242,7 +248,7 @@ export class EgressProxy {
     return null;
   }
 
-  async #connect(client: Conn, authority: string, caller: string): Promise<void> {
+  async #connect(client: Conn, authority: string, caller: string, endIsGone: boolean): Promise<void> {
     const to = hostPort(authority);
     if (!to) return this.#refuse(client, caller, 400, "Bad Request", BAD_CONNECT_TARGET, "CONNECT " + authority);
     const ip = await this.check(to.host, to.port, caller);
@@ -259,7 +265,7 @@ export class EgressProxy {
       await client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       const idle = new Idle(this.#timeouts.silent, () => up.destroy());
       try {
-        const toUp = pipe(client, up, b => idle.during(() => up.write(b))).then(() => idle.start());
+        const toUp = pipe(client, up, b => idle.during(() => up.write(b))).then(() => idle.start(endIsGone ? GONE_MS : undefined));
         await pipe(up, client, b => idle.not(() => client.write(b)));
         // Once the server has said all, the client has a moment to say the rest.
         await within(SYSTEM, GONE_MS, toUp);
@@ -587,7 +593,7 @@ async function probe(client: Conn): Promise<void> {
 }
 /** Ends a connection to a server that neither says nor takes anything for `ms`, once `start` was called or while `during` runs. */
 class Idle {
-  readonly #ms: number;
+  #ms: number;
   readonly #over: () => void;
   #cancel = (): void => {};
   #started = false;
@@ -601,7 +607,7 @@ class Idle {
     this.#cancel();
     this.#cancel = (this.#started || this.#up) && !this.#down && !this.#ended ? SYSTEM.after(this.#ms, this.#over) : () => {};
   }
-  start(): void { this.#started = true; this.#again(); }
+  start(ms = this.#ms): void { this.#ms = ms; this.#started = true; this.#again(); }
   end(): void { this.#ended = true; this.#again(); }
   async during(f: () => Promise<void>): Promise<void> {
     this.#up = true;

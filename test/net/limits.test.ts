@@ -249,6 +249,18 @@ describe("clients that go away", () => {
       await settled(s);
     }
   });
+  test("our own client, cut off inside TLS where it can't be reset, leaves nothing at a server that never reads", async () => {
+    const held: { destroy(): void }[] = [], server = createServer({ pauseOnConnect: true, allowHalfOpen: true }, x => { held.push(x); });
+    await new Promise<void>(r => { server.listen(0, "127.0.0.1", r); });
+    later(() => { for (const x of held) x.destroy(); server.close(); });
+    const s = await start("allow upstream.test"), url = `https://upstream.test:${(server.address() as { port: number }).port}/`;
+    Client.useProxy(s.proxy.address, s.proxy.credentials);
+    later(() => Client.stopProxy(s.proxy.address));
+    const e = await failed(() => Client.limited(300, undefined, signal => Client.client().send({ method: "GET", url, headers: [] }, signal)));
+    expect(e).toBeInstanceOf(Client.TimedOut);
+    expect(held, "it was in the tunnel").toHaveLength(1);
+    await settled(s);
+  });
   test("a client that only half-closes gets its answer", async () => {
     const up = await listen(async c => { await requestOf(c); await Bun.sleep(400); c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate"); c.socket.end(); }), s = await start("allow upstream.test"), a = auth(s.proxy.credentials);
     const plain = Raw.to(s.proxy.address).send(`GET http://upstream.test:${up.port}/ HTTP/1.1\r\n${a}\r\n`);

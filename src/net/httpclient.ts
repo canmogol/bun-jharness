@@ -14,7 +14,7 @@ import { VERSION } from "../events/version.ts";
 import { Caller } from "../security/permissions.ts";
 import { parse as parseAddress } from "./address.ts";
 import { Conn, ConnError, connError, header, isToken, readHead, type Header } from "./conn.ts";
-import { basic, type Credentials, type ProxyAddress } from "./egressproxy.ts";
+import { basic, NO_HALF_CLOSE, type Credentials, type ProxyAddress } from "./egressproxy.ts";
 
 export interface HttpRequest {
   readonly method: string;
@@ -91,7 +91,7 @@ async function send(proxy: ProxyAddress, auth: string, r: HttpRequest, signal?: 
     let c = await line.open(proxy);
     if (u.scheme!.toLowerCase() === "https") {
       const to = `${u.host}:${u.port < 0 ? 443 : u.port}`;
-      await c.write(`CONNECT ${to} HTTP/1.1\r\nHost: ${to}\r\nProxy-Authorization: ${auth}\r\n\r\n`);
+      await c.write(`CONNECT ${to} HTTP/1.1\r\nHost: ${to}\r\nProxy-Authorization: ${auth}\r\n${NO_HALF_CLOSE}: 1\r\n\r\n`);
       const said = await readHead(c), status = said?.start.split(" ")[1] ?? "nothing";
       if (status !== "200") throw new ConnError(TUNNEL_FAILED + status, status === "403" ? "denied" : "io");
       c = await line.secure(u.host!.replace(/^\[(.*)\]$/, "$1"));

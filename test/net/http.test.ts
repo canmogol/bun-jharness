@@ -223,7 +223,7 @@ describe("the HTTP client (new here)", () => {
     const { address, heads } = await fake("HTTP/1.1 502 Bad Gateway\r\n\r\n");
     Client.useProxy(address, MAIN);
     await expect(get("https://secure.test/x?token=t", [["Authorization", "Bearer t"]])).rejects.toThrow("Tunnel failed, got: 502");
-    expect(heads).toEqual([`CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\nProxy-Authorization: ${basic(MAIN)}\r\n\r\n`]);
+    expect(heads).toEqual([`CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\nProxy-Authorization: ${basic(MAIN)}\r\nProxy-No-Half-Close: 1\r\n\r\n`]);
   });
   test("refuses headers that would be read as something else", async () => {
     const { address, heads } = await fake(OK);
