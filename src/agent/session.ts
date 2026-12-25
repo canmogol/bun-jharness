@@ -331,6 +331,7 @@ export class Session implements SessionParts {
    */
   switchModel(name: string, now = false): Promise<boolean> {
     return this.#switches.run(async () => {
+      if (this.#closing) throw new Error("the session is closed");
       const p = this.models.resolve(name), provider = this.owns(create(p, this.bus, this.turns.origin, n => this.secrets.get(n),
         { bodies: this.#made.bodies, clock: this.clock, offline: this.offline }));
       const notice = await provider.discoverContext();
@@ -498,6 +499,8 @@ export class Session implements SessionParts {
     await close(() => this.mcp.close());
     this.loop.engine.close();
     for (const p of this.#providers) await close(() => p.close());
+    // A switch under way asks its server about the context window, which ended with its provider; what it says of that comes before the log goes.
+    await within(SYSTEM, END_MS, this.#switches.run(() => {}));
     await close(() => Promise.all([runner.end(), this.dictationRunner.end()]));
     await close(() => { stopProxy(proxy.address); return proxy.close(); });
     await close(() => temp.close());
