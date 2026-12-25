@@ -66,6 +66,17 @@ export function ofExisting(absolute: string): string {
     if (F.exists(at)) return P.normalize(P.resolve(of(at), P.relativize(at, a)));
   throw new Error(a + " does not exist");
 }
+/** `of`, or for what isn't there the absolute path as written, in its short form when the folders above are shown twice. */
+export function orAbsolute(p: string): string {
+  const a = plain(P.absolute(p));
+  // By the path as given: normalising first would take a '..' behind a link away.
+  try { return of(P.resolve(process.cwd(), p)); }
+  catch (e) { if (e instanceof Reserved) throw e; }
+  if (!shown) return a;
+  let at = a;
+  while (!F.exists(at)) at = P.parent(at) ?? "/";
+  return P.startsWith(real(at), shown.volume) ? ofExisting(a) : a;
+}
 /** Without the volume's prefix when the short path is the same file; links are left as they are. */
 export function shorter(absolute: string): string {
   if (!shown || !P.startsWith(absolute, shown.volume)) return absolute;

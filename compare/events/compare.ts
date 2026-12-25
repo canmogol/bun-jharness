@@ -101,7 +101,7 @@ function stream(secrets: string[]): string {
     events += g.of([
       () => `event: d\ndata: {"type":"content_block_delta","index":${i},"delta":{"type":"text_delta","text":${part}}}${end}`,
       () => `data: {"id":"c","choices":[{"index":${i},"delta":{"content":${part}}}]}${end}`,
-      () => `data:{"choices":[{"delta":{"tool_calls":[{"n":1.0},{"index":${i},"function":{"arguments":${part}}}]}}]}${end}`,
+      () => `data:{"choices":[{"delta":{"tool_calls":[${g.of(["", '{"n":1.0},', '"x",[],'])}{"index":${i},"function":{"arguments":${part}}}]}}]}${end}`,
       () => `data: [${part},[${part}],{"10":${part},"2":1e5}]${end}`,
       () => `data: ${part.slice(1, -1)}${end}`, () => `: ping\n\n`, () => `data: [DONE]${end}`,
     ])();
