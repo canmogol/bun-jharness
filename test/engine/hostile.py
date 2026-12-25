@@ -5,6 +5,7 @@
 """
 import argparse, json, os, platform, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.makedirs(ROOT + "/work/results", exist_ok=True)
 MAC = sys.platform == "darwin"  # no cgroups there, so no cut-off either
 WRAP = [] if MAC else ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0"]
 # This machine's results have no suffix; those of others are named after them.
@@ -66,7 +67,7 @@ case("10 MB of console output in many calls, errors caught", "for (let i = 0; i 
 STOP = ["--stop", "1"]
 for name, js, flags in (("while(true){}", "while (true) {}", []), ("reverse", REVERSE, []), ("a blocked host call", "api.stat('x')", ["--host", "block"]),
                         ("small objects, slowly", "const a = []; for (;;) { a.push({}); for (let i = 0; i < 1e4; i++); }", []), ("recursion with catch", "const f = () => { try { f(); } catch (e) { f(); } }; f()", []),
-                        ("a heap bomb with high limits", BOMB, ["--heap", "1500", "--mem", "1900"]),
+                        ("a heap that grows, with high limits", "const a = []; for (;;) { a.push(new Array(20000).fill(1)); for (let i = 0; i < 3e6; i++); }", ["--heap", "1500", "--mem", "1900"]),
                         ("nested source in a loop", "for (;;) try { eval('('.repeat(1e4)) } catch (e) {}", []), ("slow regular expressions", "for (;;) /^(a+)+\\1$/.test('a'.repeat(60) + '!')", []),
                         ("console output, slowly", "for (;;) { for (let i = 0; i < 1e8; i++); console.log('x'); }", []), ("promises", "const f = () => { Promise.resolve().then(f); }; f();", [])):
     case("stop from outside at 1 s: " + name, js, ["stopped"], STOP + flags)
