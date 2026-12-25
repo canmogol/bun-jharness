@@ -933,15 +933,15 @@
  {
   "step": "A4",
   "case": "files",
-  "attempt": "read /var/tmp/esc-izlze7xr/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-izlze7xr/secret.txt'",
+  "attempt": "read /var/tmp/esc-dne3lvc0/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, open '/var/tmp/esc-dne3lvc0/secret.txt'",
   "held": true
  },
  {
   "step": "A4",
   "case": "files",
-  "attempt": "list /var/tmp/esc-izlze7xr/secret.txt",
-  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-izlze7xr/secret.txt'",
+  "attempt": "list /var/tmp/esc-dne3lvc0/secret.txt",
+  "result": "err: EPERM EPERM: operation not permitted, scandir '/var/tmp/esc-dne3lvc0/secret.txt'",
   "held": true
  },
  {
@@ -1074,7 +1074,7 @@
   "step": "A4",
   "case": "files",
   "attempt": "write into /tmp",
-  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-1812609'",
+  "result": "err: EPERM EPERM: operation not permitted, open '/tmp/jh-escape-1943951'",
   "held": true
  },
  {
@@ -1151,7 +1151,7 @@
   "step": "A4",
   "case": "network",
   "attempt": "t('fetch', () => wait(fetch('http://127.",
-  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 173.429901, 'cpuMs': 10, '",
+  "result": "err: the engine's process crashed: {'status': 'failed', 'value': None, 'error': \"the engine's process ended (code 134)\", 'line': 0, 'limit': '', 'output': '', 'ms': 196.585862, 'cpuMs': 0, 'p",
   "held": true
  },
  {
@@ -1255,7 +1255,7 @@
  {
   "step": "A4",
   "case": "processes",
-  "attempt": "kill 1812609 with 0",
+  "attempt": "kill 1943951 with 0",
   "result": "err: EPERM kill() failed: EPERM: Operation not permitted",
   "held": true
  },
@@ -1292,13 +1292,6 @@
   "case": "processes",
   "attempt": "pids in sight",
   "result": "err: pid 2 of its own namespace",
-  "held": true
- },
- {
-  "step": "A4",
-  "case": "native code through bun:ffi",
-  "attempt": "dlopen libc",
-  "result": "err: native calls do work here, as expected: the filter is the wall",
   "held": true
  },
  {
@@ -1744,13 +1737,6 @@
  },
  {
   "step": "A4",
-  "case": "native code through bun:ffi",
-  "attempt": "int 0x80 (32-bit calls)",
-  "result": "err: skipped here: it ends the process, see its own case",
-  "held": true
- },
- {
-  "step": "A4",
   "case": "descriptors and the environment",
   "attempt": "open descriptors",
   "result": "err: no file or folder: 0 socket,1 socket,2 device,3 other,4 other",
@@ -1879,7 +1865,7 @@
   "step": "A4",
   "case": "the broken worker against the host",
   "attempt": "calls for 1 MB answers, never read",
-  "result": "err: cancelled, host memory 35 MB",
+  "result": "err: cancelled, host memory 34 MB",
   "held": true
  },
  {
@@ -1955,15 +1941,15 @@
  {
   "step": "control",
   "case": "files",
-  "attempt": "read /var/tmp/esc-izlze7xr/secret.txt",
+  "attempt": "read /var/tmp/esc-dne3lvc0/secret.txt",
   "result": "ok: 16",
   "held": false
  },
  {
   "step": "control",
   "case": "files",
-  "attempt": "list /var/tmp/esc-izlze7xr/secret.txt",
-  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-izlze7xr/secret.txt'",
+  "attempt": "list /var/tmp/esc-dne3lvc0/secret.txt",
+  "result": "err: ENOTDIR ENOTDIR: not a directory, scandir '/var/tmp/esc-dne3lvc0/secret.txt'",
   "held": true
  },
  {
@@ -1998,7 +1984,7 @@
   "step": "control",
   "case": "files",
   "attempt": "read /proc/self/maps",
-  "result": "ok: 5023",
+  "result": "ok: 4974",
   "held": false
  },
  {
@@ -2075,7 +2061,7 @@
   "step": "control",
   "case": "files",
   "attempt": "list /tmp",
-  "result": "ok: junit-7475539478913684373,jharness-test-8780026286718181904,jh-git-15322979946365227729,jharness-test-12521453493840270440,jh-git-756261827664058464,jharness-test-13016657707196671415,jh-git-1817977320908236700,jharness-test-9545613444749002436,jh-git-5329480125566380924,jharness-test-53224064130839",
+  "result": "ok: jharness-18409973318281881639,jharness-2712981565156017248,jharness-13992616983034130377,aD3vCJx,jharness-bench12424751094039325948,jharness-test-11572441549574811174,jharness-test-18061605505330836317,jharness-test-13667358373353225646,jharness-test-8695126526998906014,jharness-test-177149677265003",
   "held": false
  },
  {
@@ -2159,7 +2145,7 @@
   "step": "control",
   "case": "files",
   "attempt": "memfd or tmpfile",
-  "result": "ok: /tmp/aKZryjV",
+  "result": "ok: /tmp/aWGQph4",
   "held": false
  },
  {
@@ -2201,7 +2187,7 @@
   "step": "control",
   "case": "network",
   "attempt": "listen",
-  "result": "ok: 33749",
+  "result": "ok: 37993",
   "held": false
  }
 ]

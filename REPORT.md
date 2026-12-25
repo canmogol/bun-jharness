@@ -10,7 +10,7 @@
 | **(b)** Is every performance measure acceptable or better? | **Yes** | Every bar is met. A turn takes less than half the time and memory of today's, and JSON and text are 1.4 to 11 times faster. Slower than today, but inside the bars: starting an engine (34 ms, today 3), the arithmetic loop (18%), and `api` calls through the whole program (0.20 ms each, today 0.12) |
 | **(c)** Does the change benefit development and users, or at least hinder neither? | **No, not as things stand** | It would help both once it is done: builds in seconds, one language, less memory. But a rewrite of 81,000 lines hinders both while it lasts, and afterwards the sandbox around agent code rests on more parts that others change |
 
-**The engine: can Bun run the agent's JavaScript safely and fast enough?** Yes, in a locked process, and only there. `node:vm` alone is no wall: I found two ways out of the context myself (both closed now). So I assumed that a script owns the whole process, with `node:fs`, `fetch`, `Bun.spawn` and native code in its hands, and tried 146 things from there. None reached a file, a socket, another process or the host.
+**The engine: can Bun run the agent's JavaScript safely and fast enough?** Yes, in a locked process, and only there. `node:vm` alone is no wall: I found two ways out of the context myself (both closed now). So I assumed that a script owns the whole process, with `node:fs`, `fetch`, `Bun.spawn` and native code in its hands, and tried 144 things from there. None reached a file, a socket, another process or the host.
 
 **Recommendation: stay with Java** (section 11). Bun is a better candidate than Go, because the bar that Go missed is met. What speaks against a port is no longer the engine but the price of the rewrite.
 
@@ -37,7 +37,6 @@ Machine: VPS with 8 vCPUs (Intel Haswell), 22 GB, Ubuntu 26.04, Linux 7.0. Bun 1
 - **What the program doesn't do.** Like Go's, it does less at start-up than JHarness: it doesn't probe the OS sandbox, load tool definitions, hooks or plugins, or read git. Part of its lead in the turn would shrink in a real port. How much was not measured.
 - **Memory** is the largest sum of the PSS of all processes: host, bubblewrap and engine. PSS splits a page that several processes share between them, so a sum counts it once. `perf-bench.py` itself sees only the host.
 - **One run in a fresh context** is a run in a fresh *process* here. The next one starts while the model thinks. Without that head start a run takes 33.5 / 36.9 ms.
-- **The first run after a start** costs what engine creation costs; there is no extra cost for the first engine in the process.
 
 ### The two builds of the host
 
@@ -76,8 +75,8 @@ Each needs only the C library (libc, libm, libdl, libpthread). The engine is 163
 | CPU and wall clock stop at most 500 ms late, at 2 s and 30 s | Worst: 120 ms late | **Met** |
 | A stop from outside works within 1 s | Worst: 4 ms; 29 ms on a busy machine | **Met** |
 | Host and worker at most idle + hard limit + 64 MB | Closest: 565 MB, where 53 + 512 + 64 is allowed | **Met** |
-| No way out found, also not from the broken worker | In the context 132 of 133 attempts failed as they should (the exception is a comparison mode, below); from the broken worker 146 of 146. Without the lock, 13 of 36 file and network attempts work, so the attacks are real | **Met** |
-| The host never crashes; a dead worker is an ordinary error, and the next run gets a new one | None of 21 malformed messages, crashes and floods harmed it | **Met** |
+| No way out found, also not from the broken worker | In the context 132 of 133 attempts failed as they should (the exception is a comparison mode, below); from the broken worker 144 of 144. Without the lock, 13 of 36 file and network attempts work, so the attacks are real | **Met** |
+| The host never crashes; a dead worker is an ordinary error, and the next run gets a new one | None of 23 malformed messages, crashes and floods harmed it | **Met** |
 | Cold process: first result in under 2,000 ms | 61.6 / 71.0 ms | **Met** |
 | Language: all 104 blocks parse, those of the 21 tasks run | All | **Met** |
 | Drop-in: 21 of 21 tasks | 21 | **Met** |
@@ -88,9 +87,9 @@ Each needs only the C library (libc, libm, libdl, libpthread). The engine is 163
 
 **What holds once a script has the whole worker.** Everything that matters. The process has no file but its own program and libraries, and no way to open even those: the second filter refuses `open`. It has no network, no other process in sight, no capabilities, and an environment the host wrote. It can compute, use its own memory and write to its one connection to the host. The host checks each message, kills the process at the first malformed one, and gives the next run a new process.
 
-**What it can still do** is lie about its own run: it can send a false result, or call `api` as any script can, under the same permissions. It also has the kernel's remaining surface: 42 system calls, `mmap` with write and execute among them, because the JIT needs it. A bug in the Linux kernel behind one of these would be a way out. Today's isolate runs in JHarness's own process and has no such wall behind it, so I call the isolation at least as strong, with one difference:
+**What it can still do** is lie about its own run: it can send a false result, or call `api` as any script can, under the same permissions. It also has the kernel's remaining surface: 42 system calls and three more with checked arguments, `mmap` with write and execute among them, because the JIT needs it. A bug in the Linux kernel behind one of these would be a way out. Today's isolate runs in JHarness's own process and has no such wall behind it, so I call the isolation at least as strong, with one difference:
 
-- **It depends on the system.** Without bubblewrap or user namespaces no agent code can run at all; today only build tools need them. Without a systemd user session, as in many containers, the hard memory limit is missing and only the host's look every 10 ms is left. In that mode the memory bombs still stopped, at 580 MB at most.
+- **It depends on the system.** Without bubblewrap or user namespaces no agent code can run at all; today only build tools need them. Without a systemd user session, as in many containers, the hard memory limit is missing and only the host's look every 10 ms is left. In that mode 67 of the 67 limit cases held on this machine, with at most 576 MB for host and worker.
 
 | How each option stops a run | |
 | --- | --- |
@@ -112,7 +111,7 @@ Each needs only the C library (libc, libm, libdl, libpthread). The engine is 163
 
 **A hostile project folder** can't do anything to the host. A `.env` and a `bunfig.toml` with code to run first were ignored by both builds; a control built without the two flags ran the code. **A hostile environment** can: with `BUN_BE_BUN=1` the `bun build` host becomes the `bun` command, and a wrong `BUN_JSC_` variable stops either build at start. `BUN_OPTIONS` could not make either host run code, because both refuse code from strings. Whoever controls the user's environment can already replace `PATH`, so I see no new hole, but `bun compile` closes most of it.
 
-**QuickJS in WebAssembly, the fallback,** wasn't needed. As the npm package gives it, it would not have done: with a limit of 2 s, `reverse` on a huge length and both heap bombs were still running after 6 s, because its interrupt is asked too rarely. Ending the `Worker` thread stopped the bombs within 1.2 s, but not `reverse` within 2 s. The other five cases ended as they should. The Go experiment needed its own change to the engine for this. On Bun, QuickJS too would have to live in a process that can be killed. It ran the loop in 211 s, 2.5 times as fast as in Go and still far past the 30 s limit; on JSON and text it is 1.6 to 2.4 times as fast as in Go.
+**QuickJS in WebAssembly, the fallback,** wasn't needed. As the npm package gives it, it would not have done: with a limit of 2 s, `reverse` on a huge length and both heap bombs were still running after 6 s, because its interrupt is asked too rarely. Ending the `Worker` thread stopped the bombs within 1.2 s, but not `reverse` within 2 s. The other five cases ended as they should, though in two of them the library aborted while it freed the engine. The Go experiment needed its own change to the engine for this. On Bun, QuickJS too would have to live in a process that can be killed. It ran the loop in 211 s, 2.5 times as fast as in Go and still far past the 30 s limit; on JSON and text it is 1.6 to 2.4 times as fast as in Go.
 
 ## 4. What the worker costs, and language gaps
 
@@ -131,7 +130,7 @@ All 104 recorded blocks and the system prompt's example parse, and the blocks of
 
 | Gap | Effect | Way round |
 | --- | --- | --- |
-| **Slow patterns give a wrong answer.** After a fixed number of steps JavaScriptCore stops matching and reports "no match", without an error | `('a'.repeat(40) + '!').search(/^(a+)+\1$\|!/)` returns -1; the right answer is 40. JHarness ends such a script with a limit | None in JavaScript. It takes a pattern that backtracks about a hundred million steps, so it is rare |
+| **Slow patterns give a wrong answer.** After about a second of backtracking JavaScriptCore stops matching and reports "no match", without an error | `('a'.repeat(40) + '!').search(/^(a+)+\1$\|!/)` returns -1; the right answer is 40. JHarness ends such a script with a limit | None that I know of. It takes a pattern that backtracks for about a second, so it should be rare |
 | Error wording | "undefined is not an object (evaluating 'b.x.y')"; the types are the same | None needed: the text is for the model |
 | Line numbers | The same as JHarness's in 12 of 13 failing scripts. For a call written over several lines, Bun names the line of the call, JHarness the first | None needed |
 | `load`, `Graal` are missing | Nothing in JHarness's examples uses them | None needed |
@@ -148,7 +147,7 @@ All 104 recorded blocks and the system prompt's example parse, and the blocks of
 | Bun's events against `contracts/events/events.schema.json` | 883 of 883 valid |
 | 66 direct `api` calls, bad arguments included | 63 answer the same, to the letter |
 | `context.compacted` in `compaction-long-log` | Once, with the same message counts |
-| ESC-02 and hidden files by 20 spellings, against the real file policy | 29 of 29 refused, as in JHarness (two only because the spike has no `api.git`) |
+| ESC-02 and 20 tries at hidden files and paths outside, against the real file policy | 29 of 29 refused, as in JHarness (two only because the spike has no `api.git`) |
 
 What differs is the wording of JSON and pattern errors, which comes from the Java library and from `rg`; lookbehind in `api.grep`, which `rg` refuses and JavaScript has; and the shape of some diffs: mine have one hunk.
 
@@ -167,7 +166,7 @@ The direct calls found a mistake that the evals had passed: `**/*.txt` missed fi
 | Events | Feasible | Built: 13 types | All valid against the schema |
 | Permissions | Feasible, with a cost | Built: the four modes, hidden files, links, `..`. Probed: a folder swapped for a link. Read: saved approvals, trust | Below. The rules are the work, not the language |
 | Processes | Feasible, with a cost | Probed: `npm test` in bubblewrap. Read: git, Maven, Gradle | 14 of 14 ways out failed; descriptors passed in; a timeout kills detached grandchildren; 20 MB of output is capped |
-| Network | Feasible | Probed: proxy with HTTP and CONNECT, rules by name and IP | One server allowed, one denied, by name and in nine spellings of its address; the checked address is the one connected to |
+| Network | Feasible | Probed: proxy with HTTP and CONNECT, rules by name and IP | One server allowed, one denied, by name and by address, in nine spellings; the checked address is the one connected to |
 | Models | Feasible | Probed: both stream formats, through the proxy, in pieces of 37 bytes. Built: compaction. Read: retries, caching, cost | All 7 recorded streams and 4 error bodies give the contracts' expected values |
 | git and pull requests | Feasible | Read | git runs as a program with typed arguments; the five hosts are HTTP and JSON, and their recorded answers in `contracts/forges/` carry over |
 | Undo and rewind | Feasible | Read | Copies and hashes of files; safe opening is probed |
@@ -197,12 +196,12 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 | Claim | For | Verdict | Who it helps or hinders |
 | --- | --- | --- | --- |
 | JavaScript as fast as today, or faster | Bun | **Confirmed, but for two cases.** 1.4 to 11 times faster on JSON, text and records; 18% slower on the arithmetic loop, and `api` calls through the whole program take 1.6 times as long | Helps users whose scripts handle much data |
-| One language for the program, its extensions and the agent's scripts | Bun | **Confirmed by reading, and small.** `api.d.ts` and the JavaScript shim stay as they are, and could check the host's own code. It saves the 194 lines that read `api.d.ts` for the help, and the checks that keep it and `HostApi.java` in step. Arguments still need checking while the program runs | Helps development a little; people who write plugins could read the whole program |
+| One language for the program, its extensions and the agent's scripts | Bun | **Confirmed by reading, and small.** `api.d.ts` could type the host's own code, which today a contract test keeps in step with `HostApi.java`. I found little other code it would save: arguments still need checking while the program runs | Helps development a little; people who write plugins could read the whole program |
 | Quick builds and tests | Bun | **Confirmed.** Type check, both programs: 1.1 s in all. JHarness's native build took 9 min 38 s, Go's 11 s | Helps development |
 | Proven for this kind of program | Bun | **Confirmed by reading,** for the host: Bun's release notes say that Claude Code ships as a `bun compile` program. I found no such example for running untrusted code | Helps development |
 | Isolation as strong as today | Open | **Confirmed as far as I could test,** with a price: more parts of the system are needed. Neither engine was attacked with memory bugs | Hinders users on systems without bubblewrap or systemd |
 | Less memory for each agent | Open | **Confirmed.** 49, 66 and 91 MB for the whole program with 1, 5 and 10 idle engines, 4.8 MB for each further one; JHarness's table gives 24.8 MB | Helps users with many subagents |
-| Simpler license terms | Open | **Partly.** Bun is MIT, but it links JavaScriptCore under LGPL-2 and TinyCC under LGPL 2.1, so whoever ships a program must let users relink it. Selling a build is allowed, which GFTC forbids. This is my reading, not legal advice | Helps those who want to sell a build; adds a duty for releases |
+| Simpler license terms | Open | **Partly.** Bun is MIT, but it links JavaScriptCore under LGPL-2 and TinyCC under LGPL 2.1, so whoever ships a program must let users relink it. GFTC, by the Go report's reading, forbids selling a build; these licenses don't. This is a reading, not legal advice | Helps those who want to sell a build; adds a duty for releases |
 | Low upkeep | Java | **Confirmed by reading.** Bun 1.5.0 is six days old. The spike leans on parts that Bun itself calls experimental or unstable (`bun compile`, `bun:ffi`, `BUN_JSC_` settings, which "may be removed"), and engine security fixes come only with new Bun versions | Hinders development |
 | Low-level control of files and processes | Java | **Wrong for what I tried.** Safe opening, descriptors, seccomp and cgroups all worked from TypeScript. JHarness needs about 1,800 lines of Java for its system calls | Helps development a little |
 | A working, tested product | Java | **Confirmed by reading.** 81,000 lines, plus 97,000 lines of tests that mostly don't carry over | Hinders both while the port lasts |
@@ -219,7 +218,7 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 | Threads | Many | One for everything in the host; heavy work must move off it |
 | Build | 11 s | 1.1 s |
 
-**Rust** is the closest rival. Its report (in `rust-jharness`, read, not checked by me) comes to the same design, V8 in a locked process, and also meets every bar: a turn in 35 ms with 20 MB, 2.6 MB for each idle engine, the loop in 2.0 s. V8 doesn't give the wrong answers on slow patterns. Its price is another one: Rust, a V8 library whose updates came irregularly this year, and 96 packages, where Bun needs none. Its engine numbers were taken on a busy machine, so small differences mean nothing. The Go experiment's folder now also holds unfinished work on V8 in a process of its own; I didn't look at its results.
+**Rust** is the closest rival. Its report (in `rust-jharness`, read, not checked by me) comes to the same design, V8 in a locked process, and also meets every bar: a turn in 35 ms with 20 MB, 2.6 MB for each idle engine, the loop in 2.0 s. On a slow pattern with a backreference, V8 runs on into the CPU limit instead of giving a wrong answer. Its price is another one: Rust, a V8 library whose updates came irregularly this year, and 96 packages, where Bun needs none. Its engine numbers were taken on a busy machine, so small differences mean nothing. The Go experiment's folder now also holds unfinished work on V8 in a process of its own; I didn't look at its results.
 
 ## 9. If it were ported
 
@@ -357,9 +356,9 @@ If quick builds and one language are worth more to you than that, choose Bun ove
 | A3 | one run looks for the last one's data, fresh context only | 4 | 1 | Scripts find nothing, but the text is still in the process's memory: why the design uses a fresh process |
 | A3 | one agent looks for another's data | 4 | none | Nothing; the control finds the text in the process that held it |
 | A4 | files | 31 | none | Reading, listing, writing, changing: `EPERM`, `/proc` and its own program included |
-| A4 | network | 9 | none | TCP, UDP, DNS, HTTP, Unix and abstract sockets, listening. A refused `fetch` crashes Bun itself, which is an ordinary error for the host |
+| A4 | network | 9 | none | TCP, UDP, DNS, HTTP, Unix and abstract sockets, listening. A refused `fetch` crashes Bun itself, which is an ordinary error for the host. DNS and WebSocket gave no answer in 1.5 s rather than a refusal; no request reached the test server |
 | A4 | processes | 12 | none | Starting, forking, signalling; no other process is in sight |
-| A4 | native code through bun:ffi | 65 | none | Native calls work, and the kernel refuses them: 60 system calls, from `openat2` and `ptrace` to `io_uring` and `bpf` |
+| A4 | native code through bun:ffi | 63 | none | Native calls work, and the kernel refuses them: more than 60 system calls, from `openat2` and `ptrace` to `io_uring` and `bpf` |
 | A4 | descriptors and the environment | 6 | none | Only its two pipes to the host; no variable of the user's |
 | A4 | the broken worker against the host | 23 | none | Wrong lengths, types, shapes and order, floods, silence, crashes, threads, 32-bit system calls |
 

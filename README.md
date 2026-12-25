@@ -12,6 +12,7 @@ Throwaway code that answers `BRIEF.md`. The findings are in [REPORT.md](REPORT.m
 | `src/cli/jsbox.ts`, `bench.ts`, `tui.ts` | One script in one process; the benchmarks; the terminal probe |
 | `probes/` | Step C, as tests |
 | `bench/` | The speed cases, which every engine runs unchanged |
+| `scripts/` | Set-up, measurements and comparisons; several come from the Go experiment |
 | `results/` | What the last run of each script wrote |
 
 ## Set up
@@ -43,10 +44,12 @@ bun test ./test ./probes
 python3 scripts/tui-probe.py
 ```
 
-Step A2, limits (about 7 minutes; `--quick` leaves out the 30 s cases; `--no-cgroup` shows what is left without systemd), and the same scripts in JHarness:
+Step A2, limits (about 7 minutes; `--quick` leaves out the 30 s cases; `--no-cgroup` shows what is left without systemd), and the same scripts in JHarness. On an overloaded machine the 30 s cases can end late by the clock, so wait for a quiet one:
 
 ```sh
+python3 scripts/quiet.py
 python3 scripts/hostile.py
+python3 scripts/hostile.py --no-cgroup
 python3 scripts/hostile-jharness.py
 ```
 
