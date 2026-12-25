@@ -1,0 +1,90 @@
+# Where the port differs from JHarness 0.0.4
+
+Every difference a user, a model or a script could notice, with its reason. One that isn't here is a bug.
+
+| Area | 0.0.4 | Here | Why |
+| --- | --- | --- | --- |
+| Agent code: slow patterns | Linear time, or the CPU limit | After about a second of backtracking the engine reports "no match", even if there is one | JavaScriptCore gives up without an error |
+| Agent code: errors | GraalJS's wording | JavaScriptCore's wording, the same types | Another engine |
+| Agent code: call over several lines | An error names the first line | It names the line of the call | Another engine |
+| Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
+| Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
+| Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
+| Agent code: nesting | 15,322 calls; syntax tree limit of 100 | About 53,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
+| Agent code: heap limit | Counts live objects | Counts the process's memory above idle, garbage included | It is measured from outside |
+| Hard memory limit | Always | Linux with a systemd user session only | D-302 |
+| `engine.IsolateMemoryProtection` setting | Used | Accepted, no effect | D-301 |
+| File names that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
+| Tool files: `env` | Any name but the listed ones | Names that start with `BUN_`, in any case, are refused too | On Linux the proxy bridge that starts the tool is a Bun program and would obey them; `BUN_BE_BUN` makes it another program |
+| Names that aren't UTF-8 in the workspace: deny-listed files | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, or where a deny-listed link leads, nothing runs until they are renamed | No rule can name them |
+| Names that aren't UTF-8: another program's socket in a process's reach | A process can connect to it | Nothing runs until it is renamed or gone | The same |
+| A process's arguments that aren't valid Unicode | Passed on, changed | Refused | The program would get another text than the one checked |
+| Start-up notice about binding by descriptor | Also for glibc before 2.34, and says so | Only for bubblewrap before 0.8 | Bun hands descriptors on without glibc's help |
+| Messages that quote the system (`cannot start …`, `cannot list …`) | The JDK's words for the reason | Bun's, such as `EACCES: permission denied` | Another runtime |
+| Output of a program that left another holding its pipe (macOS) | Read until the program ends | Read until 0.3 s after it ends, or 5 s while more comes | The host has one thread and can't drain a pipe in one step |
+| Names compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
+| Times in logs | Microseconds or nanoseconds | Milliseconds, in the same format (`2026-01-01T00:00:00.120Z`, no fraction when it is zero) | The clock here gives milliseconds; both versions read both |
+| Numbers and names in a guest's or plugin's event | As the text had them: `1.0`, integers over 2^53, names in order | As `JSON.stringify` would write them: `1`, rounded, names like `"1"` first | Bodies are plain objects; the engine's own `JSON.stringify` never sends the others |
+| Reading JSON | Refuses numbers over 1,000 digits, names over 50,000 characters and strings over 20 million | Reads them | Nothing depends on it |
+| Notices about a log that can't be written | Java's wording, at times with the path twice | The system's words once | Another runtime |
+| Browser view: an error in the host's own code | The connection ends | `500 internal error`, with the same headers | A browser shows it better than a dropped connection |
+| Browser view: requests Bun can't parse (two `Host` headers, an unknown method) | Judged by the viewer | Refused by Bun with 400 or 501 before the viewer sees them | Another server |
+| Model body log: a stream that ends inside the JSON of its last `data:` line (Esc, a lost connection) | That line as it came, so a key split between it and the line before could be read in the log | `data: (unfinished line, left out)`, when there is a key to look for | Security: what can't be read as JSON can't be searched for the key's pieces |
+| Model body log: a reply that was cancelled or broke off, and ends in the first 4 or more characters of a key | They stay in the log | They are left out | Security: nearly a whole key could be read there |
+| Settings, themes, network rules and secrets that aren't valid UTF-8 | Refused with `Input length = 1` | Refused with "it isn't valid UTF-8" | It says what is wrong |
+| The user's settings, a theme, network rules or the secrets as a pipe | Waits for the other end, for ever | Refused | One thread: nothing else would run |
+| `files.mounts` with a NUL character or invalid Unicode | An internal error ends JHarness | The setting is refused by name | A settings mistake is reported as one |
+| Unknown key in a model profile | Lists the known ones in another order in each run | In one order | Java's sets have none |
+| A glob whose `[...]` doesn't end, such as `[]` | The refusal shows the regular expression made from it | It shows the glob | There is no such expression here |
+| A glob with a range up to `\`, such as `[A-\é]` | Sometimes read as a range up to the character after it | Refused | A deny rule that means something else than it says is worse than none |
+| Secrets file of another user: that user's name | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Only a message; ids are what is compared |
+| `timeouts` above 285,000 years (2^53 ms) | Exact | Rounded by up to a second | They are numbers of milliseconds |
+| Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
+| Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |
+| A glob with an emoji in a range, such as `[😀-😂]` | Refused as an invalid range | Works | Java reads it as two halves |
+| A `deny` line for `evil.com`, and the host written `evil.com.` | Not covered: the default or a wider `allow` decides | Covered | Security: both names are the same host. An `allow` still names only what it says |
+| A name whose answer is an IPv4 address inside an IPv6 one (`::ffff:127.0.0.1`) | May be compared as an IPv6 address, which no built-in deny covers | Compared as the IPv4 address | Security |
+| A host with characters beyond ASCII, asked of the proxy | Looked up | "cannot resolve" | The system would look up another name than the rules saw |
+| Without an egress proxy | The HTTP client connects by itself; only `api.http` and `api.fetch` refuse | No request at all: "no egress proxy in this session, so no request can be sent" | Article V |
+| Proxy credentials of JHarness's own requests | Sent after a 407, which is in the log as `network.refused` | Sent at once | One request less; only other tools still show a 407 |
+| Connections of model requests | Kept for the next request | One for each request, so a `network.allowed` event for each | A small client of our own (D-307) |
+| `User-Agent` of requests that name none (git hosts, reviewer) | `Java-http-client/25…` | `JHarness/VERSION` | Another client |
+| Errors of TLS | Java's wording | OpenSSL's, with the same start | Another library |
+| Trailers after a chunked answer | An error | Read and left out | The standard allows them |
+| Answers with bytes their charset doesn't have, or in a charset only Java knows | As many � as Java counts; that charset | As many as a browser shows; UTF-8 | Bun's decoder |
+| A request to the proxy that is only empty lines | The connection ends | 407 | It is a request without credentials |
+| `jar:`, `jrt:` and `jmod:` links in a page | Read as Java's own URLs | As the page has them | Nothing here opens them |
+| An answer of a System One server over 1 MB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
+| Esc during an action review | The review ends at once, as failed | It ends with its answer or its time limit | `ActionReviewer` has no signal yet |
+| A request that JHarness gives up, such as by Esc, to a server that says nothing | The egress proxy keeps its connection until the server speaks or closes | Closed at once | A local model stops working on a reply no one waits for |
+| A model server's 401 without `WWW-Authenticate` | "returned HTTP 401" | With the server's own message | Java's client hid the answer |
+| An API key with a character no header can hold, such as a line end | The call fails with an internal error that shows the key | A message that names its variable | Security |
+| An error answer whose body stalls, when bodies aren't logged | Waits without a limit | Its status is reported after `responseTimeout` | No fault may hang a turn |
+| Esc during the question for a model's context size | "The server didn't say" is kept for the session | Asked again the next time | It wasn't the server's answer |
+| `retry-after` with a date that doesn't exist, such as 30 Feb, or `NaN` milliseconds | The nearest date; no wait | JHarness's own back-off | The header says nothing usable |
+| Token counts and context sizes past 2^31, or whose sum is | Wrap, often to a negative number, when written as whole numbers | The largest such number; the sum | A negative count would switch compaction and prices off |
+| `api.readBytes`: charsets | All 173 of the JDK | 137: those whose characters stand alone in one or two bytes, EUC-JP, GB18030 and the UTFs. The others, such as ISO-2022-JP, Big5-HKSCS, EUC-TW and IBM's mixed ones, are "unknown charset" | Bun has no such decoders, and the JDK's code for each would have to be ported; the bytes can still be read as base64 |
+| A new file in a new folder, while another process swaps the folder above for a link | An empty folder may be made where the link leads | Nothing is made there | Security: the folder is made inside the open one, which Java can't |
+| Errors of file calls and checkpoints | At times a Java class in front (`java.nio.file.AccessDeniedException: a.txt`), `null` for a folder that isn't empty | The same without the class, `d: Directory not empty` | Another runtime |
+| `/diff` of a turn that changed a file that wasn't UTF-8 | Ends in an error with `Input length = 1` | Ends in an error that names the file and says "it isn't valid UTF-8" | It says what is wrong |
+| `api.readFile` and `api.readBytes`: numbers over 2^53 | Exact, and over 2^63 cut to 64 bits | Rounded, and over 2^63 refused | They are JavaScript numbers; no file is that large |
+| Undo: a file over 64 MB that the agent's change left (by git, say) | Compared by its text, and over 2 GB not at all, so a user's change to it is lost without a word | Compared by size, file and the time of its last change of any kind: whoever touches it, even only its permission bits, makes it a conflict that `--force` overrules | Hashing it would keep every other write waiting |
+| `/diff`: a file that is over 10 MB now | Its diff, however long that takes | `NAME: over 10 MB now, no diff` | The same limit as for saving a file |
+| A copy in the checkpoint folder that became a FIFO, a link or too large | A FIFO is waited on for ever, a link followed | An error that says so | One thread: nothing else would run |
+| `api.readFile` by lines: a line over 1 MB | Read to its end, so bad bytes in it are the error | The error that it is too long, or the lines before it, at once | Its end may be terabytes away |
+| Linux without `/proc` | No file can be opened | The same, with a message that says to mount `/proc` | Names in an open folder are reached through it |
+| An answer of a System One server over 64 KB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
+| Redirects of `api.http` and `api.fetch` to another scheme, host or port | `Authorization`, `Cookie` and the like go along | Every header whose name sounds like a secret stays behind | Security: any server could collect them |
+| A redirect from https to http | Followed | "refused a redirect from https to http" | Security, as the model download always did |
+| An "always" for a host that a line can't name exactly (`my_host`, `x.com.`, `x.com#y`, `*.com`) | Saved: the next start fails, or a wider rule counts | It counts for the session, and a notice says so | Security |
+| Names with other characters than letters, digits, `.`, `-` and `_` | Looked up | "cannot resolve" | The rules and a resolver could read two names |
+| A name with more than 64 addresses | All are checked | Refused | Bounded work; no real name has so many |
+| `api.fetch`: `timeoutMs` and Esc | End the request only | Also the reading of the page | A hostile page could go on for long |
+| `api.fetch`: a link whose address, or whose page's `<base>`, is over 8192 characters | With its address | Its text only | A small page could become gigabytes; api.fetch takes no longer URL |
+| More than 20 interim (1xx) answers | Read for ever | An error | An endless answer |
+| A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
+| A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
+| A client of the proxy that ended its side, or a server that takes nothing | Waited for without end | Cut after 10 minutes in which the server neither says nor takes anything | Else each killed client could leave a connection |
+| A model's stream that breaks off | "broke: IOException closed", whatever happened | The reason, such as "Connection reset" | It says more |
+| An error without a message, over 4 KB | Shown whole | Its first 4 KB | It goes into the log and onto the screen |
+| A model server's list of over 10,000 models or loaded instances | Searched to its end | The first 10,000 are | One thread |

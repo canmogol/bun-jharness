@@ -1,0 +1,55 @@
+{
+  "description": "Cargo for Rust. build and test run the project's own code (build scripts, proc macros); add and remove change Cargo.toml and run nothing. Its own CARGO_HOME, crates only through the proxy, no git command, no toolchain installs.",
+  "executable": "cargo",
+  "proxy": "env",
+  "env": {
+    "CARGO_HOME": "~/.cache/cargo",
+    "CARGO_NET_GIT_FETCH_WITH_CLI": "false",
+    "CARGO_TERM_COLOR": "never",
+    "CARGO_TERM_PROGRESS_WHEN": "never",
+    "RUSTUP_AUTO_INSTALL": "0"
+  },
+  "writable": ["~/.cache/cargo"],
+  "offline": { "env": { "CARGO_NET_OFFLINE": "true" } },
+  "folder": { "description": "The folder of the crate or Cargo workspace (its Cargo.toml) to run in, such as engine; default the workspace root" },
+  "operations": {
+    "build":   { "args": ["build", "{package}", "{release}", "{locked}"] },
+    "check":   { "args": ["check", "{package}", "{locked}"] },
+    "test":    { "args": ["test", "{package}", "{release}", "{locked}", "{filter}"] },
+    "clippy":  { "args": ["clippy", "{package}", "{locked}"] },
+    "fmt-check": { "args": ["fmt", "--check"] },
+    "fetch":   { "args": ["fetch", "{locked}"] },
+    "add":     { "args": ["add", "{package}", "{dev}", "{crate}{version}"] },
+    "remove":  { "args": ["remove", "{package}", "{dev}", "{crate}"] },
+    "version": { "args": ["--version"] }
+  },
+  "fields": {
+    "crate": {
+      "type": "string",
+      "pattern": "[A-Za-z][A-Za-z0-9_-]{0,63}",
+      "required": true,
+      "description": "A crate name from crates.io, such as serde"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "[~^=<>]{0,2}[0-9*][0-9A-Za-z.+*-]{0,63}(?:, ?[~^=<>]{0,2}[0-9*][0-9A-Za-z.+*-]{0,63}){0,3}",
+      "args": ["@{}"],
+      "description": "A version requirement, such as 1.0.200, ^1 or >=1.2, <2 (no git, paths or URLs)"
+    },
+    "dev": { "type": "flag", "args": ["--dev"], "description": "Add it to dev-dependencies" },
+    "package": {
+      "type": "string",
+      "pattern": "[A-Za-z0-9_][A-Za-z0-9_-]{0,63}",
+      "args": ["-p", "{}"],
+      "description": "One package of the workspace, such as core (for add and remove: the one whose Cargo.toml changes)"
+    },
+    "release": { "type": "flag", "args": ["--release"], "description": "Build with optimizations" },
+    "locked": { "type": "flag", "args": ["--locked"], "description": "Fail instead of changing Cargo.lock" },
+    "filter": {
+      "type": "string",
+      "pattern": "[A-Za-z0-9_][A-Za-z0-9_:]{0,199}",
+      "args": ["{}"],
+      "description": "Run only tests whose names contain this, such as parse or store::tests::empty"
+    }
+  }
+}

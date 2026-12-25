@@ -1,0 +1,28 @@
+# Architecture
+
+| Folder | Original module | Holds | May import |
+| --- | --- | --- | --- |
+| `src/engine` | the isolate half of `jharness-sandbox` | Starting, locking, watching and stopping the engine; `worker/` is the engine's own program | `events` |
+| `src/events` | `jharness-events` | Events, bus, session log, body log, real paths, clock, JSON, safe file opening | nothing |
+| `src/config` | `jharness-config` | Settings, profiles, themes, secrets | `events` |
+| `src/security` | `jharness-security` | File policy, permissions, trust | `config`, `events` |
+| `src/net` | `jharness-net` | Egress proxy, rules, HTTP, forges, reviewers | `security`, `config`, `events` |
+| `src/process` | `jharness-process` | Child sandbox, process runner, git, build tools, search | `net` and below |
+| `src/llm` | `jharness-llm` | Model providers, replay and recording | `net`, `config`, `events` |
+| `src/mcp` | `jharness-mcp` | MCP client | `process` and below |
+| `src/lsp` | `jharness-lsp` | Language servers, code edits | `process` and below |
+| `src/host` | the host half of `jharness-sandbox` | The `api` methods, checkpoints, diffs | `engine`, `mcp`, `lsp` and below |
+| `src/agent` | `jharness-agent` | Sessions, the loop, subagents, skills, plugins, hooks | `host`, `llm` and below |
+| `src/web` | `jharness-web` | Browser view | `events` |
+| `src/cli` | `jharness-cli` | Command line, terminal UI | everything |
+
+`assets/` holds what the programs embed (system prompt, `api.d.ts`, themes, the browser page). `compare/` runs the original's Java classes next to ours. `third_party/jharness` is the original, fetched by `scripts/setup.sh` and never changed.
+
+## One thread
+
+The host has one thread for everything. What blocked a thread in Java is a promise here:
+
+- What Java kept per thread (`Caller`, `Unattended`) follows a chain of calls through `AsyncLocalStorage`.
+- `synchronized` around code that awaits becomes `Mutex` (`src/events/mutex.ts`); around code that doesn't, nothing.
+- Anything that can take longer than about 20 ms on 5 MB of input (diffs, pattern search, parsing big files) must yield, stream, or run in a child or the engine, so that the prompt stays live.
+- An untrusted regular expression never runs in the host: JavaScript patterns can't be stopped. Use `rg`, or the engine.
