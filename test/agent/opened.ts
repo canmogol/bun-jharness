@@ -10,7 +10,9 @@ import type { Event, EventBus, Origin } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { ReplayProvider } from "../../src/llm/replay.ts";
 import type { ModelProvider } from "../../src/llm/modelprovider.ts";
-import { defaultGate } from "../../src/security/permissions.ts";
+import { read } from "../../src/events/sessionlog.ts";
+import type { Operation } from "../../src/security/operation.ts";
+import { defaultGate, type Answer, type Prompter } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { dir, file, temp } from "../support/help.ts";
 
@@ -62,3 +64,13 @@ export async function open({ settings = "{}", replies = [], claims, provider, be
     asked: i => replay.requests[i]!.messages.at(-1)!.content, close, [Symbol.asyncDispose]: close };
 }
 export const jh = (base: string, ...path: string[]): string => join(base, ".jharness", ...path);
+/** A prompter that gives `answer`, which may change, and keeps what it was asked. */
+export class Asking {
+  readonly ops: Operation[] = [];
+  constructor(public answer: Answer | ((op: Operation) => Answer) = "once") {}
+  readonly prompter: Prompter = async op => { this.ops.push(op); return { answer: typeof this.answer === "function" ? this.answer(op) : this.answer }; };
+  get apis(): string[] { return this.ops.map(o => o.api); }
+}
+/** The events of a closed session's log. */
+export const logged = (s: Pick<Opened, "session">, type?: string): Fields[] =>
+  (read(s.session.logPath) as Fields[]).filter(e => type === undefined || e["type"] === type);

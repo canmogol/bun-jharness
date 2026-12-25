@@ -36,7 +36,7 @@ import type { EgressProxy } from "../net/egressproxy.ts";
 import { stopProxy } from "../net/httpclient.ts";
 import { asText } from "../net/jsonfields.ts";
 import type { BuildOperations, Started } from "../process/buildoperations.ts";
-import { Cancel } from "../process/cancel.ts";
+import { Cancel, Interrupted } from "../process/cancel.ts";
 import type { ProcessRunner } from "../process/runner.ts";
 import type { ToolDefinitions, Updates, Writes } from "../process/tooldefinitions.ts";
 import type { FilePolicy } from "../security/filepolicy.ts";
@@ -188,6 +188,8 @@ export class Session implements SessionParts {
   #commands: { readonly runner: CommandRunner; readonly stamp: string } | null = null;
   /** The engines of commands and of code that is checked before it is saved. */
   readonly #scripts = new Set<AgentEngine>();
+  /** How often they were stopped. */
+  #stops = 0;
   readonly #providers = new Set<ModelProvider>();
   readonly #engineNotices = new Set<string>();
   /** Kept until a screen takes them; later ones reach it as events. */
@@ -407,9 +409,9 @@ export class Session implements SessionParts {
       const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
         (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin, signal));
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin, signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
-      signal?.throwIfAborted();
+      if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");
       this.#commands = { runner, stamp };
       return runner;
     });
@@ -442,7 +444,7 @@ export class Session implements SessionParts {
     return r.value ?? "";
   };
   /** Ends the commands that run or load now. */
-  stopCommands(): void { for (const e of this.#scripts) e.cancel(); }
+  stopCommands(): void { this.#stops++; for (const e of this.#scripts) e.cancel(); }
 
   // ---- Reloads (spec 175, D-211)
 
