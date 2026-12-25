@@ -80,11 +80,11 @@ export function redactHeaders(headers: Iterable<readonly [string, string]>, secr
   return new Map([...all].sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => [k, secretHeader(k) ? REDACTED : redact(v, secrets)]));
 }
 
-/** `text` without a tail that is the start of a secret. */
-export function dropSecretPrefix(text: string, secrets: readonly string[]): string {
+/** `text` without a tail that is the first `least` or more characters of a secret. */
+export function dropSecretPrefix(text: string, secrets: readonly string[], least = 1): string {
   let out = text;
   for (const v of variants(secrets))
-    for (let k = Math.min(v.length - 1, out.length); k > 0; k--)
+    for (let k = Math.min(v.length - 1, out.length); k >= least; k--)
       if (out.endsWith(v.slice(0, k))) { out = out.slice(0, -k); break; }
   return out;
 }

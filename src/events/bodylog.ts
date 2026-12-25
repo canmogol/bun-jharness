@@ -10,7 +10,7 @@ import { isThere, reason } from "./files.ts";
 import { parsing, utf8, write, writing, type Exact, type Fields } from "./json.ts";
 import { Mutex } from "./mutex.ts";
 import * as P from "./paths.ts";
-import { dropSecretPrefix, redact, redactHeaders, redacting, redactStream, redactUrl } from "./redact.ts";
+import { dropSecretPrefix, MIN_SECRET, redact, redactHeaders, redacting, redactStream, redactUrl } from "./redact.ts";
 import { bytes, code } from "./safefs.ts";
 import { createPrivateDirs, pathFor as sessionLogFor, writeAll } from "./sessionlog.ts";
 import { inSlices } from "./slices.ts";
@@ -242,6 +242,8 @@ export class Exchange {
     let text = yield* redacting(yield* redactStream(received, this.#secrets), this.#secrets);
     // The capture stopped inside the stream: a secret it ends in the middle of loses what it shows.
     if (torn) text = dropSecretPrefix(text, this.#secrets);
+    // So may the reply itself when it was cancelled or broke off. A few characters say nothing, and are often no key at all.
+    else if (end !== "complete") text = dropSecretPrefix(text, this.#secrets, MIN_SECRET);
     const b = utf8(text);
     yield;
     return {

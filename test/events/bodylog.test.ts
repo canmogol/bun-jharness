@@ -348,3 +348,18 @@ describe("BodyLogTest", () => {
     expect(lines(f)[1].stream).toBe("first");
   });
 });
+
+describe("a reply that was cut off", () => {
+  test("a body that isn't a stream doesn't keep the start of a key it ends in", async () => {
+    const f = place(), log = new BodyLog(f), k = ANTHROPIC_KEY;
+    for (const end of ["cancelled", "error"] as const)
+      for (let n = MIN_SECRET; n < k.length; n++) {
+        const x = await ask(log, { secrets: [k] });
+        await read(x, `{"echo":"${k.slice(0, n)}`);
+        await x.ended(end);
+      }
+    await log.close();
+    const streams = lines(f).filter(l => l.kind === "response").map(l => l.stream);
+    expect(streams).toEqual(Array(2 * (k.length - MIN_SECRET)).fill('{"echo":"'));
+  });
+});
