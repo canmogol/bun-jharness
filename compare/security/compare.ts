@@ -22,7 +22,7 @@ const NAME = ["a", "b", "c", "k", "K", "x", ".", "-", "^", "!", "ab", "A", "é",
 const nameOf = (): string => many(1, 3, NAME).join("");
 const lists = Array.from({ length: 6000 * k }, () => ({
   globs: Array.from({ length: 1 + g.below(2) }, () => many(1, 5, GLOB).join("")), ignoreCase: g.below(2) === 0,
-  paths: Array.from({ length: 40 }, () => g.below(12) === 0 ? g.of(["", ".", "/", "a//b", "./target/a", "/a/b", "a/../b", "a/"]) : Array.from({ length: 1 + g.below(4) }, nameOf).join("/")),
+  paths: Array.from({ length: 40 }, () => g.below(12) === 0 ? g.of(["", ".", "/", "a//b", "./target/a", "/a/b", "a/../b", "a/"]) : Array.from({ length: 1 + g.below(4) }, nameOf).join("/").replaceAll("\\", "-")), // a "\\" denies more here than there (product/differences.md)
 }));
 const names = Array.from({ length: 20_000 * k }, () => g.below(3) === 0
   ? String.fromCodePoint(...Array.from({ length: 3 }, () => { const c = 0x80 + g.below(0x2fff); return c; }), 0x2f, 0x10000 + g.below(0x1ffff)).normalize(g.of(["NFC", "NFD"]))

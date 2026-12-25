@@ -835,6 +835,12 @@ describe("ChildSandboxTest", () => {
     expect(socketFolderCovers(new RootAllowlist(["/usr"]), [], [sys])).toEqual([]); // not in the root: nothing to cover
     expect(SOCKET_FOLDERS).toContain("/nix/var/nix/daemon-socket");
   });
+  test("a denied file whose name holds a backslash is hidden from a run", async () => {
+    const s = await sandbox(policyOf(b, ["vault/**"]));
+    for (const n of ["vault\\key", "other\\key"]) file(b.ws + "/" + n, "SEEN\n");
+    lacks(await output(s, 'cat "$1" 2>&1', {}, [b.ws + "/vault\\key"]), "SEEN");
+    has(await output(s, 'cat "$1" 2>&1', {}, [b.ws + "/other\\key"]), "SEEN");
+  });
   test.if(LINUX)("an emptied system socket folder shows a run nothing", async () => {
     const sys = dir(b.outside, "nix/daemon-socket");
     const root = RootAllowlist.of({ home: b.home, sessionTmp: b.tmp, runtime: [], readable: [b.outside + "/nix"], commands: [["/bin/ls"]], workspace: b.ws });
