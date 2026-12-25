@@ -376,26 +376,29 @@ describe("GitPullReadsSessionTest", () => {
   });
 });
 /** Spec 134, 172: a pull request without a token for its repository says how the user sets one up, before anyone is asked. */
-describe.each([["GitTokensTest", "aPullRequestWithoutItsTokenSaysHow", "https://github.com/acme/menu.stream.git", "GitHub", "pull request",
-  "github.com/acme/menu.stream", "GITHUB_TOKEN"],
-  ["GitHostsSessionTest", "aBitbucketPullRequestWithoutItsTokenSaysHow", "https://bitbucket.org/acme/menu.git", "Bitbucket Cloud", "pull request",
-    "bitbucket.org/acme/menu", "BITBUCKET_TOKEN"],
-  ["GitHostsSessionTest", "aMergeRequestWithoutItsTokenSaysHow", "https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu",
-    "GITLAB_TOKEN"]])(
-  "%s", (_, name, url, product, noun, target, secret) => test(name, async () => {
-    fx.close();
-    fx = await Fixture.create({ git: { tokens: { "github.com/acme/other": "tok-acme-other-secret" } } });
-    sh(fx.root, "remote", "add", "origin", url);
-    const asked = new Asked(() => true), error = await fx.fails("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})",
-      fx.services(asked, { http: http() }));
-    for (const part of [`needs a ${product} token, and none is mapped for ${target}`, secret, "~/.jharness/secrets (mode 0600)",
-      "restart JHarness"]) expect(error).toContain(part);
-    const [needed] = fx.of("git.credentials_needed");
-    expect(needed).toMatchObject({ op: "pr", refused: false, target });
-    expect(needed!["notice"]).toStartWith(`opening a ${noun} on ${target} needs a ${product} token: add`);
-    expect(asked.ops).toEqual([]);
-    expect(JSON.stringify(fx.events)).not.toContain("tok-acme-other-secret");
-  }));
+async function saysHow(url: string, product: string, noun: string, target: string, secret: string): Promise<void> {
+  fx.close();
+  fx = await Fixture.create({ git: { tokens: { "github.com/acme/other": "tok-acme-other-secret" } } });
+  sh(fx.root, "remote", "add", "origin", url);
+  const asked = new Asked(() => true), error = await fx.fails("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})",
+    fx.services(asked, { http: http() }));
+  for (const part of [`needs a ${product} token, and none is mapped for ${target}`, secret, "~/.jharness/secrets (mode 0600)",
+    "restart JHarness"]) expect(error).toContain(part);
+  const [needed] = fx.of("git.credentials_needed");
+  expect(needed).toMatchObject({ op: "pr", refused: false, target });
+  expect(needed!["notice"]).toStartWith(`opening a ${noun} on ${target} needs a ${product} token: add`);
+  expect(asked.ops).toEqual([]);
+  expect(JSON.stringify(fx.events)).not.toContain("tok-acme-other-secret");
+}
+describe("GitTokensTest", () => {
+  test("aPullRequestWithoutItsTokenSaysHow", () =>
+    saysHow("https://github.com/acme/menu.stream.git", "GitHub", "pull request", "github.com/acme/menu.stream", "GITHUB_TOKEN"));
+});
+describe("GitHostsSessionTest", () => {
+  test("aBitbucketPullRequestWithoutItsTokenSaysHow", () =>
+    saysHow("https://bitbucket.org/acme/menu.git", "Bitbucket Cloud", "pull request", "bitbucket.org/acme/menu", "BITBUCKET_TOKEN"));
+  test("aMergeRequestWithoutItsTokenSaysHow", () => saysHow("https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu", "GITLAB_TOKEN"));
+});
 
 describe("one call", () => {
   const seen: string[] = [];
