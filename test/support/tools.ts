@@ -14,7 +14,8 @@ import { dir, temp } from "./help.ts";
 import { failure, main } from "./sandbox.ts";
 
 /** A definition from an object, as in a file. */
-export const defined = (d: object, name = "t", source: Source = "user", hash = "h"): ToolDefinition => parse(name, JSON.stringify(d), source, name + ".json", hash);
+export const defined = (d: object, name = "t", source: Source = "user", hash = "h"): ToolDefinition =>
+  parse(name, JSON.stringify(d), source, name + ".json", hash);
 export const definitions = (...ds: ToolDefinition[]): ToolDefinitions => ({ tools: new Map(ds.map(d => [d.name, d])), errors: new Map(), project: [] });
 /** Tools found on PATH, though they aren't there: name to path. */
 export const found = (all: Record<string, string>): Map<string, Executable> => new Map(Object.entries(all).map(([n, p]) => [n, new Executable(n, p)]));
@@ -35,7 +36,8 @@ export async function tools({ ws = dir(temp(), "ws"), home = dir(temp(), "home")
   const bus = new EventBus("s-tools");
   bus.subscribe(e => { events.push(e); });
   const runner = new ProcessRunner(bus, () => main, 30_000, sandbox ?? await boxOf(ws));
-  const ops = new BuildOperations({ runner, workspace: new Workspace(ws), timeouts: Timeouts.DEFAULTS, trusted: true, tools: defaults(), onPath: new Map(), home, ...o });
+  const ops = new BuildOperations({ runner, workspace: new Workspace(ws), timeouts: Timeouts.DEFAULTS, trusted: true, tools: defaults(), onPath: new Map(),
+    home, ...o });
   return {
     ops, ws, home,
     fails: async (tool, req) => {
@@ -45,4 +47,5 @@ export async function tools({ ws = dir(temp(), "ws"), home = dir(temp(), "home")
     },
   };
 }
-export const ended = (exitCode: number, output: string, more: Partial<ProcessResult> = {}): ProcessResult => ({ exitCode, output, truncated: false, full: output, fullTruncated: false, timedOut: false, durationMs: 5, unlisted: [], ...more });
+export const ended = (exitCode: number, output: string, more: Partial<ProcessResult> = {}): ProcessResult =>
+  ({ exitCode, output, truncated: false, full: output, fullTruncated: false, timedOut: false, durationMs: 5, unlisted: [], ...more });

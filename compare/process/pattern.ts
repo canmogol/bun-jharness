@@ -14,11 +14,17 @@ const questions: unknown[] = [], what: string[] = [], answers: unknown[] = [];
 const mayMiss: number[] = [];
 const count = { valid: 0, invalid: 0, texts: 0, matched: 0, found: 0 }, refused = new Map<string, number>();
 
-const CHARS = ["a", "a", "b", "b", "c", "A", "B", "0", "1", "-", ".", "/", "@", "_", " ", "\n", "\r", "\r\n", "\u0085", "\u2028", "\t", "é", "É", "ß", "ſ", "K", "İ", "ı", "😀", "\u0301", "^", "$", "\\", "]", "[", "{", "}", ",", "\u00a0", "\0", "\x7f", "Ω", "ω", "ǅ"];
-const MEMBERS = ["a", "b", "a-c", "A-Z", "0-9", "_", ".", "-", "+-9", "\\]", "\\[", "\\\\", "\\-", "^", "$", "\\w", "\\d", "\\s", "\\S", "é", "à-ÿ", "\\t", "\\n", "\\x61", "\\u0062", "😀", "\\p{L}", "\\p{Alnum}", "\\h", " ", ",", "&", "\\Q-a\\E", "Ω", "K"];
-const ATOMS = ["\\.", "\\d", "\\w", "\\W", "\\s", "\\S", "\\D", "\\h", "\\v", "\\V", "\\t", "\\n", "\\r", "\\x41", "\\x{1F600}", "\\u00e9", "\\0101", "\\cA", "\\e", "\\\\", "\\$", "\\/", "\\@", "\\_", ".", ".", "^", "$", "\\A", "\\z", "\\Z", "\\b", "\\B", "\\p{Lu}", "\\pL", "\\P{L}", "\\p{Punct}", "\\p{IsAlphabetic}", "\\Qa.b\\E", "]", "}", ","];
-const ODD = ["*", "+", "?", "{", "{2", "{2,1}", "{,3}", "(", ")", "[", "[]", "[^]", "[b-a]", "[a-\\d]", "[\\w-a]", "[a[b]]", "[a&&b]", "\\", "\\1", "\\k<x>", "\\R", "\\y", "\\x", "\\xg", "\\u12", "\\c", "\\p", "\\p{", "\\p{}", "\\0", "\\08", "(?", "(?>a)", "(?<=a)", "(?<!b)", "(?<n>a)", "(?<n>", "(?<1>a)",
-  "(?#c)", "(?x)", "(?m)", "(?-i)", "a++", "a?+", "a{1,2}+", "a{99999999999}", "\\Q", "\\E", "a**", "a{2}{3}", "\\x{110000}", "\\x{}", "[\\b]", "\\G", "\\X", "\\N{DIGIT ONE}", "(?P<x>a)", "&&", "{a}"];
+const CHARS = ["a", "a", "b", "b", "c", "A", "B", "0", "1", "-", ".", "/", "@", "_", " ", "\n", "\r", "\r\n", "\u0085", "\u2028", "\t", "é", "É", "ß", "ſ", "K",
+  "İ", "ı", "😀", "\u0301", "^", "$", "\\", "]", "[", "{", "}", ",", "\u00a0", "\0", "\x7f", "Ω", "ω", "ǅ"];
+const MEMBERS = ["a", "b", "a-c", "A-Z", "0-9", "_", ".", "-", "+-9", "\\]", "\\[", "\\\\", "\\-", "^", "$", "\\w", "\\d", "\\s", "\\S", "é", "à-ÿ", "\\t",
+  "\\n", "\\x61", "\\u0062", "😀", "\\p{L}", "\\p{Alnum}", "\\h", " ", ",", "&", "\\Q-a\\E", "Ω", "K"];
+const ATOMS = ["\\.", "\\d", "\\w", "\\W", "\\s", "\\S", "\\D", "\\h", "\\v", "\\V", "\\t", "\\n", "\\r", "\\x41", "\\x{1F600}", "\\u00e9", "\\0101", "\\cA",
+  "\\e", "\\\\", "\\$", "\\/", "\\@", "\\_", ".", ".", "^", "$", "\\A", "\\z", "\\Z", "\\b", "\\B", "\\p{Lu}", "\\pL", "\\P{L}", "\\p{Punct}",
+  "\\p{IsAlphabetic}", "\\Qa.b\\E", "]", "}", ","];
+const ODD = ["*", "+", "?", "{", "{2", "{2,1}", "{,3}", "(", ")", "[", "[]", "[^]", "[b-a]", "[a-\\d]", "[\\w-a]", "[a[b]]", "[a&&b]", "\\", "\\1", "\\k<x>",
+  "\\R", "\\y", "\\x", "\\xg", "\\u12", "\\c", "\\p", "\\p{", "\\p{}", "\\0", "\\08", "(?", "(?>a)", "(?<=a)", "(?<!b)", "(?<n>a)", "(?<n>", "(?<1>a)",
+  "(?#c)", "(?x)", "(?m)", "(?-i)", "a++", "a?+", "a{1,2}+", "a{99999999999}", "\\Q", "\\E", "a**", "a{2}{3}", "\\x{110000}", "\\x{}", "[\\b]", "\\G", "\\X",
+    "\\N{DIGIT ONE}", "(?P<x>a)", "&&", "{a}"];
 const repeat = (): string => g.of(["*", "+", "?", "{2}", "{0}", "{1,2}", "{0,3}", "{2,}", "{0,}", "{1,1}", "{3,7}"]) + (chance(5) ? "?" : "");
 function pattern(depth: number): string {
   let s = "";
@@ -27,7 +33,8 @@ function pattern(depth: number): string {
     if (kind < 7) s += g.of(["a", "b", "c", "A", "0", "-", "/", "@", "é", "ß", "K", "😀", " ", "ω"]);
     else if (kind < 11) s += `[${chance(4) ? "^" : ""}${times(1 + g.below(4), () => g.of(MEMBERS)).join("")}]`;
     else if (kind < 14) s += g.of(ATOMS);
-    else if (kind < 19 && depth > 0) s += g.of(["(", "(", "(?:", "(?=", "(?!", "(?i:", "(?s:", "(?<x>", "(?iu:"]) + times(1 + g.below(3), () => chance(8) ? "" : pattern(depth - 1)).join("|") + ")";
+    else if (kind < 19 && depth > 0) s += g.of(["(", "(", "(?:", "(?=", "(?!", "(?i:", "(?s:", "(?<x>", "(?iu:"])
+      + times(1 + g.below(3), () => chance(8) ? "" : pattern(depth - 1)).join("|") + ")";
     else if (kind === 19 && chance(3)) s += g.of(ODD);
     else if (chance(6)) s += g.of(["(?i)", "(?s)", "(?-s)", "(?i-s)"]);
     if (chance(3)) s += repeat();
@@ -36,9 +43,13 @@ function pattern(depth: number): string {
 }
 /** The patterns in use, whose texts are near misses. */
 const SHIPPED: [string, string[]][] = readdirSync(new URL("../../examples/.jharness/tools", import.meta.url).pathname).flatMap(f => {
-  const fields = (JSON.parse(readFileSync(new URL("../../examples/.jharness/tools/" + f, import.meta.url), "utf8")) as { fields?: Record<string, { pattern?: string }> }).fields ?? {};
-  return Object.values(fields).flatMap(x => x.pattern === undefined ? [] : [[x.pattern, ["zod", "@types/node", "a.tgz", "x.tgz.b", "^3", ">=1.2, <2", ">=1 || 2", "latest", "1.0.200", "==2.32.3", "./...", "./internal/store", "example.com/m/api/...", "a/b", ":app", ":libs:core", "dev,!ci", "1C", "32", "33",
-    "com.x.*Test#m", "requirements.txt", "tests/test_api.py::test_get", "tests/a.py::T::t[1, 2]", "parse and not slow", "^TestParse$", "TestStore/empty", "a".repeat(215), "a".repeat(214), "test:unit", "store::tests::empty", "\n", "a\n"]]] as [string, string[]][]);
+  const fields = (JSON.parse(readFileSync(new URL("../../examples/.jharness/tools/" + f, import.meta.url), "utf8")) as { fields?: Record<string,
+    { pattern?: string }> }).fields ?? {};
+  return Object.values(fields).flatMap(x => x.pattern === undefined ? []
+    : [[x.pattern, ["zod", "@types/node", "a.tgz", "x.tgz.b", "^3", ">=1.2, <2", ">=1 || 2", "latest", "1.0.200", "==2.32.3", "./...", "./internal/store",
+    "example.com/m/api/...", "a/b", ":app", ":libs:core", "dev,!ci", "1C", "32", "33",
+    "com.x.*Test#m", "requirements.txt", "tests/test_api.py::test_get", "tests/a.py::T::t[1, 2]", "parse and not slow", "^TestParse$", "TestStore/empty",
+      "a".repeat(215), "a".repeat(214), "test:unit", "store::tests::empty", "\n", "a\n"]]] as [string, string[]][]);
 });
 const NEAR = ["a", "b", "1", ".", "/", "@", "-", ":", " ", ",", "^", "=", "\n", "*", "A", "x".repeat(60), ".tgz", "é"];
 function mutated(s: string): string {

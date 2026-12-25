@@ -65,7 +65,8 @@ class Fake implements HelperProcess {
     },
   };
   async #live({ load = LOAD, loadMs = 0, answerMs = 0, dieAfter = Infinity }: Script): Promise<void> {
-    const out = await this.#out.promise, sleep = (ms: number): Promise<unknown> => Promise.race([Bun.sleep(ms), this.#killed.promise]), say = (s: string): void => { if (!this.killed) out.enqueue(Buffer.from(s + "\n")); };
+    const out = await this.#out.promise, sleep = (ms: number): Promise<unknown> => Promise.race([Bun.sleep(ms), this.#killed.promise]),
+      say = (s: string): void => { if (!this.killed) out.enqueue(Buffer.from(s + "\n")); };
     await sleep(loadMs);
     if (load !== null) {
       this.loadSentAt = performance.now();
@@ -105,11 +106,14 @@ describe("ModelHelperTest", () => {
   const made = (h: ModelHelper): ModelHelper => { open.push(h); return h; };
   /** @param scripts for each start in turn, the last one for all after it */
   const helper = (scripts: Script[] = [{}], calibrates = false): ModelHelper => made(new ModelHelper({
-    launch: () => { const f = new Fake(scripts[Math.min(fakes.length, scripts.length - 1)]!); fakes.push(f); return Promise.resolve(f); }, args: ["serve"], bus, origin: () => main, calibrates,
+    launch: () => { const f = new Fake(scripts[Math.min(fakes.length, scripts.length - 1)]!); fakes.push(f); return Promise.resolve(f); }, args: ["serve"], bus,
+      origin: () => main, calibrates,
   }));
   const started = (...a: Parameters<typeof helper>): ModelHelper => { const h = helper(...a); h.start(); return h; };
-  const bodies = (type: string): Fields[] => events.filter(e => e.type === "reviewer.helper." + type).map(e => e.body as Fields), types = (): string[] => events.map(e => e.type.replace("reviewer.helper.", ""));
-  const request = (state: object = {}): string => JSON.stringify({ model: "local", state, questions: { fits: { type: "noul", instructions: "x" } } }), REQUEST = request();
+  const bodies = (type: string): Fields[] => events.filter(e => e.type === "reviewer.helper." + type).map(e => e.body as Fields), types = (): string[] =>
+    events.map(e => e.type.replace("reviewer.helper.", ""));
+  const request = (state: object = {}): string => JSON.stringify({ model: "local", state, questions: { fits: { type: "noul", instructions: "x" } } }),
+    REQUEST = request();
   const ask = async (h: ModelHelper, line = REQUEST, ms = 5000, waited?: (ms: number) => void): Promise<any> => JSON.parse(await h.ask(line, ms, waited));
   const fails = async (h: ModelHelper, line = REQUEST, ms = 5000): Promise<string> => (await failure(() => h.ask(line, ms))).message;
 
@@ -189,9 +193,11 @@ describe("ModelHelperTest", () => {
   /** A real process: a Python program in the OS sandbox. */
   async function real(code: string): Promise<{ h: ModelHelper; runner: ProcessRunner; kernels: string }> {
     const b = box(), runner = new ProcessRunner(bus, () => main, 30_000, await sandbox(policyOf(b))), kernels = b.base + "/kernels";
-    return { h: made(new ModelHelper({ launch: () => runner.start(new Executable("jharness-model-helper", PYTHON), ["-I", "-c", code], b.ws), args: [], bus, origin: () => main, calibrates: false })), runner, kernels };
+    return { h: made(new ModelHelper({ launch: () => runner.start(new Executable("jharness-model-helper", PYTHON), ["-I", "-c", code], b.ws), args: [], bus,
+      origin: () => main, calibrates: false })), runner, kernels };
   }
-  // Spec 153, AC-05: its exit code, the signal when one killed it, and its last lines of stderr, not one start-up line; its process record is closed with the exit code.
+  // Spec 153, AC-05: its exit code, the signal when one killed it, and its last lines of stderr, not one start-up line; its process record is closed with the
+  // exit code.
   test("aStopSaysHowItEnded", async () => {
     const { h } = await real(`import os, sys
 print('${LOAD}', flush=True)
@@ -201,7 +207,8 @@ os._exit(137)`);
     expect(await fails(h)).toBe("the model helper stopped");
     await until("the failure", () => bodies("failed").length > 0 && events.some(e => e.type === "process.completed"));
     const said = "INFO: vectors-core: using AVX2\nINFO: kernel ready\nwarning: low memory\nfatal: out of buffers";
-    expect(bodies("failed")).toEqual([{ error: "the model helper stopped (exit code 137, killed by SIGKILL): " + said.replaceAll("\n", " | "), exitCode: 137, signal: "SIGKILL", stderr: said }]);
+    expect(bodies("failed")).toEqual([{ error: "the model helper stopped (exit code 137, killed by SIGKILL): " + said.replaceAll("\n", " | "), exitCode: 137,
+      signal: "SIGKILL", stderr: said }]);
     expect(events.filter(e => e.type === "process.completed").map(e => e.body["exitCode"])).toEqual([137]);
   });
   test("a helper that ends while loading says how", async () => {
@@ -223,7 +230,8 @@ os._exit(137)`);
     expect(h.budget).toBe(UNCALIBRATED);
     h.start();
     await until("the calibration", () => bodies("calibrated").length > 0);
-    expect(bodies("calibrated")).toEqual([{ calibrationMs: expect.any(Number), shortMs: 50, inputBudgetChars: CEILING, reached: true, targetMs: TARGET_MS, fixedMs: 50, longMs: 50 }]);
+    expect(bodies("calibrated")).toEqual([{ calibrationMs: expect.any(Number), shortMs: 50, inputBudgetChars: CEILING, reached: true, targetMs: TARGET_MS,
+      fixedMs: 50, longMs: 50 }]);
     expect(h.budget.chars).toBe(CEILING);
     expect(fakes[0]!.answered.map(r => Math.abs(r.state.userRequest.length - (r.id === 1 ? SHORT_CHARS : LONG_CHARS)) <= 1)).toEqual([true, true]);
     expect(fakes[0]!.answered[0].questions.fits.instructions).toBe("The action fits the user's request.");
@@ -234,7 +242,8 @@ os._exit(137)`);
   test("aSlowMachineGetsTheFloorAndSaysSo", async () => {
     started([{ answerMs: TARGET_MS + 100 }], true);
     await until("the calibration", () => bodies("calibrated").length > 0);
-    expect(bodies("calibrated")).toEqual([{ calibrationMs: expect.any(Number), shortMs: 3100, inputBudgetChars: FLOOR, reached: false, targetMs: TARGET_MS, fixedMs: 3100 }]);
+    expect(bodies("calibrated")).toEqual([{ calibrationMs: expect.any(Number), shortMs: 3100, inputBudgetChars: FLOOR, reached: false, targetMs: TARGET_MS,
+      fixedMs: 3100 }]);
     expect(fakes[0]!.answered.length).toBe(1);
   });
   // A review that comes during calibration waits at most for the calibration review that runs: the next one runs after it.
@@ -276,7 +285,8 @@ os._exit(137)`);
     expect(["started", "failed"].map(t => bodies(t).length)).toEqual([2, 2]);
   });
   test("aHelperThatCantStartFails", async () => {
-    const h = made(new ModelHelper({ launch: () => { throw new OperationException("cannot run jharness-model-helper: no OS sandbox (bwrap is missing)"); }, args: [], bus, origin: () => main }));
+    const h = made(new ModelHelper({ launch: () => { throw new OperationException("cannot run jharness-model-helper: no OS sandbox (bwrap is missing)"); },
+      args: [], bus, origin: () => main }));
     h.start();
     expect(await fails(h)).toStartWith("cannot start the model helper: cannot run jharness-model-helper: no OS sandbox (bwrap is missing)");
   });
@@ -309,7 +319,8 @@ os._exit(137)`);
   });
 
   test("startsTheHelperWithTypedArguments", async () => {
-    const { runner, kernels } = await real(""), weights = "/models/laya-q8_0.gguf", h = made(modelHelperOf(runner, new Executable("jharness-model-helper", "/usr/bin/true"), { weights, kernelCache: kernels, cwd: "/" }, bus, () => main));
+    const { runner, kernels } = await real(""), weights = "/models/laya-q8_0.gguf",
+      h = made(modelHelperOf(runner, new Executable("jharness-model-helper", "/usr/bin/true"), { weights, kernelCache: kernels, cwd: "/" }, bus, () => main));
     expect(h.args).toEqual(["serve", "--weights", weights, "--kernel-cache", kernels]);
     // No network; the kernel cache only; semaphores for the native image's signal dispatcher on macOS; no workspace (spec 153).
     expect(helperGrants(kernels)).toMatchObject({ writable: [kernels], network: false, loopback: false, semaphores: true, noWorkspace: true });

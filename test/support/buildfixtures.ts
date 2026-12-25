@@ -14,24 +14,28 @@ export class Registry {
     const answer: RequestListener = (q, a) => {
       // A plain request to a proxy names the whole address.
       const body = this.#routes.get(decodeURIComponent(new URL(q.url!, "http://x").pathname));
-      a.writeHead(body === undefined ? 404 : 200, { "Content-Type": typeof body === "string" ? "application/json" : "application/octet-stream" }).end(body ?? "{}");
+      a.writeHead(body === undefined ? 404 : 200, { "Content-Type": typeof body === "string" ? "application/json" : "application/octet-stream" }).end(body
+        ?? "{}");
     };
     this.#server = tls ? https(tls, answer) : http(answer);
   }
   /** @param ca where its certificate goes, for https */
   static async open(tmp: string, marker: string, ca: string | null = null): Promise<Registry> {
     if (ca !== null) {
-      await host(tmp, "/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/key.pem", "-out", ca, "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1");
+      await host(tmp, "/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/key.pem", "-out", ca, "-days", "2", "-subj",
+        "/CN=127.0.0.1", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1");
     }
     const r = new Registry(ca === null ? null : { key: readFileSync(tmp + "/key.pem"), cert: readFileSync(ca) });
     await new Promise<void>(done => { r.#server.listen({ host: "127.0.0.1", port: 0 }, done); });
-    const run = `node -e "require('fs').writeFileSync('${marker}','')"`, scripts = { preinstall: run, install: run, postinstall: run }, day = "2020-01-01T00:00:00.000Z";
+    const run = `node -e "require('fs').writeFileSync('${marker}','')"`, scripts = { preinstall: run, install: run, postinstall: run },
+      day = "2020-01-01T00:00:00.000Z";
     for (const name of ["jh-dep", "jh-tool"]) {
       const at = dir(tmp, "pkg-" + name), pkg = { name, version: "1.0.0", main: "index.js", scripts };
       file(at + "/package/package.json", JSON.stringify(pkg));
       file(at + "/package/index.js", "module.exports = 1;\n");
       await host(at, "tar", "-czf", "x.tgz", "package");
-      const bytes = readFileSync(at + "/x.tgz"), tarball = `/${name}/-/${name}-1.0.0.tgz`, hash = (how: "sha1" | "sha512", as: "hex" | "base64"): string => new Bun.CryptoHasher(how).update(bytes).digest(as);
+      const bytes = readFileSync(at + "/x.tgz"), tarball = `/${name}/-/${name}-1.0.0.tgz`, hash = (how: "sha1" | "sha512", as: "hex" | "base64"): string =>
+        new Bun.CryptoHasher(how).update(bytes).digest(as);
       r.#routes.set(tarball, bytes);
       r.#routes.set("/" + name, JSON.stringify({
         name, "dist-tags": { latest: "1.0.0" }, time: { created: day, modified: day, "1.0.0": day }, modified: day,

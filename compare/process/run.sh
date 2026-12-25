@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Compares the port's rules for child processes with JHarness's own Java classes on random questions:
 #   compare/process/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [PART]
-# PART is child (runs, the default), git or pattern. Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
+# PART is child (runs, the default), git, pattern, tools or search. Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
 # the JACKSON variable.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); src=$(cd "$1" && pwd); out=$2; seed=${3:-1}; size=${4:-1}; part=${5:-child}
-case $part in child) main=Answers;; git) main=GitAnswers;; pattern) main=PatternAnswers;; *) echo "no part $part" >&2; exit 2;; esac
+case $part in child) main=Answers;; git) main=GitAnswers;; pattern) main=PatternAnswers;; tools) main=ToolsAnswers;; search) main=SearchAnswers;; *) echo "no part $part" >&2; exit 2;; esac
 jar() { find ~/.m2/repository/com/fasterxml/jackson/core/"$1" -name "$1-*.jar" | sort -V | tail -1; }
 jsoup=$(find ~/.m2/repository/org/jsoup/jsoup -name "jsoup-*.jar" 2>/dev/null | sort -V | tail -1) # only so that net compiles
 cp=${JACKSON:-$(jar jackson-core):$(jar jackson-databind):$(jar jackson-annotations)}${jsoup:+:$jsoup}
@@ -16,6 +16,10 @@ if [ ! "$out/classes/dev/jharness/process/$main.class" -nt "$here/$main.java" ];
   roots=$(printf "$src/jharness-%s/src/main/java:" events config security net process)
   javac -nowarn -proc:none -implicit:class -cp "$cp" -sourcepath "$roots" -d "$out/classes" "$here/$main.java"
 fi
+# What Maven puts beside the classes.
+mkdir -p "$out/classes/dev/jharness/process/tools"
+cp "$src"/examples/.jharness/tools/*.json "$out/classes/dev/jharness/process/tools/"
+cp "$src/jharness-process/src/main/resources/dev/jharness/process/tools-shipped.txt" "$out/classes/dev/jharness/process/"
 bun "$here/$part.ts" "$out" "$seed" "$size"
 java -cp "$out/classes:$cp" "dev.jharness.process.$main" "$out/questions.json" "$out/java"
 if [ -e "$out/tmp" ]; then rm -rf "$(cat "$out/tmp")" 2>/dev/null || { chmod -R u+rwx "$(cat "$out/tmp")"; rm -rf "$(cat "$out/tmp")"; }; fi

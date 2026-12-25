@@ -23,7 +23,8 @@ const rg = async (deny = NONE, exe = RG!): Promise<RipgrepSearch> => new Ripgrep
 /** Both engines, or the one that is here. */
 const engines = async (deny = NONE): Promise<Search[]> => [new WalkSearch(ws, deny), ...RG ? [await rg(deny)] : []];
 beforeEach(() => { b = box(); ws = new Workspace(b.ws); });
-const refused = async (call: () => unknown): Promise<string> => { const e = await failure(call); expect(e).toBeInstanceOf(OperationException); return e.message; };
+const refused = async (call: () => unknown): Promise<string> => { const e = await failure(call); expect(e).toBeInstanceOf(OperationException); return e.message;
+  };
 /** Runs it while nobody may read the folders. */
 async function locked(folders: string[], call: () => Promise<void>): Promise<void> {
   for (const d of folders) chmodSync(d, 0);
@@ -33,7 +34,8 @@ async function locked(folders: string[], call: () => Promise<void>): Promise<voi
 
 describe("SearchTest", () => {
   beforeEach(() => {
-    const files = { "src/main/App.java": "class App {\n  // TODO fix\n  void run() {}\n}\n", "src/main/Util.java": "class Util { /* todo later */ }\n", "README.md": "# Readme\nTODO: docs\n", ".hidden/secret.txt": "TODO hidden\n",
+    const files = { "src/main/App.java": "class App {\n  // TODO fix\n  void run() {}\n}\n", "src/main/Util.java": "class Util { /* todo later */ }\n",
+      "README.md": "# Readme\nTODO: docs\n", ".hidden/secret.txt": "TODO hidden\n",
       "bin.dat": "TODO\0\x01\x02", "keys/server.pem": "TODO secret key\n" };
     for (const [f, text] of Object.entries(files)) file(`${ws.root}/${f}`, text);
   });
@@ -55,7 +57,8 @@ describe("SearchTest", () => {
     const s = new WalkSearch(ws, NONE);
     await sameShape(s);
     expect(await refused(() => s.grep("(", ws.root))).toBe("bad pattern: Unclosed group");
-    expect(await refused(() => s.grep("(a)\\1", ws.root))).toBe("bad pattern: it uses \\1, which the search doesn't take where rg isn't installed; write it another way");
+    expect(await refused(() => s.grep("(a)\\1",
+      ws.root))).toBe("bad pattern: it uses \\1, which the search doesn't take where rg isn't installed; write it another way");
   });
   test.if(RG !== null)("ripgrepSameResults", async () => { await sameShape(await rg()); });
   test("the engine is rg where it can run", async () => {
@@ -80,7 +83,8 @@ describe("SearchTest", () => {
     expect(m.matches).toEqual(["be.txt", "le.txt"].map(path => ({ path, line: 2, text: "TODO \u00e9" })));
     if (RG) expect((await (await rg()).grep("TODO", ws.root, { glob: "*.txt" })).matches).toEqual(m.matches);
     file(ws.root + "/.git/closed/x", "TODO");
-    await locked([dir(ws.root, "closed"), ws.root + "/.git"], async () => { expect((await s.grep("TODO", ws.root)).unsearched).toEqual(["closed"]); }); // not the hidden one
+    await locked([dir(ws.root, "closed"), ws.root + "/.git"], async () => { expect((await s.grep("TODO", ws.root)).unsearched).toEqual(["closed"]); });
+    // not the hidden one
   });
   test("the walk takes no link, pipe or other odd file, and orders names by their bytes", async () => {
     const s = new WalkSearch(ws, NONE), at = dir(ws.root, "odd");
@@ -161,7 +165,8 @@ describe("SearchTest", () => {
 describe("BuildFoldersSearchTest", () => {
   let deny: DenyList;
   beforeEach(() => {
-    const files = { "node_modules/pkg/test/server.key": "TEST-KEY\n", "node_modules/pkg/index.js": "// TEST-KEY\n", "app/target/classes/out.pem": "TEST-KEY built\n", "secrets/prod.key": "TEST-KEY SECRET\n", "vault/target/v.txt": "TEST-KEY VAULT\n" };
+    const files = { "node_modules/pkg/test/server.key": "TEST-KEY\n", "node_modules/pkg/index.js": "// TEST-KEY\n",
+      "app/target/classes/out.pem": "TEST-KEY built\n", "secrets/prod.key": "TEST-KEY SECRET\n", "vault/target/v.txt": "TEST-KEY VAULT\n" };
     for (const [f, text] of Object.entries(files)) file(`${ws.root}/${f}`, text);
     link(ws.root + "/target", ws.root + "/secrets");
     deny = new DenyList(["vault"]);
@@ -193,22 +198,24 @@ describe("BuildFoldersSearchTest", () => {
     }
   });
   test("ripgrepInABuildFolderRunsWithoutExclusionsAndWithTheWalk", async () => {
-    const s = await rg(deny, new Executable("rg", "/nonexistent/rg")), nm = at("node_modules"), excludes = (a: string[]): boolean => a.some(x => x.startsWith("!"));
+    const s = await rg(deny, new Executable("rg", "/nonexistent/rg")), nm = at("node_modules"), excludes = (a: string[]): boolean =>
+      a.some(x => x.startsWith("!"));
     expect([excludes(s.grepArgs("x", nm)), excludes(s.listArgs(nm, "*.key"))]).toEqual([false, false]);
     expect(s.grepArgs("x", ws.root)).toContain("!*.key");
     expect(s.listArgs(at("target"))).toContain("!*.key"); // a link named target
     expect(grantsFor(true)).toBe(NO_GRANTS);
     expect([grantsFor(true).reads.deniedFiles, grantsFor(false).reads.deniedFiles]).toEqual([false, true]);
   });
-  // rg, given no exclusions, reads nothing hidden, since the OS sandbox hides what children may not read. On Linux the hidden file is an empty stand-in (its name may show, which
-  // the file policy drops); on macOS rg can't read it, and a search that read nothing fails.
+  // rg, given no exclusions, reads nothing hidden, since the OS sandbox hides what children may not read. On Linux the hidden file is an empty stand-in (its
+  // name may show, which the file policy drops); on macOS rg can't read it, and a search that read nothing fails.
   test.if(RG !== null)("aBuildFolderSwappedForALinkBeforeRgRunsShowsNothingHidden", async () => {
     const s = await rg(deny);
     s.inBuildFolder = () => true;
     expect(await found(s, at("target")).catch(e => { if (e instanceof OperationException) return e.message; throw e; })).not.toContain("SECRET");
     expect(await paths(s, at("target"))).not.toContain("SECRET");
   });
-  // A known limit: the OS sandbox's walk hides a deny-listed link where it leads, a build folder included, so rg doesn't find what the other search does. Nothing hidden shows either way.
+  // A known limit: the OS sandbox's walk hides a deny-listed link where it leads, a build folder included, so rg doesn't find what the other search does.
+  // Nothing hidden shows either way.
   test("ripgrepMissesABuildFolderFileThatADenyListedLinkLeadsTo", async () => {
     dir(at("certs"));
     link(at("certs/prod.key"), at("node_modules/pkg/test/server.key"));
@@ -218,8 +225,8 @@ describe("BuildFoldersSearchTest", () => {
       expect(f.includes("server.key"), s.engine).toBe(s.engine === "java");
     }
   });
-  // rg takes a glob with a slash from the workspace's root only, while the deny list matches vault/** at any depth. So rg shows a file in target/vault, which is an ordinary file
-  // to the agent there; the same folder outside a build folder is left to the file policy's `hidden`.
+  // rg takes a glob with a slash from the workspace's root only, while the deny list matches vault/** at any depth. So rg shows a file in target/vault, which
+  // is an ordinary file to the agent there; the same folder outside a build folder is left to the file policy's `hidden`.
   test("aFolderGlobFromAboveABuildFolderDiffersBetweenTheEngines", async () => {
     file(at("app/target/keep/v.txt"), "TEST-KEY\n");
     for (const s of await engines(new DenyList(["keep/**"]))) {

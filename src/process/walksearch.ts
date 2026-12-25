@@ -1,5 +1,6 @@
-// Search without `rg` (D-027): a walk of the folder and a pattern on every line. Like rg it skips hidden files and folders, binary files and links; unlike rg it doesn't read
-// .gitignore. The pattern comes from the model and the files from anyone, and the host has one thread, so patterns take linear time (events/javapattern.ts) and the work pauses.
+// Search without `rg` (D-027): a walk of the folder and a pattern on every line. Like rg it skips hidden files and folders, binary files and links; unlike rg
+// it doesn't read .gitignore. The pattern comes from the model and the files from anyone, and the host has one thread, so patterns take linear time
+// (events/javapattern.ts) and the work pauses.
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, type Dirent } from "node:fs";
 import * as F from "../events/files.ts";
 import { glob as globOf } from "../events/glob.ts";
@@ -9,7 +10,8 @@ import { inSlices, STEP } from "../events/slices.ts";
 import type { DenyList } from "../security/denylist.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { OperationException } from "./operationexception.ts";
-import { clip, DEFAULT_MAX, display, inBuildFolder, type GrepOptions, type Listing, type ListOptions, type Match, type Matches, type Search } from "./search.ts";
+import { clip, DEFAULT_MAX, display, inBuildFolder, type GrepOptions, type Listing, type ListOptions, type Match, type Matches,
+  type Search } from "./search.ts";
 
 export const MAX_FILE_BYTES = 10 << 20;
 /** The most of a file's start that is looked at to tell whether it is binary. */
@@ -38,9 +40,11 @@ export class WalkSearch implements Search {
   #denyRoot(dir: string): string { return P.startsWith(dir, this.#ws.root) ? this.#ws.root : this.#mounts().find(m => P.startsWith(dir, m)) ?? dir; }
 
   *#walk({ dir, glob = null, givenInBuildFolder = false, without = new Set() }: Walk): Generator<void, Walked> {
-    const matches = matcher(glob), base = P.startsWith(dir, this.#ws.root) ? this.#ws.root : dir, denyRoot = this.#denyRoot(dir), files: string[] = [], unread: string[] = [];
+    const matches = matcher(glob), base = P.startsWith(dir, this.#ws.root) ? this.#ws.root : dir, denyRoot = this.#denyRoot(dir), files: string[] = [],
+      unread: string[] = [];
     // The deny list leaves nothing out below a real build folder, as no child is kept from it.
-    const open = givenInBuildFolder && inBuildFolder(this.#ws, this.#deny, dir), denied = (p: string): boolean => !open && this.#deny.denied(P.relativize(denyRoot, p));
+    const open = givenInBuildFolder && inBuildFolder(this.#ws, this.#deny, dir), denied = (p: string): boolean => !open
+      && this.#deny.denied(P.relativize(denyRoot, p));
     const file = (p: string, name: string): void => { if (!name.startsWith(".") && !denied(p) && matches(P.relativize(base, p))) files.push(p); };
     if (!F.isRealDirectory(dir)) {
       if (F.isFile(dir) && !F.isLink(dir)) file(dir, P.fileName(dir) ?? "");
@@ -67,8 +71,10 @@ export class WalkSearch implements Search {
     return { files: files.slice(0, max).map(f => display(this.#ws, f)), truncated: files.length > max };
   }
   async grep(pattern: string, at: string, { ignoreCase = false, max = DEFAULT_MAX, ...o }: GrepOptions = {}): Promise<Matches> {
+    const file = F.isFile(at);
+    if (!file) matcher(o.glob ?? null); // a wrong glob is told before a wrong pattern
     const p = compiled(pattern, ignoreCase);
-    return this.#grep(p, F.isFile(at) ? { files: [at], unread: [] } : await inSlices(this.#walk({ dir: at, ...o })), max);
+    return this.#grep(p, file ? { files: [at], unread: [] } : await inSlices(this.#walk({ dir: at, ...o })), max);
   }
   async grepOutside(pattern: string, folders: Iterable<string>, max = DEFAULT_MAX): Promise<Matches> {
     const p = compiled(pattern, false);
@@ -76,7 +82,8 @@ export class WalkSearch implements Search {
   }
 
   async #grep(p: JavaPattern, { files, unread }: Walked, max: number): Promise<Matches> {
-    const matches: Match[] = [], unsearched = unread.map(d => display(this.#ws, d)), result = (truncated: boolean): Matches => ({ matches, truncated, ...unsearched.length > 0 ? { unsearched } : {} });
+    const matches: Match[] = [], unsearched = unread.map(d => display(this.#ws, d)), result = (truncated: boolean): Matches =>
+      ({ matches, truncated, ...unsearched.length > 0 ? { unsearched } : {} });
     for (const f of files) {
       const path = display(this.#ws, f);
       let text: string | null;

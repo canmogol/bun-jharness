@@ -121,7 +121,8 @@ export const PROXY_SETTINGS = "proxySettings";
 export const FOLDER = "folder";
 const FIELD_CHECKS: readonly string[] = ["npm-script", "pip-requirements"], TOOL_CHECKS = ["yarn-plugins"];
 const MAX_PATTERN = 500, MAX_ARG = 1000, MIN_PORT = 1024, MAX_PORT = 65535;
-const KEYS = ["description", "executable", "wrapper", "proxy", "javaHome", "env", "writable", "loopback", "args", "offline", "folder", "operations", "fields", "conflicts", "checks", "disabled", "reads"];
+const KEYS = ["description", "executable", "wrapper", "proxy", "javaHome", "env", "writable", "loopback", "args", "offline", "folder", "operations", "fields",
+  "conflicts", "checks", "disabled", "reads"];
 const FIELD_KEYS = ["type", "pattern", "values", "min", "max", "required", "default", "check", "args", "description"];
 const RESERVED_FIELDS = ["op", "timeoutMs", PROXY_SETTINGS];
 
@@ -177,8 +178,10 @@ function env(n: Exact | undefined, where: string): Map<string, string> {
 function writable(n: Exact, where: string): string {
   if (!isText(n) || !n.startsWith("~/")) return no(where + ": writable entries are folders in your home, written as ~/…, such as ~/.m2/repository");
   const rel = n.slice(2);
-  if (rel === "" || rel.includes("..") || rel.startsWith("/") || rel.includes("//") || rel.includes("\\")) no(`${where}: writable entry ${n} must be a folder below your home`);
-  if (SENSITIVE.some(s => Spelling.same(s, rel.split("/", 1)[0]!))) no(`${where}: ${n} can't be made writable (keys, settings and JHarness's own files live there)`);
+  if (rel === "" || rel.includes("..") || rel.startsWith("/") || rel.includes("//")
+    || rel.includes("\\")) no(`${where}: writable entry ${n} must be a folder below your home`);
+  if (SENSITIVE.some(s => Spelling.same(s,
+    rel.split("/", 1)[0]!))) no(`${where}: ${n} can't be made writable (keys, settings and JHarness's own files live there)`);
   return rel.endsWith("/") ? rel.slice(0, -1) : rel;
 }
 /**
@@ -189,7 +192,8 @@ function writable(n: Exact, where: string): string {
 function read(v: Exact, where: string): string {
   const at = where + ": reads";
   if (!isText(v) || isBlank(v) || v.length > 300) return no(at + " entries are paths such as ~/.m2/settings.xml, or deny globs such as .env");
-  if (v.startsWith("/") || v.includes("\\") || v.includes("\0") || v === "~" || !v.isWellFormed()) no(`${at}: ${v} must be ~/PATH under your home or a glob of workspace files, such as .env`);
+  if (v.startsWith("/") || v.includes("\\") || v.includes("\0") || v === "~"
+    || !v.isWellFormed()) no(`${at}: ${v} must be ~/PATH under your home or a glob of workspace files, such as .env`);
   const home = v.startsWith("~/"), rel = home ? v.slice(2) : v;
   if (rel.split("/").some(p => p === ".." || home && (p === "." || p === ""))) no(`${at}: ${v} can't hold .., . or empty parts`);
   if (!home) {
@@ -213,11 +217,14 @@ function pattern(p: string, where: string): JavaPattern {
   }
 }
 function* field(name: string, n: Exact, where: string): Generator<void, Field> {
-  if (!FIELD_NAME.test(name) || RESERVED_FIELDS.includes(name)) no(where + ": field names use letters, digits and '_', and can't be op, timeoutMs or proxySettings");
+  if (!FIELD_NAME.test(name) || RESERVED_FIELDS.includes(name)) no(where
+    + ": field names use letters, digits and '_', and can't be op, timeoutMs or proxySettings");
   if (!isObj(n)) return no(where + " must be an object with \"type\"");
   onlyKeys(n, FIELD_KEYS, k => `${where}.${k} is not a known key (known: ${sorted(FIELD_KEYS)})`);
-  const named = text(n, "type", where).toUpperCase(), type = TYPES.find(t => t.toUpperCase() === named) ?? no(where + ".type must be flag, string, enum, integer or folder");
-  if (n.has("pattern") !== (type === "string")) no(where + (type === "string" ? ": a string field needs a \"pattern\"" : ": only string fields take \"pattern\""));
+  const named = text(n, "type", where).toUpperCase(), type = TYPES.find(t => t.toUpperCase() === named)
+    ?? no(where + ".type must be flag, string, enum, integer or folder");
+  if (n.has("pattern") !== (type === "string")) no(where
+    + (type === "string" ? ": a string field needs a \"pattern\"" : ": only string fields take \"pattern\""));
   const matches = type === "string" ? pattern(text(n, "pattern", where), where) : null;
   if (n.has("values") !== (type === "enum")) no(where + (type === "enum" ? ": an enum field needs \"values\"" : ": only enum fields take \"values\""));
   const values = new Map<string, string[]>();
@@ -234,7 +241,8 @@ function* field(name: string, n: Exact, where: string): Generator<void, Field> {
   const [min, max] = [n.get("min"), n.get("max")];
   if ((min !== undefined || max !== undefined) !== (type === "integer") || type === "integer" && (min === undefined || max === undefined))
     no(where + (type === "integer" ? ": an integer field needs \"min\" and \"max\"" : ": only integer fields take \"min\" and \"max\""));
-  if (type === "integer" && (!isWhole(min) || !isWhole(max) || long(min) > long(max))) no(where + ": \"min\" and \"max\" must be whole numbers with min <= max");
+  if (type === "integer" && (!isWhole(min) || !isWhole(max) || long(min) > long(max))) no(where
+    + ": \"min\" and \"max\" must be whole numbers with min <= max");
   if (type === "enum" && n.has("args")) no(where + ": an enum field's arguments go in \"values\"");
   const args = n.has("args") ? strings(n.get("args"), where + ".args") : type === "flag" || type === "enum" ? [] : ["{}"];
   if (type === "flag" && args.length === 0) no(where + ": a flag field needs \"args\"");
@@ -245,9 +253,11 @@ function* field(name: string, n: Exact, where: string): Generator<void, Field> {
   }
   const required = flag(n, "required", where + ".required must be true or false");
   const check = n.has("check") ? text(n, "check", where) : null;
-  if (check !== null && (!FIELD_CHECKS.includes(check) || type !== "string")) no(where + ".check: the checks are \"npm-script\" and \"pip-requirements\", on a string field");
+  if (check !== null && (!FIELD_CHECKS.includes(check) || type !== "string")) no(where
+    + ".check: the checks are \"npm-script\" and \"pip-requirements\", on a string field");
   const f: Field = {
-    name, type, pattern: matches, values, min: isWhole(min) ? long(min) : null, max: isWhole(max) ? long(max) : null, required, default: null, check: check as FieldCheck | null, args,
+    name, type, pattern: matches, values, min: isWhole(min) ? long(min) : null, max: isWhole(max) ? long(max) : null, required, default: null,
+      check: check as FieldCheck | null, args,
     description: optText(n, "description", where, ""),
   };
   if (!n.has("default")) return f;
@@ -270,7 +280,8 @@ export function* valueError(f: Field, v: unknown): Generator<void, string | null
 }
 
 /** Parses and checks one definition; throws a DefinitionError. `file` is shown in messages. */
-export const parse = (name: string, text: string, source: Source, file: string, hash: string): ToolDefinition => atOnce(parsing(name, text, source, file, hash));
+export const parse = (name: string, text: string, source: Source, file: string, hash: string): ToolDefinition =>
+  atOnce(parsing(name, text, source, file, hash));
 export function* parsing(name: string, json: string, source: Source, where: string, hash: string): Generator<void, ToolDefinition> {
   if (!TOOL_NAME.test(name)) no(where + ": tool names use lower-case letters, digits and '-' (at most 32), such as go or maven");
   let root: Exact;
@@ -279,8 +290,10 @@ export function* parsing(name: string, json: string, source: Source, where: stri
   if (!isObj(root)) return no(where + ": must be a JSON object");
   onlyKeys(root, KEYS, k => `${where}: unknown key "${k}" (known: ${sorted(KEYS)})`);
   const none: ToolDefinition = {
-    name, source, hash, disabled: false, description: optText(root, "description", where, ""), executable: "", wrapper: null, proxy: "none", javaHome: false, env: new Map(), writable: [], reads: [], loopback: false, args: [],
-    offlineArgs: [], offlineEnv: new Map(), operations: new Map(), serves: new Map(), userTemp: new Set(), fields: new Map(), conflicts: [], checks: [], folder: null,
+    name, source, hash, disabled: false, description: optText(root, "description", where, ""), executable: "", wrapper: null, proxy: "none", javaHome: false,
+      env: new Map(), writable: [], reads: [], loopback: false, args: [],
+    offlineArgs: [], offlineEnv: new Map(), operations: new Map(), serves: new Map(), userTemp: new Set(), fields: new Map(), conflicts: [], checks: [],
+      folder: null,
   };
   if (flag(root, "disabled", where + ": \"disabled\" must be true or false")) {
     onlyKeys(root, ["disabled", "description"], () => where + ": a disabled tool takes only \"disabled\" and \"description\"");
@@ -302,7 +315,8 @@ export function* parsing(name: string, json: string, source: Source, where: stri
     if (c !== null && (c.startsWith("/") || c.includes("..") || c.includes("\\"))) no(where + ": wrapper.checksum must be a path inside the project");
     wrapper = { file: f, checksum: c };
   }
-  const asked = text(root, "proxy", where), proxy = PROXIES.find(p => p === asked) ?? no(where + ": \"proxy\" must be one of maven-settings, java-options, npm, yarn, env or none");
+  const asked = text(root, "proxy", where), proxy = PROXIES.find(p => p === asked)
+    ?? no(where + ": \"proxy\" must be one of maven-settings, java-options, npm, yarn, env or none");
   const javaHome = flag(root, "javaHome", where + ": \"javaHome\" must be true or false"), variables = env(root.get("env"), where + ": env");
   let folders: string[] = [], reads: string[] = [];
   const wr = root.get("writable"), rd = root.get("reads"), lb = root.get("loopback");
@@ -369,12 +383,14 @@ export function* parsing(name: string, json: string, source: Source, where: stri
   const checks = strings(root.get("checks"), where + ": checks");
   for (const c of checks) if (!TOOL_CHECKS.includes(c)) no(`${where}: checks: the only check is "yarn-plugins", not "${c}"`);
   return {
-    ...none, executable, wrapper, proxy, javaHome, env: variables, writable: folders, reads, loopback: lb !== undefined, args, offlineArgs, offlineEnv, operations: ops.all, serves: ops.serves, userTemp: ops.userTemp,
+    ...none, executable, wrapper, proxy, javaHome, env: variables, writable: folders, reads, loopback: lb !== undefined, args, offlineArgs, offlineEnv,
+      operations: ops.all, serves: ops.serves, userTemp: ops.userTemp,
     fields, conflicts, checks, folder,
   };
 }
 
-interface Operations { readonly all: Map<string, string[]>; readonly serves: Map<string, number | string>; readonly userTemp: Set<string>; readonly used: Set<string> }
+interface Operations { readonly all: Map<string, string[]>; readonly serves: Map<string, number | string>; readonly userTemp: Set<string>;
+  readonly used: Set<string> }
 function operations(ops: Exact | undefined, fields: ReadonlyMap<string, Field>, source: Source, where: string): Operations {
   if (!isObj(ops) || ops.size === 0) return no(where + ": \"operations\" must name at least one operation");
   const out: Operations = { all: new Map(), serves: new Map(), userTemp: new Set(), used: new Set() };
@@ -406,7 +422,8 @@ function operations(ops: Exact | undefined, fields: ReadonlyMap<string, Field>, 
         const fd = fields.get(f) ?? no(`${at}: {${f}} names no field (fields: ${[...fields.keys()].join(", ")})`);
         if (inOp.has(f)) no(`${at}: {${f}} appears twice`);
         inOp.add(f);
-        if (a !== `{${f}}` && (fd.type === "enum" ? [...fd.values.values()].some(x => x.length !== 1) : fd.args.length !== 1)) no(`${at}: {${f}} is inside "${a}", so the field's args must be exactly one argument`);
+        if (a !== `{${f}}` && (fd.type === "enum" ? [...fd.values.values()].some(x => x.length !== 1)
+          : fd.args.length !== 1)) no(`${at}: {${f}} is inside "${a}", so the field's args must be exactly one argument`);
       }
     }
     for (const f of inOp) out.used.add(f);
@@ -433,7 +450,8 @@ export function describe(d: ToolDefinition): Fields {
     // Maps, so that names like "1" keep their place.
     operations: new Map(names.map(op => [op, fieldsOf(d, op)])),
     fields: new Map(Array.from(d.fields.values(), f => [f.name, {
-      type: f.type, pattern: f.pattern?.source, values: f.type === "enum" ? [...f.values.keys()] : undefined, min: f.min ?? undefined, max: f.max ?? undefined, required: f.required || undefined,
+      type: f.type, pattern: f.pattern?.source, values: f.type === "enum" ? [...f.values.keys()] : undefined, min: f.min ?? undefined, max: f.max ?? undefined,
+        required: f.required || undefined,
       default: f.default ?? undefined, description: f.description || undefined,
     }])),
     folder: d.folder ? { type: d.folder.type, description: d.folder.description } : undefined,

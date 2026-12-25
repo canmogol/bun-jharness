@@ -28,7 +28,8 @@ beforeEach(() => { b = box(); });
 describe("OutsideProcessesTest", () => {
   const CANARY = "MADE-UP-CANARY-228";
   async function beside(f: (pid: number) => Promise<void>): Promise<void> {
-    const p: Subprocess = Bun.spawn(["/bin/sh", "-c", "read x; exit 0", CANARY + "-ARG"], { env: { JH_TEST_KEY: CANARY }, stdio: ["pipe", "ignore", "ignore"] });
+    const p: Subprocess = Bun.spawn(["/bin/sh", "-c", "read x; exit 0", CANARY + "-ARG"],
+      { env: { JH_TEST_KEY: CANARY }, stdio: ["pipe", "ignore", "ignore"] });
     try { await f(p.pid); }
     finally {
       p.kill("SIGKILL");
@@ -125,7 +126,8 @@ cat .env`);
     const s = statSync(p);
     return [...["/.nofollow", "/.NoFollow", "/.nofollow" + DATA, "/.resolve/1", "/.resolve/1" + DATA].map(t => t + p), `/.vol/${s.dev}/${s.ino}`];
   };
-  const runs = (ws: string, tmp: string, home: string): Promise<boolean> => ChildSandbox.detect(sessionPolicy(ws, tmp, home)).then(s => s.available, () => false);
+  const runs = (ws: string, tmp: string, home: string): Promise<boolean> =>
+    ChildSandbox.detect(sessionPolicy(ws, tmp, home)).then(s => s.available, () => false);
 
   test("nothingRunsByAPathTheProfileCantName", async () => {
     const { ws, childTmp: t, home } = b;
@@ -169,7 +171,8 @@ describe("BodyLogHiddenTest", () => {
     const log = file(b.home + "/.jharness/sessions/p-1234567/s-1.bodies.jsonl", "SECRET-BODY\n");
     file(b.ws + "/notes/copied.bodies.jsonl", "SECRET-COPY\n");
     file(b.ws + "/notes/readme.txt", "PUBLIC\n");
-    expect(await output(await sandbox(policyOf(b, [], { readable: [b.home] })), [`cat ${log} 2>/dev/null || echo home-hidden`, "cat notes/copied.bodies.jsonl 2>/dev/null || true",
+    expect(await output(await sandbox(policyOf(b, [], { readable: [b.home] })),
+      [`cat ${log} 2>/dev/null || echo home-hidden`, "cat notes/copied.bodies.jsonl 2>/dev/null || true",
       "cat notes/readme.txt"])).toBe("home-hidden\nPUBLIC\n");
   });
 });
@@ -215,7 +218,8 @@ true`)).toBe("REPLACED-PKG\nREMADE-NM\nNEW-KEY\nREMOVED-TARGET\nNEW-ENV\nCHMOD-T
   test("aLinkNamedLikeABuildFolderGivesNothingBack", async () => {
     const { ws } = b;
     dir(ws, "web");
-    for (const [at, to] of [["target", "conf/secrets"], ["node_modules/pkg/test/copy.key", "conf/secrets/prod.key"], ["node_modules/pkg/notes.txt", ".env"], ["app/target/conf", "conf"]])
+    for (const [at, to] of [["target", "conf/secrets"], ["node_modules/pkg/test/copy.key", "conf/secrets/prod.key"], ["node_modules/pkg/notes.txt", ".env"],
+      ["app/target/conf", "conf"]])
       link(`${ws}/${at}`, `${ws}/${to}`);
     link(ws + "/web/node_modules", b.home + "/.ssh");
     expect(await run(`cat target/prod.key web/node_modules/id_ed25519 node_modules/pkg/test/copy.key node_modules/pkg/notes.txt app/target/conf/secrets/prod.key 2>/dev/null
@@ -255,7 +259,8 @@ chmod 750 conf/secrets 2>&1 | sed 's/^/CHMOD: /'
 stat -c '%a' conf/secrets 2>/dev/null || stat -f '%Lp' conf/secrets
 chmod 700 conf/secrets 2>/dev/null
 cd / && mv "$OLDPWD" "$OLDPWD-moved" 2>&1 | sed 's/^/MVWS: /'`)).split("\n");
-    const busy = LINUX ? "Device or resource busy" : "Operation not permitted", said = (what: string, why = ""): boolean => o.some(l => l.startsWith(what + ": ") && l.includes(why));
+    const busy = LINUX ? "Device or resource busy" : "Operation not permitted", said = (what: string, why = ""): boolean =>
+      o.some(l => l.startsWith(what + ": ") && l.includes(why));
     expect([said("MV", busy), said("RMDIR", busy), said("MVWS"), said("CHMOD"), o.includes("750")]).toEqual([true, true, true, !LINUX, LINUX]);
     expect(existsSync(b.ws + "/conf/secrets/prod.key")).toBeTrue();
   });
@@ -269,7 +274,8 @@ done`), [], b.ws);
     let ran = 0;
     try {
       for (const end = performance.now() + 10_000; ran < 40 && performance.now() < end;) {
-        const o = await run("for i in $(seq 20); do cat app/target/prod.key conf/secrets/prod.key 2>/dev/null; sleep 0.003; done; echo RAN").catch(e => "refused: " + e.message);
+        const o = await run("for i in $(seq 20); do cat app/target/prod.key conf/secrets/prod.key 2>/dev/null; sleep 0.003; done; echo RAN").catch(e =>
+          "refused: " + e.message);
         expect(o).not.toContain("SECRET");
         if (o.includes("RAN")) ran++;
       }
@@ -307,7 +313,8 @@ describe.if(LINUX)("getting out", () => {
     const key = file(b.home + "/.ssh/id_ed25519", "SECRET-KEY\n"), env = file(b.ws + "/.env", "SECRET-ENV\n"), before = readdirSync("/tmp").length;
     file(b.ws + "/conf/prod.key", "SECRET-CONF\n");
     let reached = 0;
-    const service = createServer(c => { reached++; c.destroy(); }), net = await TestProxy.open(await sandbox(policyOf(b, [], { readable: [b.home] })), dir(b.tmp, "net"), new EventBus("s"));
+    const service = createServer(c => { reached++; c.destroy(); }),
+      net = await TestProxy.open(await sandbox(policyOf(b, [], { readable: [b.home] })), dir(b.tmp, "net"), new EventBus("s"));
     await new Promise<void>(done => service.listen(b.ws + "/dev.sock", done));
     const main = file(net.sandbox.route()!.callersDir + "/other/proxy-auth", "SECRET-OTHER\n");
     try {

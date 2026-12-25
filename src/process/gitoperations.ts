@@ -16,7 +16,8 @@ import * as Request from "./gitrequest.ts";
 import { HARDENING, KEEP_IGNORED, NETWORK, STATUS } from "./gitrequest.ts";
 import { answered, ENV, GitRuns, LOCAL } from "./gitruns.ts";
 import { changedProjectFile, configMessage, GitSwitch, prefixed, type SamePlace } from "./gitswitch.ts";
-import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownArguments, Unlisted, type RestoreLimits, type Selection } from "./gitworkfiles.ts";
+import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownArguments, Unlisted, type RestoreLimits,
+  type Selection } from "./gitworkfiles.ts";
 import { OperationException } from "./operationexception.ts";
 import { samePlace } from "./otherspellings.ts";
 import type { ProxyRoute } from "./policy.ts";
@@ -110,7 +111,8 @@ function suffixed(r: ProcessResult, lines: string): ProcessResult {
 const isHttps = (url: string): boolean => /^https:\/\//i.test(url);
 /** A URL fit to show: any user:password@ before the host is dropped. */
 export function withoutUserInfo(url: string): string {
-  const scheme = url.indexOf("://"), start = scheme < 0 ? 0 : scheme + 3, slash = url.indexOf("/", start), at = url.lastIndexOf("@", slash < 0 ? url.length : slash);
+  const scheme = url.indexOf("://"), start = scheme < 0 ? 0 : scheme + 3, slash = url.indexOf("/", start),
+    at = url.lastIndexOf("@", slash < 0 ? url.length : slash);
   return at >= start ? url.slice(0, start) + url.slice(at + 1) : url;
 }
 export const basic = (token: string): string => Buffer.from("x-access-token:" + token).toString("base64");
@@ -260,12 +262,14 @@ export class GitOperations {
     const s = await this.#toRestore(w, paths, undo), links = new Set(s.links), kept = s.files.filter(f => !links.has(f));
     if (undo && kept.length > 0) await undo.save(kept);
     const r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t);
-    return s.tooBig.length === 0 ? r : suffixed(r, `/undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB, so it wasn't saved.\n`);
+    return s.tooBig.length === 0 ? r : suffixed(r,
+      `/undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB, so it wasn't saved.\n`);
   }
 
   /** Runs git commands with the files each gets, after `first`, whose exit code stands when they succeed, then says what was left out. */
   async #changed(
-    g: GitRuns, s: Selection, steps: readonly (readonly [command: readonly string[], files: readonly string[]])[], first: ProcessResult, done: string, user: string, t: number,
+    g: GitRuns, s: Selection, steps: readonly (readonly [command: readonly string[], files: readonly string[]])[], first: ProcessResult, done: string,
+      user: string, t: number,
   ): Promise<ProcessResult> {
     let all = first, before = 0;
     for (const [command, files] of steps) for (const group of groups(files)) {
@@ -275,7 +279,8 @@ export class GitOperations {
       before += group.length;
     }
     if (first.exitCode !== 0)
-      all = suffixed({ ...all, exitCode: first.exitCode, unlisted: [] }, before === 0 ? `Nothing was ${done}.\n` : `The other ${count(before, "file")}${before === 1 ? " was " : " were "}${done}.\n`);
+      all = suffixed({ ...all, exitCode: first.exitCode, unlisted: [] }, before === 0 ? `Nothing was ${done}.\n`
+        : `The other ${count(before, "file")}${before === 1 ? " was " : " were "}${done}.\n`);
     return suffixed(all, leftOut(s, done, user));
   }
 
@@ -303,9 +308,13 @@ export class GitOperations {
 
   // ---- Network ----
 
-  /** Spec 114: pull is a fetch, a check that the fetched commit leaves .jharness/ as it is, then a fast-forward merge; a pull that would change project configuration is the user's. */
+  /**
+   * Spec 114: pull is a fetch, a check that the fetched commit leaves .jharness/ as it is, then a fast-forward merge; a pull that would change project
+   * configuration is the user's.
+   */
   async #pull(req: Fields, hidden: HidesPath | null, t: number): Promise<ProcessResult> {
-    const remote = Request.remote(req), f = await this.#network("pull", ["fetch", "--no-recurse-submodules", remote, ...typeof req["ref"] === "string" ? [req["ref"]] : []], t);
+    const remote = Request.remote(req), f = await this.#network("pull",
+      ["fetch", "--no-recurse-submodules", remote, ...typeof req["ref"] === "string" ? [req["ref"]] : []], t);
     if (f.exitCode !== 0) return f;
     const g = this.#runs(), to = await this.#fetchedToMerge(g);
     await this.#switcher(g, hidden).refuseConfigChange(to, "pulling from " + remote, "pull");
@@ -356,7 +365,10 @@ export class GitOperations {
       ...auth === null ? [] : [[`http.${url}.extraHeader`, "Authorization: " + auth] as const], ...this.#o.extraConfig ?? [],
     ];
   }
-  /** Spec 173: the header's value that the URL's git host takes (Basic x-access-token, Bitbucket Cloud's x-token-auth, Data Center's Bearer), or null without a token. */
+  /**
+   * Spec 173: the header's value that the URL's git host takes (Basic x-access-token, Bitbucket Cloud's x-token-auth, Data Center's Bearer), or null without a
+   * token.
+   */
   #authorization(url: string): string | null {
     const token = this.tokenFor(url);
     return token === null ? null : this.#o.forges.forHost(this.gitTarget(url).host)?.gitAuthorization(token) ?? "Basic " + basic(token);
@@ -376,7 +388,8 @@ export class GitOperations {
     const t = targetOf(url), f = this.#o.forges.forHost(t.host);
     // Spec 134: a path that isn't plain names matches host keys only. The adapter reads only a plain one, and on Data Center one whose only other part
     // is a leading ~USER owner.
-    if (f === null || t.owner === null && !(f.kind === "bitbucket-datacenter" && u.path.startsWith("/scm/~") && targetOf(url.replace("/scm/~", "/scm/")).owner !== null)) return t;
+    if (f === null || t.owner === null && !(f.kind === "bitbucket-datacenter" && u.path.startsWith("/scm/~")
+      && targetOf(url.replace("/scm/~", "/scm/")).owner !== null)) return t;
     try { return target(this.#o.forges.find(url).repo); }
     catch (e) { if (e instanceof RangeError) return t; throw e; }
   }
@@ -469,7 +482,10 @@ export class GitOperations {
 
   // ---- Pull requests ----
 
-  /** Spec 172: the adapter and repository of a remote's push URL. An https remote is checked as for push; an ssh or scp-like one is read too, as no git runs over it here: only the host and path are used. */
+  /**
+   * Spec 172: the adapter and repository of a remote's push URL. An https remote is checked as for push; an ssh or scp-like one is read too, as no git runs
+   * over it here: only the host and path are used.
+   */
   async #repository(remote: string, t: number): Promise<{ forge: Forge; repo: ForgeRepo }> {
     const url = await this.#urlOf(remote, true, t), raw = isHttps(url) ? await this.remoteUrl(remote, true, t) : url;
     try { return this.#o.forges.find(raw); }
@@ -506,7 +522,10 @@ export class GitOperations {
 
   // ---- Tokens ----
 
-  /** Spec 134, 172, 200: the token for a repository by its git host's keys (HOST/OWNER/REPO, then HOST/OWNER, then HOST), for its adapter's API only; null without one. */
+  /**
+   * Spec 134, 172, 200: the token for a repository by its git host's keys (HOST/OWNER/REPO, then HOST/OWNER, then HOST), for its adapter's API only; null
+   * without one.
+   */
   token(repo: ForgeRepo): string | null { return best(this.#tokens, target(repo))?.[1] ?? null; }
   /** Which secret and key gave a repository's token, for messages; never the token. */
   tokenSource(repo: ForgeRepo): string {

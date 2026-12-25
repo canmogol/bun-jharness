@@ -283,7 +283,8 @@ export class GitOutputFilter {
     const a = withRev(args, rev, target), no = await this.#repository();
     if (no) return no;
     // --diff-merges=separate, whatever log.diffMerges says, so every parent's changes of a merge count.
-    const list = ["show", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--diff-merges=separate",
+    const list = ["show", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all",
+      "--diff-merges=separate",
       target.includes("..") ? target : target + "^{commit}"];
     const hide = await this.#hiddenOf(await this.#git.run(true, list), "git show");
     if (hide.size === 0) return this.#printed("git show", this.#git.run(true, a));
@@ -315,7 +316,8 @@ export class GitOutputFilter {
     const h = await this.#hash(rev), type = h === null ? "" : await this.#type(h);
     if (type === "blob") return this.#printed("git show", this.#git.run(true, withRev(args, rev, h!)));
     if (type !== "tree")
-      throw new OperationException(type === "" ? `"rev" ${rev} names no file or folder git has` : `"rev" ${rev} is a ${type}; show a commit, a file or a folder`);
+      throw new OperationException(type === "" ? `"rev" ${rev} names no file or folder git has`
+        : `"rev" ${rev} is a ${type}; show a commit, a file or a folder`);
     const r = await this.#git.run(true, ["ls-tree", "-z", h!]);
     if (r.exitCode !== 0 || r.timedOut) throw await this.#failed("git show", r);
     return this.#result(r, await inSlices(this.#folder(rev, norm, tokens(r.stdout, r.stdoutCut, "git show"))), r.stdoutCut);
@@ -470,7 +472,8 @@ function statName(line: string): string | null {
   return null;
 }
 /** The names in a line of one of the forms whose file name can be told exactly; none for another line. */
-const fileNames = (line: string): string[] => [...[MODE_LINE, MOVE_LINE, STATUS_LINE].map(p => p.exec(line)?.[1]), statName(line)].filter(n => typeof n === "string");
+const fileNames = (line: string): string[] => [...[MODE_LINE, MOVE_LINE, STATUS_LINE].map(p => p.exec(line)?.[1]), statName(line)].filter(n =>
+  typeof n === "string");
 
 function namesHiddenFile(line: string, hides: HidesPath): boolean {
   return fileNames(line).map(unquoted)
@@ -528,7 +531,8 @@ export function* mentions(line: string, hides: HidesPath): Generator<void, boole
 function cQuoted(line: string): string[] {
   const n = line.length, close = new Int32Array(n + 2).fill(-1), out: string[] = [];
   if (!line.includes('"')) return out;
-  for (let i = n - 1; i >= 0; i--) close[i] = line[i] === '"' ? i : line[i] !== "\\" ? close[i + 1]! : i + 1 < n && !LINE_END.test(line[i + 1]!) ? close[i + 2]! : -1;
+  for (let i = n - 1; i >= 0; i--) close[i] = line[i] === '"' ? i : line[i] !== "\\" ? close[i + 1]! : i + 1 < n && !LINE_END.test(line[i + 1]!) ? close[i + 2]!
+    : -1;
   for (let i = line.indexOf('"'); i >= 0; i = line.indexOf('"', i + 1)) {
     const end = close[i + 1]!;
     if (end < 0) continue;
@@ -541,7 +545,8 @@ function cQuoted(line: string): string[] {
 function unescaped(s: string): string {
   if (!s.includes("\\")) return s;
   const parts = Array.from(s.matchAll(/\\([0-3][0-7]{2})|\\([^])|[^\\]+|\\/g), ([all, octal, c]) =>
-    octal !== undefined ? Buffer.of(Number.parseInt(octal, 8)) : bytes(c === undefined ? all : "abtnvfr".includes(c) ? String.fromCharCode(7 + "abtnvfr".indexOf(c)) : c));
+    octal !== undefined ? Buffer.of(Number.parseInt(octal, 8))
+      : bytes(c === undefined ? all : "abtnvfr".includes(c) ? String.fromCharCode(7 + "abtnvfr".indexOf(c)) : c));
   return Buffer.concat(parts).toString();
 }
 
@@ -577,5 +582,6 @@ const listing = (args: readonly string[]): string[] =>
  */
 function excluding(args: readonly string[], hide: ReadonlySet<string>, show: boolean): string[] {
   const dash = args.indexOf("--"), [before, paths] = dash < 0 ? [args, []] : [args.slice(0, dash), args.slice(dash + 1)];
-  return [...before, ...show ? ["--full-history", "--sparse"] : [], "--", ...paths.map(p => ":(literal)" + p), ...[...hide].map(h => ":(top,literal,exclude)" + h)];
+  return [...before, ...show ? ["--full-history", "--sparse"] : [], "--", ...paths.map(p => ":(literal)" + p),
+    ...[...hide].map(h => ":(top,literal,exclude)" + h)];
 }

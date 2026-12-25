@@ -52,10 +52,12 @@ export class GitServer {
       sh(at, "config", "http.receivepack", "true");
       sh(seed, "push", "-q", at, "main");
     }
-    await host(tmp, "/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/key.pem", "-out", tmp + "/ca.pem", "-days", "2", "-subj", "/CN=" + HOST, "-addext", "subjectAltName=DNS:" + HOST);
+    await host(tmp, "/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp + "/key.pem", "-out", tmp + "/ca.pem", "-days", "2",
+      "-subj", "/CN=" + HOST, "-addext", "subjectAltName=DNS:" + HOST);
     // Next to the proxy socket, which the sandbox binds read-only; a bubblewrap child doesn't see the host's /tmp (spec 101).
     copyFileSync(tmp + "/ca.pem", s.#ca = net + "/ca.pem");
-    s.#server = createServer({ key: readFileSync(tmp + "/key.pem"), cert: readFileSync(tmp + "/ca.pem") }, (q, a) => { s.#cgi(q, a).catch(() => a.destroy()); });
+    s.#server = createServer({ key: readFileSync(tmp + "/key.pem"), cert: readFileSync(tmp + "/ca.pem") },
+      (q, a) => { s.#cgi(q, a).catch(() => a.destroy()); });
     await new Promise<void>(done => { s.#server.listen({ host: "127.0.0.1", port: 0 }, done); });
     s.proxy = await TestProxy.open(await boxOf(s.ws), net, s.bus);
     s.proxy.hosts.add(s.hostKey);
@@ -84,13 +86,15 @@ export class GitServer {
     for await (const b of q) body.push(b as Buffer);
     if (this.failure !== null) return void a.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }).end(this.failure);
     for (const [from, to] of this.redirects) if (path.startsWith(from)) return void a.writeHead(302, { Location: `https://${this.hostKey}${to}${path.slice(from.length)}${query && "?" + query}` }).end();
-    const push = path.endsWith("/git-receive-pack") || query === "service=git-receive-pack", needed = this.repoTokens.get(path.slice(0, path.indexOf(".git/") + 4)) ?? TOKEN;
+    const push = path.endsWith("/git-receive-pack") || query === "service=git-receive-pack",
+      needed = this.repoTokens.get(path.slice(0, path.indexOf(".git/") + 4)) ?? TOKEN;
     if (push && auth !== "Basic " + basic(needed)) return void a.writeHead(401, { "WWW-Authenticate": "Basic realm=\"git\"" }).end();
     const input = Buffer.concat(body), head = (name: string): string => String(q.headers[name] ?? "");
     const p = Bun.spawn([GIT.path, "http-backend"], {
       stdin: input, stdout: "pipe", stderr: "ignore",
       env: {
-        ...HOST_ENV, GIT_PROJECT_ROOT: this.root, GIT_HTTP_EXPORT_ALL: "1", REQUEST_METHOD: q.method!, PATH_INFO: path, QUERY_STRING: query, CONTENT_LENGTH: String(input.length), REMOTE_USER: "test",
+        ...HOST_ENV, GIT_PROJECT_ROOT: this.root, GIT_HTTP_EXPORT_ALL: "1", REQUEST_METHOD: q.method!, PATH_INFO: path, QUERY_STRING: query,
+          CONTENT_LENGTH: String(input.length), REMOTE_USER: "test",
         REMOTE_ADDR: "127.0.0.1", CONTENT_TYPE: head("content-type"), HTTP_CONTENT_ENCODING: head("content-encoding"), GIT_PROTOCOL: head("git-protocol"),
       },
     });

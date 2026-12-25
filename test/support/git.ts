@@ -57,7 +57,8 @@ export interface Setup extends Partial<GitOptions> {
 export async function gitIn(ws: string, { sandbox, exe = GIT, events = [], ...o }: Setup = {}): Promise<GitOperations> {
   const bus = new EventBus("s-git");
   bus.subscribe(e => { events.push(e); });
-  return new GitOperations(new ProcessRunner(bus, () => main, 30_000, sandbox ?? await boxOf(ws)), exe, new Workspace(ws), { timeoutMs: 60_000, forges: forges(), ...o });
+  return new GitOperations(new ProcessRunner(bus, () => main, 30_000, sandbox ?? await boxOf(ws)), exe, new Workspace(ws),
+    { timeoutMs: 60_000, forges: forges(), ...o });
 }
 export const policyFor = (ws: string, home: string, deny: readonly string[] = []): ((p: string) => boolean) => {
   const p = new FilePolicy(new Workspace(ws), { deny, home });

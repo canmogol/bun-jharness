@@ -17,4 +17,5 @@ for (const [body, top, every] of [["vault", ["vault/x"], any], ["a/vault", inA, 
   for (const prefix of ["", "/", "./", "**/", "/**/", "./**/"]) for (const suffix of ["", "/", "/**"])
     put([...prefix.includes("**") || prefix === "" && (body === "vault" || suffix === "/**") ? every : top], prefix + body + suffix);
 /** rg takes a folder glob with no leading **\/ from the top only, and not a file x; the file policy drops both. */
-export const RG_ALSO_FINDS = new Map([["vault/**", ["a/vault/d/x", "a/vault/x", "b/a/vault/x", "b/vault/x"]], ["a/vault/**", ["b/a/vault/x"]], ["a/*/**", ["a/x", "b/a/vault/x"]], ["{a,b}/x/**", ["a/x", "b/x", "c/b/x/k"]]]);
+export const RG_ALSO_FINDS = new Map([["vault/**", ["a/vault/d/x", "a/vault/x", "b/a/vault/x", "b/vault/x"]], ["a/vault/**", ["b/a/vault/x"]],
+  ["a/*/**", ["a/x", "b/a/vault/x"]], ["{a,b}/x/**", ["a/x", "b/x", "c/b/x/k"]]]);

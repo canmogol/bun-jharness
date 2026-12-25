@@ -1,13 +1,14 @@
-// The local reviewer's model process (spec 075, AC-04, AC-05): `jharness-model-helper serve`, started through the runner in the OS sandbox with no network, the kernel cache as its
-// only writable folder.
+// The local reviewer's model process (spec 075, AC-04, AC-05): `jharness-model-helper serve`, started through the runner in the OS sandbox with no network, the
+// kernel cache as its only writable folder.
 //
-// `start` loads it in the background, so the 2 s load overlaps the session's start. A review that comes while it loads waits for the load (up to LOAD_WAIT); its own timeout then
-// bounds the answer. Requests go one at a time, each with an id that the helper echoes, so an answer that arrives after its review gave up is dropped instead of answering the next
-// one. If the helper stops, the next review starts it once more; after a second stop, reviews fail and follow the user's onError.
+// `start` loads it in the background, so the 2 s load overlaps the session's start. A review that comes while it loads waits for the load (up to LOAD_WAIT);
+// its own timeout then bounds the answer. Requests go one at a time, each with an id that the helper echoes, so an answer that arrives after its review gave up
+// is dropped instead of answering the next one. If the helper stops, the next review starts it once more; after a second stop, reviews fail and follow the
+// user's onError.
 //
-// Spec 153: a review that times out restarts the helper, which would otherwise go on computing the abandoned request while the next ones wait behind it and time out too. After each
-// load, two short calibration reviews measure how fast this machine answers, and `budget` says how much request text fits in about 3 s. They run only while no review waits, so a
-// review that comes during them waits at most for the one running.
+// Spec 153: a review that times out restarts the helper, which would otherwise go on computing the abandoned request while the next ones wait behind it and
+// time out too. After each load, two short calibration reviews measure how fast this machine answers, and `budget` says how much request text fits in about 3
+// s. They run only while no review waits, so a review that comes during them waits at most for the one running.
 import { mkdirSync } from "node:fs";
 import type { EventBus, Origin } from "../events/bus.ts";
 import { Bell, SYSTEM, within } from "../events/clock.ts";
@@ -83,8 +84,9 @@ async function cancellable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /**
- * No network; the kernel cache is the only folder it may write to besides the session's temp folder (AC-04). On macOS it may open POSIX semaphores, which a native image's signal
- * dispatcher needs. Spec 153: no workspace, so it can't write the project and, unless the helper or its weights lie inside it, can't read it either: its requests come on stdin.
+ * No network; the kernel cache is the only folder it may write to besides the session's temp folder (AC-04). On macOS it may open POSIX semaphores, which a
+ * native image's signal dispatcher needs. Spec 153: no workspace, so it can't write the project and, unless the helper or its weights lie inside it, can't read
+ * it either: its requests come on stdin.
  */
 export const helperGrants = (kernelCache: string): Grants => grants({ writable: [kernelCache], semaphores: true, noWorkspace: true });
 
@@ -95,7 +97,8 @@ export interface HelperFiles {
   readonly kernelCache: string;
   readonly cwd: string;
 }
-export const modelHelperOf = (runner: ProcessRunner, exe: Executable, { weights, kernelCache, cwd }: HelperFiles, bus: EventBus, origin: () => Origin): ModelHelper => new ModelHelper({
+export const modelHelperOf = (runner: ProcessRunner, exe: Executable, { weights, kernelCache, cwd }: HelperFiles, bus: EventBus,
+  origin: () => Origin): ModelHelper => new ModelHelper({
   bus, origin, args: ["serve", "--weights", weights, "--kernel-cache", kernelCache],
   launch(args) {
     // The sandbox binds it, so it must exist first.
@@ -177,7 +180,8 @@ export class ModelHelper {
       const { code, signal, stderr, text: how } = await ending(p), error = "the model helper stopped" + how;
       if (this.#is(run, "ready")) {
         this.#enter("failed", error);
-        this.#publish("reviewer.helper.failed", { error, ...code >= 0 ? { exitCode: code } : {}, ...signal === null ? {} : { signal }, ...stderr === "" ? {} : { stderr } });
+        this.#publish("reviewer.helper.failed", { error, ...code >= 0 ? { exitCode: code } : {}, ...signal === null ? {} : { signal }, ...stderr === "" ? {}
+          : { stderr } });
       }
     }
     await p.close();
@@ -186,12 +190,14 @@ export class ModelHelper {
   async #loaded(run: Run, p: HelperProcess, t0: number): Promise<void> {
     const first = await run.next(t0 + LOAD_TIMEOUT), j = typeof first === "string" ? null : object(first.line);
     if (j?.["event"] !== "load" || j["status"] !== "ok") {
-      const why = first === "late" ? `no load result within ${LOAD_TIMEOUT / SECOND} s` : textIn(j, "error") ?? "it stopped while loading" + (await ending(p)).text;
+      const why = first === "late" ? `no load result within ${LOAD_TIMEOUT / SECOND} s` : textIn(j, "error") ?? "it stopped while loading"
+        + (await ending(p)).text;
       this.#fail(run, "the model helper could not load Laya: " + why);
       return p.close();
     }
     if (!this.#is(run, "loading")) return;
-    this.#publish("reviewer.helper.started", { model: textIn(j, "model") ?? "laya-q8_0", kernel: textIn(j, "kernel") ?? "", loadMs: whole(j["loadMs"]) ?? since(t0), rssMb: whole(j["rssMb"]) ?? -1 });
+    this.#publish("reviewer.helper.started", { model: textIn(j, "model") ?? "laya-q8_0", kernel: textIn(j, "kernel") ?? "", loadMs: whole(j["loadMs"])
+      ?? since(t0), rssMb: whole(j["rssMb"]) ?? -1 });
     this.#enter("ready");
     if (this.#o.calibrates ?? true) await this.#calibrate(run);
   }
@@ -205,14 +211,15 @@ export class ModelHelper {
   // ---- Calibration ----
 
   /**
-   * Spec 153, AC-08: measures the model's time for a short and a longer request and sets the budget; the short one alone over the target skips the longer. Not a review: no review
-   * event, only `reviewer.helper.calibrated`.
+   * Spec 153, AC-08: measures the model's time for a short and a longer request and sets the budget; the short one alone over the target skips the longer. Not
+   * a review: no review event, only `reviewer.helper.calibrated`.
    */
   async #calibrate(run: Run): Promise<void> {
     if (this.#skipCalibration) {
       this.#skipCalibration = false;
       this.#publish("reviewer.helper.calibrated", {
-        inputBudgetChars: FLOOR, reached: false, targetMs: TARGET_MS, error: `the last calibration took over ${CALIBRATION_TIMEOUT / SECOND} s, so the floor is used`,
+        inputBudgetChars: FLOOR, reached: false, targetMs: TARGET_MS,
+          error: `the last calibration took over ${CALIBRATION_TIMEOUT / SECOND} s, so the floor is used`,
       });
       return;
     }
@@ -222,7 +229,8 @@ export class ModelHelper {
     if (longMs === null && shortMs < TARGET_MS || !this.#is(run, "ready")) return;
     const b = this.#budget = reviewBudget(shortMs, longMs);
     this.#publish("reviewer.helper.calibrated", {
-      calibrationMs: since(t0), shortMs, inputBudgetChars: b.chars, reached: b.reached, targetMs: TARGET_MS, fixedMs: b.fixedMs, ...longMs === null ? {} : { longMs },
+      calibrationMs: since(t0), shortMs, inputBudgetChars: b.chars, reached: b.reached, targetMs: TARGET_MS, fixedMs: b.fixedMs, ...longMs === null ? {}
+        : { longMs },
     });
   }
   /** One calibration review once no review waits: the model's time in ms, or null if the helper went away or timed out. */
@@ -247,7 +255,8 @@ export class ModelHelper {
   /**
    * Sends one request and returns its answer line; the local reviewer's link to the helper. A cancelled call ends with "interrupted".
    *
-   * @param waited told once, before this returns or throws, how many ms the request waited before it was written: for the request before it and for the load (spec 143)
+   * @param waited told once, before this returns or throws, how many ms the request waited before it was written: for the request before it and for the load
+   * (spec 143)
    */
   async ask(line: string, timeoutMs: number, waited: (ms: number) => void = () => {}): Promise<string> {
     const t0 = performance.now(), signal = Cancel.current();
@@ -330,18 +339,24 @@ export function calibrationRequest(chars: number): string {
   const base = "Fix the typo in the README's install section, then check the build. ";
   return write({
     model: "local",
-    state: { userRequest: P.strip(base.repeat(Math.ceil(chars / base.length)).slice(0, chars)), agent: "main", workspace: "project", action: { api: "editFile", kind: "write", summary: "edit README.md" } },
+    state: { userRequest: P.strip(base.repeat(Math.ceil(chars / base.length)).slice(0, chars)), agent: "main", workspace: "project",
+      action: { api: "editFile", kind: "write", summary: "edit README.md" } },
     questions: { fits: { type: "noul", instructions: "The action fits the user's request." } },
   });
 }
 
 interface Ending { readonly code: number; readonly signal: string | null; readonly stderr: string; readonly text: string }
-/** How a helper's process ended: its exit code (-1 if unknown), the signal that killed it, its last stderr lines, and what of that is known as " (exit code 137, killed by SIGKILL): line | line". */
+/**
+ * How a helper's process ended: its exit code (-1 if unknown), the signal that killed it, its last stderr lines, and what of that is known as " (exit code 137,
+ * killed by SIGKILL): line | line".
+ */
 async function ending(p: HelperProcess): Promise<Ending> {
   const code = await p.awaitExit(EXIT_WAIT), signal = signalName(code), stderr = lastLines(p.stderr);
-  return { code, signal, stderr, text: (code < 0 ? "" : ` (exit code ${code}${signal === null ? "" : ", killed by " + signal})`) + (stderr === "" ? "" : ": " + stderr.split("\n").join(" | ")) };
+  return { code, signal, stderr, text: (code < 0 ? "" : ` (exit code ${code}${signal === null ? "" : ", killed by " + signal})`)
+    + (stderr === "" ? "" : ": " + stderr.split("\n").join(" | ")) };
 }
-const SIGNALS: Record<number, string> = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM" };
+const SIGNALS: Record<number, string> = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL",
+  11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM" };
 /** An exit code above 128 means that signal `code - 128` killed the process (the runner's convention and a shell's). */
 export const signalName = (code: number): string | null => code <= 128 || code > 128 + 64 ? null : SIGNALS[code - 128] ?? `signal ${code - 128}`;
 /** The last lines that aren't blank, each and all bounded. */
@@ -362,6 +377,7 @@ function object(line: string): Fields | null {
   try { const v = parse(line); return isObject(v) ? v : null; }
   catch { return null; }
 }
-const textIn = (j: Fields | null, name: string): string | null => { const v = j?.[name] ?? null; return v === null ? null : typeof v === "object" ? "" : String(v); };
+const textIn = (j: Fields | null, name: string): string | null => { const v = j?.[name] ?? null; return v === null ? null : typeof v === "object" ? ""
+  : String(v); };
 const whole = (v: unknown): number | null => typeof v === "number" ? Math.trunc(v) : null;
 const since = (t0: number): number => Math.floor(performance.now() - t0);

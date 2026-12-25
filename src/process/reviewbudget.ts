@@ -1,7 +1,7 @@
 /**
- * How many characters of request text (the user's request and a subagent's task together) the local reviewer can send so that a review takes about TARGET_MS on this machine
- * (spec 153, D-189). Two calibration reviews give the time at a short and at a longer request; between and beyond them the time is taken to grow as a + k·n^1.5, which fits the
- * measured growth (faster than linear, since attention is quadratic and part of it runs on one thread).
+ * How many characters of request text (the user's request and a subagent's task together) the local reviewer can send so that a review takes about TARGET_MS on
+ * this machine (spec 153, D-189). Two calibration reviews give the time at a short and at a longer request; between and beyond them the time is taken to grow
+ * as a + k·n^1.5, which fits the measured growth (faster than linear, since attention is quadratic and part of it runs on one thread).
  */
 export interface ReviewBudget {
   /** From FLOOR to CEILING. */
@@ -31,7 +31,8 @@ const growth = (shortMs: number, longMs: number): number => Math.max(longMs - sh
  */
 export function reviewBudget(shortMs: number, longMs: number | null): ReviewBudget {
   if (longMs === null) return { chars: FLOOR, reached: false, fixedMs: shortMs };
-  const k = growth(shortMs, longMs), a = shortMs - k * SHORT, fixedMs = Math.max(0, Math.round(a)), n = a >= TARGET_MS ? 0 : Math.pow((TARGET_MS - a) / k, 1 / POWER);
+  const k = growth(shortMs, longMs), a = shortMs - k * SHORT, fixedMs = Math.max(0, Math.round(a)), n = a >= TARGET_MS ? 0
+    : Math.pow((TARGET_MS - a) / k, 1 / POWER);
   return n < FLOOR ? { chars: FLOOR, reached: false, fixedMs } : { chars: Math.min(CEILING, Math.floor(n)), reached: true, fixedMs };
 }
 /** The expected time of a review with `chars` of request text, from the same two points. */

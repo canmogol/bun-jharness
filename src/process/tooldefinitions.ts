@@ -42,7 +42,8 @@ export interface ProjectTool {
   readonly hash: string;
 }
 export const projectToolLine = ({ name, executable, operations, replaces, disabled, error }: ProjectTool): string =>
-  error !== null ? `${name}: ${error}` : disabled ? `${name}: turns off your ${name} tool` : `${name}: runs ${executable} (${operations.join(", ")})${replaces ? ", replaces yours" : ""}`;
+  error !== null ? `${name}: ${error}` : disabled ? `${name}: turns off your ${name} tool`
+    : `${name}: runs ${executable} (${operations.join(", ")})${replaces ? ", replaces yours" : ""}`;
 
 export interface ToolDefinitions {
   /** By name, in order. */
@@ -69,7 +70,8 @@ export function defaultText(name: string): string {
 let defaultTools: ToolDefinitions | null = null;
 /** The shipped defaults alone, as if just copied into the user's folder; for tests and `jharness tools`. */
 export const defaults = (): ToolDefinitions =>
-  defaultTools ??= { tools: new Map(DEFAULTS.map(n => [n, atOnce(parsing(n, defaultText(n), "user", `~/.jharness/tools/${n}.json`, sha256(defaultText(n))))])), errors: new Map(), project: [] };
+  defaultTools ??= { tools: new Map(DEFAULTS.map(n => [n, atOnce(parsing(n, defaultText(n), "user", `~/.jharness/tools/${n}.json`, sha256(defaultText(n))))])),
+    errors: new Map(), project: [] };
 
 // ---- The user's folder ----
 
@@ -164,10 +166,13 @@ const readProject = async (home: string, workspace: string): Promise<Map<string,
 const readUser = (home: string): Promise<Map<string, ToolDefinition | string>> => read(userFolder(home), "user", "~/.jharness/tools/");
 
 /** The project's tool files, read even when the project isn't trusted yet, so the trust question can list them. */
-export const describeProject = async (home: string, workspace: string): Promise<ProjectTool[]> => described(workspace, await readUser(home), await readProject(home, workspace));
-function described(workspace: string, users: ReadonlyMap<string, ToolDefinition | string>, project: ReadonlyMap<string, ToolDefinition | string>): ProjectTool[] {
+export const describeProject = async (home: string, workspace: string): Promise<ProjectTool[]> =>
+  described(workspace, await readUser(home), await readProject(home, workspace));
+function described(workspace: string, users: ReadonlyMap<string, ToolDefinition | string>, project: ReadonlyMap<string,
+  ToolDefinition | string>): ProjectTool[] {
   return Array.from(project, ([name, d]) => {
-    const u = users.get(name), replaces = typeof u === "object" && !u.disabled && !linked(workspace, name), hash = hashOf(P.resolve(projectFolder(workspace), name + ".json"));
+    const u = users.get(name), replaces = typeof u === "object" && !u.disabled && !linked(workspace, name),
+      hash = hashOf(P.resolve(projectFolder(workspace), name + ".json"));
     return typeof d === "string" ? { name, executable: null, operations: [], replaces, disabled: false, error: d, hash }
       : { name, executable: d.disabled ? null : d.executable, operations: [...d.operations.keys()], replaces, disabled: d.disabled, error: null, hash };
   });
@@ -176,7 +181,8 @@ function described(workspace: string, users: ReadonlyMap<string, ToolDefinition 
 export const projectHashes = (home: string, workspace: string): Map<string, string> => new Map(!loads(home, workspace) ? []
   : toolsIn(projectFolder(workspace)).filter(n => !linked(workspace, n)).map(n => [n, hashOf(P.resolve(projectFolder(workspace), n + ".json"))]));
 /** The project tools that are new or changed since `confirmed`. */
-export const changed = (current: ReadonlyMap<string, string>, confirmed: ReadonlyMap<string, string>): string[] => [...current].filter(([n, h]) => confirmed.get(n) !== h).map(([n]) => n);
+export const changed = (current: ReadonlyMap<string, string>, confirmed: ReadonlyMap<string, string>): string[] =>
+  [...current].filter(([n, h]) => confirmed.get(n) !== h).map(([n]) => n);
 
 /**
  * The session's tools.
@@ -207,15 +213,20 @@ export const serverWrites = (mcp: McpSettings | null, lsp: LanguageServerSetting
   ...[...mcp?.values() ?? []].flatMap(m => m.command === null ? [] : m.writable.map(folder => ({ who: "the MCP server " + m.name, folder }))),
   ...[...lsp?.values() ?? []].flatMap(l => l.writable.map(folder => ({ who: "the language server " + l.name, folder }))),
 ];
-/** These tools with every one whose `reads` entry lies in, or holds, a folder in `others` (or another rule of `load`) moved to the errors; this object itself when none is. */
+/**
+ * These tools with every one whose `reads` entry lies in, or holds, a folder in `others` (or another rule of `load`) moved to the errors; this object itself
+ * when none is.
+ */
 export function recheck(t: ToolDefinitions, home: string, workspace: string, others: readonly Writes[]): ToolDefinitions {
   const tools = new Map(t.tools), errors = new Map(t.errors);
   refuseReadsInWritable(tools, errors, home, workspace, others);
   return tools.size === t.tools.size ? t : { tools, errors: byName(errors), project: t.project };
 }
-function refuseReadsInWritable(tools: Map<string, ToolDefinition>, errors: Map<string, string>, home: string, workspace: string, others: readonly Writes[]): void {
+function refuseReadsInWritable(tools: Map<string, ToolDefinition>, errors: Map<string, string>, home: string, workspace: string,
+  others: readonly Writes[]): void {
   const writes = [
-    ...others, { who: "the workspace", folder: workspace }, { who: "the language servers' caches", folder: "~/.cache/jharness/lsp" }, { who: "the model helper", folder: "~/.cache/jharness/models/kernels" },
+    ...others, { who: "the workspace", folder: workspace }, { who: "the language servers' caches", folder: "~/.cache/jharness/lsp" },
+      { who: "the model helper", folder: "~/.cache/jharness/models/kernels" },
     ...[...tools.values()].flatMap(d => d.writable.map(w => ({ who: "the tool " + d.name, folder: "~/" + w }))),
   ];
   for (const [n, d] of [...tools]) {
@@ -231,7 +242,8 @@ export function readsConflict(d: ToolDefinition, home: string, writes: readonly 
   for (const r of d.reads) {
     if (!r.startsWith("~/")) continue;
     const says = `~/.jharness/tools/${d.name}.json: reads ${r} `, entry = inHome(home, r);
-    if (throughLink(entry, home)) return says + "doesn't exist yet and passes through a link in your home, so where it will lead can't be checked; name where the link leads";
+    if (throughLink(entry, home)) return says
+      + "doesn't exist yet and passes through a link in your home, so where it will lead can't be checked; name where the link leads";
     const read = forms(entry), via: string[] = [];
     if (read === null) return says + "passes through a link that loops or can't be read, so where it leads can't be checked; name where it should lead";
     place(P.absolute(entry), via);
@@ -396,7 +408,8 @@ export interface Update { readonly file: string; readonly added: readonly string
  * use that it doesn't have (a field it has stays the user's, unless its type differs, which refuses). The result must load before it is written.
  */
 export function update(home: string, name: string): Update {
-  const text = defaultText(name), file = fileOf(home, name), has = plainFile(file), hash = has ? hashOf(file) : null, writes = `jharness tools reset ${name} writes the shipped`;
+  const text = defaultText(name), file = fileOf(home, name), has = plainFile(file), hash = has ? hashOf(file) : null,
+    writes = `jharness tools reset ${name} writes the shipped`;
   const did = (added: readonly string[], replaced: boolean, error: string | null = null): Update => ({ file, added, replaced, error });
   if (hash === sha256(text)) return did([], false);
   if (hash === null || unedited(name, hash)) {
@@ -411,8 +424,10 @@ export function update(home: string, name: string): Update {
   catch { user = null; }
   if (!(user instanceof Map)) return did([], false, "it is not a JSON object; fix it or run jharness tools reset " + name);
   if (isOn(parseObject(theirs)["disabled"])) return did([], false, `it turns the tool off ("disabled": true); ${writes} one`);
-  const ops = user.get("operations"), fields = user.get("fields") ?? new Map<string, Exact>(), ship = parseExact(text) as Map<string, Exact>, added: string[] = [];
-  if (!(ops instanceof Map) || !(fields instanceof Map) || user.has("fields") && user.get("fields") === null) return did([], false, "its operations or fields are not objects; fix it or run jharness tools reset " + name);
+  const ops = user.get("operations"), fields = user.get("fields") ?? new Map<string, Exact>(), ship = parseExact(text) as Map<string, Exact>,
+    added: string[] = [];
+  if (!(ops instanceof Map) || !(fields instanceof Map) || user.has("fields") && user.get("fields") === null) return did([], false,
+    "its operations or fields are not objects; fix it or run jharness tools reset " + name);
   user.set("fields", fields);
   const shippedFields = ship.get("fields") as Map<string, Map<string, Exact>>;
   for (const [op, v] of ship.get("operations") as Map<string, Map<string, Exact>>) {
@@ -443,4 +458,5 @@ function pretty(v: Exact, indent = ""): string {
 }
 
 /** Whether the user's file for a shipped tool differs from the shipped default. */
-export const differsFromDefault = (home: string, name: string): boolean => SHIPPED.has(name) && F.isFile(fileOf(home, name)) && hashOf(fileOf(home, name)) !== sha256(defaultText(name));
+export const differsFromDefault = (home: string, name: string): boolean => SHIPPED.has(name) && F.isFile(fileOf(home, name))
+  && hashOf(fileOf(home, name)) !== sha256(defaultText(name));

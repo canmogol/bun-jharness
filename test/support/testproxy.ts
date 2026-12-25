@@ -15,7 +15,8 @@ const listen = (s: Server, at: object): Promise<void> => new Promise(done => s.l
  */
 export class TestProxy {
   readonly password = "PW-" + crypto.randomUUID();
-  readonly #stub = createServer(c => c.once("data", () => c.end(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\nConnection: close\r\n\r\n${BODY}`)).on("error", () => {}));
+  readonly #stub = createServer(c => c.once("data",
+    () => c.end(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\nConnection: close\r\n\r\n${BODY}`)).on("error", () => {}));
   readonly #servers: Server[] = [];
   readonly #bus: EventBus;
   /** HOST:PORT of other servers on 127.0.0.1 that it lets through, by any name. */
@@ -54,7 +55,8 @@ export class TestProxy {
       const text = head.toString("latin1", 0, end), rest = head.subarray(end + 4), [method, to] = text.split(" ", 2);
       const auth = /^proxy-authorization: Basic (.*)$/im.exec(text)?.[1];
       if (auth !== Buffer.from("jharness:" + this.password).toString("base64")) {
-        this.#bus.publish(main, "network.refused", { status: 407, reason: auth ? "the request's proxy credentials are not this session's" : "no proxy credentials" });
+        this.#bus.publish(main, "network.refused",
+          { status: 407, reason: auth ? "the request's proxy credentials are not this session's" : "no proxy credentials" });
         return void c.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\n\r\n");
       }
       const url = new URL(method === "CONNECT" ? "http://" + to : to!), port = Number(url.port);

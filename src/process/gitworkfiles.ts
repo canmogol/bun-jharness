@@ -98,7 +98,8 @@ export class GitWorkFiles {
       // One file git can't read ends it. If only hidden ones are to blame, the others can still be staged.
       const rest = await this.#git.run(true, ["add", "--dry-run", "--ignore-errors", "--", ...paths]);
       if (rest.exitCode <= 1 && !rest.timedOut && rest.stderr.length < FULL_OUTPUT_CHARS
-        && !(await this.#withoutHidden(rest.stderr)).split(/\r\n|\r|\n/).some(l => /^(error|fatal): [^\n\r\x85\u2028\u2029]*$/.test(l) || l.includes(NOT_SHOWN)))
+        && !(await this.#withoutHidden(rest.stderr)).split(/\r\n|\r|\n/).some(l => /^(error|fatal): [^\n\r\x85\u2028\u2029]*$/.test(l)
+          || l.includes(NOT_SHOWN)))
         [dry, exit, unread] = [rest, 0, true];
       // It names every file git can't read, not only the first.
       else if (rest.exitCode <= 1) said = rest.stderr;
@@ -206,7 +207,8 @@ export class GitWorkFiles {
       names.push(name);
       if (head.startsWith(":120000")) links.add(name.toString());
     }
-    const all = await inSlices(this.#select(names)), files: string[] = [], inTheWay: string[] = [], changed: string[] = [], tooBig: string[] = [], back: string[] = [];
+    const all = await inSlices(this.#select(names)), files: string[] = [], inTheWay: string[] = [], changed: string[] = [], tooBig: string[] = [],
+      back: string[] = [];
     for (const f of all.files) {
       await turn();
       const link = links.has(f);
@@ -269,7 +271,8 @@ export class GitWorkFiles {
   }
   async #list(what: string, args: readonly string[]): Promise<Buffer[]> {
     const r = await this.#git.run(true, args);
-    if (r.exitCode !== 0 || r.timedOut) throw new Unlisted(what + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.#withoutHidden(r.stderr))));
+    if (r.exitCode !== 0 || r.timedOut) throw new Unlisted(what
+      + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.#withoutHidden(r.stderr))));
     if (r.stdoutCut) throw tooMany(what);
     return tokens(r.stdout, false, what);
   }
@@ -334,7 +337,8 @@ export const shownArguments = (files: readonly string[]): string => joined(files
 /** A name with none of the characters the questions use around names; any other is shown in double quotes. */
 const PLAIN = /^[^ \t\n\v\f\r"'\\(),;:]+$/;
 const joined = (files: readonly string[], between: string): string =>
-  files.slice(0, NAMES).map(f => PLAIN.test(f) ? clean(f, NAME_CHARS) : `"${clean(f, NAME_CHARS)}"`).join(between) + (files.length > NAMES ? ` and ${files.length - NAMES} more` : "");
+  files.slice(0, NAMES).map(f => PLAIN.test(f) ? clean(f, NAME_CHARS) : `"${clean(f, NAME_CHARS)}"`).join(between)
+    + (files.length > NAMES ? ` and ${files.length - NAMES} more` : "");
 
 const ESCAPED: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t", '"': '\\"', "\\": "\\\\" };
 /**

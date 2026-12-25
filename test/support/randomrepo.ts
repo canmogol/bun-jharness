@@ -6,7 +6,8 @@ import type { Gen } from "./gen.ts";
 import { tryGit } from "./git.ts";
 import { dir, file } from "./help.ts";
 
-export const VISIBLE = ["a", "a.txt", "A.txt", "d", "d/f", "d/g", "d/h/i", "e", "e/f", "e/g", "util", "util/a.txt", "z", "sp ace", "\u00e9.txt", "e\u0301.txt", "\u044e/x", "q\"uote", "it's", "tab\there", "line\nadd 'z'"];
+export const VISIBLE = ["a", "a.txt", "A.txt", "d", "d/f", "d/g", "d/h/i", "e", "e/f", "e/g", "util", "util/a.txt", "z", "sp ace", "\u00e9.txt", "e\u0301.txt",
+  "\u044e/x", "q\"uote", "it's", "tab\there", "line\nadd 'z'"];
 export const SECRET = [".env", "d/.env", "util/.env", "k.key", "e/k.key", "\u00e9.key"];
 
 const git = (at: string, ...args: string[]): void => { tryGit(at, args); };
@@ -36,7 +37,8 @@ export function change(root: string, name: string, g: Gen): void {
 export function build(root: string, g: Gen, names: readonly string[], inside: string): void {
   dir(root);
   git(root, "init", "-q", "-b", "main");
-  const some = (): void => change(root, g.of(names), g), all = (m: string): void => { git(root, "add", "-A", "-f"); git(root, "commit", "-q", "--allow-empty", "-m", m); };
+  const some = (): void => change(root, g.of(names), g), all = (m: string): void =>
+    { git(root, "add", "-A", "-f"); git(root, "commit", "-q", "--allow-empty", "-m", m); };
   if (g.below(8) !== 0) {
     for (let i = 0; i < 10; i++) some();
     all("base");

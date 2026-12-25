@@ -7,11 +7,13 @@ const forge = (kind: string, product: string, hosts: string[], permissions: stri
 
 export const GITHUB = forge("github", "GitHub", ["github.com"], "Pull requests: read and write",
   "A fine-grained GitHub token needs Pull requests: read and write, and Contents: read and write (for the push before it) on the repository.");
-export const GITLAB = forge("gitlab", "GitLab", ["gitlab.com"], "the api scope and the Developer role", "A GitLab personal, group or project access token needs the api scope.", { noun: "merge request", mark: "!" });
+export const GITLAB = forge("gitlab", "GitLab", ["gitlab.com"], "the api scope and the Developer role",
+  "A GitLab personal, group or project access token needs the api scope.", { noun: "merge request", mark: "!" });
 export const GITEA = forge("gitea", "Gitea", [], "the write:repository scope", "A Gitea access token needs the write:repository scope.",
   { noDrafts: "Gitea's API has no draft pull requests: open it without draft, with a title such as \"WIP: …\"" });
 export const FORGEJO = forge("forgejo", "Forgejo", ["codeberg.org"], "the write:repository scope", "A Forgejo access token needs the write:repository scope.");
-export const BITBUCKET = forge("bitbucket", "Bitbucket Cloud", ["bitbucket.org"], "the write:pullrequest:bitbucket scope", "A Bitbucket Cloud API token needs the write:pullrequest:bitbucket scope.",
+export const BITBUCKET = forge("bitbucket", "Bitbucket Cloud", ["bitbucket.org"], "the write:pullrequest:bitbucket scope",
+  "A Bitbucket Cloud API token needs the write:pullrequest:bitbucket scope.",
   { gitAuthorization: basic("x-token-auth") });
 export const DATA_CENTER = forge("bitbucket-datacenter", "Bitbucket Data Center", [], "Repository write permission",
   "A Bitbucket Data Center HTTP access token (personal, project or repository) needs Repository write permission.", { gitAuthorization: t => "Bearer " + t });
@@ -19,7 +21,8 @@ const ALL = [GITHUB, GITLAB, GITEA, FORGEJO, BITBUCKET, DATA_CENTER];
 
 const no = (why: string): never => { throw new RangeError(why); };
 function remote(url: string): { ssh: boolean; host: string; path: string[] } {
-  const m = /^(https|ssh):\/\/(?:([^@/]*)@)?([^:/]+)(?::([0-9]+))?\/(.*)$/.exec(url) ?? (url.includes("://") ? null : /^()(?:([^@:/]*)@)?([^:/]+)()?:(.*)$/.exec(url));
+  const m = /^(https|ssh):\/\/(?:([^@/]*)@)?([^:/]+)(?::([0-9]+))?\/(.*)$/.exec(url)
+    ?? (url.includes("://") ? null : /^()(?:([^@:/]*)@)?([^:/]+)()?:(.*)$/.exec(url));
   if (!m) return no("the remote isn't an https://, ssh:// or USER@HOST:PATH URL");
   const ssh = m[1] !== "https", path = m[5]!.replace(/\/$/, "").replace(/\.git$/, "").split("/");
   if (m[2]?.includes(":") || !ssh && m[2] !== undefined) no("the remote's URL has a user name or password in it");
@@ -28,7 +31,8 @@ function remote(url: string): { ssh: boolean; host: string; path: string[] } {
 }
 /** The built-in hosts, and others by kind, as the user's git.hosts names them. */
 export function forges(hosts: Record<string, string> = {}): Forges {
-  const all = new Map(ALL.flatMap(f => f.hosts.map(h => [h, f] as const)).concat(Object.entries(hosts).map(([h, k]) => [h, ALL.find(f => f.kind === k)!] as const)));
+  const all = new Map(ALL.flatMap(f => f.hosts.map(h => [h, f] as const)).concat(Object.entries(hosts).map(([h, k]) =>
+    [h, ALL.find(f => f.kind === k)!] as const)));
   return {
     forHost: h => all.get(h) ?? null,
     find(url) {

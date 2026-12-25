@@ -26,12 +26,14 @@ describe("other spellings", () => {
   beforeEach(() => { for (const f of ["sub/s.txt", "sub/deep/d.txt", "conf/.jharness/settings.json", "a.txt"]) file(`${top}/${f}`); });
 
   test("a project folder is never replaced, changed or not", () => {
-    for (const at of ["CONF", "Conf"]) expect(ask([at], ["H conf/.jharness/settings.json", "H sub/s.txt"])).toEqual({ entry: "conf/.jharness/settings.json", place: "conf", by: at, project: true });
+    for (const at of ["CONF", "Conf"]) expect(ask([at], ["H conf/.jharness/settings.json", "H sub/s.txt"])).toEqual({ entry: "conf/.jharness/settings.json",
+      place: "conf", by: at, project: true });
     expect(ask(["CONF", "SUB"], ["h sub/s.txt", "H conf/.jharness/settings.json"])!.project).toBeTrue(); // before the others
   });
 
   test("uncommitted changes aren't lost", () => {
-    for (const [entry, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
+    for (const [entry, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"],
+      ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
       ["sub/s.txt", "SUB/S.TXT", "sub/s.txt", "SUB/S.TXT"], ["a.txt", "A.TXT", "a.txt", "A.TXT"], ["a.txt", "A.TXT/x", "a.txt", "A.TXT"]] as const) {
       const lost = { entry, place, by, project: false };
       expect(ask([at], ["H " + entry], [entry]), at).toEqual(lost);

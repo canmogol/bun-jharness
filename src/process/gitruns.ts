@@ -44,7 +44,8 @@ export function repoKeys(r: Pick<ProcessResult, "exitCode" | "full" | "output">)
  * have dots in it.
  */
 export function filterOverrides(keys: readonly string[]): string[] {
-  const drivers = new Set(keys.filter(k => k.startsWith("filter.") && k.lastIndexOf(".") > "filter.".length).map(k => k.slice("filter.".length, k.lastIndexOf("."))));
+  const drivers = new Set(keys.filter(k => k.startsWith("filter.") && k.lastIndexOf(".") > "filter.".length).map(k =>
+    k.slice("filter.".length, k.lastIndexOf("."))));
   return [...drivers].sort().flatMap(d => ["clean=", "smudge=", "process=", "required=false"].flatMap(k => ["-c", `filter.${d}.${k}`]));
 }
 
@@ -104,14 +105,16 @@ export class GitRuns {
       run: async (literal, args) => {
         const left = deadline - performance.now();
         if (left <= 0) throw new OperationException(`git ${op} ran out of time (${timeoutMs} ms)`);
-        return this.#runner.runSeparate(this.#git, [...literal ? HARDENING : HARDENING_MAGIC, ...filters, ...args], this.#cwd, left, { env: this.env, grants: LOCAL });
+        return this.#runner.runSeparate(this.#git, [...literal ? HARDENING : HARDENING_MAGIC, ...filters, ...args], this.#cwd, left,
+          { env: this.env, grants: LOCAL });
       },
     };
   }
   /** Gives `each` every name of a git listing for a check, of any length; one not read to its end refuses the call. */
   async eachName(each: (name: Buffer) => void, ...args: readonly string[]): Promise<void> {
     const names = new Tokens(each);
-    const r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, { env: this.env, grants: LOCAL }, b => names.accept(b));
+    const r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, { env: this.env, grants: LOCAL },
+      b => names.accept(b));
     if (r.timedOut || r.exitCode !== 0) throw unchecked(r.timedOut, r.exitCode, r.stderr);
     if (r.stdoutCut || !names.whole) throw unchecked(false, 0, "git's list of names ended too early");
   }
@@ -133,7 +136,8 @@ export class GitRuns {
     const r = await this.apart("rev-parse", this.checkTime, []).run(true, ["rev-parse", "--show-toplevel"]);
     if (r.timedOut || r.exitCode !== 0) throw unchecked(r.timedOut, r.exitCode, r.stderr);
     const top = utf8(r.stdout);
-    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0")) throw unchecked(false, 0, "it can't tell the repository's folder");
+    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0")) throw unchecked(false, 0,
+      "it can't tell the repository's folder");
     return P.of(top.slice(0, -1));
   }
 }

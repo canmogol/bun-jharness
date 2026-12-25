@@ -36,7 +36,8 @@ describe("GitWorkFilesTest", () => {
   const read = (path: string): string => readFileSync(`${repo}/${path}`, "utf8");
   const gone = (path: string): void => rmSync(`${repo}/${path}`, { recursive: true });
   const base = (): void => { sh(repo, "add", "-A", "-f"); sh(repo, "commit", "-q", "-m", "base"); };
-  const ADD = { op: "add", paths: ["."] }, RESTORE = { op: "restore", paths: ["."] }, UNSTAGE = { ...RESTORE, staged: true }, COMMIT = { op: "commit", message: "next" };
+  const ADD = { op: "add", paths: ["."] }, RESTORE = { op: "restore", paths: ["."] }, UNSTAGE = { ...RESTORE, staged: true },
+    COMMIT = { op: "commit", message: "next" };
   const run = async (req: Fields, h = hidden(), exit: number | null = 0): Promise<string> => {
     const r = await (await ops()).run(req, h);
     if (exit !== null) expect(r.exitCode, r.output).toBe(exit);
@@ -74,7 +75,8 @@ describe("GitWorkFilesTest", () => {
     write("b.txt", "2\n");
     write("big.txt", "x".repeat(3 << 20));
     gone("link");
-    const saved: string[] = [], undo: Undo = { maxFiles: 3, maxBytes: 2 << 20, changedSince: async f => f === "b.txt", save: f => { saved.push(...f); } }, g = await ops();
+    const saved: string[] = [], undo: Undo = { maxFiles: 3, maxBytes: 2 << 20, changedSince: async f => f === "b.txt", save: f => { saved.push(...f); } },
+      g = await ops();
     expect(await g.summary(RESTORE, hidden(), undo))
       .toBe("git restore . (discards the changes in 3 files: a.txt, big.txt, link; 1 file also changed by someone else in this turn is left as it is; /undo can't bring back big.txt: over 2 MB)");
     const r = await g.run(RESTORE, hidden(), undo);
@@ -82,7 +84,8 @@ describe("GitWorkFilesTest", () => {
     expect(r.output).toBe("Not restored: b.txt (someone else, perhaps the user, changed it in this turn after an edit of yours; /undo has no copy of that). Ask the user, or restore it in a later turn.\n"
       + "/undo doesn't remove link, which came back as a link.\n/undo can't bring back big.txt: over 2 MB, so it wasn't saved.\n");
     for (const p of ["a.txt", "big.txt"]) write(p, "3\n");
-    await expect(g.run(RESTORE, hidden(), { ...undo, maxFiles: 1, changedSince: () => false })).rejects.toThrow("restoring . would change 3 files, and /undo saves at most 1 a call");
+    await expect(g.run(RESTORE, hidden(), { ...undo, maxFiles: 1, changedSince: () =>
+      false })).rejects.toThrow("restoring . would change 3 files, and /undo saves at most 1 a call");
     const e = await g.run(RESTORE, hidden(), { ...undo, save: () => { throw new Error("no room"); } }).then(() => null, (x: Error) => x.message);
     expect([e, read("a.txt")]).toEqual(["no room", "3\n"]);
   });
@@ -141,11 +144,15 @@ describe("GitWorkFilesTest", () => {
 
   test("messagesThatNameAHiddenFileAreRecognized", () => {
     const h = (p: string): boolean => p.endsWith(".env") || p.endsWith(".key"), names = (line: string, by = h): boolean => atOnce(mentions(line, by));
-    for (const line of ["\tnew file:   .env", "\tdeleted:    a b/.env", "\ttypechange: c.key", "\trenamed:    a.txt -> x/.env", "\tcopied:     .env -> a.txt", "\tboth modified:   .env", "\tdeleted by us:   .env",
-      "\tmodified:   \"cl\\303\\251.key\"", "error: open(\".env\"): Permission denied", "error: Untracked working tree file '.env' would be overwritten by merge.", "error: unable to create file sub/.env: File exists",
-      "warning: in the working copy of 'it's.key', LF will be replaced by CRLF the next time Git touches it", "fatal: pathspec 'a b.key' is beyond a symbolic link", `error: ${"word ".repeat(400)}'.env'`])
+    for (const line of ["\tnew file:   .env", "\tdeleted:    a b/.env", "\ttypechange: c.key", "\trenamed:    a.txt -> x/.env", "\tcopied:     .env -> a.txt",
+      "\tboth modified:   .env", "\tdeleted by us:   .env",
+      "\tmodified:   \"cl\\303\\251.key\"", "error: open(\".env\"): Permission denied",
+        "error: Untracked working tree file '.env' would be overwritten by merge.", "error: unable to create file sub/.env: File exists",
+      "warning: in the working copy of 'it's.key', LF will be replaced by CRLF the next time Git touches it",
+        "fatal: pathspec 'a b.key' is beyond a symbolic link", `error: ${"word ".repeat(400)}'.env'`])
       expect(names(line), line).toBeTrue();
-    for (const line of ["\tmodified:   a.txt", "fatal: not a git repository (or any of the parent directories): .git", "error: Your local changes to the following files would be overwritten by merge:"])
+    for (const line of ["\tmodified:   a.txt", "fatal: not a git repository (or any of the parent directories): .git",
+      "error: Your local changes to the following files would be overwritten by merge:"])
       expect(names(line, hidden()), line).toBeFalse();
   });
 
@@ -248,11 +255,16 @@ describe("GitWorkFilesTest", () => {
   });
 
   /** Settings that change what git prints. The user may have them; what the agent gets doesn't depend on them. */
-  const SETTINGS = ["color.ui=always", "color.status=always", "color.diff=always", "color.branch=always", "color.advice=always", "color.decorate.HEAD=red", "column.ui=always", "column.status=always", "commit.verbose=2",
-    "status.displayCommentPrefix=true", "status.submoduleSummary=true", "status.showStash=true", "status.short=true", "status.branch=true", "status.relativePaths=false", "status.renames=copies", "core.quotePath=false",
-    "diff.noprefix=true", "diff.mnemonicPrefix=true", "diff.srcPrefix=x/", "diff.dstPrefix=y/", "diff.relative=true", "diff.orderFile=order", "diff.renames=copies", "diff.context=0", "diff.interHunkContext=9",
-    "diff.colorMoved=zebra", "diff.wsErrorHighlight=all", "diff.algorithm=patience", "diff.indentHeuristic=false", "diff.suppressBlankEmpty=true", "diff.submodule=diff", "diff.statGraphWidth=3", "diff.statNameWidth=5",
-    "log.date=raw", "log.decorate=full", "log.abbrevCommit=true", "log.showRoot=false", "log.follow=true", "log.diffMerges=combined", "i18n.logOutputEncoding=ISO-8859-1", "format.pretty=raw", "core.abbrev=30",
+  const SETTINGS = ["color.ui=always", "color.status=always", "color.diff=always", "color.branch=always", "color.advice=always", "color.decorate.HEAD=red",
+    "column.ui=always", "column.status=always", "commit.verbose=2",
+    "status.displayCommentPrefix=true", "status.submoduleSummary=true", "status.showStash=true", "status.short=true", "status.branch=true",
+      "status.relativePaths=false", "status.renames=copies", "core.quotePath=false",
+    "diff.noprefix=true", "diff.mnemonicPrefix=true", "diff.srcPrefix=x/", "diff.dstPrefix=y/", "diff.relative=true", "diff.orderFile=order",
+      "diff.renames=copies", "diff.context=0", "diff.interHunkContext=9",
+    "diff.colorMoved=zebra", "diff.wsErrorHighlight=all", "diff.algorithm=patience", "diff.indentHeuristic=false", "diff.suppressBlankEmpty=true",
+      "diff.submodule=diff", "diff.statGraphWidth=3", "diff.statNameWidth=5",
+    "log.date=raw", "log.decorate=full", "log.abbrevCommit=true", "log.showRoot=false", "log.follow=true", "log.diffMerges=combined",
+      "i18n.logOutputEncoding=ISO-8859-1", "format.pretty=raw", "core.abbrev=30",
     "merge.stat=true", "advice.addIgnoredFile=true"];
   test("outputIsTheSameWhateverTheRepositoryIsSetTo", async () => {
     write(".env", "SECRET-ONE\n");
@@ -269,8 +281,10 @@ describe("GitWorkFilesTest", () => {
     write("new2.key", "n\n");
     const outputs = async (): Promise<string[]> => {
       const all: string[] = [];
-      for (const req of [{ op: "commit", message: "none" }, { op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "log" }, { op: "log", oneline: true }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true },
-        { op: "branch" }, { op: "switch", branch: "other" }, { op: "switch", branch: "main" }, ADD, UNSTAGE]) all.push(JSON.stringify(req) + " " + await run(req, hidden(), null));
+      for (const req of [{ op: "commit", message: "none" }, { op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "log" },
+        { op: "log", oneline: true }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true },
+        { op: "branch" }, { op: "switch", branch: "other" }, { op: "switch", branch: "main" }, ADD, UNSTAGE]) all.push(JSON.stringify(req) + " "
+          + await run(req, hidden(), null));
       return all;
     };
     const plain = await outputs();
@@ -334,7 +348,8 @@ describe("GitWorkFilesTest", () => {
     base();
     ws = repo + "/ws";
     const h = policyFor(ws, home, ["vault/"]), g = await ops(repo);
-    for (const [p, t] of [["ws/a.txt", "2\n"], ["ws/n.txt", "2\n"], ["ws/.env", "SECRET\n"], ["ws/vault/s.txt", "SECRET\n"], ["above.txt", "2\n"]] as const) write(p, t);
+    for (const [p, t] of [["ws/a.txt", "2\n"], ["ws/n.txt", "2\n"], ["ws/.env", "SECRET\n"], ["ws/vault/s.txt", "SECRET\n"],
+      ["above.txt", "2\n"]] as const) write(p, t);
     gone("ws/gone.txt");
     expect((await g.run(ADD, h)).output).toContain("2 files hidden");
     expect(sh(repo, "diff", "--cached", "--name-only")).toBe("ws/a.txt\nws/gone.txt\nws/n.txt");
@@ -390,7 +405,8 @@ describe("GitWorkFilesTest", () => {
 
 // Spec 229: how git's lists of names are read and compared.
 describe("NestedRepositoriesTest", () => {
-  const bytes = (s: string): Buffer => Buffer.from(s), nested = (path: string | Buffer, mode = "160000"): Buffer => Buffer.concat([bytes(`${mode} ${"0".repeat(40)} 0\t`), bytes(path as string)]);
+  const bytes = (s: string): Buffer => Buffer.from(s), nested = (path: string | Buffer, mode = "160000"): Buffer =>
+    Buffer.concat([bytes(`${mode} ${"0".repeat(40)} 0\t`), bytes(path as string)]);
 
   test("namesArriveInAnyPieces", () => {
     for (let size = 1; size < 12; size++) {
@@ -433,7 +449,8 @@ describe("NestedRepositoriesTest", () => {
       return n.replaced;
     };
     const all = ["b/c/d", "b/a", "b/c", "x"];
-    for (const [added, first] of [["b", "b/c/d"], ["B/C", "b/c/d"], ["b/c/e", "b/c"], ["b/a/x/y", "b/a"], ["bx", null], ["b/ab", null], ["x/", "x"], [Buffer.from([0x62, 0x2f, 0xff]), "b/c/d"], [Buffer.from([0xff]), "b/c/d"]] as const)
+    for (const [added, first] of [["b", "b/c/d"], ["B/C", "b/c/d"], ["b/c/e", "b/c"], ["b/a/x/y", "b/a"], ["bx", null], ["b/ab", null], ["x/", "x"],
+      [Buffer.from([0x62, 0x2f, 0xff]), "b/c/d"], [Buffer.from([0xff]), "b/c/d"]] as const)
       expect(ask(all, added), String(added)).toBe(first);
     expect(ask([Buffer.from([0x71, 0xff]), "x"], "x")).not.toBe("x"); // may be any name
     const n = new NestedRepositories(), t0 = performance.now();
@@ -457,7 +474,8 @@ describe("GitDifferentialTest", () => {
   const copy = (from: string, to: string): void => { expect(Bun.spawnSync(["/bin/cp", "-R", "-P", "-p", from, to], { env: {} }).exitCode).toBe(0); };
   /** The index by path: mode, hash and stage of each entry, and whether it is only marked to be added. */
   function index(root: string): Map<string, string> {
-    const m = new Map<string, string>(), names = (...more: string[]): Set<string> => new Set(git(root, "diff", "--cached", "--name-only", "-z", ...more).text.split("\0"));
+    const m = new Map<string, string>(), names = (...more: string[]): Set<string> =>
+      new Set(git(root, "diff", "--cached", "--name-only", "-z", ...more).text.split("\0"));
     for (const e of git(root, "ls-files", "-s", "-z").text.split("\0").filter(Boolean)) {
       const tab = e.indexOf("\t"), n = e.slice(tab + 1), had = m.get(n);
       m.set(n, (had === undefined ? "" : had + ",") + e.slice(0, tab));
@@ -471,13 +489,15 @@ describe("GitDifferentialTest", () => {
    * which stays out with it, and what that file would have replaced.
    */
   function indexDiffers(ours: string, plain: string, inside: string, before: Map<string, string>): string[] {
-    const policy = policyFor(`${ours}/${inside}`, home), want = index(plain), got = index(ours), all = [...new Set([...before.keys(), ...want.keys(), ...got.keys()])];
+    const policy = policyFor(`${ours}/${inside}`, home), want = index(plain), got = index(ours),
+      all = [...new Set([...before.keys(), ...want.keys(), ...got.keys()])];
     const kept = all.filter(p => p.startsWith(inside) && policy(p.slice(inside.length)));
     return all.filter(p => kept.includes(p) ? before.get(p) !== got.get(p)
       : !kept.some(h => related(p, h) || all.some(q => related(p, q) && related(q, h))) && want.get(p) !== got.get(p))
       .map(p => `${JSON.stringify(p)}: before ${before.get(p)}, plain git ${want.get(p)}, here ${got.get(p)}`);
   }
-  const REQUESTS = { add: { op: "add", paths: ["."] }, unstage: { op: "restore", staged: true, paths: ["."] }, restore: { op: "restore", paths: ["."] } } as const;
+  const REQUESTS = { add: { op: "add", paths: ["."] }, unstage: { op: "restore", staged: true, paths: ["."] },
+    restore: { op: "restore", paths: ["."] } } as const;
   const PLAIN = { add: ["add", "."], unstage: ["restore", "--staged", "."], restore: ["restore", "."] } as const;
   const OPS = ["add", "unstage", "restore"] as const;
 
@@ -496,7 +516,8 @@ describe("GitDifferentialTest", () => {
         const ours = tmp + "/ours", plain = tmp + "/plain", what = `seed ${SEED + i} ${op}`;
         copy(base, ours);
         copy(base, plain);
-        const at = dir(ours, inside).replace(/\/$/, ""), a = await (await gitIn(at, { sandbox: await boxOf(ours, home) })).run(REQUESTS[op], policyFor(at, home));
+        const at = dir(ours, inside).replace(/\/$/, ""),
+          a = await (await gitIn(at, { sandbox: await boxOf(ours, home) })).run(REQUESTS[op], policyFor(at, home));
         let r = git(`${plain}/${inside}`, ...PLAIN[op]);
         // It refuses without files in HEAD, and for a conflicted file HEAD doesn't have; git reset does both.
         if (op === "unstage" && r.code !== 0 && a.exitCode === 0) r = git(`${plain}/${inside}`, "reset", "-q", "--", ".");
@@ -535,7 +556,8 @@ describe("GitDifferentialTest", () => {
       const base = repository(tmp + "/n"), put = (p: string, t = "1\n"): string => file(`${base}/${p}`, t);
       put("other.txt");
       const blob = sh(base, "hash-object", "-w", "other.txt");
-      const entry = (name: string): string => sh(base, "-c", "core.precomposeunicode=false", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
+      const entry = (name: string): string => sh(base, "-c", "core.precomposeunicode=false", "-c", "core.ignorecase=false", "update-index", "--add",
+        "--cacheinfo", `100644,${blob},${name}`);
       put(setup.startsWith("case") ? "readme.md" : setup === "both entries" ? nfc : nfd);
       for (const e of { "case entries": ["README.md"], "decomposed entry": [nfd], "both entries": [nfd, nfc] }[setup] ?? []) entry(e);
       if (setup.startsWith("case")) git(base, "add", "readme.md");
@@ -550,7 +572,8 @@ describe("GitDifferentialTest", () => {
         if (op === "unstage") { git(from, "add", "-A"); before = index(from); }
         copy(from, ours);
         copy(from, plain);
-        const a = await (await gitIn(ours, { sandbox: await boxOf(ours, home) })).run(REQUESTS[op], policyFor(ours, home)), r = git(plain, ...PLAIN[op]), what = `${setup}, ${op}: ${r.text} / ${a.output}`;
+        const a = await (await gitIn(ours, { sandbox: await boxOf(ours, home) })).run(REQUESTS[op], policyFor(ours, home)), r = git(plain, ...PLAIN[op]),
+          what = `${setup}, ${op}: ${r.text} / ${a.output}`;
         expect(a.exitCode === 0, what).toBe(r.code === 0);
         expect(indexDiffers(ours, plain, "", before), what).toEqual([]);
         expect(git(ours, "status", "--porcelain").text, what).toBe(git(plain, "status", "--porcelain").text);

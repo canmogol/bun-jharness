@@ -50,11 +50,15 @@ export const HARDENING: readonly string[] = [...HARDENING_MAGIC, "--literal-path
  * Added for network operations (AC-03): HTTPS is the only transport, redirects are off (a token must not follow one to another host), and
  * no cookie file is read.
  */
-export const NETWORK: readonly string[] = set("protocol.https.allow=always", "protocol.http.allow=never", "protocol.file.allow=never", "protocol.git.allow=never",
+export const NETWORK: readonly string[] = set("protocol.https.allow=always", "protocol.http.allow=never", "protocol.file.allow=never",
+  "protocol.git.allow=never",
   "protocol.ssh.allow=never", "protocol.ext.allow=never", "http.followRedirects=false", "http.cookieFile=");
 
 export const STATUS = ["status", "--porcelain=v1", "--branch", "--ignore-submodules=all"];
-/** Spec 216: a stat as wide as any name, so git never shortens one to .../tail, which no deny glob would match (without a terminal git fits a stat into 80 columns). */
+/**
+ * Spec 216: a stat as wide as any name, so git never shortens one to .../tail, which no deny glob would match (without a terminal git fits a stat into 80
+ * columns).
+ */
 const STAT = "--stat=4096,4096";
 /**
  * Spec 227: git overwrites an ignored file without a word when the commit it moves to tracks one of that name; with this it refuses, as it
@@ -148,7 +152,8 @@ export function number(req: Fields): number {
 }
 /** log's max as Jackson reads any value as a number: a text's number, and what comes after the point cut off. */
 function logMax(v: unknown): number {
-  const n = v === undefined ? 20 : typeof v === "boolean" ? Number(v) : typeof v === "string" && /^[+-]?[0-9]+(\.[0-9]*)?$/.test(P.strip(v)) ? Number(v) : typeof v === "number" ? v : -1;
+  const n = v === undefined ? 20 : typeof v === "boolean" ? Number(v) : typeof v === "string" && /^[+-]?[0-9]+(\.[0-9]*)?$/.test(P.strip(v)) ? Number(v)
+    : typeof v === "number" ? v : -1;
   const max = Math.trunc(n);
   return max < 1 || max > 1000 ? no("git log max must be 1 to 1000") : max;
 }
@@ -175,7 +180,8 @@ export function cloneUrl(req: Fields): Uri.Uri {
   let u: Uri.Uri;
   try { u = Uri.read(s); }
   catch (e) { if (e instanceof Uri.UriError) return no("\"url\" is not a valid URL: " + e.message); throw e; }
-  if (u.scheme?.toLowerCase() !== "https" || u.host === null || u.path === "") no("\"url\" must be an https:// URL with a host and a path (ssh and http remotes aren't allowed)");
+  if (u.scheme?.toLowerCase() !== "https" || u.host === null
+    || u.path === "") no("\"url\" must be an https:// URL with a host and a path (ssh and http remotes aren't allowed)");
   if (u.userInfo !== null) no("\"url\" must not contain a user name or password; map a token in git.credentials instead");
   if (u.query !== null || u.fragment !== null) no("\"url\" must not have a query or fragment");
   const n = Uri.normalize(u);
@@ -202,7 +208,8 @@ export function cloneDir(req: Fields, u: Uri.Uri, workspace: Workspace): string 
 export function args(req: Fields, workspace: Workspace): string[] {
   const o = op(req), takes = FIELDS.get(o)!, has = (field: string, option: string): string[] => bool(req, field) ? [option] : [];
   for (const [f, v] of Object.entries(req))
-    if (v !== undefined && f !== "op" && f !== TIMEOUT_FIELD && !takes.includes(f)) no(`git ${o} does not take "${f}" (takes: ${[...sorted(takes), TIMEOUT_FIELD].join(", ")})`);
+    if (v !== undefined && f !== "op" && f !== TIMEOUT_FIELD
+      && !takes.includes(f)) no(`git ${o} does not take "${f}" (takes: ${[...sorted(takes), TIMEOUT_FIELD].join(", ")})`);
   switch (o) {
     case "status": return [...STATUS, ...paths(req, workspace, false)];
     // Spec 216: --submodule=short, so a user's diff.submodule=diff can't print a submodule's own files.
@@ -213,7 +220,8 @@ export function args(req: Fields, workspace: Workspace): string[] {
       ...bool(req, "oneline") ? ["--format=oneline", "--abbrev-commit"] : ["--format=medium"], ...rev(req), ...paths(req, workspace, false)];
     case "show": {
       // A merge's combined diff, whatever log.diffMerges says.
-      const a = ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--submodule=short", "--diff-merges=dense-combined", "--format=medium",
+      const a = ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--submodule=short", "--diff-merges=dense-combined",
+        "--format=medium",
         ...has("stat", STAT)];
       return req["rev"] === undefined ? no("\"rev\" is required") : [...a, ...rev(req)];
     }

@@ -35,11 +35,14 @@ const of = (pairs: string): Test => {
   return ranges(...Array.from({ length: cs.length / 2 }, (_, i) => [cs[2 * i]!, cs[2 * i + 1]!] as const));
 };
 const not = (t: Test): Test => c => !t(c);
-const DIGIT = of("09"), WORD = of("azAZ09__"), SPACE = of("\t\r  "), WIDE = of("\t\t  \xa0\xa0\u1680\u1680\u180e\u180e\u2000\u200a\u202f\u202f\u205f\u205f\u3000\u3000"), BREAK = of("\n\r\x85\x85\u2028\u2029");
+const DIGIT = of("09"), WORD = of("azAZ09__"), SPACE = of("\t\r  "),
+  WIDE = of("\t\t  \xa0\xa0\u1680\u1680\u180e\u180e\u2000\u200a\u202f\u202f\u205f\u205f\u3000\u3000"), BREAK = of("\n\r\x85\x85\u2028\u2029");
 const LINE_END = of("\n\n\r\r\x85\x85\u2028\u2029");
-const CLASSES: Readonly<Record<string, Test>> = { d: DIGIT, D: not(DIGIT), w: WORD, W: not(WORD), s: SPACE, S: not(SPACE), h: WIDE, H: not(WIDE), v: BREAK, V: not(BREAK) };
+const CLASSES: Readonly<Record<string, Test>> = { d: DIGIT, D: not(DIGIT), w: WORD, W: not(WORD), s: SPACE, S: not(SPACE), h: WIDE, H: not(WIDE), v: BREAK,
+  V: not(BREAK) };
 const POSIX: Readonly<Record<string, Test>> = {
-  Lower: of("az"), Upper: of("AZ"), ASCII: of("\0\x7f"), Alpha: of("azAZ"), Digit: DIGIT, Alnum: of("azAZ09"), Punct: of("!/:@[`{~"), Graph: of("!~"), Print: of(" ~"), Blank: of("\t\t  "), Cntrl: of("\0\x1f\x7f\x7f"),
+  Lower: of("az"), Upper: of("AZ"), ASCII: of("\0\x7f"), Alpha: of("azAZ"), Digit: DIGIT, Alnum: of("azAZ09"), Punct: of("!/:@[`{~"), Graph: of("!~"),
+    Print: of(" ~"), Blank: of("\t\t  "), Cntrl: of("\0\x1f\x7f\x7f"),
   XDigit: of("09afAF"), Space: SPACE,
 };
 /** General categories, and the few properties whose names Java and JavaScript share after "Is". */
@@ -134,7 +137,8 @@ class Parser {
   }
   #chars(test: Test): Node { return { kind: "chars", chars: new Chars(test), literal: null }; }
   #one(c: number): Node {
-    const { ignoreCase } = this.#flags, test = this.#range(c, c), alone = !ignoreCase || test(cased(c, "upper", true)) === test(cased(c, "lower", true)) && cased(c, "upper", true) === cased(c, "lower", true);
+    const { ignoreCase } = this.#flags, test = this.#range(c, c), alone = !ignoreCase || test(cased(c, "upper", true)) === test(cased(c, "lower", true))
+      && cased(c, "upper", true) === cased(c, "lower", true);
     return { kind: "chars", chars: new Chars(test), literal: alone ? String.fromCodePoint(c) : null };
   }
   #range(from: number, to: number): Test {
@@ -246,7 +250,8 @@ class Parser {
       case "x": {
         if (!this.#take("{")) return this.#hex(2, "Illegal hexadecimal escape sequence");
         let n = 0, digits = 0;
-        for (; /^[0-9a-fA-F]$/.test(this.#at()); this.#i++, digits++) if ((n = n * 16 + parseInt(this.#at(), 16)) > 0x10ffff) this.#fail("Hexadecimal codepoint is too big");
+        for (; /^[0-9a-fA-F]$/.test(this.#at()); this.#i++,
+          digits++) if ((n = n * 16 + parseInt(this.#at(), 16)) > 0x10ffff) this.#fail("Hexadecimal codepoint is too big");
         if (digits === 0) this.#fail("Illegal hexadecimal escape sequence");
         return this.#take("}") ? n : this.#fail("Unclosed hexadecimal escape sequence");
       }
@@ -466,8 +471,10 @@ function holds(spot: Spot, text: Text, i: number, word: Uint8Array): boolean {
  * @param everywhere whether a match may start at any place; else only where the text does
  * @param each gets each place where a match may end, and says whether that is enough
  */
-function* follow(p: Program, text: Text, word: Uint8Array, tables: readonly (Uint8Array | null)[], everywhere: boolean, each: (at: number) => boolean): Generator<void, void> {
-  const { takes, to, or, runs, rules: { sets, checks }, backwards } = p, seen = new Float64Array(takes.length).fill(-1), said = new Int8Array(sets.length), n = text.length;
+function* follow(p: Program, text: Text, word: Uint8Array, tables: readonly (Uint8Array | null)[], everywhere: boolean, each: (at: number) =>
+  boolean): Generator<void, void> {
+  const { takes, to, or, runs, rules: { sets, checks }, backwards } = p, seen = new Float64Array(takes.length).fill(-1), said = new Int8Array(sets.length),
+    n = text.length;
   const inRun = new Map(Array.from(runs, ([s, r]) => [s, new Run(r.min, r.max)])), open: number[] = [];
   let now: number[] = [], next: number[] = [], work = 0, ended = false;
   /** Takes the steps that can be reached from one without a character, when `i` characters were read. */

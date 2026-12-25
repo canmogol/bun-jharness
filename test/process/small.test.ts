@@ -26,7 +26,8 @@ describe("name checks", () => {
   test("a name is looked at once, and past the bounds it counts as hidden", () => {
     let looks = 0;
     const c = new NameChecks(() => { looks++; return false; }, LATER, 2);
-    expect([c.hides("a"), c.hides("a"), c.hides("b"), c.missed, c.hides("c"), c.missed, c.hides("a"), looks]).toEqual([false, false, false, false, true, true, false, 2]);
+    expect([c.hides("a"), c.hides("a"), c.hides("b"), c.missed, c.hides("c"), c.missed, c.hides("a"), looks]).toEqual([false, false, false, false, true, true,
+      false, 2]);
     expect([checks(9, performance.now() - 1).hides("a"), Cancel.by(AbortSignal.abort(), () => checks().hides("a"))]).toEqual([true, true]);
   });
 
@@ -45,11 +46,13 @@ describe("name checks", () => {
 
 test("a call's timeout", () => {
   expect([callTimeout({}, 5, 10), callTimeout({ timeoutMs: null }, 50, 10), callTimeout({ timeoutMs: 10 }, 5, 10)]).toEqual([5, 10, 10]);
-  for (const timeoutMs of [0, 11, 1.5, "5", true, NaN]) expect(() => callTimeout({ timeoutMs }, 5, 10)).toThrow("\"timeoutMs\" must be a whole number of milliseconds from 1 to 10 (timeouts.processMax)");
+  for (const timeoutMs of [0, 11, 1.5, "5", true, NaN]) expect(() =>
+    callTimeout({ timeoutMs }, 5, 10)).toThrow("\"timeoutMs\" must be a whole number of milliseconds from 1 to 10 (timeouts.processMax)");
 });
 
 test("output that may come from a keychain read, on macOS only", () => {
-  for (const o of ["Can't get password from keychain: (-50, 'x')", "failed to get: -50", "A default keychain could not be found", "An unknown error occurred.", "error -25300"])
+  for (const o of ["Can't get password from keychain: (-50, 'x')", "failed to get: -50", "A default keychain could not be found", "An unknown error occurred.",
+    "error -25300"])
     expect([keychainMentioned("seatbelt", o), keychainMentioned("bubblewrap", o)], o).toEqual([true, false]);
   for (const o of ["x-50", "1-50", "-500", "all good"]) expect(keychainMentioned("seatbelt", o), o).toBeFalse();
 });
@@ -62,7 +65,8 @@ test("1 MB of the worst output is read in good time", async () => {
     f();
     expect(performance.now() - t0, what).toBeLessThan(700);
   };
-  for (const c of [..."-./ \t\r\n(:1a@", "/-", "/a", "/.", "/a ", " on /", " (", "/x-", "\u00a0", "keychain ".slice(0, 7), "failed to ge", "127.0.0.1:432", "EPER", "0: "]) {
+  for (const c of [..."-./ \t\r\n(:1a@", "/-", "/a", "/.", "/a ", " on /", " (", "/x-", "\u00a0", "keychain ".slice(0, 7), "failed to ge", "127.0.0.1:432",
+    "EPER", "0: "]) {
     const text = c.repeat(MB / c.length);
     for (const t of [text, "/" + text + "a", "/a " + text + "!", "x on /" + text]) {
       const what = JSON.stringify(t.slice(0, 20));

@@ -41,7 +41,8 @@ function branchWith(name: string, entries: () => void): void {
 
 // Spec 229: a check that gets no answer refuses the call, and a repository nested in this one is never replaced with a file.
 describe("GitSwitchChecksTest", () => {
-  const UNCHECKED = "couldn't check that .jharness/ stays as it is", CONFIG = "sub/.jharness/settings.json", PLAIN = { op: "switch", branch: "plain" }, GUESS = { op: "switch", branch: "far" }, UPDATE = update("main");
+  const UNCHECKED = "couldn't check that .jharness/ stays as it is", CONFIG = "sub/.jharness/settings.json", PLAIN = { op: "switch", branch: "plain" },
+    GUESS = { op: "switch", branch: "far" }, UPDATE = update("main");
   let sandbox: Setup["sandbox"];
   beforeEach(async () => {
     sandbox = await boxOf(ws);
@@ -66,8 +67,10 @@ describe("GitSwitchChecksTest", () => {
   test("aCheckThatFailsRefusesTheCall", async () => {
     changedElsewhere();
     const commit = (ref: string): string => `rev-parse --verify --quiet ${ref}^{commit}`;
-    for (const [req, command] of [[SWITCH, commit("refs/heads/other")], [SWITCH, commit("HEAD")], [SWITCH, "diff --name-only"], [PLAIN, "ls-files"], [GUESS, commit("refs/heads/far")], [GUESS, "remote"],
-      [GUESS, commit("refs/remotes/origin/far")], [UPDATE, commit("refs/heads/main")], [UPDATE, "for-each-ref"], [UPDATE, commit("refs/remotes/origin/main")], [UPDATE, "diff --name-only"]] as const)
+    for (const [req, command] of [[SWITCH, commit("refs/heads/other")], [SWITCH, commit("HEAD")], [SWITCH, "diff --name-only"], [PLAIN, "ls-files"],
+      [GUESS, commit("refs/heads/far")], [GUESS, "remote"],
+      [GUESS, commit("refs/remotes/origin/far")], [UPDATE, commit("refs/heads/main")], [UPDATE, "for-each-ref"], [UPDATE, commit("refs/remotes/origin/main")],
+        [UPDATE, "diff --name-only"]] as const)
       for (const instead of ["kill -9 $$", "echo broken >&2; exit 1", "echo broken >&2; exit 128"]) {
         const what = `${JSON.stringify(req)} ${command} ${instead}`, said = await refusal(await stubbed(command, instead), req);
         expect(said, what).toContain(UNCHECKED);
@@ -112,7 +115,8 @@ describe("GitSwitchChecksTest", () => {
 
   test("aRestoreThatCantBeCheckedIsRefused", async () => {
     file(`${ws}/${CONFIG}`, "{\"mine\": 1}\n");
-    for (const instead of ["kill -9 $$", "echo broken >&2; exit 1"]) expect(await refusal(await stubbed("diff --name-only", instead), { op: "restore", paths: ["."] })).toContain(UNCHECKED);
+    for (const instead of ["kill -9 $$", "echo broken >&2; exit 1"]) expect(await refusal(await stubbed("diff --name-only", instead),
+      { op: "restore", paths: ["."] })).toContain(UNCHECKED);
     expect(read(CONFIG)).toBe("{\"mine\": 1}\n");
   });
 
@@ -122,7 +126,8 @@ describe("GitSwitchChecksTest", () => {
     here("switch", "-q", "--orphan", "new");
     expect(existsSync(ws + "/sub")).toBeFalse();
     expect(await refusal(await git(), SWITCH)).toContain(CONFIG);
-    for (const command of ["hash-object", "diff --name-only"]) expect(await refusal(await stubbed(command, "echo broken >&2; exit 1"), SWITCH), command).toContain(UNCHECKED);
+    for (const command of ["hash-object", "diff --name-only"]) expect(await refusal(await stubbed(command, "echo broken >&2; exit 1"), SWITCH),
+      command).toContain(UNCHECKED);
     expect(existsSync(ws + "/sub")).toBeFalse();
   });
 
@@ -298,7 +303,8 @@ describe("GitSwitchChecksTest", () => {
   });
 
   /** Adds entries to the index, each "MODE HASH<TAB>path" in ISO-8859-1, so that a name may be any bytes. */
-  const index = (entries: string[]): void => { expect(tryGit(ws, ["update-index", "-z", "--index-info"], Buffer.from(entries.join("\0") + "\0", "latin1")).code).toBe(0); };
+  const index = (entries: string[]): void =>
+    { expect(tryGit(ws, ["update-index", "-z", "--index-info"], Buffer.from(entries.join("\0") + "\0", "latin1")).code).toBe(0); };
   const otherWith = (entries: string[]): void => branchWith("other", () => index(entries));
 
   // The names a target adds are read as they come, so their number is no reason to refuse.
@@ -367,7 +373,8 @@ describe("GitSwitchChecksTest", () => {
     changedElsewhere();
     here("update-ref", "refs/remotes/origin/fine", "plain");
     await ok(await git(), { op: "switch", branch: "fine" });
-    expect([here("symbolic-ref", "HEAD"), here("for-each-ref", "--format=%(upstream)", "refs/heads/fine")]).toEqual(["refs/heads/fine", "refs/remotes/origin/fine"]);
+    expect([here("symbolic-ref", "HEAD"), here("for-each-ref", "--format=%(upstream)", "refs/heads/fine")]).toEqual(["refs/heads/fine",
+      "refs/remotes/origin/fine"]);
     here("switch", "-q", "main");
     // Checked under refs/remotes/old, while git's search follows origin's own setting to another commit.
     here("config", "remote.origin.fetch", "+refs/heads/*:refs/kept/*");
@@ -491,13 +498,16 @@ describe("GitSwitchUpdateTest", () => {
   });
 
   test("forceIsNeverReachable", async () => {
-    for (const bad of ["-f", "--force", "-B", "+main", "main:main", "origin/main..main", "main@{u}", "-"]) expect(() => git.args(update(bad)), bad).toThrow(OperationException);
-    for (const extra of ["force", "remote", "upstream", "start"]) expect(() => git.args({ ...update("main"), [extra]: true }), extra).toThrow(OperationException);
+    for (const bad of ["-f", "--force", "-B", "+main", "main:main", "origin/main..main", "main@{u}", "-"]) expect(() => git.args(update(bad)),
+      bad).toThrow(OperationException);
+    for (const extra of ["force", "remote", "upstream", "start"]) expect(() => git.args({ ...update("main"), [extra]: true }),
+      extra).toThrow(OperationException);
     const old = mergedPullRequest();
     await ok(git, update("main"));
     expect(rev("main")).not.toBe(old);
     for (const a of argvs(events)) {
-      expect(a.filter(x => x.startsWith("+") || ["-f", "--force", "-B", "-C", "--ignore-other-worktrees", "--discard-changes", "-d", "--no-deref"].includes(x))).toEqual([]);
+      expect(a.filter(x => x.startsWith("+") || ["-f", "--force", "-B", "-C", "--ignore-other-worktrees", "--discard-changes", "-d",
+        "--no-deref"].includes(x))).toEqual([]);
       if (!a.includes("update-ref")) continue;
       const u = a.slice(a.indexOf("update-ref") + 1);
       expect(u).toHaveLength(5); // -m and its text; ref, new value, old value
@@ -674,7 +684,8 @@ describe("OtherSpellingsTest", () => {
   });
 
   test("uncommittedChangesArentLost", async () => {
-    for (const [changed, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
+    for (const [changed, at, place, by] of [["sub/s.txt", "SUB", "sub", "SUB"], ["sub/deep/d.txt", "SUB", "sub", "SUB"],
+      ["sub/deep/d.txt", "sub/DEEP", "sub/deep", "sub/DEEP"],
       ["sub/s.txt", "SUB/S.TXT", "sub/s.txt", "SUB/S.TXT"], ["a.txt", "A.TXT", "a.txt", "A.TXT"], ["a.txt", "A.TXT/x", "a.txt", "A.TXT"]] as const)
       for (const how of ["changed", "staged", "assume-unchanged", "skip-worktree"]) {
         const what = `${changed} ${at} ${how}`, marked = how !== "changed" && how !== "staged";
@@ -763,7 +774,8 @@ describe("OtherSpellingsTest", () => {
       mine("sub/s.txt");
       mine("a.txt");
       await run(await asHere(), SWITCH);
-      expect([isFile(`${ws}/${at}`), read("sub/s.txt"), read("a.txt"), read("conf/.jharness/settings.json")], at).toEqual([true, "mine\n", "mine\n", "committed\n"]);
+      expect([isFile(`${ws}/${at}`), read("sub/s.txt"), read("a.txt"), read("conf/.jharness/settings.json")],
+        at).toEqual([true, "mine\n", "mine\n", "committed\n"]);
       here("switch", "-q", "-f", "main");
     }
   });
@@ -771,7 +783,8 @@ describe("OtherSpellingsTest", () => {
   test("aCheckThatGetsNoAnswerRefuses", async () => {
     other(FILE, "SUB");
     mine("sub/s.txt");
-    for (const command of ["diff --cached", "ls-files -v", "diff --name-only -z --no-renames"]) for (const instead of ["echo broken >&2; exit 1", "printf 'half a name'; exit 0"]) {
+    for (const command of ["diff --cached", "ls-files -v", "diff --name-only -z --no-renames"]) for (const instead of ["echo broken >&2; exit 1",
+      "printf 'half a name'; exit 0"]) {
       expect(await refusal(await asHere({ exe: stub(ws, command, instead) }), SWITCH), command).toContain("couldn't check");
       expect(read("sub/s.txt")).toBe("mine\n");
     }

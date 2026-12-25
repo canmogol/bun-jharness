@@ -43,7 +43,8 @@ function* projectFile(names: string): Generator<void, string | null> {
  */
 export async function changedProjectFile(g: GitRuns, between: readonly string[]): Promise<string | null> {
   // Patterns, so without --literal-pathspecs; they are fixed, and nothing of the request is among the paths.
-  const r = answered(await g.run([...HARDENING_MAGIC, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv", ...between, "--",
+  const r = answered(await g.run([...HARDENING_MAGIC, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv", ...between,
+    "--",
     ...PROJECT_CANDIDATES], g.checkTime));
   const f = await inSlices(projectFile(r.full));
   if (f === null && r.fullTruncated) throw new OperationException("too many changed files to check that .jharness/ stays as it is; ask the user to do it");
@@ -250,7 +251,8 @@ export class GitSwitch {
     const s = await g.local(["switch", KEEP_IGNORED, "--no-guess", branch], timeoutMs);
     if (s.exitCode === 0) return prefixed(s, moved);
     const back = await g.asked("update-ref", "-m", "jharness: switch --update failed", local, from, to);
-    const note = back.exitCode === 0 ? `\n${branch} was left at ${short(from)}; nothing was switched.` : `\n${branch} is now at ${short(to)} (${upstream}); it was at ${short(from)}.`;
+    const note = back.exitCode === 0 ? `\n${branch} was left at ${short(from)}; nothing was switched.`
+      : `\n${branch} is now at ${short(to)} (${upstream}); it was at ${short(from)}.`;
     return { ...s, output: s.output + note, full: s.full + note, unlisted: [] };
   }
 }

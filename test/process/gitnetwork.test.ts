@@ -52,7 +52,8 @@ describe("GitNetworkTest", () => {
     sh(b, "-c", "advice.addEmbeddedRepo=false", "add", "nested");
     sh(b, "commit", "-q", "-m", "nested");
     await ok(await srv.ops(b), PUSH);
-    const at = sh(b, "rev-parse", "HEAD"), blob = sh(b, "hash-object", "-w", "README.md"), back = (to: string): void => { sh(b, "update-ref", "refs/heads/main", to); sh(b, "read-tree", "HEAD"); };
+    const at = sh(b, "rev-parse", "HEAD"), blob = sh(b, "hash-object", "-w", "README.md"), back = (to: string): void =>
+      { sh(b, "update-ref", "refs/heads/main", to); sh(b, "read-tree", "HEAD"); };
     // What is pushed has a file in its place, or in that of a folder in it.
     for (const place of ["nested/lib", "nested"]) {
       sh(b, "rm", "-q", "-r", "--cached", "nested");
@@ -67,7 +68,8 @@ describe("GitNetworkTest", () => {
       if (place === "nested/lib") back(pushed); // the next push builds on this one
     }
     for (const command of ["rev-parse --git-path", "rev-parse --verify --quiet HEAD^{commit}", "diff --name-only", "ls-files", "diff --cached"])
-      expect(await refusal(await srv.ops(b, { exe: stub(b, command, "echo broken >&2; exit 1") }), PULL), command).toContain("couldn't check that .jharness/ stays as it is");
+      expect(await refusal(await srv.ops(b, { exe: stub(b, command, "echo broken >&2; exit 1") }), PULL),
+        command).toContain("couldn't check that .jharness/ stays as it is");
     expect([readFileSync(nested + "/n.txt", "utf8"), sh(b, "rev-parse", "HEAD")]).toEqual(["n\n", at]);
   });
 
@@ -79,7 +81,8 @@ describe("GitNetworkTest", () => {
 
   // Into a branch without a commit git's merge would overwrite ignored files without a word.
   test("aPullIntoAnEmptyBranchKeepsIgnoredFiles", async () => {
-    const b = await clone("b"), a = emptyClone(), hidden = (p: string): boolean => p.endsWith(".env"), read = (p: string): string => readFileSync(`${a}/${p}`, "utf8");
+    const b = await clone("b"), a = emptyClone(), hidden = (p: string): boolean => p.endsWith(".env"), read = (p: string): string =>
+      readFileSync(`${a}/${p}`, "utf8");
     commitFile(b, ".env", "theirs\n");
     commitFile(b, "local.txt", "theirs\n");
     await ok(await srv.ops(b), PUSH);
@@ -368,7 +371,8 @@ describe("GitTokenScopeTest", () => {
     expect(r.output).toContain("could not read Username");
     const h = (await g.credentialHint(PUSH, r)) as CredentialHint;
     expect(h).toMatchObject({ op: "push", refused: false, key: null, secret: null, target: key("a/x") });
-    for (const part of [`"git": {"credentials": {"${key("a/x")}": "GIT_TOKEN"}}`, "~/.jharness/settings.json", `"${key("a")}"`, `"${key("")}"`, "~/.jharness/secrets (mode 0600)", "environment", "restart JHarness", "only at start",
+    for (const part of [`"git": {"credentials": {"${key("a/x")}": "GIT_TOKEN"}}`, "~/.jharness/settings.json", `"${key("a")}"`, `"${key("")}"`,
+      "~/.jharness/secrets (mode 0600)", "environment", "restart JHarness", "only at start",
       "Contents: read and write", "Pull requests: read and write", "not the agent"]) expect(h.message).toContain(part);
     expect(h.notice).toContain(key("a/x"));
     expect(h.notice).toContain("restart");
@@ -379,13 +383,15 @@ describe("GitTokenScopeTest", () => {
   });
 
   test("aRefusedTokenNamesItsSecretNeverItsValue", async () => {
-    const wrong = "tok_wrong_9876543210", tokens = { [key("a")]: wrong }, ax = await withCommit(tokens, "a/x.git", "ax"), g = await ops(ax, tokens), r = await g.run(PUSH);
+    const wrong = "tok_wrong_9876543210", tokens = { [key("a")]: wrong }, ax = await withCommit(tokens, "a/x.git", "ax"), g = await ops(ax, tokens),
+      r = await g.run(PUSH);
     expect(r.exitCode).not.toBe(0);
     const h = (await g.credentialHint(PUSH, r)) as CredentialHint, name = `TOKEN_FOR_GIT_TEST_${srv.port}_A`;
     expect(h).toMatchObject({ refused: true, key: key("a"), secret: name });
     for (const part of [name, `key "${key("a")}"`, "restarts JHarness", "Contents: read and write"]) expect(h.message).toContain(part);
     for (const t of [wrong, basic(wrong)]) expect(h.message + h.notice + r.output + said()).not.toContain(t);
-    expect(JSON.parse(toJson(r, h.message))).toEqual({ exitCode: r.exitCode, output: r.output, truncated: false, timedOut: false, durationMs: r.durationMs, hint: h.message });
+    expect(JSON.parse(toJson(r, h.message))).toEqual({ exitCode: r.exitCode, output: r.output, truncated: false, timedOut: false, durationMs: r.durationMs,
+      hint: h.message });
     expect(toJson(r)).not.toContain("hint");
   });
 });
@@ -395,7 +401,8 @@ describe("GitTokenScopeTest", () => {
 describe("GitHostileConfigTest", () => {
   /** Setup's own git, with the repository's fsmonitor, hooks and pager off, so it runs nothing either. */
   const git = (repo: string, ...args: string[]): string =>
-    sh(repo, ...["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.pager=cat", "merge.verifySignatures=false", "gpg.program=", "gpg.ssh.program=", "gpg.x509.program="].flatMap(c => ["-c", c]), ...args);
+    sh(repo, ...["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.pager=cat", "merge.verifySignatures=false", "gpg.program=", "gpg.ssh.program=",
+      "gpg.x509.program="].flatMap(c => ["-c", c]), ...args);
   /** A program the repository ships, which leaves .git/ran-NAME when anything runs it. */
   function program(repo: string, name: string): string {
     const f = file(`${repo}/tools/${name}`, `#!/bin/sh\ntouch '${repo}/.git/ran-${name}'\nexit 0\n`);
@@ -405,11 +412,15 @@ describe("GitHostileConfigTest", () => {
   const ran = (repo: string): string[] => readdirSync(repo + "/.git").filter(n => n.startsWith("ran-")).sort();
   /** Keys a local operation could run. */
   const localKeys = (a: string): [string, string][] => [
-    ["diff.external", program(a, "diff-external")], ["diff.ev.textconv", program(a, "textconv")], ["diff.ev.command", program(a, "diff-command")], ["merge.ev.driver", program(a, "merge-driver") + " %O %A %B"],
-    ["merge.verifySignatures", "true"], ["gpg.program", program(a, "gpg")], ["gpg.ssh.program", program(a, "gpg-ssh")], ["gpg.x509.program", program(a, "gpg-x509")],
+    ["diff.external", program(a, "diff-external")], ["diff.ev.textconv", program(a, "textconv")], ["diff.ev.command", program(a, "diff-command")],
+      ["merge.ev.driver", program(a, "merge-driver") + " %O %A %B"],
+    ["merge.verifySignatures", "true"], ["gpg.program", program(a, "gpg")], ["gpg.ssh.program", program(a, "gpg-ssh")],
+      ["gpg.x509.program", program(a, "gpg-x509")],
     // Options a merge reads like its own arguments, formats that verify signatures, a sort by them.
-    ["branch.main.mergeOptions", "--verify-signatures"], ["branch.up.mergeOptions", "--verify-signatures"], ["format.pretty", "sig"], ["pretty.sig", "format:%h %G? %s"], ["branch.sort", "signature"],
-    ["push.gpgSign", "if-asked"], ["core.editor", program(a, "editor")], ["sequence.editor", program(a, "sequence-editor")], ["core.fsmonitor", program(a, "fsmonitor")], ["core.pager", program(a, "pager")],
+    ["branch.main.mergeOptions", "--verify-signatures"], ["branch.up.mergeOptions", "--verify-signatures"], ["format.pretty", "sig"],
+      ["pretty.sig", "format:%h %G? %s"], ["branch.sort", "signature"],
+    ["push.gpgSign", "if-asked"], ["core.editor", program(a, "editor")], ["sequence.editor", program(a, "sequence-editor")],
+      ["core.fsmonitor", program(a, "fsmonitor")], ["core.pager", program(a, "pager")],
   ];
 
   /** A commit on the server that carries a signature, so a merge that verifies signatures would run gpg.program. */
@@ -430,10 +441,13 @@ describe("GitHostileConfigTest", () => {
     const g = await srv.ops(a), all = async (...reqs: Fields[]): Promise<void> => { for (const r of reqs) await ok(g, r); };
     file(a + "/a.txt", "changed\n");
     file(a + "/new.txt", "new\n");
-    await all({ op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "add", paths: ["a.txt", "new.txt"] }, { op: "diff", staged: true }, { op: "commit", message: "local" }, { op: "diff", rev: "HEAD~1" },
-      { op: "log", max: 5 }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "show", rev: "origin/main" }, { op: "log", max: 5, oneline: true }, { op: "branch" });
+    await all({ op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "add", paths: ["a.txt", "new.txt"] }, { op: "diff", staged: true },
+      { op: "commit", message: "local" }, { op: "diff", rev: "HEAD~1" },
+      { op: "log", max: 5 }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "show", rev: "origin/main" },
+        { op: "log", max: 5, oneline: true }, { op: "branch" });
     file(a + "/a.txt", "again\n");
-    await all({ op: "restore", paths: ["a.txt"] }, { op: "switch", branch: "side", create: true }, { op: "switch", branch: "main" }, { op: "push", ref: "side" }, { op: "fetch" });
+    await all({ op: "restore", paths: ["a.txt"] }, { op: "switch", branch: "side", create: true }, { op: "switch", branch: "main" },
+      { op: "push", ref: "side" }, { op: "fetch" });
     // The signed upstream commit reaches main through pull, and the current branch through switch's update: both are fast-forward merges.
     git(a, "reset", "-q", "--hard", "origin/main~2");
     await all(PULL);
@@ -464,7 +478,8 @@ describe("GitHostileConfigTest", () => {
     git(a, "config", "include.path", included);
     git(a, "config", `includeIf.gitdir:${a}/.git.path`, conditional);
     // git shows an included key with the scope of the file that includes it.
-    for (const key of ["diff.external", "gpg.program"]) expect(sh(a, "config", "--show-scope", "--get-regexp", `^${key.replace(".", "\\.")}$`)).toStartWith("local\t");
+    for (const key of ["diff.external", "gpg.program"]) expect(sh(a, "config", "--show-scope", "--get-regexp",
+      `^${key.replace(".", "\\.")}$`)).toStartWith("local\t");
     await everyOperation(a);
   });
 
@@ -496,7 +511,8 @@ describe("GitHostileConfigTest", () => {
 
   test("theBranchListReadsAsGitsOwnOnABranchAndDetachedAndRunsNothing", async () => {
     await signedUpstream();
-    const plain = await hostile("plain"), listed = async (at: string): Promise<string> => (await ok(await srv.ops(at), { op: "branch" })).full, own = (): string => git(plain, "branch", "--list", "--no-color") + "\n";
+    const plain = await hostile("plain"), listed = async (at: string): Promise<string> => (await ok(await srv.ops(at), { op: "branch" })).full,
+      own = (): string => git(plain, "branch", "--list", "--no-color") + "\n";
     git(plain, "branch", "signed", "origin/main");
     git(plain, "worktree", "add", "-q", ws + "/plain-wt", "-b", "elsewhere");
     expect(await listed(plain)).toBe(own());
@@ -520,13 +536,15 @@ describe("GitHostileConfigTest", () => {
     const a = await hostile(), other = await clone("other"), included = a + "/included.cfg";
     // Fetch negotiation runs core.alternateRefsCommand for each alternate object store; the repository can add one.
     file(a + "/.git/objects/info/alternates", other + "/.git/objects\n");
-    for (const through of [false, true]) for (const [k, v] of [["core.alternateRefsCommand", program(a, "alternate-refs")], ["remote.origin.vcs", "evil"], ["core.gitProxy", program(a, "git-proxy")]] as const) {
+    for (const through of [false, true]) for (const [k, v] of [["core.alternateRefsCommand", program(a, "alternate-refs")], ["remote.origin.vcs", "evil"],
+      ["core.gitProxy", program(a, "git-proxy")]] as const) {
       if (through) {
         rmSync(included, { force: true });
         git(a, "config", "-f", included, k, v);
         git(a, "config", "include.path", included);
       } else git(a, "config", k, v);
-      for (const op of ["fetch", "pull", "push"]) expect(await refusal(await srv.ops(a), { op, ref: "main" }), `${k} ${op}`).toContain("the repository's own config sets");
+      for (const op of ["fetch", "pull", "push"]) expect(await refusal(await srv.ops(a), { op, ref: "main" }),
+        `${k} ${op}`).toContain("the repository's own config sets");
       git(a, "config", "--unset-all", through ? "include.path" : k);
     }
     await ok(await srv.ops(a), { op: "fetch" });

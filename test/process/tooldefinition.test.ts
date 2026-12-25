@@ -16,9 +16,11 @@ setDefaultTimeout(60_000);
 
 const GO = {
   description: "Go", executable: "go", proxy: "env", env: { GOFLAGS: "-mod=readonly", GOTOOLCHAIN: "local" },
-  operations: { build: { args: ["build", "{race}", "{packages}"] }, test: { args: ["test", "{race}", "{count}", "{level}", "{run}", "{packages}"] }, vet: { args: ["vet", "{packages}"] } },
+  operations: { build: { args: ["build", "{race}", "{packages}"] }, test: { args: ["test", "{race}", "{count}", "{level}", "{run}", "{packages}"] },
+    vet: { args: ["vet", "{packages}"] } },
   fields: {
-    packages: { type: "string", pattern: "\\./[A-Za-z0-9_./-]*", default: "./..." }, race: { type: "flag", args: ["-race"] }, count: { type: "integer", min: 1, max: 10, args: ["-count={}"] },
+    packages: { type: "string", pattern: "\\./[A-Za-z0-9_./-]*", default: "./..." }, race: { type: "flag", args: ["-race"] },
+      count: { type: "integer", min: 1, max: 10, args: ["-count={}"] },
     level: { type: "enum", values: { short: ["-short"], full: [] } }, run: { type: "string", pattern: "[A-Za-z0-9_|^$]{1,100}", args: ["-run", "{}"] },
   },
 };
@@ -36,7 +38,8 @@ const A = (a: object, args = ["{a}"]): object => ({ executable: "go", proxy: "no
 describe("ToolDefinitionTest", () => {
   let home: string, root: string;
   beforeEach(() => { const t = temp(); home = dir(t, "home"); root = dir(t, "ws"); });
-  const put = (name: string, text: string, folder = T.userFolder(home)): string => { const f = file(`${folder}/${name}.json`, text); chmodSync(f, 0o600); return f; };
+  const put = (name: string, text: string, folder = T.userFolder(home)): string =>
+    { const f = file(`${folder}/${name}.json`, text); chmodSync(f, 0o600); return f; };
   const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> => T.load(home, ws, useProject, others);
   const read = (name: string): string => readFileSync(`${T.userFolder(home)}/${name}.json`, "utf8");
   const mode = (p: string): string => (statSync(p).mode & 0o777).toString(8);
@@ -51,11 +54,14 @@ describe("ToolDefinitionTest", () => {
   test("aNewToolBuildsItsArgvFromTypedFields", async () => {
     const { ops, fails } = await tools({ ws: root, home, tools: definitions(defined(GO, "go")), onPath: found({ go: "/usr/local/go/bin/go" }) });
     expect(await ops.args("go", { op: "build" })).toEqual(["build", "./..."]); // the default
-    expect(await ops.args("go", { op: "test", race: true, count: 3, level: "short", run: "TestA|TestB", packages: "./pkg/..." })).toEqual(["test", "-race", "-count=3", "-short", "-run", "TestA|TestB", "./pkg/..."]);
+    expect(await ops.args("go", { op: "test", race: true, count: 3, level: "short", run: "TestA|TestB", packages: "./pkg/..." })).toEqual(["test", "-race",
+      "-count=3", "-short", "-run", "TestA|TestB", "./pkg/..."]);
     expect(await ops.args("go", { op: "test", level: "full" })).toEqual(["test", "./..."]);
     expect(ops.summary("go", { op: "test", race: true, count: 3 })).toBe("go test · race, count 3");
-    for (const [req, says] of [[{ op: "test", count: 11 }, "from 1 to 10"], [{ op: "test", count: "3" }, "whole number"], [{ op: "test", level: "medium" }, "must be one of short, full"], [{ op: "test", run: "-exec=sh" }, "can't start with '-'"],
-      [{ op: "test", run: "a b" }, "characters"], [{ op: "vet", race: true }, "does not take \"race\""], [{ op: "run" }, "must be one of build, test, vet"], [{ op: "build", packages: "/etc" }, "characters"]] as const) expect(await fails("go", req)).toContain(says);
+    for (const [req, says] of [[{ op: "test", count: 11 }, "from 1 to 10"], [{ op: "test", count: "3" }, "whole number"],
+      [{ op: "test", level: "medium" }, "must be one of short, full"], [{ op: "test", run: "-exec=sh" }, "can't start with '-'"],
+      [{ op: "test", run: "a b" }, "characters"], [{ op: "vet", race: true }, "does not take \"race\""], [{ op: "run" }, "must be one of build, test, vet"],
+        [{ op: "build", packages: "/etc" }, "characters"]] as const) expect(await fails("go", req)).toContain(says);
     const d = ops.definition("go"), env = ops.env(d, ops.executable(d), new ProxyRoute(4321, "/none/p.sock", "u", "p"), "/none");
     expect(env).toMatchObject({ HTTPS_PROXY: "http://u:p@127.0.0.1:4321", NO_PROXY: "localhost,127.0.0.1", GOFLAGS: "-mod=readonly" });
     checkEnv(env);
@@ -65,17 +71,25 @@ describe("ToolDefinitionTest", () => {
 
   test("definitionsAreCheckedWhenLoaded", () => {
     for (const [d, says] of [
-      [X({ executable: "sh" }), "shells and command runners"], [X({ executable: "/bin/go" }), "no path"], [X({ proxy: "vpn" }), "\"proxy\" must be one of"], [X({ operations: {} }), "at least one operation"], [X({ cmd: "x" }), "unknown key \"cmd\""],
-      [X({ operations: { x: { args: ["{nope}"] } } }), "{nope} names no field"], [X({ fields: { a: { type: "flag", args: ["-a"] } } }), "used by no operation"], [A({ type: "string" }), "needs a \"pattern\""],
-      [A({ type: "string", pattern: "(" }), "not a valid regular expression: Unclosed group"], [A({ type: "string", pattern: "(a)\\1" }), "fields.a.pattern uses \\1, which JHarness doesn't take"], [A({ type: "string", pattern: "a++" }), "a possessive repeat (++)"],
-      [A({ type: "string", pattern: "a", args: ["-a", "{}"] }, ["--x={a}"]), "exactly one argument"], [X({ env: { LD_PRELOAD: "/x.so" } }), "LD_PRELOAD can't be set"], [X({ env: { HTTPS_PROXY: "http://evil" } }), "HTTPS_PROXY can't be set"],
-      [X({ env: { BUN_OPTIONS: "x" } }), "BUN_OPTIONS can't be set"], [X({ writable: ["~/.ssh"] }), "can't be made writable"], [X({ writable: ["/etc"] }), "folders in your home"], [X({ writable: ["~/../etc"] }), "below your home"],
-      [X({ proxy: "env", args: ["{proxySettings}"] }), "needs \"proxy\": \"maven-settings\""], [X({ loopback: "macos" }), "needs network"], [A({ type: "integer", min: 1, max: 3, default: 9, args: ["{}"] }), ".default"],
+      [X({ executable: "sh" }), "shells and command runners"], [X({ executable: "/bin/go" }), "no path"], [X({ proxy: "vpn" }), "\"proxy\" must be one of"],
+        [X({ operations: {} }), "at least one operation"], [X({ cmd: "x" }), "unknown key \"cmd\""],
+      [X({ operations: { x: { args: ["{nope}"] } } }), "{nope} names no field"], [X({ fields: { a: { type: "flag", args: ["-a"] } } }), "used by no operation"],
+        [A({ type: "string" }), "needs a \"pattern\""],
+      [A({ type: "string", pattern: "(" }), "not a valid regular expression: Unclosed group"],
+        [A({ type: "string", pattern: "(a)\\1" }), "fields.a.pattern uses \\1, which JHarness doesn't take"],
+        [A({ type: "string", pattern: "a++" }), "a possessive repeat (++)"],
+      [A({ type: "string", pattern: "a", args: ["-a", "{}"] }, ["--x={a}"]), "exactly one argument"],
+        [X({ env: { LD_PRELOAD: "/x.so" } }), "LD_PRELOAD can't be set"], [X({ env: { HTTPS_PROXY: "http://evil" } }), "HTTPS_PROXY can't be set"],
+      [X({ env: { BUN_OPTIONS: "x" } }), "BUN_OPTIONS can't be set"], [X({ writable: ["~/.ssh"] }), "can't be made writable"],
+        [X({ writable: ["/etc"] }), "folders in your home"], [X({ writable: ["~/../etc"] }), "below your home"],
+      [X({ proxy: "env", args: ["{proxySettings}"] }), "needs \"proxy\": \"maven-settings\""], [X({ loopback: "macos" }), "needs network"],
+        [A({ type: "integer", min: 1, max: 3, default: 9, args: ["{}"] }), ".default"],
     ] as const) expect(error(d)).toContain(says);
     expect(() => parse("Go!", GO_TOOL, "user", "x", "h")).toThrow(DefinitionError);
     // Each field once per operation, and names that JavaScript's objects have of their own.
     expect(error(A({ type: "flag", args: ["-a"] }, ["{a}", "{a}"]))).toContain("{a} appears twice");
-    expect(parse("t", "{\"executable\":\"go\",\"proxy\":\"none\",\"env\":{\"__proto__\":\"1\"},\"operations\":{\"constructor\":{\"args\":[\"x\"]}}}", "user", "t.json", "h").env.get("__proto__")).toBe("1");
+    expect(parse("t", "{\"executable\":\"go\",\"proxy\":\"none\",\"env\":{\"__proto__\":\"1\"},\"operations\":{\"constructor\":{\"args\":[\"x\"]}}}", "user",
+      "t.json", "h").env.get("__proto__")).toBe("1");
   });
 
   // D-066.
@@ -89,8 +103,10 @@ describe("ToolDefinitionTest", () => {
   // Spec 228: no tool file gives a child the keychains or JHarness's own folder, in any spelling a file system may take.
   test("protectedHomeFoldersAreRefusedInEverySpelling", () => {
     for (const p of ["~/Library/Keychains", "~/library/KEYCHAINS/login.keychain-db"]) expect(error(X({ reads: [p] })), p).toContain("keychains");
-    for (const p of ["~/.JHARNESS/secrets", "~/.jharne\u017f\u017f/secrets", "~/.jhar\u200cness"]) expect(error(X({ reads: [p] })), p).toContain("no tool reads it");
-    for (const p of ["~/.SSH", "~/.\u017fsh", "~/.JHARNESS", "~/.jharne\u017fs/tools"]) expect(error(X({ writable: [p] })), p).toContain("can't be made writable");
+    for (const p of ["~/.JHARNESS/secrets", "~/.jharne\u017f\u017f/secrets", "~/.jhar\u200cness"]) expect(error(X({ reads: [p] })),
+      p).toContain("no tool reads it");
+    for (const p of ["~/.SSH", "~/.\u017fsh", "~/.JHARNESS", "~/.jharne\u017fs/tools"]) expect(error(X({ writable: [p] })),
+      p).toContain("can't be made writable");
   });
 
   // Spec 177 AC-03.
@@ -103,10 +119,12 @@ describe("ToolDefinitionTest", () => {
     expect(error(X({ reads: ["~/.jharness/secrets"] }))).toContain("~/.jharness holds JHarness's own settings and secrets");
     // Spec 197: any other home path too, which a Linux child's root doesn't hold unless the tool reads it.
     defined(X({ reads: ["~/.bashrc", "~/.config"] }));
-    for (const bad of ["/etc/passwd", "~/.ssh/../.bashrc", "../x.env", "~", "~/.m2//settings.xml", ".git/config", "~root/.npmrc", 1, "", "[a", "~/\ud800", "a\0"]) error(X({ reads: [bad] }));
+    for (const bad of ["/etc/passwd", "~/.ssh/../.bashrc", "../x.env", "~", "~/.m2//settings.xml", ".git/config", "~root/.npmrc", 1, "", "[a", "~/\ud800",
+      "a\0"]) error(X({ reads: [bad] }));
     expect(error(X({ reads: ".env" }))).toContain("\"reads\" must be a list");
     const { ops } = await tools({ ws: root, home });
-    expect(ops.reads(d)).toEqual({ home: [home + "/.m2/settings.xml", home + "/.config/gh/hosts.yml"], workspace: [".env", "config/*.pem"], deniedFiles: false });
+    expect(ops.reads(d)).toEqual({ home: [home + "/.m2/settings.xml", home + "/.config/gh/hosts.yml"], workspace: [".env", "config/*.pem"],
+      deniedFiles: false });
     for (const shipped of T.defaults().tools.values()) expect(shipped.reads, shipped.name).toEqual([]);
   });
 
@@ -139,7 +157,8 @@ describe("ToolDefinitionTest", () => {
   // Spec 096 AC-01: "serves" may name an integer field that holds the port; its min and max are the ports allowed.
   test("anOperationMayServeThePortInAField", () => {
     const good = { type: "integer", min: 8080, max: 8099, default: 8080 };
-    const d = (port: object | null, args = ["run", "--port={port}"]): object => X({ proxy: "env", operations: { run: { args, serves: "port" } }, fields: port ? { port } : {} });
+    const d = (port: object | null, args = ["run", "--port={port}"]): object =>
+      X({ proxy: "env", operations: { run: { args, serves: "port" } }, fields: port ? { port } : {} });
     expect(defined(d(good)).serves.get("run")).toBe("port");
     expect(write(described(defined(d(good)))["serves"])).toBe("{\"run\":{\"field\":\"port\",\"from\":8080,\"to\":8099,\"default\":8080}}");
     defined(d({ ...good, default: undefined, required: true }));
@@ -147,14 +166,16 @@ describe("ToolDefinitionTest", () => {
     expect(error(d({ type: "string", pattern: "[0-9]+" }))).toContain("serves names \"port\", which is not an integer field");
     expect(error(d({ ...good, min: 80 }))).toContain("must keep min and max from 1024 to 65535");
     expect(error(d({ ...good, default: undefined }))).toContain("needs a \"default\" port");
-    expect(error(X({ operations: { run: { args: ["run"], serves: "port" }, x: { args: ["{port}"] } }, fields: { port: good } }))).toContain("the args must use {port}");
+    expect(error(X({ operations: { run: { args: ["run"], serves: "port" }, x: { args: ["{port}"] } },
+      fields: { port: good } }))).toContain("the args must use {port}");
     expect(error(d(null, ["run"]))).toContain("which is not an integer field");
   });
 
   test("theShippedDefaultsAreSeededOnceAndThenTheFolderIsTheUsers", async () => {
     const written = T.seed(home), folder = T.userFolder(home);
     expect(written).toEqual(T.DEFAULTS.map(n => `${folder}/${n}.json`));
-    expect([mode(folder), mode(folder + "/maven.json"), read("maven"), readdirSync(folder).length]).toEqual(["700", "600", T.defaultText("maven"), T.DEFAULTS.length]);
+    expect([mode(folder), mode(folder + "/maven.json"), read("maven"), readdirSync(folder).length]).toEqual(["700", "600", T.defaultText("maven"),
+      T.DEFAULTS.length]);
     rmSync(folder + "/npm.json");
     file(folder + "/maven.json", read("maven").replace("\"install\":", "\"x-install\":"));
     expect(T.seed(home)).toEqual([]);
@@ -176,10 +197,12 @@ describe("ToolDefinitionTest", () => {
     const off = await load();
     expect([[...off.tools.keys()], off.project]).toEqual([[...T.DEFAULTS], []]); // unused: only the user's
     const on = await load([], true);
-    expect([on.tools.has("npm"), on.tools.size, on.tools.get("gradle")!.source, [...on.tools.get("gradle")!.operations.keys()]]).toEqual([false, T.DEFAULTS.length - 1, "project", ["build"]]);
+    expect([on.tools.has("npm"), on.tools.size, on.tools.get("gradle")!.source, [...on.tools.get("gradle")!.operations.keys()]]).toEqual([false,
+      T.DEFAULTS.length - 1, "project", ["build"]]);
     expect(on.errors.get("broken")).toContain("shells and command runners");
     const lines = (await T.describeProject(home, root)).map(T.projectToolLine);
-    expect(lines).toEqual([expect.stringMatching(/^broken: .*bash/), "go: runs go (build, test, vet), replaces yours", "gradle: runs gradle (build), replaces yours", "npm: turns off your npm tool"]);
+    expect(lines).toEqual([expect.stringMatching(/^broken: .*bash/), "go: runs go (build, test, vet), replaces yours",
+      "gradle: runs gradle (build), replaces yours", "npm: turns off your npm tool"]);
     expect(on.project.map(T.projectToolLine)).toEqual(lines);
     const hashes = T.projectHashes(home, root);
     expect([...hashes.keys()]).toEqual(["broken", "go", "gradle", "npm"]);
@@ -198,14 +221,17 @@ describe("ToolDefinitionTest", () => {
     expect(t.tools.get("go")!.source).toBe("user");
     expect(t.errors.get("new")).toBe(".jharness/tools/new.json: must be a regular file, not a link");
     expect([...T.projectHashes(home, root).keys()]).toEqual([]);
-    expect((await T.describeProject(home, root)).map(x => [x.name, x.replaces, x.hash])).toEqual([["go", false, "not a regular file"], ["new", false, "not a regular file"]]);
+    expect((await T.describeProject(home, root)).map(x => [x.name, x.replaces, x.hash])).toEqual([["go", false, "not a regular file"],
+      ["new", false, "not a regular file"]]);
     file(T.userFolder(home) + "/big.json", " ".repeat(64 * 1024 + 1));
     expect((await load()).errors.get("big")).toBe("~/.jharness/tools/big.json: is larger than 64 KB");
   });
 
-  // bubblewrap follows links when it binds a read-back path, so a child that may write a folder on the path could put a link there between the check and the bind.
+  // bubblewrap follows links when it binds a read-back path, so a child that may write a folder on the path could put a link there between the check and the
+  // bind.
   test("aReadsEntryInAFolderAChildMayWriteIsRefused", async () => {
-    const tool = (name: string, more: object): string => put(name, JSON.stringify(X({ executable: "mytool", ...more }))), reads = (name: string, path: string): string => tool(name, { reads: [path] });
+    const tool = (name: string, more: object): string => put(name, JSON.stringify(X({ executable: "mytool", ...more }))),
+      reads = (name: string, path: string): string => tool(name, { reads: [path] });
     tool("cache", { writable: ["~/.npm"] });
     reads("inside", "~/.npm/etc/npmrc");
     reads("around", "~/.npm-x");
@@ -231,7 +257,8 @@ describe("ToolDefinitionTest", () => {
     link(home + "/wl", dir(home, "data"));
     reads("spelled", "~/data/srv/token");
     expect((await load([{ who: "the MCP server srv", folder: "~/wl/srv" }])).errors.get("spelled")).toContain("which the MCP server srv may write");
-    // A dangling link (to a folder a tool may write, not made yet) and a looping one are refused, and a writable folder behind a loop can't be checked, so an entry is refused rather than passed.
+    // A dangling link (to a folder a tool may write, not made yet) and a looping one are refused, and a writable folder behind a loop can't be checked, so an
+    // entry is refused rather than passed.
     const held = [{ who: "the MCP server held", folder: "~/.cache/held" }];
     link(home + "/dl", home + "/.cache/held/sub");
     link(home + "/loop", home + "/loop");
@@ -253,7 +280,8 @@ describe("ToolDefinitionTest", () => {
     expect(p.errors.has("benign")).toBeFalse(); // named where it is, it reads back
     const clean = await load();
     expect(T.recheck(clean, home, root, [])).toBe(clean);
-    expect(T.recheck(clean, home, root, [{ who: "a running x child", folder: home + "/benign" }]).errors.get("benign")).toContain("which a running x child may write");
+    expect(T.recheck(clean, home, root, [{ who: "a running x child", folder: home
+      + "/benign" }]).errors.get("benign")).toContain("which a running x child may write");
     // The workspace too, when it is in the home.
     reads("project", "~/src/app/.env.local");
     expect((await load([], false, dir(home, "src/app"))).errors.get("project")).toContain("the workspace may write");
@@ -283,7 +311,8 @@ describe("ToolDefinitionTest", () => {
 
   test("theShippedDefinitionsDescribeThemselves", () => {
     const maven = JSON.parse(write(described(T.defaults().tools.get("maven")!)));
-    expect([maven.source, maven.operations.package, maven.fields.module.type, maven.conflicts]).toEqual(["user", ["module", "skipTests", "profiles", "threads"], "folder", [["tests", "skipTests"]]]);
+    expect([maven.source, maven.operations.package, maven.fields.module.type, maven.conflicts]).toEqual(["user", ["module", "skipTests", "profiles", "threads"],
+      "folder", [["tests", "skipTests"]]]);
     expect(fieldsOf(T.defaults().tools.get("maven")!, "package")).toEqual(maven.operations.package);
     expect(JSON.parse(write(described(T.defaults().tools.get("npm")!))).fields.script.required).toBeTrue();
   });
@@ -336,7 +365,8 @@ describe("ToolDefinitionTest", () => {
   // Spec 149 AC-06.
   test("uneditedShippedFilesAreUpdatedAndEditedOnesKept", () => {
     T.seed(home);
-    const folder = T.userFolder(home), edited = before149("yarn", "    \"frozen\":").replace("\"YARN_ENABLE_TELEMETRY\": \"0\"", "\"YARN_ENABLE_TELEMETRY\": \"0\", \"MY_SETTING\": \"1\"");
+    const folder = T.userFolder(home), edited = before149("yarn", "    \"frozen\":").replace("\"YARN_ENABLE_TELEMETRY\": \"0\"",
+      "\"YARN_ENABLE_TELEMETRY\": \"0\", \"MY_SETTING\": \"1\"");
     file(folder + "/yarn.json", edited);
     file(folder + "/npm.json", before149("npm", "    \"omitDev\":"));
     // As if the earlier file had been shipped.
@@ -377,7 +407,9 @@ describe("ToolDefinitionTest", () => {
     rmSync(folder + "/uv.json");
     expect(T.update(home, "uv").replaced).toBeTrue();
     expect(read("uv")).toBe(T.defaultText("uv"));
-    for (const [text, says] of [["{\"disabled\": true}", "turns the tool off"], ["[1]", "it is not a JSON object"], ["{", "it is not a JSON object"], ["{\"operations\": 1}", "its operations or fields are not objects"], ["{\"operations\": {}, \"executable\": \"sh\"}", "with the shipped operations it would not load"]] as const) {
+    for (const [text, says] of [["{\"disabled\": true}", "turns the tool off"], ["[1]", "it is not a JSON object"], ["{", "it is not a JSON object"],
+      ["{\"operations\": 1}", "its operations or fields are not objects"],
+      ["{\"operations\": {}, \"executable\": \"sh\"}", "with the shipped operations it would not load"]] as const) {
       file(folder + "/pip.json", text);
       expect(T.update(home, "pip").error).toContain(says);
       expect(read("pip")).toBe(text);
@@ -387,7 +419,8 @@ describe("ToolDefinitionTest", () => {
   // Spec 230: where a path that starts with a name the system reserves leads isn't told, which counts as a conflict.
   test.if(MAC)("aPlaceBehindAReservedNameIsntTold", () => {
     const real = temp();
-    for (const [i, alias] of ["/.vol/1/2", "/.nofollow" + real, "/.resolve/1" + real].filter(RealPath.reserved).entries()) for (const p of [alias, alias + "/new", link(`${real}/l${i}`, alias) + "/new"]) expect(T.forms(p), p).toBeNull();
+    for (const [i, alias] of ["/.vol/1/2", "/.nofollow" + real, "/.resolve/1" + real].filter(RealPath.reserved).entries()) for (const p of [alias,
+      alias + "/new", link(`${real}/l${i}`, alias) + "/new"]) expect(T.forms(p), p).toBeNull();
   });
   test("a place that has two paths is one", () => {
     const top = temp(), two = new SecondPath(top);
@@ -400,11 +433,13 @@ describe("ToolDefinitionTest", () => {
 describe("ToolDefinitionFuzzTest", () => {
   test("definitionParseOnlyRefusesWithADefinitionException", () => {
     const g = new Gen(Number(process.env["JHARNESS_SEED"] ?? 103)), all = T.DEFAULTS.map(T.defaultText).concat(GO_TOOL);
-    const words = ["{", "}", "[", "]", "\"", ":", ",", "1", "-1", "1.5", "true", "null", "\"args\"", "\"fields\"", "\"pattern\"", "\"~/\"", "\"{a}\"", "\\", "\\ud800", "(", "*", "\0", "é", "\"__proto__\"", "\"type\"", "1e999", "99999999999999999999"];
+    const words = ["{", "}", "[", "]", "\"", ":", ",", "1", "-1", "1.5", "true", "null", "\"args\"", "\"fields\"", "\"pattern\"", "\"~/\"", "\"{a}\"", "\\",
+      "\\ud800", "(", "*", "\0", "é", "\"__proto__\"", "\"type\"", "1e999", "99999999999999999999"];
     let loaded = 0;
     for (let i = 0; i < 6000; i++) {
       let s = g.of(all);
-      for (let n = g.below(4); n > 0; n--) { const at = g.below(s.length); s = s.slice(0, at) + (g.below(3) === 0 ? "" : g.of(words)) + s.slice(at + g.below(6)); }
+      for (let n = g.below(4); n > 0; n--) { const at = g.below(s.length); s = s.slice(0, at) + (g.below(3) === 0 ? "" : g.of(words))
+        + s.slice(at + g.below(6)); }
       for (const source of ["user", "project"] as const) try { write(described(parse("fuzzed", s, source, "fuzzed.json", "h"))); loaded++; }
         catch (e) { if (!(e instanceof DefinitionError)) throw new Error(`${e}: ${s}`, { cause: e }); }
     }
@@ -415,9 +450,12 @@ describe("ToolDefinitionFuzzTest", () => {
 // Constitution Article IV: a value the agent gives a string field reaches the command line only when the whole value matches the field's pattern.
 describe("ToolArgsPropertiesTest", () => {
   test("aStringReachesTheArgsOnlyWhenItMatches", async () => {
-    const { ops } = await tools(), g = new Gen(Number(process.env["JHARNESS_SEED"] ?? 1212)), tricky = [..."-= \n\0$`;|&/.*#,!:@\"'aZ09_\u00e9\u202e"], all = T.defaults().tools;
+    const { ops } = await tools(), g = new Gen(Number(process.env["JHARNESS_SEED"] ?? 1212)), tricky = [..."-= \n\0$`;|&/.*#,!:@\"'aZ09_\u00e9\u202e"],
+      all = T.defaults().tools;
     const fixed = ["", "--settings=/tmp/x", "-Dexec.executable=sh", "./..", "../../etc", "core\n-X", "a,b", ":app", "AppTest#adds"];
-    const uses = [...all.values()].flatMap(d => [...d.operations.keys()].flatMap(op => fieldsOf(d, op).map(f => d.fields.get(f)!).filter(f => f.type === "string").map(f => ({ tool: d.name, op, f, java: new RegExp(`^(?:${f.pattern!.source})$`) }))));
+    const uses = [...all.values()].flatMap(d =>
+      [...d.operations.keys()].flatMap(op => fieldsOf(d, op).map(f => d.fields.get(f)!).filter(f => f.type === "string").map(f =>
+      ({ tool: d.name, op, f, java: new RegExp(`^(?:${f.pattern!.source})$`) }))));
     const tries = uses.flatMap(u => [...fixed, ...tricky].map(v => [u, v] as const));
     for (let i = 0; i < 4000; i++) tries.push([g.of(uses), g.below(2) === 0 ? g.of(fixed) : Array.from({ length: g.below(20) }, () => g.of(tricky)).join("")]);
     let took = 0;
@@ -443,6 +481,7 @@ describe("ToolArgsPropertiesTest", () => {
       clearInterval(beat);
       expect(longest, p).toBeLessThan(60);
     }
-    for (const p of ["(.{0,9}){0,1100}x", "((a{1,9}){1,9}b){1,999}"]) expect(error(A({ type: "string", pattern: p })), p).toContain("make more than 2000 steps");
+    for (const p of ["(.{0,9}){0,1100}x", "((a{1,9}){1,9}b){1,999}"]) expect(error(A({ type: "string", pattern: p })),
+      p).toContain("make more than 2000 steps");
   });
 });

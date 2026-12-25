@@ -35,12 +35,14 @@ describe("GitOutputFilterTest", () => {
     new GitOutputFilter({ deadline: Infinity, run: async (_, args) => { calls.push(args); return answer(args); } }, hides, "/ws", outputChars);
   /** The repository at /ws, and every rev one commit. */
   const repo = (answer: Answer): Answer => args =>
-    args.includes("--show-toplevel") ? separate("/ws\n\n") : args[0] === "rev-parse" ? separate(HASH + "\n") : args[0] === "cat-file" ? separate("commit\n") : answer(args);
+    args.includes("--show-toplevel") ? separate("/ws\n\n") : args[0] === "rev-parse" ? separate(HASH + "\n") : args[0] === "cat-file" ? separate("commit\n")
+      : answer(args);
   /** And listings that leave out what they exclude. */
   const filter = (answer: Answer): GitOutputFilter => over(repo(args => {
     const r = answer(args);
     if (!args.includes("--name-only")) return r;
-    const kept = r.stdout.toString("latin1").split("\0").filter((t, i, all) => i === all.length - 1 || !args.includes(":(top,literal,exclude)" + Buffer.from(t, "latin1")));
+    const kept = r.stdout.toString("latin1").split("\0").filter((t, i, all) => i === all.length - 1
+      || !args.includes(":(top,literal,exclude)" + Buffer.from(t, "latin1")));
     return { ...r, stdout: Buffer.from(kept.join("\0"), "latin1") };
   }));
   const listing = (names: string, out = "out", err = ""): Answer => a => a.includes("--name-only") ? separate(names) : separate(out, { stderr: err });
@@ -103,13 +105,16 @@ describe("GitOutputFilterTest", () => {
 
   test("aFailedRunIsRefused", async () => {
     const f = (err: string): GitOutputFilter => filter(() => separate("", { exitCode: 128, stderr: err }));
-    for (const err of ["fatal: bad object .env", "error: 'a b.key' is odd", ".env: Operation not permitted", "fatal: x (.env)"]) expect(await refused(() => f(err).diff([...DIFF, RANGE], RANGE)), err).toBe("git diff failed (exit 128)");
+    for (const err of ["fatal: bad object .env", "error: 'a b.key' is odd", ".env: Operation not permitted", "fatal: x (.env)"]) expect(await refused(() =>
+      f(err).diff([...DIFF, RANGE], RANGE)), err).toBe("git diff failed (exit 128)");
     expect(await refused(() => f("fatal: something").status(["status", "--porcelain=v1"]))).toBe("git status failed (exit 128): fatal: something");
   });
 
   test("statusRendersGitsLinesWithoutHiddenEntries", async () => {
-    const z = ["## main...origin/main [ahead 1]", "?? new.txt", "?? .env", " M sub/a.key", "R  renamed.txt", ".env", "R  id.key", "notes.txt", "C  copy.key", "orig.txt", "RM both.txt", "was.txt", "?? sp ace.txt", "?? sub/", ""];
-    const r = await filter(() => separate(z.join("\0"), { stderr: "warning: could not open directory '.aws/'" })).status(["status", "--porcelain=v1", "--branch"]);
+    const z = ["## main...origin/main [ahead 1]", "?? new.txt", "?? .env", " M sub/a.key", "R  renamed.txt", ".env", "R  id.key", "notes.txt", "C  copy.key",
+      "orig.txt", "RM both.txt", "was.txt", "?? sp ace.txt", "?? sub/", ""];
+    const r = await filter(() => separate(z.join("\0"), { stderr: "warning: could not open directory '.aws/'" })).status(["status", "--porcelain=v1",
+      "--branch"]);
     expect(r.output).toBe("## main...origin/main [ahead 1]\n?? new.txt\nA  renamed.txt\nD  notes.txt\nRM was.txt -> both.txt\n?? \"sp ace.txt\"\n?? sub/\n");
     expect(calls.at(-1)).toContain("-z");
     await refused(() => filter(() => separate("## main\0garbage\0")).status(["status"]));
@@ -122,7 +127,8 @@ describe("GitOutputFilterTest", () => {
   });
 
   test("quotesAsGitDoes", async () => {
-    expect(["a.txt", "sp ace", "t\tb\n\"q\"\\", "ü", "\u0001"].map(quote)).toEqual(["a.txt", "\"sp ace\"", "\"t\\tb\\n\\\"q\\\"\\\\\"", "\"\\303\\274\"", "\"\\001\""]);
+    expect(["a.txt", "sp ace", "t\tb\n\"q\"\\", "ü", "\u0001"].map(quote)).toEqual(["a.txt", "\"sp ace\"", "\"t\\tb\\n\\\"q\\\"\\\\\"", "\"\\303\\274\"",
+      "\"\\001\""]);
     expect(quote(Buffer.from([0x64, 0xff]))).toBe("\"d\\377\"");
     expect((await filter(() => separate(Buffer.from("?? d\u00ff.txt\0", "latin1"))).status(["status"])).output).toBe("?? \"d\\377.txt\"\n");
   });
@@ -130,7 +136,8 @@ describe("GitOutputFilterTest", () => {
   test("findsThePathColonOutsideReflogBraces", async () => {
     expect(["HEAD:a", "HEAD@{0}:a", "main@{10:00}", ":0:a"].map(colon)).toEqual([4, 8, -1, 0]);
     await refused(() => filter(() => separate("")).commits("HEAD:.env..HEAD"));
-    for (const [rev, all] of [["A^!", HASH + "^!"], ["A^@", HASH + "^@"], ["A^-2", HASH + "^-2"], ["A^-", HASH + "^-"], ["A^2", HASH], ["A..", `${HASH}..${HASH}`], ["A...B^!", `${HASH}...${HASH}`]] as const)
+    for (const [rev, all] of [["A^!", HASH + "^!"], ["A^@", HASH + "^@"], ["A^-2", HASH + "^-2"], ["A^-", HASH + "^-"], ["A^2", HASH],
+      ["A..", `${HASH}..${HASH}`], ["A...B^!", `${HASH}...${HASH}`]] as const)
       expect(await filter(() => separate("")).commits(rev), rev).toBe(all);
   });
 
@@ -157,10 +164,13 @@ describe("GitOutputFilterTest", () => {
   test("commitSwitchAndPullLinesNamingHiddenFilesAreFound", async () => {
     const f = filter(() => separate(""));
     await f.withoutHiddenNames(failed("")); // finds the repository
-    for (const line of [" create mode 100644 src/.env", " delete mode 100644 a.key", " mode change 100644 => 100755 bin/run.key", " rename src/{notes.txt => .env} (100%)", " rename .env => notes.txt (100%)",
-      " copy a.txt => b.key (90%)", "M\t.env", "D\t\"sp ace.key\"", " src/.env | 2 +-", " src/{a.txt => .env} | 0", " .../deep/folder/notes.txt | 2 +-", " .../x.txt | Bin 0 -> 3 bytes", " a | b.key  |  12 ++"])
+    for (const line of [" create mode 100644 src/.env", " delete mode 100644 a.key", " mode change 100644 => 100755 bin/run.key",
+      " rename src/{notes.txt => .env} (100%)", " rename .env => notes.txt (100%)",
+      " copy a.txt => b.key (90%)", "M\t.env", "D\t\"sp ace.key\"", " src/.env | 2 +-", " src/{a.txt => .env} | 0", " .../deep/folder/notes.txt | 2 +-",
+        " .../x.txt | Bin 0 -> 3 bytes", " a | b.key  |  12 ++"])
       expect(f.namesHiddenFile(line), line).toBeTrue();
-    for (const line of ["[main 1234abc] fix: load '.env' first", " create mode 100644 src/App.java", " rename a.txt => b.txt (100%)", "M\tsrc/App.java", " 2 files changed, 3 insertions(+)", "warning: \".env\" is odd"])
+    for (const line of ["[main 1234abc] fix: load '.env' first", " create mode 100644 src/App.java", " rename a.txt => b.txt (100%)", "M\tsrc/App.java",
+      " 2 files changed, 3 insertions(+)", "warning: \".env\" is odd"])
       expect(f.namesHiddenFile(line), line).toBeFalse();
     expect((await f.withoutHiddenNames(failed("[main 1] m\n create mode 100644 .env\n create mode 100644 a.txt\n"))).output).toBe("[main 1] m\n create mode 100644 a.txt\n");
     expect(sides("a/{ => b}/c")).toEqual(["a/c", "a/b/c"]);
@@ -169,7 +179,8 @@ describe("GitOutputFilterTest", () => {
   test("onlyCheckedLinesOfALongMessageAreShown", async () => {
     let looks = 0;
     const f = over(() => separate("/ws\n\n"), p => { looks++; return hidden(p); });
-    const r = await f.withoutHiddenNames(failed("remote: see .env\n" + Array.from({ length: 20_000 }, (_, i) => `remote: line w${i} of many\n`).join("") + "remote: at last .env\nremote: the end\n"));
+    const r = await f.withoutHiddenNames(failed("remote: see .env\n" + Array.from({ length: 20_000 }, (_, i) => `remote: line w${i} of many\n`).join("")
+      + "remote: at last .env\nremote: the end\n"));
     expect(looks).toBeLessThanOrEqual(11_000);
     expect(r.full).not.toContain(".env");
     expect(r.output).toEndWith(" of many\n(a line about a file hidden from the agent)\nremote: the end\n");
@@ -184,7 +195,8 @@ describe("GitOutputFilterTest", () => {
   test("anInterruptEndsTheCheck", async () => {
     let looks = 0;
     const stop = new AbortController(), f = over(() => separate("/ws\n\n"), p => { if (++looks === 10) stop.abort(); return hidden(p); });
-    const r = await Cancel.by(stop.signal, () => f.withoutHiddenNames(failed("remote: .env\n" + "remote: a b c d\n".repeat(5) + "remote: " + "e f g ".repeat(50))));
+    const r = await Cancel.by(stop.signal, () =>
+      f.withoutHiddenNames(failed("remote: .env\n" + "remote: a b c d\n".repeat(5) + "remote: " + "e f g ".repeat(50))));
     expect(looks).toBe(10);
     expect(r.output).not.toContain(".env");
   });
@@ -219,7 +231,8 @@ describe("GitOutputFilterTest", () => {
     const f = filter(() => separate("")), n = 4000;
     await f.withoutHiddenNames(failed(""));
     const t0 = performance.now();
-    for (const line of [" a" + " ".repeat(n), " " + "a | ".repeat(n / 4), " a |" + " 1".repeat(n / 2), "\"" + "\\\"".repeat(n / 2), "[" + "a ".repeat(n * 50), "[" + "abcd] ".repeat(n), "' ".repeat(n / 2)]) {
+    for (const line of [" a" + " ".repeat(n), " " + "a | ".repeat(n / 4), " a |" + " 1".repeat(n / 2), "\"" + "\\\"".repeat(n / 2), "[" + "a ".repeat(n * 50),
+      "[" + "abcd] ".repeat(n), "' ".repeat(n / 2)]) {
       f.namesHiddenFile(line);
       atOnce(mentions(line.slice(0, 4096), () => false));
       await f.withoutHiddenNames(failed(line));
@@ -270,9 +283,11 @@ describe("HiddenGitOutputTest", () => {
 
   /** Visible and hidden files, changed in a second commit and once more on disk. */
   function history(): void {
-    for (const [p, t] of [["a.txt", "A1\n"], [".env", "SECRET-ENV-1\n"], ["sub/server.key", "SECRET-KEY-1\n"], ["sub/b.txt", "B1\n"], ["vault/notes.txt", "SECRET-VAULT-1\n"]] as const) write(p, t);
+    for (const [p, t] of [["a.txt", "A1\n"], [".env", "SECRET-ENV-1\n"], ["sub/server.key", "SECRET-KEY-1\n"], ["sub/b.txt", "B1\n"],
+      ["vault/notes.txt", "SECRET-VAULT-1\n"]] as const) write(p, t);
     commitAll("one");
-    const again = (n: number): void => { for (const [p, t] of [["a.txt", "A"], [".env", "SECRET-ENV-"], ["sub/server.key", "SECRET-KEY-"], ["vault/notes.txt", "SECRET-VAULT-"]] as const) write(p, `${t}${n}\n`); };
+    const again = (n: number): void => { for (const [p, t] of [["a.txt", "A"], [".env", "SECRET-ENV-"], ["sub/server.key", "SECRET-KEY-"],
+      ["vault/notes.txt", "SECRET-VAULT-"]] as const) write(p, `${t}${n}\n`); };
     again(2);
     commitAll("two");
     write(".env", "SECRET-ENV-3\n");
@@ -307,7 +322,8 @@ describe("HiddenGitOutputTest", () => {
   test("diffLeavesOutChangedHiddenFiles", async () => {
     await opened();
     history();
-    for (const req of [{}, { stat: true }, { rev: "HEAD" }, { rev: "HEAD~2..HEAD" }, { rev: "HEAD~2...HEAD", stat: true }, { rev: "HEAD~2", paths: ["."] }, { rev: "HEAD~2", paths: ["sub", "vault"] }]) {
+    for (const req of [{}, { stat: true }, { rev: "HEAD" }, { rev: "HEAD~2..HEAD" }, { rev: "HEAD~2...HEAD", stat: true }, { rev: "HEAD~2", paths: ["."] },
+      { rev: "HEAD~2", paths: ["sub", "vault"] }]) {
       events.length = 0;
       const r = await run({ op: "diff", ...req });
       expect(r.exitCode).toBe(0);
@@ -346,7 +362,8 @@ describe("HiddenGitOutputTest", () => {
     };
     for (const stat of [false, true]) await both({ op: "diff", staged: true, stat });
     sh(ws, "commit", "-q", "-m", "renames");
-    for (const req of [{ op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" }, { op: "diff", rev: "HEAD~1", stat: true }]) await both(req, "=>");
+    for (const req of [{ op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" },
+      { op: "diff", rev: "HEAD~1", stat: true }]) await both(req, "=>");
     // A rename between two visible names is still a rename.
     sh(ws, "mv", "keep.txt", "kept.txt");
     expect((await run({ op: "status" })).output).toContain("R  keep.txt -> kept.txt");
@@ -368,7 +385,8 @@ describe("HiddenGitOutputTest", () => {
   // As the file calls read them; those beside them, in a folder the deny list names above a target, and behind a link named target stay out.
   test("denyListedFilesInBuildFoldersShow", async () => {
     await opened();
-    const all = (n: number): void => { for (const [p, t] of [["target/classes/server.key", "BUILT-KEY-"], ["target/classes/App.class", "CLASS"], ["node_modules/pkg/test/k.pem", "BUILT-PEM-"], ["vault/target/v.key", "SECRET-VAULT-"], ["conf/server.key", "SECRET-CONF-"]]) write(p!, `${t}${n}\n`); };
+    const all = (n: number): void => { for (const [p, t] of [["target/classes/server.key", "BUILT-KEY-"], ["target/classes/App.class", "CLASS"],
+      ["node_modules/pkg/test/k.pem", "BUILT-PEM-"], ["vault/target/v.key", "SECRET-VAULT-"], ["conf/server.key", "SECRET-CONF-"]]) write(p!, `${t}${n}\n`); };
     all(1);
     commitAll("build");
     all(2);
@@ -398,7 +416,8 @@ describe("HiddenGitOutputTest", () => {
     const blob = sh(ws, "rev-parse", "HEAD:.env"), tree = sh(ws, "rev-parse", "HEAD:sub");
     for (const rev of ["HEAD~1:.env..HEAD:.env", "HEAD:.env", blob]) await refuse({ op: "diff", rev });
     // A rev that begins with a colon is refused as a rev already.
-    for (const rev of ["HEAD:.env", "HEAD:./.env", "HEAD:sub/../.env", ":.env", ":0:.env", "HEAD@{0}:.env", "HEAD:sub/server.key", "HEAD:vault", "HEAD:vault/notes.txt", "HEAD:../x", blob, tree, "HEAD^{tree}", ":/two", "HEAD^!", "no-such-rev"])
+    for (const rev of ["HEAD:.env", "HEAD:./.env", "HEAD:sub/../.env", ":.env", ":0:.env", "HEAD@{0}:.env", "HEAD:sub/server.key", "HEAD:vault",
+      "HEAD:vault/notes.txt", "HEAD:../x", blob, tree, "HEAD^{tree}", ":/two", "HEAD^!", "no-such-rev"])
       await refuse({ op: "show", rev });
     const top = await run({ op: "show", rev: "HEAD:" });
     expect(top.output).toBe("tree HEAD:\n\na.txt\nsub/\n");
@@ -427,7 +446,8 @@ describe("HiddenGitOutputTest", () => {
     commitAll("two");
     write(".jharness/secrets", "SECRET-NEW\n");
     write("notes.txt", "N3\n");
-    for (const req of [{ op: "status" }, { op: "diff" }, { op: "diff", rev: "HEAD~1", stat: true }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD~1", stat: true }, { op: "show", rev: "HEAD:" }, { op: "log" }]) {
+    for (const req of [{ op: "status" }, { op: "diff" }, { op: "diff", rev: "HEAD~1", stat: true }, { op: "show", rev: "HEAD" },
+      { op: "show", rev: "HEAD~1", stat: true }, { op: "show", rev: "HEAD:" }, { op: "log" }]) {
       const r = await run(req);
       clean(r, ".jharness", "SECRET");
       if (req.op !== "log") expect(r.output).toContain("notes.txt");
@@ -439,15 +459,18 @@ describe("HiddenGitOutputTest", () => {
   test("homeCredentialFilesStayOutOfGitOutput", async () => {
     const home = dir(tmp, "home");
     await open(home, home, home, []);
-    const all = (n: number): void => { for (const [p, t] of [[".aws/credentials", "SECRET-AWS-"], [".netrc", "SECRET-NETRC-"], [".config/gh/hosts.yml", "SECRET-GH-"], [".config/other.txt", "O"], [".git-credentials", "SECRET-GITCRED-"]]) write(p!, `${t}${n}\n`); };
+    const all = (n: number): void => { for (const [p, t] of [[".aws/credentials", "SECRET-AWS-"], [".netrc", "SECRET-NETRC-"],
+      [".config/gh/hosts.yml", "SECRET-GH-"], [".config/other.txt", "O"], [".git-credentials", "SECRET-GITCRED-"]]) write(p!, `${t}${n}\n`); };
     all(1);
     commitAll("dotfiles");
     all(2);
     commitAll("two");
     write(".netrc", "SECRET-NETRC-3\n");
     write(".config/other.txt", "O3\n");
-    for (const [req, has] of [[{ op: "status" }, "other.txt"], [{ op: "diff" }, "other.txt"], [{ op: "diff", stat: true }, "other.txt"], [{ op: "diff", rev: "HEAD~1..HEAD" }, "other.txt"], [{ op: "show", rev: "HEAD" }, "other.txt"],
-      [{ op: "show", rev: "HEAD~1", stat: true }, "other.txt"], [{ op: "show", rev: "HEAD:" }, ".config/"], [{ op: "show", rev: "HEAD:.config" }, "other.txt"]] as const) {
+    for (const [req, has] of [[{ op: "status" }, "other.txt"], [{ op: "diff" }, "other.txt"], [{ op: "diff", stat: true }, "other.txt"],
+      [{ op: "diff", rev: "HEAD~1..HEAD" }, "other.txt"], [{ op: "show", rev: "HEAD" }, "other.txt"],
+      [{ op: "show", rev: "HEAD~1", stat: true }, "other.txt"], [{ op: "show", rev: "HEAD:" }, ".config/"],
+        [{ op: "show", rev: "HEAD:.config" }, "other.txt"]] as const) {
       events.length = 0;
       const r = await run(req);
       clean(r, ".aws", ".netrc", "gh/", "hosts.yml", ".git-credentials", "SECRET");
@@ -494,7 +517,8 @@ describe("HiddenGitOutputTest", () => {
     sh(ws, "commit", "-q", "-m", "outer two");
     file(sub + "/.env", "SECRET-SUB-3\n");
     sh(ws, "config", "diff.submodule", "diff");
-    for (const req of [{ op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" }, { op: "diff", rev: "HEAD~1" }, { op: "diff" }]) clean(await run(req), ".env", "SECRET", "IN2");
+    for (const req of [{ op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" }, { op: "diff", rev: "HEAD~1" },
+      { op: "diff" }]) clean(await run(req), ".env", "SECRET", "IN2");
   });
 
   /** Two commits on a branch, each with a file at a name of any bytes and a.txt, written with git fast-import. */
@@ -511,7 +535,8 @@ describe("HiddenGitOutputTest", () => {
     await opened();
     for (const folder of [Buffer.from([0x64, 0xff]), Buffer.from("cafe\u0301"), Buffer.from("caf\u00e9")]) {
       oddCommits("odd", Buffer.concat([folder, Buffer.from("/.env")]));
-      for (const req of [{ op: "show", rev: "odd" }, { op: "show", rev: "odd~1", stat: true }, { op: "show", rev: "odd~1..odd" }, { op: "diff", rev: "odd~1..odd" }, { op: "diff", rev: "odd" }, { op: "show", rev: "odd:" }]) await never(req);
+      for (const req of [{ op: "show", rev: "odd" }, { op: "show", rev: "odd~1", stat: true }, { op: "show", rev: "odd~1..odd" },
+        { op: "diff", rev: "odd~1..odd" }, { op: "diff", rev: "odd" }, { op: "show", rev: "odd:" }]) await never(req);
     }
   });
 
@@ -556,7 +581,8 @@ describe("HiddenGitOutputTest", () => {
     await opened();
     oddCommits("odd", Buffer.concat([Buffer.from("vault/"), Buffer.from([0xff]), Buffer.from(": \nx")]));
     oddCommits("plain", Buffer.from("vault/y: \nz"));
-    for (const req of [{ op: "show", rev: "odd" }, { op: "diff", rev: "odd~1..odd" }, { op: "show", rev: "plain" }, { op: "diff", rev: "plain~1..plain" }, { op: "diff", rev: "plain~1..plain", stat: true }]) await never(req);
+    for (const req of [{ op: "show", rev: "odd" }, { op: "diff", rev: "odd~1..odd" }, { op: "show", rev: "plain" }, { op: "diff", rev: "plain~1..plain" },
+      { op: "diff", rev: "plain~1..plain", stat: true }]) await never(req);
   });
 
   // Patch, file and commit text is git's own, whatever it says.
@@ -569,7 +595,8 @@ describe("HiddenGitOutputTest", () => {
     sh(ws, "add", "-A");
     sh(ws, "commit", "-q", "-m", "fix: load '.env' first", "-m", ".env: read at start");
     const show = (await run({ op: "show", rev: "HEAD" })).output;
-    for (const line of ["+require('dotenv').config({ path: '.env' })", "+    env_file: \".env\"", "+.env: .env.example", "    fix: load '.env' first", "    .env: read at start"]) expect(show).toContain(line + "\n");
+    for (const line of ["+require('dotenv').config({ path: '.env' })", "+    env_file: \".env\"", "+.env: .env.example", "    fix: load '.env' first",
+      "    .env: read at start"]) expect(show).toContain(line + "\n");
     expect((await run({ op: "show", rev: "HEAD:compose.yml" })).output).toBe(compose);
     expect((await run({ op: "show", rev: "HEAD:app.js" })).output).toBe(app);
     write("app.js", app + "// path: '.env'\n");
@@ -602,7 +629,8 @@ describe("HiddenGitOutputTest", () => {
     await opened();
     write("a.txt", "A\n");
     const blob = sh(ws, "hash-object", "-w", "a.txt");
-    expect(tryGit(ws, ["update-index", "--index-info"], Buffer.concat([Buffer.from(`100644 ${blob}\td`), Buffer.from([0xff]), Buffer.from(".txt\n")])).code).toBe(0);
+    expect(tryGit(ws, ["update-index", "--index-info"],
+      Buffer.concat([Buffer.from(`100644 ${blob}\td`), Buffer.from([0xff]), Buffer.from(".txt\n")])).code).toBe(0);
     expect((await run({ op: "status" })).output).toContain("AD \"d\\377.txt\"\n");
   });
 
@@ -636,7 +664,8 @@ describe("HiddenGitOutputTest", () => {
       all(3);
       write(folder + "/new.txt", "SECRET-NFD-NEW\n");
       expect([hides(folder + "/notes.txt"), hides(key)]).toEqual([true, true]);
-      for (const req of [{ op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" }, { op: "diff", rev: "HEAD~1..HEAD", stat: true }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "log" }]) {
+      for (const req of [{ op: "status" }, { op: "diff" }, { op: "diff", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" },
+        { op: "diff", rev: "HEAD~1..HEAD", stat: true }, { op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "log" }]) {
         events.length = 0;
         const r = await run(req);
         expect(r.exitCode).toBe(0);
@@ -687,8 +716,10 @@ describe("HiddenGitOutputTest", () => {
     // APFS folds case fully, so paßwords is passwords; conﬁg is config, with no file on disk.
     entry("passwords/x.txt", "SECRET-PASSWORDS\n", "pa\u00dfwords/x.txt", "con\ufb01g/a.txt");
     for (const p of [".ENV", "VAULT/notes.txt", "pa\u00dfwords/x.txt", "con\ufb01g/a.txt"]) expect(hides(p), p).toBeTrue();
-    const names = [".ENV", ".env", "VAULT", "vault", "SECRET", "words", "con"], before = [{ op: "status" }, { op: "diff" }, { op: "diff", staged: true }, { op: "diff", staged: true, stat: true }];
-    const check = async (reqs: Fields[], not: string[]): Promise<void> => { for (const req of reqs) { events.length = 0; clean(await run(req), ...not); noSecretInEvents(); } };
+    const names = [".ENV", ".env", "VAULT", "vault", "SECRET", "words", "con"],
+      before = [{ op: "status" }, { op: "diff" }, { op: "diff", staged: true }, { op: "diff", staged: true, stat: true }];
+    const check = async (reqs: Fields[], not: string[]): Promise<void> =>
+      { for (const req of reqs) { events.length = 0; clean(await run(req), ...not); noSecretInEvents(); } };
     await check(before, names);
     sh(ws, "commit", "-q", "-m", "two");
     await check([{ op: "show", rev: "HEAD" }, { op: "show", rev: "HEAD", stat: true }, { op: "diff", rev: "HEAD~1..HEAD" }, { op: "status" }], names);

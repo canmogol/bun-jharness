@@ -1,4 +1,5 @@
-// Real build tools through the operations, in the OS sandbox with the test's proxy. The child's home is the test's own folder. A test is skipped when its tool isn't here.
+// Real build tools through the operations, in the OS sandbox with the test's proxy. The child's home is the test's own folder. A test is skipped when its tool
+// isn't here.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { release, userInfo } from "node:os";
@@ -21,13 +22,15 @@ setDefaultTimeout(400_000);
 const here = findOnPath(T.defaults(), "/nonexistent"), JAVA = Environment.get("JAVA_HOME"), LONG = { timeoutMs: 300_000 }, SOME = { timeoutMs: 120_000 };
 /** Whether a tool is installed, else its tests are skipped; npm, pnpm and Yarn run the node of their own folder. */
 const canRun = (tool: string): boolean => here.has(tool) && (!["npm", "pnpm", "yarn"].includes(tool) || existsSync(here.get(tool)!.searchDir + "/node"));
-const HAS = Object.fromEntries(T.DEFAULTS.map(t => [t, canRun(t)])) as Record<"maven" | "gradle" | "npm" | "go" | "gofmt" | "pnpm" | "yarn" | "uv" | "pip" | "pytest" | "cargo", boolean>;
+const HAS = Object.fromEntries(T.DEFAULTS.map(t =>
+  [t, canRun(t)])) as Record<"maven" | "gradle" | "npm" | "go" | "gofmt" | "pnpm" | "yarn" | "uv" | "pip" | "pytest" | "cargo", boolean>;
 
 let ws: string, home: string, net: TestProxy, events: Event[], ops: BuildOperations;
 /** The shipped tools with `env` and `reads` added as in the user's own file; JVMs take their home from the user database, not from HOME. */
 async function make(env: Record<string, Record<string, string>> = {}, reads: Record<string, string[]> = {}, offline = false): Promise<BuildOperations> {
   const own: Record<string, Record<string, string>> = { maven: { MAVEN_OPTS: "-Duser.home=" + home }, gradle: { GRADLE_USER_HOME: "~/.gradle" } };
-  const all = T.DEFAULTS.map(n => { const d = JSON.parse(T.defaultText(n)); return defined({ ...d, env: { ...d.env, ...own[n], ...env[n] }, ...reads[n] ? { reads: reads[n] } : {} }, n); });
+  const all = T.DEFAULTS.map(n => { const d = JSON.parse(T.defaultText(n));
+    return defined({ ...d, env: { ...d.env, ...own[n], ...env[n] }, ...reads[n] ? { reads: reads[n] } : {} }, n); });
   return (await tools({ ws, home, sandbox: net.sandbox, events, tools: definitions(...all), onPath: here, javaHome: JAVA, offline })).ops;
 }
 beforeEach(async () => {
@@ -43,7 +46,8 @@ beforeEach(async () => {
 });
 afterEach(() => { net.close(); userHomeForTests(null); cleanUp(); });
 
-const put = (path: string, text: string | object): string => file(`${ws}/${path}`, typeof text === "string" ? text : JSON.stringify(text)), has = (path: string): boolean => existsSync(`${ws}/${path}`), text = (path: string): string => readFileSync(`${ws}/${path}`, "utf8");
+const put = (path: string, text: string | object): string => file(`${ws}/${path}`, typeof text === "string" ? text : JSON.stringify(text)),
+  has = (path: string): boolean => existsSync(`${ws}/${path}`), text = (path: string): string => readFileSync(`${ws}/${path}`, "utf8");
 async function run(tool: string, req: Fields, o = ops): Promise<ProcessResult> {
   const r = await o.run(tool, req);
   expect(r.full).not.toContain(net.password);
@@ -62,17 +66,21 @@ async function bad(tool: string, req: Fields, says = "", o = ops): Promise<Proce
   return r;
 }
 
-const POM = (more = "", id = "<groupId>t</groupId><artifactId>t</artifactId>"): string => `<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>${id}<version>1</version><packaging>pom</packaging>${more}</project>\n`;
+const POM = (more = "", id = "<groupId>t</groupId><artifactId>t</artifactId>"): string =>
+  `<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>${id}<version>1</version><packaging>pom</packaging>${more}</project>\n`;
 const CALC = "package calc\n\nfunc Add(a, b int) int { return a + b }\n";
 const goModule = (mod: string, at = ""): void => {
   put(at + "go.mod", mod);
   put(at + "calc.go", CALC);
-  put(at + "calc_test.go", "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) { if Add(2, 2) != 4 { t.Fatal(\"2+2\") } }\n" + (at ? "" : "\nfunc TestBroken(t *testing.T) { t.Fatal(\"this one fails\") }\n"));
+  put(at + "calc_test.go", "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) { if Add(2, 2) != 4 { t.Fatal(\"2+2\") } }\n"
+    + (at ? "" : "\nfunc TestBroken(t *testing.T) { t.Fatal(\"this one fails\") }\n"));
 };
 const NODE = (js: string): string => `node -e "${js}"`;
 const scripts = (): string => {
   put("probe.js", PROBE);
-  return put("package.json", { name: "t", version: "1.0.0", scripts: { preinstall: NODE("require('fs').writeFileSync('ran-preinstall','')"), test: NODE("console.log('ok test')"), probe: "node probe.js 127.0.0.1:" + net.stubPort } });
+  return put("package.json", { name: "t", version: "1.0.0",
+    scripts: { preinstall: NODE("require('fs').writeFileSync('ran-preinstall','')"), test: NODE("console.log('ok test')"), probe: "node probe.js 127.0.0.1:"
+    + net.stubPort } });
 };
 async function probes(tool: string): Promise<void> {
   const p = await run(tool, { op: "run", script: "probe" });
@@ -89,7 +97,8 @@ describe("BuildToolsTest", () => {
   // Spec 023. The proxy denies Maven Central, so the plugin must be in the user's repository already, from which it is copied.
   const M2 = userInfo().homedir + "/.m2/repository/", INSTALLS = HAS.maven && existsSync(M2 + "org/apache/maven/plugins/maven-install-plugin/3.1.4");
   test.if(INSTALLS)("mavenInstallWithParameters", async () => {
-    for (const d of ["org/apache/apache", "org/apache/maven", "org/codehaus/plexus", "org/eclipse/aether", "org/eclipse/sisu", "org/slf4j", "org/junit/junit-bom", "javax/inject"]) if (existsSync(M2 + d)) cpSync(M2 + d, `${home}/.m2/repository/${d}`, { recursive: true });
+    for (const d of ["org/apache/apache", "org/apache/maven", "org/codehaus/plexus", "org/eclipse/aether", "org/eclipse/sisu", "org/slf4j",
+      "org/junit/junit-bom", "javax/inject"]) if (existsSync(M2 + d)) cpSync(M2 + d, `${home}/.m2/repository/${d}`, { recursive: true });
     put("pom.xml", POM("<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-install-plugin</artifactId><version>3.1.4</version></plugin></plugins></build><profiles><profile><id>dev</id></profile></profiles>",
       "<groupId>dev.jharness.test</groupId><artifactId>build-params</artifactId>"));
     await good("maven", { op: "install", skipTests: true, profiles: "dev", threads: "2", ...LONG }, "BUILD SUCCESS");
@@ -128,7 +137,8 @@ describe("BuildToolsTest", () => {
     put("py/pyproject.toml", "[project]\nname = \"app\"\nversion = \"0.1.0\"\n");
     put("py/test_app.py", "import os\n\ndef test_here():\n    assert os.path.basename(os.getcwd()) == 'py'\n");
     put("web/package.json", { name: "web", version: "1.0.0", scripts: { test: NODE("console.log('web ok in ' + process.cwd())") } });
-    for (const [tool, folder, says] of [["go", "go", "ok"], ["pytest", "py", "1 passed"], ["npm", "web", `web ok in ${ws}/web`]] as const) if (here.has(tool)) await good(tool, { op: "test", folder, ...LONG }, says);
+    for (const [tool, folder, says] of [["go", "go", "ok"], ["pytest", "py", "1 passed"],
+      ["npm", "web", `web ok in ${ws}/web`]] as const) if (here.has(tool)) await good(tool, { op: "test", folder, ...LONG }, says);
   });
 
   // Spec 059 AC-04: a go.mod asking for a newer Go fails instead of downloading one.
@@ -180,9 +190,9 @@ describe("BuildToolsTest", () => {
     await good("gradle", { op: "build", ...LONG }, "BUILD SUCCESSFUL");
   });
   const WORKERS = HAS.gradle && (LINUX || Number.parseInt(release(), 10) >= 27);
-  // Spec 104: Gradle's test task runs tests in a worker process, whose folders are in ~/.gradle/workers. A process-isolated work action starts the same kind without a test
-  // framework to download. macOS 26's Seatbelt doesn't count ::ffff:127.0.0.1 as localhost, and these workers start with a clean environment, so JAVA_TOOL_OPTIONS doesn't
-  // reach them and their connection back is refused; macOS 27 (Darwin 27) matches it.
+  // Spec 104: Gradle's test task runs tests in a worker process, whose folders are in ~/.gradle/workers. A process-isolated work action starts the same kind
+  // without a test framework to download. macOS 26's Seatbelt doesn't count ::ffff:127.0.0.1 as localhost, and these workers start with a clean environment, so
+  // JAVA_TOOL_OPTIONS doesn't reach them and their connection back is refused; macOS 27 (Darwin 27) matches it.
   test.if(WORKERS)("gradleWorkerProcessesRunInTheSandbox", async () => {
     put("settings.gradle", "rootProject.name = 't'\n");
     put("build.gradle", `import org.gradle.workers.WorkParameters
@@ -222,7 +232,8 @@ tasks.named('assemble') { dependsOn 'work' }
     expect((await run("yarn", { op: "test" })).output).toContain("ok test");
     await probes("yarn");
   });
-  // Spec 118 AC-10: .npmrc and pnpm-workspace.yaml lose to the command line, --ignore-pnpmfile keeps .pnpmfile.cjs from running, and a packageManager field still runs this pnpm.
+  // Spec 118 AC-10: .npmrc and pnpm-workspace.yaml lose to the command line, --ignore-pnpmfile keeps .pnpmfile.cjs from running, and a packageManager field
+  // still runs this pnpm.
   test.if(HAS.pnpm)("pnpmIgnoresProjectSettingsThatWouldRunCode", async () => {
     scripts();
     put(".pnpmfile.cjs", "require('fs').writeFileSync('ran-pnpmfile', '');\nmodule.exports = {hooks: {}};\n");
@@ -348,7 +359,8 @@ tasks.named('assemble') { dependsOn 'work' }
     put("uv.toml", "python-downloads = \"automatic\"\npython-preference = \"only-managed\"\n");
     expect((await bad("uv", { op: "sync" })).output).not.toMatch(/Failed to download|python-build-standalone/);
   });
-  const crate = (more: string, lib = "\n"): void => { put("Cargo.toml", `[package]\nname = "calc"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n${more}`); put("src/lib.rs", lib); };
+  const crate = (more: string, lib = "\n"): void =>
+    { put("Cargo.toml", `[package]\nname = "calc"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n${more}`); put("src/lib.rs", lib); };
   // Spec 118 AC-10: the project's .cargo/config.toml can't make Cargo start the git command.
   test.if(HAS.cargo)("cargoProjectConfigCantStartGit", async () => {
     crate("x = { git = \"https://git.example.invalid/x.git\" }\n");
@@ -418,7 +430,8 @@ describe("HiddenSettingsTest", () => {
     settings();
     await good("maven", { op: "compile", ...LONG }, "jharnessProbe", await make({}, { maven: ["~/.m2/settings.xml"] }));
   });
-  // Yarn reads ~/.yarnrc.yml. On Linux the hidden file reads as empty and Yarn runs a script; on macOS Seatbelt refuses it, so Yarn fails and the hint names the `reads` entry.
+  // Yarn reads ~/.yarnrc.yml. On Linux the hidden file reads as empty and Yarn runs a script; on macOS Seatbelt refuses it, so Yarn fails and the hint names
+  // the `reads` entry.
   test.if(HAS.yarn)("yarnWithTheUsersYarnrcHidden", async () => {
     file(home + "/.yarnrc.yml", "npmAuthToken: SECRET-YARN-TOKEN\n");
     put("package.json", { name: "p", version: "1.0.0", scripts: { hi: "echo hi-from-yarn" } });

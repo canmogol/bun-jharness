@@ -50,21 +50,26 @@ describe("BackgroundProcessesTest", () => {
     const run = (...a: string[]): object => ({ args: ["-I", "-c", TICKER, ...a] });
     ops = await make({
       tools: definitions(defined({ description: "A ticker for tests", executable: "python3", proxy: "env", folder: {}, fields: {},
-        operations: { serve: run("serve"), fail: run("fail"), chatty: run("chatty"), pwd: run("pwd"), listen: { ...run("listen", String(port)), serves: port } } }, "ticker")),
+        operations: { serve: run("serve"), fail: run("fail"), chatty: run("chatty"), pwd: run("pwd"),
+          listen: { ...run("listen", String(port)), serves: port } } }, "ticker")),
       onPath: found({ ticker: PYTHON }),
     });
     ops.useProcessLimits(2, 10_000);
     exited = [];
     ops.onProcessExit = p => { exited.push(`${p.id} ${p.process.exitCode}`); };
   });
-  const start = async (op: string, waitFor: string | null = null, more: Fields = {}): Promise<Record<string, any>> => JSON.parse(await ops.startBackground("ticker", { op, ...more }, "main", waitFor)) as Record<string, any>;
+  const start = async (op: string, waitFor: string | null = null, more: Fields = {}): Promise<Record<string,
+    any>> => JSON.parse(await ops.startBackground("ticker", { op, ...more }, "main", waitFor)) as Record<string, any>;
   const list = (): Record<string, unknown>[] => JSON.parse(ops.processesJson()) as Record<string, unknown>[];
   const read = (from?: number): Record<string, any> => JSON.parse(ops.processOutput("p1", from)) as Record<string, any>;
-  const refusal = async (call: () => unknown): Promise<string> => { const e = await failure(call); expect(e).toBeInstanceOf(OperationException); return e.message; };
+  const refusal = async (call: () => unknown): Promise<string> => { const e = await failure(call); expect(e).toBeInstanceOf(OperationException);
+    return e.message; };
 
   const SLEEP = resolve("sleep", null)!;
-  const holder = (seconds: number, more: object = {}, name = "holder", hash = "h") => defined({ executable: "sleep", proxy: "none", writable: ["~/.cache/held"], operations: { run: { args: [String(seconds)] } }, ...more }, name, "user", hash);
-  const holding = (...ds: ReturnType<typeof holder>[]): Promise<BuildOperations> => make({ tools: definitions(...ds), onPath: new Map(ds.map(d => [d.name, SLEEP])) });
+  const holder = (seconds: number, more: object = {}, name = "holder", hash = "h") =>
+    defined({ executable: "sleep", proxy: "none", writable: ["~/.cache/held"], operations: { run: { args: [String(seconds)] } }, ...more }, name, "user", hash);
+  const holding = (...ds: ReturnType<typeof holder>[]): Promise<BuildOperations> =>
+    make({ tools: definitions(...ds), onPath: new Map(ds.map(d => [d.name, SLEEP])) });
   const held = (o: BuildOperations): Promise<void> => until("the run's folder to be held", () => o.runningWrites().length > 0);
 
   // A foreground run counts its writable folder from before it starts until it ends, so a reload meanwhile refuses a new reads entry there.
@@ -96,7 +101,8 @@ describe("BackgroundProcessesTest", () => {
     await held(o);
     const next = definitions(h, reader);
     let during: unknown;
-    const used = o.useTools(next, w => { during = o.runningWrites().length === w.length && failure(() => o.definition("reader")); return T.recheck(next, home, ws, w); });
+    const used = o.useTools(next, w => { during = o.runningWrites().length === w.length && failure(() => o.definition("reader"));
+      return T.recheck(next, home, ws, w); });
     expect(await during).toBeInstanceOf(OperationException);
     expect(used.tools.has("reader")).toBeFalse();
     expect(used.errors.get("reader")).toContain("which a running holder child may write");
@@ -106,7 +112,8 @@ describe("BackgroundProcessesTest", () => {
 
   // A running child's writable folder is placed when it starts; a link on its path changed later doesn't move what a reload compares against.
   test("aHeldFolderStaysWhereItWasWhenTheChildStarted", async () => {
-    const a = dir(home, "a"), b = dir(home, "b"), wl = link(home + "/wl", a), o = await holding(holder(1, { writable: ["~/wl"] })), run = o.run("holder", { op: "run" });
+    const a = dir(home, "a"), b = dir(home, "b"), wl = link(home + "/wl", a), o = await holding(holder(1, { writable: ["~/wl"] })),
+      run = o.run("holder", { op: "run" });
     await held(o);
     rmSync(wl);
     link(wl, b);
@@ -144,7 +151,8 @@ describe("BackgroundProcessesTest", () => {
 
   const fetched = (): Promise<string> => new Promise(done => {
     let got = "";
-    const c = connect({ host: "127.0.0.1", port }).on("data", d => { got += d; }).on("end", () => { done(got); }).on("error", e => { done("failed: " + e.message); });
+    const c = connect({ host: "127.0.0.1", port }).on("data", d => { got += d; }).on("end", () => { done(got); }).on("error",
+      e => { done("failed: " + e.message); });
     c.setTimeout(5000, () => { c.destroy(); done("failed: timeout"); });
   });
   // Spec 093 AC-02, AC-03.
@@ -176,7 +184,8 @@ describe("BackgroundProcessesTest", () => {
     expect(all["skipped"]).toBeGreaterThan(0); // only the last 10,000 characters are kept
     expect(all["output"].length).toBeLessThanOrEqual(15_000);
     expect(last["output"]).toEndWith("line 2999\n");
-    for (const from of [1_000_000, -1]) expect(await refusal(() => read(from))).toBe(`"from" must be from 0 to ${last["outputChars"]}, the characters printed so far`);
+    for (const from of [1_000_000, -1]) expect(await refusal(() =>
+      read(from))).toBe(`"from" must be from 0 to ${last["outputChars"]}, the characters printed so far`);
   });
 
   test("theLimitAndTheSessionsEnd", async () => {
@@ -245,7 +254,8 @@ public class Get {
 }
 `);
     // The stub is on 127.0.0.1, which the JDK skips the proxy for by default; real hosts aren't.
-    const r = await new ProcessRunner(new EventBus("s"), () => main, 30_000, net.sandbox).run(java!, ["-XX:-UsePerfData", "-Dhttp.nonProxyHosts=", "Get.java", net.target], ws, 60_000,
+    const r = await new ProcessRunner(new EventBus("s"), () => main, 30_000, net.sandbox).run(java!,
+      ["-XX:-UsePerfData", "-Dhttp.nonProxyHosts=", "Get.java", net.target], ws, 60_000,
       { env: { JAVA_TOOL_OPTIONS: javaToolOptions(net.sandbox.route()!, net.sandbox.policy.tmp) }, grants: grants({ network: true }) });
     expect(r.exitCode, r.full).toBe(0);
     expect(r.output).toEndWith(BODY);

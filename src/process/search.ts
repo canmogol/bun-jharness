@@ -1,5 +1,5 @@
-// What api.grep and api.listFiles run (D-027): `rg` when it is installed and the OS sandbox works, else the walk in walksearch.ts (D-048). Both give paths relative to the
-// workspace, sorted by path.
+// What api.grep and api.listFiles run (D-027): `rg` when it is installed and the OS sandbox works, else the walk in walksearch.ts (D-048). Both give paths
+// relative to the workspace, sorted by path.
 import type { Timeouts } from "../config/timeouts.ts";
 import * as F from "../events/files.ts";
 import { parse, type Fields } from "../events/json.ts";
@@ -16,15 +16,18 @@ import { WalkSearch } from "./walksearch.ts";
 export const DEFAULT_MAX = 200, MAX = 5000, LINE_CHARS = 500;
 
 export interface Match { readonly path: string; readonly line: number; readonly text: string }
-/** `unsearched`: the files and folders that the search without rg couldn't look into, too large or unreadable, for callers that must know whether the matches are all. */
+/**
+ * `unsearched`: the files and folders that the search without rg couldn't look into, too large or unreadable, for callers that must know whether the matches
+ * are all.
+ */
 export interface Matches { readonly matches: Match[]; readonly truncated: boolean; readonly unsearched?: string[] }
 export interface Listing { readonly files: string[]; readonly truncated: boolean }
 export interface ListOptions {
   readonly glob?: string | null;
   readonly max?: number;
   /**
-   * Whether the folder as the caller gave it is a build folder or lies in one (`FilePolicy.givenInBuildFolder`). Deny-listed files are shown only when this holds and the
-   * folder is one or lies in one when the search runs.
+   * Whether the folder as the caller gave it is a build folder or lies in one (`FilePolicy.givenInBuildFolder`). Deny-listed files are shown only when this
+   * holds and the folder is one or lies in one when the search runs.
    */
   readonly givenInBuildFolder?: boolean;
 }
@@ -44,14 +47,15 @@ export interface Search {
  * @param deny files left out of results
  * @param mounts the mounted folders at the time of a search, where the deny list's paths count from in them
  */
-export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () => []): Search {
+export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () =>
+  []): Search {
   const rg = resolve("rg", ws.root);
   return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny) : new WalkSearch(ws, deny, mounts);
 }
 
 /**
- * Whether a search's folder (a real path) is a real build folder of the workspace or lies in one that the deny list leaves alone: then the deny list leaves nothing below it
- * out, as no child is kept from it; the engine's own rules on dotfiles and ignored files still apply. A mounted folder never is.
+ * Whether a search's folder (a real path) is a real build folder of the workspace or lies in one that the deny list leaves alone: then the deny list leaves
+ * nothing below it out, as no child is kept from it; the engine's own rules on dotfiles and ignored files still apply. A mounted folder never is.
  */
 export const inBuildFolder = (ws: Workspace, deny: DenyList, dir: string): boolean =>
   P.startsWith(dir, ws.root) && dir !== ws.root && deny.inBuildFolder(ws.relative(dir), prefix => isBuildFolder(ws.root, prefix));
@@ -70,15 +74,15 @@ export function clip(line: string): string {
 export const BLOCKED: ReadonlySet<string> = new Set(["--pre", "--pre-glob", "-z", "--search-zip", "-L", "--follow"]);
 
 /**
- * Spec 179 (D-215): rg sees the workspace as git does, without spec 177's walk for deny-listed files (the home list stays hidden). The deny list reaches it as `-g !GLOB`
- * exclusions, which rg applies after the agent's glob and over ignore files; the folder it searches has passed the file policy; and the api drops every result that the file
- * policy hides before the agent sees it.
+ * Spec 179 (D-215): rg sees the workspace as git does, without spec 177's walk for deny-listed files (the home list stays hidden). The deny list reaches it as
+ * `-g !GLOB` exclusions, which rg applies after the agent's glob and over ignore files; the folder it searches has passed the file policy; and the api drops
+ * every result that the file policy hides before the agent sees it.
  */
 export const GRANTS: Grants = { ...NO_GRANTS, reads: DENIED_FILES };
 /**
- * A search at or in a real build folder runs without the deny list's exclusions, so rg shows the deny-listed files there. It then runs as every other child does, with the
- * walk that hides deny-listed files elsewhere: if a process swapped the folder, or one above it, for a link to a hidden file's folder after the check, rg reads only what
- * children may.
+ * A search at or in a real build folder runs without the deny list's exclusions, so rg shows the deny-listed files there. It then runs as every other child
+ * does, with the walk that hides deny-listed files elsewhere: if a process swapped the folder, or one above it, for a link to a hidden file's folder after the
+ * check, rg reads only what children may.
  */
 export const grantsFor = (open: boolean): Grants => open ? NO_GRANTS : GRANTS;
 
@@ -113,13 +117,14 @@ export class RipgrepSearch implements Search {
   #args(first: readonly string[], glob: string | null, open: boolean, last: readonly string[]): string[] {
     return checked([...first, ...glob === null ? [] : globs([glob]), ...open ? [] : globs(this.#deny.ripgrepGlobs().map(g => "!" + g)), ...last]);
   }
-  grepArgs(pattern: string, at: string, { glob = null, ignoreCase = false }: GrepOptions = {}, open = this.inBuildFolder(at), without: readonly string[] = []): string[] {
+  grepArgs(pattern: string, at: string, { glob = null, ignoreCase = false }: GrepOptions = {}, open = this.inBuildFolder(at),
+    without: readonly string[] = []): string[] {
     const first = ["--json", "--no-config", "--sort=path", "--no-messages", ...ignoreCase ? ["-i"] : []];
     return this.#args(first, glob, open, [...globs(without.map(f => `!${f}/`)), "-e", pattern, "--", display(this.#ws, at)]);
   }
   /**
-   * Each path ends in NUL (a name may hold a newline), and rg prints no message about a file or folder it can't read or an ignore file it can't parse, so the only text left is
-   * a fatal error.
+   * Each path ends in NUL (a name may hold a newline), and rg prints no message about a file or folder it can't read or an ignore file it can't parse, so the
+   * only text left is a fatal error.
    */
   listArgs(dir: string, glob: string | null = null, open = this.inBuildFolder(dir)): string[] {
     return this.#args(["--files", "--no-config", "--sort=path", "--null", "--no-messages", "--no-ignore-messages"], glob, open, ["--", display(this.#ws, dir)]);
@@ -148,9 +153,9 @@ export class RipgrepSearch implements Search {
     // With --no-messages rg says nothing about a folder that isn't there.
     if (!F.isDirectory(dir)) throw new OperationException("rg failed: no such folder: " + shown);
     const open = givenInBuildFolder && this.inBuildFolder(dir), r = await this.#run(this.listArgs(dir, glob, open), open);
-    // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk) leaves the rest
-    // listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the cut-off end of output too long
-    // to keep.
+    // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk)
+    // leaves the rest listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the
+    // cut-off end of output too long to keep.
     const { full } = r, end = full.lastIndexOf("\0") + 1, tail = full.slice(end);
     if (r.exitCode === 2 && !P.isBlank(tail) && !r.fullTruncated) throw new OperationException("rg failed: " + clip(tail));
     return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2));

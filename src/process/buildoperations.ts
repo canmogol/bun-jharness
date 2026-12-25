@@ -1,6 +1,6 @@
 // Typed operations of the defined tools (D-008, D-049, D-066, specs 013 and 028). Requests are such as {"op":"test","tests":"AppTest"}; free-form arguments are
-// never accepted: each field's checked value goes into the argv slot its definition names. Every run goes through the OS sandbox with the tool's writable folders
-// and the proxy port, and the tool is pointed at the egress proxy without putting the password on the command line.
+// never accepted: each field's checked value goes into the argv slot its definition names. Every run goes through the OS sandbox with the tool's writable
+// folders and the proxy port, and the tool is pointed at the egress proxy without putting the password on the command line.
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { Timeouts } from "../config/timeouts.ts";
 import * as F from "../events/files.ts";
@@ -79,8 +79,11 @@ export function op(d: ToolDefinition, req: Fields): string {
   const o = req["op"];
   return typeof o === "string" && d.operations.has(o) ? o : no(`${d.name} op must be one of ${[...d.operations.keys()].sort().join(", ")}`);
 }
-/** The arguments a field's checked value adds. */
-const expand = (f: Field, v: unknown): readonly string[] => f.type === "enum" ? f.values.get(v as string)! : f.args.map(x => x.replaceAll("{}", () => f.type === "flag" ? "" : String(v)));
+/** A value of a request that wasn't checked yet, as text; an object has none. */
+const shownText = (v: unknown): string => typeof v === "object" ? "" : String(v);
+/** The arguments a field's value adds. */
+const expand = (f: Field, v: unknown): readonly string[] => f.type === "enum" ? f.values.get(v as string)!
+  : f.args.map(x => x.replaceAll("{}", () => f.type === "flag" ? "" : shownText(v)));
 
 /** Spec 093: where the user opens a server on `port`. */
 export const url = (port: number): string => "http://localhost:" + port;
@@ -90,7 +93,8 @@ export const javaToolOptions = (r: ProxyRoute, tmp: string): string => [
   "-Djava.io.tmpdir=" + tmp,
   // A dual-stack JVM socket to 127.0.0.1 is ::ffff:127.0.0.1, which Seatbelt's "localhost" doesn't match.
   "-Djava.net.preferIPv4Stack=true",
-  ...["http", "https"].flatMap(s => [`-D${s}.proxyHost=127.0.0.1`, `-D${s}.proxyPort=${r.port}`, `-D${s}.proxyUser=${r.user}`, `-D${s}.proxyPassword=${r.password}`]),
+  ...["http", "https"].flatMap(s => [`-D${s}.proxyHost=127.0.0.1`, `-D${s}.proxyPort=${r.port}`, `-D${s}.proxyUser=${r.user}`,
+    `-D${s}.proxyPassword=${r.password}`]),
   // The JDK refuses Basic proxy credentials for HTTPS tunnels unless this is cleared.
   "-Djdk.http.auth.tunneling.disabledSchemes=", "-Djdk.http.auth.proxying.disabledSchemes=",
 ].join(" ");
@@ -120,28 +124,46 @@ function makeFolder(dir: string, mode?: number): string {
 
 /** Whether a wrapper's properties hold the checksum of the distribution it fetches. */
 function pinsChecksum(file: string): boolean {
-  try { return /^[0-9a-fA-F]{64}$/.test(P.strip(property(Buffer.from(readText(file, { limit: MAX_PROPERTIES })).toString("latin1"), "distributionSha256Sum") ?? "")); }
+  try { return /^[0-9a-fA-F]{64}$/.test(P.strip(property(Buffer.from(readText(file, { limit: MAX_PROPERTIES })).toString("latin1"), "distributionSha256Sum")
+    ?? "")); }
   catch { return false; }
 }
-/** A value in a properties file, read as java.util.Properties reads it, as the wrapper does: the last one counts. Null when there is none. */
+/**
+ * A value in a properties file, read as java.util.Properties reads it, as the wrapper does: the last one counts. Null when there is none. It throws when the
+ * file holds a \\u that isn't a character, as Java refuses the whole file then.
+ */
 export function property(text: string, key: string): string | null {
-  let found: string | null = null, line = "", open = false;
-  const all = text.split(/\r\n|\r|\n/);
-  for (const [i, natural] of all.entries()) {
-    const part = natural.replace(/^[ \t\f]+/, "");
-    if (!open && (part === "" || part[0] === "#" || part[0] === "!")) continue;
-    let slashes = 0;
-    while (slashes < part.length && part[part.length - 1 - slashes] === "\\") slashes++;
-    // A backslash at its end joins it with the next line.
-    open = slashes % 2 === 1;
-    line += open ? part.slice(0, -1) : part;
-    if (open && i < all.length - 1) continue;
-    const [name, value] = entry(line);
-    if (name === key) found = value;
+  let found: string | null = null, line = "";
+  /** At a line's start, which joins the line before it when that ended in a backslash. */
+  let start = true, joined = false, escaped = false;
+  const take = (): void => {
+    if (line !== "" || escaped) { const [name, value] = entry(line); if (name === key) found = value; }
     line = "";
+    start = true;
+    joined = escaped = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!, ends = c === "\n" || c === "\r";
+    if (start && (BLANK.includes(c) || ends && !joined)) continue;
+    start = joined = false;
+    if (line === "" && (c === "#" || c === "!")) {
+      while (i < text.length && text[i] !== "\n" && text[i] !== "\r") i++;
+      start = true;
+    } else if (!ends) {
+      line += c;
+      escaped = c === "\\" && !escaped;
+    } else if (escaped && i < text.length - 1) {
+      line = line.slice(0, -1);
+      [start, joined, escaped] = [true, true, false];
+      if (c === "\r" && text[i + 1] === "\n") i++;
+    } else if (line === "") start = true;
+    else if (!escaped) take();
   }
+  if (escaped) line = line.slice(0, -1);
+  take();
   return found;
 }
+const BLANK = " \t\f";
 function entry(line: string): [string, string] {
   let at = 0;
   while (at < line.length && !"=: \t\f".includes(line[at]!)) at += line[at] === "\\" ? 2 : 1;
@@ -157,13 +179,16 @@ const unescaped = (s: string): string => s.replace(/\\(?:u([0-9a-fA-F]{4})|([^])
 /** How a refused write reads in a tool's output: Linux's read-only binds, macOS's Seatbelt, a plain mode bit, or Gradle's own wording. */
 const WRITE_REFUSED = /read-only file system|operation not permitted|permission denied|failed to create directory/i;
 
-/** Spec 184 (D-220): on macOS a failed run whose output mentions the keychain, even loosely, gets a conditional hint: the OS sandbox keeps every tool from it, and the user passes the token another way. */
+/**
+ * Spec 184 (D-220): on macOS a failed run whose output mentions the keychain, even loosely, gets a conditional hint: the OS sandbox keeps every tool from it,
+ * and the user passes the token another way.
+ */
 export const keychainHint = (tool: string, r: ProcessResult, m: Mechanism): string | null => r.exitCode === 0 || !keychainMentioned(m, r.output) ? null
   : `If ${tool} reads a token from the macOS keychain: the OS sandbox keeps the keychain out of reach of every tool JHarness runs, and no api call can change that. Tell the user: they (not the agent)`
     + ` pass the token another way, such as a variable in "env" in ~/.jharness/tools/${tool}.json, or a credential file ${tool} reads, given with "reads" there; the user guide's "Tokens kept in the keychain" section has the steps.`;
 /**
- * Spec 197 (D-227): a failed run whose output names paths its child's root on Linux didn't hold gets a hint naming the setting that adds them. No path here, since
- * the run's output chose which ones the host looked up; the user's process.unlisted event names them. Only the user adds that entry.
+ * Spec 197 (D-227): a failed run whose output names paths its child's root on Linux didn't hold gets a hint naming the setting that adds them. No path here,
+ * since the run's output chose which ones the host looked up; the user's process.unlisted event names them. Only the user adds that entry.
  */
 const unlistedHint = (tool: string, r: ProcessResult): string | null => r.exitCode === 0 || r.unlisted.length === 0 ? null
   : `If this failed because a file or folder outside the workspace isn't there: on Linux the OS sandbox shows ${tool} only the system folders, its own toolchain's, the workspace and the folders the user's settings add,`
@@ -201,9 +226,9 @@ export class BuildOperations {
   // ---- Definitions ----
 
   /**
-   * Spec 175: puts definitions that were read again in use (`/extensions reload`), with their executables found on PATH outside the workspace; a background process
-   * already running keeps its own. What `check` makes of them, given the folders every running child holds now, is used in the same step, so a tool the check drops is
-   * never in use, and a run either is counted by the check or sees the checked tools. Returns what was put in use.
+   * Spec 175: puts definitions that were read again in use (`/extensions reload`), with their executables found on PATH outside the workspace; a background
+   * process already running keeps its own. What `check` makes of them, given the folders every running child holds now, is used in the same step, so a tool the
+   * check drops is never in use, and a run either is counted by the check or sees the checked tools. Returns what was put in use.
    */
   useTools(next: ToolDefinitions, check: (held: readonly Writes[]) => ToolDefinitions = () => next): ToolDefinitions {
     this.#onPath = findOnPath(next, this.#root);
@@ -240,7 +265,8 @@ export class BuildOperations {
     // Yarn reads .yarnrc.yml from the folder it runs in and every folder above it.
     if (d.checks.includes("yarn-plugins")) for (const at of this.#upFrom(dir)) yarnPlugins(workspace, at);
     const all = [...takes, ...d.folder ? [FOLDER] : []];
-    for (const f of Object.keys(req)) if (req[f] !== undefined && f !== "op" && f !== TIMEOUT_FIELD && !all.includes(f)) no(`${d.name} ${o} does not take "${f}" (takes: ${[...new Set(all)].sort().concat(TIMEOUT_FIELD).join(", ")})`);
+    for (const f of Object.keys(req)) if (req[f] !== undefined && f !== "op" && f !== TIMEOUT_FIELD
+      && !all.includes(f)) no(`${d.name} ${o} does not take "${f}" (takes: ${[...new Set(all)].sort().concat(TIMEOUT_FIELD).join(", ")})`);
     for (const name of takes) {
       const f = d.fields.get(name)!;
       let v = Object.hasOwn(req, name) ? req[name] : undefined;
@@ -269,21 +295,24 @@ export class BuildOperations {
   async #scripts(dir: string): Promise<string[]> {
     let text: string;
     try { text = readText(P.resolve(dir, "package.json"), { limit: MAX_PACKAGE }); }
-    catch (e) { return no(e instanceof TooLong ? this.#shown(dir, "package.json") + " is larger than 10 MB" : dir === this.#root ? "no package.json in the workspace" : `no package.json in ${this.#o.workspace.relative(dir)}/`); }
+    catch (e) { return no(e instanceof TooLong ? this.#shown(dir, "package.json") + " is larger than 10 MB" : dir === this.#root
+      ? "no package.json in the workspace" : `no package.json in ${this.#o.workspace.relative(dir)}/`); }
     try {
       const root = plain(await inSlices(parsing(text))), scripts = isObject(root) ? root["scripts"] : null;
       return isObject(scripts) ? Object.keys(scripts).sort() : [];
     } catch (e) { if (e instanceof JsonError) return no(`${this.#shown(dir, "package.json")} is not valid JSON: ${e.message}`); throw e; }
   }
 
-  /** The argv after the executable, validated. `settings` is Maven's generated settings file; the entries the model's field values made go to `fromModel` too. */
+  /**
+   * The argv after the executable, validated. `settings` is Maven's generated settings file; the entries the model's field values made go to `fromModel` too.
+   */
   async args(tool: string, req: Fields, settings: string | null = null, fromModel: string[] = []): Promise<string[]> {
     const d = this.definition(tool), o = op(d, req), values = await this.#values(d, o, req), a: string[] = [];
     for (const x of d.args) {
       if (x !== `{${PROXY_SETTINGS}}`) { a.push(x); continue; }
       if (settings === null) continue;
-      // Spec 186 (D-222): the sandbox hides ~/.m2/settings.xml, which Maven refuses to read as its user settings ("Non-readable settings"), so it gets the session's file in
-      // that place too. A user's own tool file that reads the real one back leaves Maven to read it.
+      // Spec 186 (D-222): the sandbox hides ~/.m2/settings.xml, which Maven refuses to read as its user settings ("Non-readable settings"), so it gets the
+      // session's file in that place too. A user's own tool file that reads the real one back leaves Maven to read it.
       a.push("--global-settings", settings, ...this.#readsUserMavenSettings(d) ? [] : ["--settings", settings]);
     }
     if (this.#o.offline) a.push(...d.offlineArgs);
@@ -313,8 +342,9 @@ export class BuildOperations {
     return rel === "." ? file : `${rel}/${file}`;
   }
   /**
-   * The wrapper in the workspace when the definition names one and it exists (trusted projects only, constitution Article IV), otherwise the tool from PATH. Spec 150: the
-   * wrapper is looked up in the working folder first, then in each folder above it up to the workspace root; its checksum file is relative to the folder it is in.
+   * The wrapper in the workspace when the definition names one and it exists (trusted projects only, constitution Article IV), otherwise the tool from PATH.
+   * Spec 150: the wrapper is looked up in the working folder first, then in each folder above it up to the workspace root; its checksum file is relative to the
+   * folder it is in.
    */
   executable(d: ToolDefinition, dir = this.#root): Executable {
     const w = d.wrapper;
@@ -329,8 +359,8 @@ export class BuildOperations {
     return this.#onPath.get(d.name) ?? no(`${d.name} is not installed (${d.executable} was not found on PATH outside the workspace)`);
   }
   /**
-   * Spec 150, D-185: the folder an operation runs in. The workspace root unless the tool declares `folder` and the request names one: an existing folder inside the workspace
-   * (symlinks followed and checked), not in .git or .jharness, not on the deny list.
+   * Spec 150, D-185: the folder an operation runs in. The workspace root unless the tool declares `folder` and the request names one: an existing folder inside
+   * the workspace (symlinks followed and checked), not in .git or .jharness, not on the deny list.
    */
   dir(d: ToolDefinition, req: Fields): string {
     const v = req[FOLDER];
@@ -364,7 +394,8 @@ export class BuildOperations {
   caches(d: ToolDefinition): string[] { return d.writable.map(w => P.resolve(this.#o.home, w)); }
   /** Spec 177: the hidden paths the user's own definition gives this tool back, read-only. */
   reads(d: ToolDefinition): Reads {
-    return { home: d.reads.filter(r => r.startsWith("~/")).map(r => P.resolve(this.#o.home, r.slice(2))), workspace: d.reads.filter(r => !r.startsWith("~/")), deniedFiles: false };
+    return { home: d.reads.filter(r => r.startsWith("~/")).map(r => P.resolve(this.#o.home, r.slice(2))), workspace: d.reads.filter(r => !r.startsWith("~/")),
+      deniedFiles: false };
   }
   /** Spec 186: whether the user's own definition gives Maven's user settings, ~/.m2/settings.xml, back. */
   #readsUserMavenSettings(d: ToolDefinition): boolean {
@@ -402,7 +433,8 @@ export class BuildOperations {
   async run(tool: string, req: Fields): Promise<ProcessResult> {
     const r = await this.#prepare(tool, req), held = this.#hold(null, `a running ${tool} child`, r.grants.writable, r.def);
     try {
-      // Seatbelt now and then refuses a connect to the proxy port with EPERM (spec 019). The tools don't retry that themselves, so the whole approved run is repeated.
+      // Seatbelt now and then refuses a connect to the proxy port with EPERM (spec 019). The tools don't retry that themselves, so the whole approved run is
+      // repeated.
       return await this.#o.runner.retryingProxyRefusals(r.exe.name, this.#timeout(req), x => proxyRefused(x.full, r.route.port), t => this.#o.runner.run(r.exe, r.argv, r.dir, t, { env: r.env, grants: r.grants }));
     } finally { this.#holds.delete(held); }
   }
@@ -413,8 +445,8 @@ export class BuildOperations {
     for (const c of caches) makeFolder(c);
     const network = d.proxy !== "none";
     const g = grants({
-      // `loopback` (only in the user's own definitions, D-050) adds any loopback port; `proxy: none` gets no network. An operation with userTemp also writes the user's temp
-      // folder on macOS (spec 101, D-134).
+      // `loopback` (only in the user's own definitions, D-050) adds any loopback port; `proxy: none` gets no network. An operation with userTemp also writes
+      // the user's temp folder on macOS (spec 101, D-134).
       writable: caches, network, loopback: network && d.loopback, userTemp: d.userTemp.has(op(d, req)), reads: this.reads(d), confined: confined(d, argv, fromModel, settings),
     });
     const r = { exe, argv, env: this.env(d, exe, route, sandbox.policy.tmp), grants: g, route, dir, def: d };
@@ -422,9 +454,9 @@ export class BuildOperations {
     return r;
   }
   /**
-   * Holds the folders only while `def` is still the tool's definition; a run prepared from definitions a reload has since replaced is refused, so a reload's check counts every
-   * run that goes ahead. Each folder counts as written and where it leads now, so a link changed later doesn't move what a reload compares against while the child still writes
-   * the old place.
+   * Holds the folders only while `def` is still the tool's definition; a run prepared from definitions a reload has since replaced is refused, so a reload's
+   * check counts every run that goes ahead. Each folder counts as written and where it leads now, so a link changed later doesn't move what a reload compares
+   * against while the child still writes the old place.
    */
   #hold(key: string | null, who: string, writable: readonly string[], def: ToolDefinition): string {
     const now = this.#tools.tools.get(def.name);
@@ -433,7 +465,10 @@ export class BuildOperations {
     this.#holds.set(k, { who, writable: [...new Set(writable.flatMap(w => forms(w) ?? [P.absolute(w)]))], alive: () => true });
     return k;
   }
-  /** The folders every child of these tools still running may write, foreground or background, whatever tool file started it, so a reload refuses a `reads` entry there until it ends. */
+  /**
+   * The folders every child of these tools still running may write, foreground or background, whatever tool file started it, so a reload refuses a `reads`
+   * entry there until it ends.
+   */
   runningWrites(): Writes[] {
     for (const [k, h] of this.#holds) if (!h.alive()) this.#holds.delete(k);
     return [...this.#holds.values()].flatMap(h => h.writable.map(folder => ({ who: h.who, folder })));
@@ -448,8 +483,8 @@ export class BuildOperations {
     if (running >= this.#maxProcesses) no(`${running} background processes are running, the most allowed (processes.max); stop one with api.stopProcess(id) first`);
   }
   /**
-   * Starts an operation in the background (`api.tool(name, {op, background: true})`). With `waitFor`, waits until its output contains that text, it ends, or the timeout passes; it
-   * keeps running in every case but the second. Returns the process as JSON, with the output so far.
+   * Starts an operation in the background (`api.tool(name, {op, background: true})`). With `waitFor`, waits until its output contains that text, it ends, or
+   * the timeout passes; it keeps running in every case but the second. Returns the process as JSON, with the output so far.
    */
   async startBackground(tool: string, req: Fields, agent: string, waitFor: string | null = null): Promise<string> {
     const ending = (): void => { if (this.#closed) no("the session is ending"); };
@@ -484,8 +519,8 @@ export class BuildOperations {
     return v === undefined ? null : Number(v);
   }
   /**
-   * Spec 093: what the approval question adds for an operation that serves a port in the background, or null. On macOS, Seatbelt can't keep a server that listens on all addresses
-   * from the network (D-126).
+   * Spec 093: what the approval question adds for an operation that serves a port in the background, or null. On macOS, Seatbelt can't keep a server that
+   * listens on all addresses from the network (D-126).
    */
   async serving(tool: string, req: Fields): Promise<string | null> {
     const port = await this.port(tool, req);
@@ -497,8 +532,8 @@ export class BuildOperations {
   processesJson(): string { return write(this.started().map(info)); }
   #find(id: string): Started { return this.#processes.get(P.strip(id)) ?? no(`no background process ${id}${this.#processes.size === 0 ? "" : ` (known: ${[...this.#processes.keys()].join(", ")})`}`); }
   /**
-   * `api.processOutput({id, from})`: without `from`, the last characters; with it, those from that offset, up to the most that a result has. `next` is where to go on; `skipped`
-   * counts characters no longer kept.
+   * `api.processOutput({id, from})`: without `from`, the last characters; with it, those from that offset, up to the most that a result has. `next` is where to
+   * go on; `skipped` counts characters no longer kept.
    */
   processOutput(id: string, from: number | null = null): string {
     const st = this.#find(id), b = st.process, max = this.#o.runner.outputChars, start = from ?? Math.max(b.first, b.total - max);
@@ -527,21 +562,24 @@ export class BuildOperations {
   // ---- Results ----
 
   /**
-   * The result `api.tool` returns (spec 060): with a `hint` when the run failed and its output looks like a refused write or names a hidden file. The hint says where the tool may write,
-   * so the model tells the user instead of guessing.
+   * The result `api.tool` returns (spec 060): with a `hint` when the run failed and its output looks like a refused write or names a hidden file. The hint says
+   * where the tool may write, so the model tells the user instead of guessing.
    */
   async toJson(tool: string, r: ProcessResult): Promise<string> {
     const hint = await this.hint(tool, r, this.#o.runner.sandbox.mechanism);
     return write({ exitCode: r.exitCode, output: r.output, truncated: r.truncated, timedOut: r.timedOut, durationMs: r.durationMs, hint: hint ?? undefined });
   }
-  /** The hint for a failed run, or null: a hidden file's, else a refused write's; then, on macOS, the keychain's when the output mentions it (spec 184), after the other. */
+  /**
+   * The hint for a failed run, or null: a hidden file's, else a refused write's; then, on macOS, the keychain's when the output mentions it (spec 184), after
+   * the other.
+   */
   async hint(tool: string, r: ProcessResult, m: Mechanism): Promise<string | null> {
     if (r.exitCode === 0) return null;
     return [await this.#readHint(tool, r) ?? this.#writeHint(tool, r), unlistedHint(tool, r), keychainHint(tool, r, m)].filter(h => h !== null).join(" ") || null;
   }
   /**
-   * Spec 177: a failed run whose output names a path the OS sandbox hid from it, home or workspace, gets a hint naming the file and the `reads` entry that gives it back. Only the
-   * user adds that entry.
+   * Spec 177: a failed run whose output names a path the OS sandbox hid from it, home or workspace, gets a hint naming the file and the `reads` entry that
+   * gives it back. Only the user adds that entry.
    */
   async #readHint(tool: string, r: ProcessResult): Promise<string | null> {
     const d = this.definition(tool), out = r.output, home = this.#o.home, turn = pacer();
@@ -570,14 +608,17 @@ export class BuildOperations {
   // ---- Questions and lists ----
 
   /**
-   * The detail for permission prompts and saved rules: the tool, where its definition came from and the operation, keyed with the resolved executable so "always" doesn't carry over
-   * to another program.
+   * The detail for permission prompts and saved rules: the tool, where its definition came from and the operation, keyed with the resolved executable so
+   * "always" doesn't carry over to another program.
    */
   detail(tool: string, req: Fields): Fields {
     const d = this.definition(tool), o = op(d, req), dir = this.dir(d, req), { path } = this.executable(d, dir);
     return { tool, source: d.source, executable: path, op: `${tool} ${o} (${path})`, ...dir === this.#root ? {} : { folder: this.#o.workspace.relative(dir) } };
   }
-  /** What the approval question shows (spec 023): the operation and the fields that change it, such as `maven package · skipTests, profiles dev`; a project's tool says so. */
+  /**
+   * What the approval question shows (spec 023): the operation and the fields that change it, such as `maven package · skipTests, profiles dev`; a project's
+   * tool says so.
+   */
   summary(tool: string, req: Fields): string {
     const d = this.definition(tool), o = op(d, req), shown = new Set<string>(), dir = this.dir(d, req);
     let s = `${tool} ${o}`;
@@ -588,7 +629,7 @@ export class BuildOperations {
       s += " " + filled(x, f => isGiven(req[f]) ? expand(d.fields.get(f)!, req[f])?.[0] ?? "" : "");
       inside.forEach(f => shown.add(f));
     }
-    const parts = fieldsOf(d, o).filter(f => isGiven(req[f]) && !shown.has(f)).map(f => req[f] === true ? f : `${f} ${typeof req[f] === "object" ? "" : String(req[f])}`);
+    const parts = fieldsOf(d, o).filter(f => isGiven(req[f]) && !shown.has(f)).map(f => req[f] === true ? f : `${f} ${shownText(req[f])}`);
     if (parts.length > 0) s += " · " + parts.join(", ");
     if (dir !== this.#root) s += ` · in ${this.#o.workspace.relative(dir)}/`;
     return d.source === "project" ? s + " (the project's tool)" : s;
@@ -607,8 +648,8 @@ export class BuildOperations {
 }
 
 /**
- * D-227: what in this run a trusted project's tool file or the model chose, which brings no folder into a Linux child's root. A project's file: its fixed arguments and its
- * environment (not the host's PATH, JAVA_HOME or the proxy's values). Any file: the arguments the model's field values made.
+ * D-227: what in this run a trusted project's tool file or the model chose, which brings no folder into a Linux child's root. A project's file: its fixed
+ * arguments and its environment (not the host's PATH, JAVA_HOME or the proxy's values). Any file: the arguments the model's field values made.
  */
 const confined = (d: ToolDefinition, argv: readonly string[], fromModel: readonly string[], settings: string | null): Confined =>
   d.source === "user" ? { args: fromModel, env: [] } : { args: [...fromModel, ...argv.filter(a => a !== settings)], env: [...d.env.keys(), ...d.offlineEnv.keys()] };

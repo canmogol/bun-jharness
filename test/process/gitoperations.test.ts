@@ -25,7 +25,8 @@ beforeEach(async () => {
   git = await gitIn(ws, { events });
 });
 const read = (p: string): string => readFileSync(`${ws}/${p}`, "utf8");
-const result = (exitCode: number, full: string): ProcessResult => ({ exitCode, output: full, full, truncated: false, fullTruncated: false, timedOut: false, durationMs: 1, unlisted: [] });
+const result = (exitCode: number, full: string): ProcessResult =>
+  ({ exitCode, output: full, full, truncated: false, fullTruncated: false, timedOut: false, durationMs: 1, unlisted: [] });
 const executable = (path: string, body: string): string => { chmodSync(file(path, `#!/bin/sh\n${body}\n`), 0o700); return path; };
 
 describe("GitOperationsTest", () => {
@@ -66,8 +67,10 @@ describe("GitOperationsTest", () => {
   });
 
   test("rejectsUnknownOpsFieldsAndUnsafeArguments", () => {
-    for (const bad of [{ op: "push", ref: "+main" }, { op: "merge" }, { op: "clone" }, {}, { op: "status", args: ["-c"] }, { op: "diff", rev: "--output=/tmp/x" }, { op: "show" },
-      { op: "log", rev: "-p" }, { op: "add" }, { op: "add", paths: [] }, { op: "commit" }, { op: "commit", message: "  " }, { op: "diff", staged: "yes" }, { op: "log", max: 0 }])
+    for (const bad of [{ op: "push", ref: "+main" }, { op: "merge" }, { op: "clone" }, {}, { op: "status", args: ["-c"] },
+      { op: "diff", rev: "--output=/tmp/x" }, { op: "show" },
+      { op: "log", rev: "-p" }, { op: "add" }, { op: "add", paths: [] }, { op: "commit" }, { op: "commit", message: "  " }, { op: "diff", staged: "yes" },
+        { op: "log", max: 0 }])
       expect(() => git.args(bad), JSON.stringify(bad)).toThrow(OperationException);
     for (const path of ["../x", "/etc/passwd"]) expect(() => git.args({ op: "add", paths: [path] })).toThrow(PathError);
   });
@@ -95,8 +98,10 @@ describe("GitOperationsTest", () => {
     expect((await git.run({ op: "switch", branch: "nowhere" })).exitCode).not.toBe(0); // a missing branch without create
     expect(await git.summary({ op: "switch", branch: "x", create: true })).toBe("git switch -c x");
     expect(kind({ op: "switch", branch: "x" })).toBe("git-write");
-    for (const bad of ["-x", "--orphan", "a..b", "x.lock", "a:b", "+x", "x/", "a@{1}", "a b", "", "x."]) expect(() => git.args({ op: "switch", branch: bad }), bad).toThrow(OperationException);
-    for (const bad of [{}, { branch: "x", create: "yes" }, { branch: "x", start: "HEAD" }]) expect(() => git.args({ op: "switch", ...bad })).toThrow(OperationException);
+    for (const bad of ["-x", "--orphan", "a..b", "x.lock", "a:b", "+x", "x/", "a@{1}", "a b", "", "x."]) expect(() => git.args({ op: "switch", branch: bad }),
+      bad).toThrow(OperationException);
+    for (const bad of [{}, { branch: "x", create: "yes" }, { branch: "x", start: "HEAD" }]) expect(() =>
+      git.args({ op: "switch", ...bad })).toThrow(OperationException);
   });
 
   // Spec 114, AC-02 to AC-04: a pull request's repository comes from the push URL, its head from the current branch.
@@ -115,7 +120,8 @@ describe("GitOperationsTest", () => {
     expect(await no(gh)).toContain("https://github.com/OWNER/REPO");
     sh(ws, "remote", "set-url", "origin", "https://github.com/canmogol/menu.stream.git");
     const p = await gh.pullRequest(pr);
-    expect(p).toEqual({ title: "Move the docs", body: "Why", base: "main", head: "docs-move", draft: false, forge: GITHUB, repo: { host: "github.com", path: ["canmogol", "menu.stream"] } });
+    expect(p).toEqual({ title: "Move the docs", body: "Why", base: "main", head: "docs-move", draft: false, forge: GITHUB,
+      repo: { host: "github.com", path: ["canmogol", "menu.stream"] } });
     expect(await gh.summary(pr)).toBe("GitHub pull request on canmogol/menu.stream: docs-move → main: Move the docs");
     expect(gh.token(p.repo)).toBe("tok-123");
     // Spec 134: no token for the repository: the message names its keys, the secret, the permissions and the restart.
@@ -123,7 +129,8 @@ describe("GitOperationsTest", () => {
     expect(missing).toContain("\"github.com/canmogol/menu.stream\": \"GITHUB_TOKEN\"");
     expect(unmappedGithubTarget(missing)).toBe("github.com/canmogol/menu.stream");
     expect((await gh.pullRequest({ op: "pr", title: "T", base: "main", head: "other", draft: true })).head).toBe("other");
-    for (const bad of [{ title: undefined }, { title: " " }, { base: undefined }, { base: "-main" }, { base: "docs-move" }, { title: "x".repeat(TITLE_MAX + 1) }, { repo: "other/repo" }]) await no(gh, bad);
+    for (const bad of [{ title: undefined }, { title: " " }, { base: undefined }, { base: "-main" }, { base: "docs-move" },
+      { title: "x".repeat(TITLE_MAX + 1) }, { repo: "other/repo" }]) await no(gh, bad);
     expect(await refusal(gh, pr)).toContain("not git"); // pr never runs git
     expect(await no(await gitIn(ws, { offline: true, sandbox }))).toContain("offline");
     sh(ws, "remote", "set-url", "origin", "https://github.com/a/b/c.git");
@@ -134,7 +141,8 @@ describe("GitOperationsTest", () => {
   test("pullRequestsUseTheirRepositorysToken", async () => {
     commitFile(ws, "A.java");
     sh(ws, "switch", "-q", "-c", "work");
-    const g = await gitIn(ws, { tokens: { "github.com/a/x": "tok-ax", "github.com/b": "tok-b" }, secretNames: { "github.com/a/x": "AX_TOKEN" } }), pr = { op: "pr", title: "T", base: "main" };
+    const g = await gitIn(ws, { tokens: { "github.com/a/x": "tok-ax", "github.com/b": "tok-b" }, secretNames: { "github.com/a/x": "AX_TOKEN" } }),
+      pr = { op: "pr", title: "T", base: "main" };
     const token = async (more = {}): Promise<string | null> => g.token((await g.pullRequest({ ...pr, ...more })).repo);
     sh(ws, "remote", "add", "origin", "https://github.com/a/x.git");
     expect(await token()).toBe("tok-ax");
@@ -243,7 +251,8 @@ describe("CommandExecutionTest", () => {
   });
 
   test("hardeningPrefixHasTheNewFlags", () => {
-    for (const flag of ["commit.gpgSign=false", "tag.gpgSign=false", "log.showSignature=false", "core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.ext.allow=never", "--literal-pathspecs"])
+    for (const flag of ["commit.gpgSign=false", "tag.gpgSign=false", "log.showSignature=false", "core.hooksPath=/dev/null", "core.fsmonitor=false",
+      "protocol.ext.allow=never", "--literal-pathspecs"])
       expect(HARDENING).toContain(flag);
   });
 
@@ -258,7 +267,8 @@ describe("CommandExecutionTest", () => {
   });
 });
 
-const HOSTS = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea", "bitbucket.acme.corp": "bitbucket-datacenter", "bb.acme.corp": "bitbucket-datacenter" };
+const HOSTS = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea", "bitbucket.acme.corp": "bitbucket-datacenter",
+  "bb.acme.corp": "bitbucket-datacenter" };
 const PR = { op: "pr", title: "Move the docs", base: "main" }, DRAFT = { ...PR, draft: true };
 /** A branch `work` with a remote. */
 function onWork(url: string): void {
@@ -267,7 +277,8 @@ function onWork(url: string): void {
   sh(ws, "remote", "add", "origin", url);
 }
 const remote = (url: string): string => sh(ws, "remote", "set-url", "origin", url);
-const withTokens = (tokens: Record<string, string>, hosts: Record<string, string> = HOSTS, more: Setup = {}): Promise<GitOperations> => gitIn(ws, { tokens, forges: forges(hosts), ...more });
+const withTokens = (tokens: Record<string, string>, hosts: Record<string, string> = HOSTS, more: Setup = {}): Promise<GitOperations> =>
+  gitIn(ws, { tokens, forges: forges(hosts), ...more });
 const refusedPull = async (g: GitOperations, req = PR): Promise<string> => {
   const e = await failure(() => g.pullRequest(req));
   expect(e).toBeInstanceOf(OperationException);
@@ -302,7 +313,8 @@ describe("GitPullReadsTest", () => {
   });
 
   test("fieldsAreChecked", async () => {
-    for (const bad of [{ op: "prList", max: 0 }, { op: "prList", max: 51 }, { op: "prList", max: "5" }, { op: "prList", max: 2.5 }, { op: "prList", state: "closed" }, { op: "prView" },
+    for (const bad of [{ op: "prList", max: 0 }, { op: "prList", max: 51 }, { op: "prList", max: "5" }, { op: "prList", max: 2.5 },
+      { op: "prList", state: "closed" }, { op: "prView" },
       { op: "prView", number: 0 }, { op: "prView", number: "7" }, { op: "prView", number: 3, title: "x" }, { op: "prList", remote: "-x" }])
       expect(await failure(() => git.pullTarget(bad)), JSON.stringify(bad)).toBeInstanceOf(OperationException);
   });
@@ -335,7 +347,8 @@ describe("GitPullRequestHostsTest", () => {
     }
     remote("git@git.acme.corp:platform/api.git");
     expect(g.token((await g.pullRequest(DRAFT)).repo)).toBe("tok-acme");
-    expect(await g.summary(DRAFT)).toBe("GitLab merge request on git.acme.corp/platform/api: work → main (draft): Move the docs"); // a self-hosted host is named
+    expect(await g.summary(DRAFT)).toBe("GitLab merge request on git.acme.corp/platform/api: work → main (draft): Move the docs");
+    // a self-hosted host is named
   });
 
   test("gitHubEnterpriseServer", async () => {
@@ -346,7 +359,8 @@ describe("GitPullRequestHostsTest", () => {
     expect(await g.summary(PR)).toBe("GitHub pull request on ghe.acme.corp/o/r: work → main: Move the docs");
     remote("git@github.com:a/b.git");
     const ssh = await g.pullRequest(PR);
-    expect(ssh).toEqual({ title: "Move the docs", body: null, base: "main", head: "work", draft: false, forge: GITHUB, repo: { host: "github.com", path: ["a", "b"] } });
+    expect(ssh).toEqual({ title: "Move the docs", body: null, base: "main", head: "work", draft: false, forge: GITHUB,
+      repo: { host: "github.com", path: ["a", "b"] } });
     expect(g.token(ssh.repo)).toBe("tok-gh");
     expect(await g.summary(PR)).toBe("GitHub pull request on a/b: work → main: Move the docs");
   });
@@ -419,7 +433,8 @@ describe("GitBitbucketTest", () => {
 
   test("bitbucketDataCenter", async () => {
     const g = await withTokens({ "bitbucket.acme.corp/plat/api": "tok-repo", "bitbucket.acme.corp": "tok-host" });
-    for (const url of ["https://bitbucket.acme.corp/scm/PLAT/api.git", "ssh://git@bitbucket.acme.corp:7999/PLAT/api.git", "git@bitbucket.acme.corp:PLAT/api.git"]) {
+    for (const url of ["https://bitbucket.acme.corp/scm/PLAT/api.git", "ssh://git@bitbucket.acme.corp:7999/PLAT/api.git",
+      "git@bitbucket.acme.corp:PLAT/api.git"]) {
       remote(url);
       const { forge, repo } = await g.pullRequest(PR);
       expect([forge, repo.path, g.token(repo)], url).toEqual([DATA_CENTER, ["PLAT", "api"], "tok-repo"]); // never scm
@@ -436,8 +451,10 @@ describe("GitBitbucketTest", () => {
 
   // AC-07: git over https gets the token with the header its host takes, keyed like the host's pull requests.
   test("gitSendsTheHostsHeader", async () => {
-    const g = await withTokens({ "bitbucket.org": "tok-cloud", "bitbucket.acme.corp/plat/api": "tok-dc", "github.com": "tok-gh" }), dc = "https://bitbucket.acme.corp/scm/PLAT/api.git";
-    for (const [url, value] of [["https://bitbucket.org/acme/menu.git", basic("x-token-auth", "tok-cloud")], [dc, "Bearer tok-dc"], ["https://github.com/a/b.git", basic("x-access-token", "tok-gh")]] as const)
+    const g = await withTokens({ "bitbucket.org": "tok-cloud", "bitbucket.acme.corp/plat/api": "tok-dc", "github.com": "tok-gh" }),
+      dc = "https://bitbucket.acme.corp/scm/PLAT/api.git";
+    for (const [url, value] of [["https://bitbucket.org/acme/menu.git", basic("x-token-auth", "tok-cloud")], [dc, "Bearer tok-dc"],
+      ["https://github.com/a/b.git", basic("x-access-token", "tok-gh")]] as const)
       expect(headers(g, url)).toEqual([[`http.${url}.extraHeader`, "Authorization: " + value]]);
     expect(headers(g, "https://bitbucket.acme.corp/scm/PLAT/web.git")).toEqual([]);
     expect(g.networkConfig(route, dc).slice(0, 2)).toEqual([["http.proxy", "http://u:p@127.0.0.1:3128"], ["http.proxyAuthMethod", "basic"]]);
@@ -466,7 +483,8 @@ describe("GitBitbucketTest", () => {
   // Spec 134's rule holds on every adapter's host; only Data Center's leading ~USER owner is read further.
   test("pathsThatArentPlainMatchHostKeysOnly", async () => {
     const g = await withTokens({ "github.com/acme": "tok-acme", "gitlab.com/group": "tok-group" }), long = "a".repeat(101);
-    for (const url of ["https://github.com//acme/x.git", "https://ghe.acme.corp//acme/x.git", "https://code.acme.corp//acme/x.git", "https://codeberg.org//acme/x.git", "https://gitlab.com//group/sub/proj.git",
+    for (const url of ["https://github.com//acme/x.git", "https://ghe.acme.corp//acme/x.git", "https://code.acme.corp//acme/x.git",
+      "https://codeberg.org//acme/x.git", "https://gitlab.com//group/sub/proj.git",
       "https://bitbucket.org//acme/x.git", "https://gitlab.com/group/" + long, `https://gitlab.com/${long}/p`, "https://bitbucket.org/acme/" + long, "https://code.acme.corp/acme/" + long,
       "https://bitbucket.acme.corp//scm/~jane/notes.git", "https://bitbucket.acme.corp/scm/~jane/" + long]) {
       expect(g.gitTarget(url), url).toEqual(targetOf(url));

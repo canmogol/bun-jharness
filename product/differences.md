@@ -42,3 +42,16 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
 | Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |
 | A glob with an emoji in a range, such as `[😀-😂]` | Refused as an invalid range | Works | Java reads it as two halves |
+| Tool files: a `pattern` with a back-reference, a possessive repeat (`a++`), an atomic group, looking back, a class in a class or `&&`, `\R \X \N \G \b{g}`, the flags m, d, x, c and U, a `\p{...}` Java alone has, or more than 2,000 steps when written out | Works | The tool isn't loaded, and the message names the part | Patterns come from projects nobody has vouched for and the host has one thread, so they are matched in linear time by code of our own; none of the shipped files uses these |
+| Tool files: a counted group that may be empty, such as `(a?){2,3}b` | `java.util.regex` misses some matches | Matches | A mistake of Java's; the pattern means the same otherwise |
+| Search without `rg`: the same patterns | Work | Refused with a message that names the part (`rg` refuses most of them too); up to 10,000 steps | The same |
+| Search without `rg`: `**` in a glob, and a name with a line break | Doesn't match past it | Does, as `rg` and the deny list do | One reading of globs |
+| Search without `rg`: a file replaced by a link, a pipe or a device since it was listed | Read, or waited for | Named in `unsearched` | Security, and one thread |
+| Git: a path or clone folder with `\` in it | Shown and passed with `/` | Kept | Java's code for Windows; on Linux and macOS it names another file |
+| Git: Bitbucket's encoded credentials in git's output | Shown if git prints them | Hidden as the token is | Security |
+| `package.json` over 10 MB, a wrapper's properties over 1 MB | Read | Refused; the wrapper counts as not pinned | They are project files, read in one step |
+| `requirements.txt` and `.yarnrc.yml` that aren't valid UTF-8 | `Input length = 1` | "it isn't valid UTF-8" | It says what is wrong |
+| Tool files and requests: a path with invalid Unicode in `reads` | Accepted, never matches | Refused | As for file names |
+| A tool's `folder` with a NUL character | An internal error's text | A refusal that names the field | It is a wrong field |
+| Background processes: the limit | Two started at the same moment could both pass it | One that is starting counts | Calls overlap here in another way |
+| Local reviewer: the session ends during a review | Waits for the answer or the review's timeout | The review ends with "the session is closing" | Nothing would read the answer |
