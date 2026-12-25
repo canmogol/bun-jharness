@@ -12,6 +12,7 @@ import { deniedInWorkspace, hidden } from "../../src/process/hiding.ts";
 import { underAny } from "../../src/process/hostpaths.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, NO_GRANTS, policy, sessionPolicy } from "../../src/process/policy.ts";
+import { FILES, TABLE } from "../support/denytable.ts";
 import { cleanUp, dir, file, link, SecondPath } from "../support/help.ts";
 import { box, host, LINUX, MAC, output, policyOf, PYTHON, runner, sandbox, script, type Box } from "../support/sandbox.ts";
 import { TestProxy } from "../support/testproxy.ts";
@@ -278,26 +279,8 @@ done`), [], b.ws);
   });
 });
 
-// Everything that reads the deny list gives one answer (D-255), over one table of globs and files; the searches' and git's answers are
-// asked in their own tests.
+// Everything that reads the deny list gives one answer (D-255); the searches' and git's answers are asked in search.test.ts.
 describe("DenyListAgreementTest", () => {
-  const FILES = ["a/b/y", "a/vault/d/x", "a/vault/x", "a/vaults/x", "a/x", "b/a/vault/x", "b/vault/x", "b/x", "c/b/x/k", "top", "vault/x"];
-  /** Each glob and the files it denies. */
-  const TABLE = new Map<string, string[]>();
-  const put = (denied: string[], ...globs: string[]): void => globs.forEach(g => TABLE.set(g, denied));
-  const inA = ["a/vault/d/x", "a/vault/x"], any = [...inA, "b/a/vault/x", "b/vault/x", "vault/x"], underA = ["a/b/y", ...inA, "a/vaults/x", "a/x"];
-  put([...inA, "a/vaults/x"], "a/v*/");
-  put([...inA, "b/vault/x"], "*/vault", "{a,b}/vault", "{a,b}/vault/");
-  put(FILES, "**", "**/", "/**", "*/", "/*");
-  put(["vault/x"], "//vault");
-  put([...inA, "b/a/vault/x"], "a/vault/**/");
-  put(underA, "/a/*/");
-  put([], "", "/", "./", ".", "//", "../vault");
-  // Every mark before and after each kind of body: from the top, and at every level.
-  for (const [body, top, every] of [["vault", ["vault/x"], any], ["a/vault", inA, [...inA, "b/a/vault/x"]], ["a/*", underA, [...underA, "b/a/vault/x"]],
-    ["{a,b}/x", ["a/x", "b/x"], ["a/x", "b/x", "c/b/x/k"]]] as const)
-    for (const prefix of ["", "/", "./", "**/", "/**/", "./**/"]) for (const suffix of ["", "/", "/**"])
-      put([...prefix.includes("**") || prefix === "" && (body === "vault" || suffix === "/**") ? every : top], prefix + body + suffix);
   beforeEach(() => { for (const f of FILES) file(`${b.ws}/${f}`, "TEXT\n"); });
 
   test("callsByNameAndResults", () => {

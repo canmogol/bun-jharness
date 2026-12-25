@@ -420,24 +420,38 @@ class Rules {
 const PAUSE = 100_000;
 
 /** Whether `c` at `i` of a text ends its last line, or the text is at its end there. */
-function isLast(text: readonly number[], i: number): boolean {
+function isLast(text: Text, i: number): boolean {
   const left = text.length - i;
   if (left === 0) return true;
   if (left === 1) return LINE_END(text[i]!) && !(text[i] === 10 && text[i - 1] === 13);
   return left === 2 && text[i] === 13 && text[i + 1] === 10;
 }
 /** Which characters are part of a word: Java's \w, and a mark over a letter or digit. */
-function words(text: readonly number[]): Uint8Array {
+/** A text's code points. */
+type Text = Uint32Array;
+function* codes(s: string): Generator<void, Text> {
+  const out = new Uint32Array(s.length);
+  let n = 0;
+  for (let i = 0; i < s.length; n++) {
+    const c = s.codePointAt(i)!;
+    out[n] = c;
+    i += c > 0xffff ? 2 : 1;
+    if (n % PAUSE === PAUSE - 1) yield;
+  }
+  return out.subarray(0, n);
+}
+function* words(text: Text): Generator<void, Uint8Array> {
   const out = new Uint8Array(text.length);
   let letter = false;
-  text.forEach((c, i) => {
-    const s = String.fromCodePoint(c), mark = c > 127 && /^\p{Mn}$/u.test(s);
+  for (let i = 0; i < text.length; i++) {
+    if (i % PAUSE === PAUSE - 1) yield;
+    const c = text[i]!, s = String.fromCodePoint(c), mark = c > 127 && /^\p{Mn}$/u.test(s);
     if (!mark) letter = WORD(c) && c !== 0x5f || c > 127 && /^[\p{L}\p{Nd}]$/u.test(s);
     out[i] = WORD(c) || mark && letter ? 1 : 0;
-  });
+  }
   return out;
 }
-function holds(spot: Spot, text: readonly number[], i: number, word: Uint8Array): boolean {
+function holds(spot: Spot, text: Text, i: number, word: Uint8Array): boolean {
   switch (spot) {
     case "begin": return i === 0;
     case "end": return i === text.length;
@@ -452,7 +466,7 @@ function holds(spot: Spot, text: readonly number[], i: number, word: Uint8Array)
  * @param everywhere whether a match may start at any place; else only where the text does
  * @param each gets each place where a match may end, and says whether that is enough
  */
-function* follow(p: Program, text: readonly number[], word: Uint8Array, tables: readonly (Uint8Array | null)[], everywhere: boolean, each: (at: number) => boolean): Generator<void, void> {
+function* follow(p: Program, text: Text, word: Uint8Array, tables: readonly (Uint8Array | null)[], everywhere: boolean, each: (at: number) => boolean): Generator<void, void> {
   const { takes, to, or, runs, rules: { sets, checks }, backwards } = p, seen = new Float64Array(takes.length).fill(-1), said = new Int8Array(sets.length), n = text.length;
   const inRun = new Map(Array.from(runs, ([s, r]) => [s, new Run(r.min, r.max)])), open: number[] = [];
   let now: number[] = [], next: number[] = [], work = 0, ended = false;
@@ -545,7 +559,7 @@ export class JavaPattern {
   readonly #rules: Rules;
   readonly #program: Program;
   /** The text it is, when it is nothing else. */
-  readonly #literal: string | null;
+  readonly literal: string | null;
   readonly #asksWords: boolean;
 
   /** Throws a PatternError or Unsupported. */
@@ -555,11 +569,11 @@ export class JavaPattern {
     this.#program = new Program(this.#rules, n, false);
     this.#asksWords = this.#rules.checks.some(c => "spot" in c && (c.spot === "word" || c.spot === "inner"));
     const parts = n.kind === "all" ? n.parts : [n], text = parts.map(p => p.kind === "chars" ? p.literal : null);
-    this.#literal = text.includes(null) || !text.join("").isWellFormed() ? null : text.join("");
+    this.literal = text.includes(null) || !text.join("").isWellFormed() ? null : text.join("");
   }
 
   /** Where each part that looks ahead holds, the inner ones first. */
-  *#tables(text: readonly number[], word: Uint8Array): Generator<void, (Uint8Array | null)[]> {
+  *#tables(text: Text, word: Uint8Array): Generator<void, (Uint8Array | null)[]> {
     const tables: (Uint8Array | null)[] = [];
     for (const [i, c] of this.#rules.checks.entries()) {
       if ("spot" in c) continue;
@@ -569,8 +583,8 @@ export class JavaPattern {
     return tables;
   }
   *#asks(s: string, find: boolean): Generator<void, boolean> {
-    if (this.#literal !== null) return find ? s.includes(this.#literal) : s === this.#literal;
-    const text = Array.from(s, code), word = this.#asksWords ? words(text) : new Uint8Array(), tables = yield* this.#tables(text, word);
+    if (this.literal !== null) return find ? s.includes(this.literal) : s === this.literal;
+    const text = yield* codes(s), word = this.#asksWords ? yield* words(text) : new Uint8Array(), tables = yield* this.#tables(text, word);
     let found = false;
     yield* follow(this.#program, text, word, tables, find, at => found ||= find || at === text.length);
     return found;
