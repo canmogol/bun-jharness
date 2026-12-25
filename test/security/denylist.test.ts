@@ -381,6 +381,10 @@ describe("the globs' own matcher", () => {
     const text = cased.join(""), forms = Map.groupBy(cased, canonical);
     for (const c of cased) expect(text.match(new RegExp(`\\u{${c.codePointAt(0)!.toString(16)}}`, "giu"))!.join(""), c).toBe(forms.get(canonical(c))!.join(""));
   }, 30_000);
+  test("a folded form that is no glob adds nothing, not even its first part", () => {
+    const d = withCase(["\\/**\uf000"], true);
+    for (const p of ["/target", "\ufeff/target"]) open(d, p);
+  });
   test("reads runs, classes and groups", () => {
     for (const [g, yes, no] of [
       ["a**b*c", ["abc", "a/b/bxc"], ["a/b/c/", "ab/c", "xabc"]], ["{*.pem,,a/**}x", ["x", "k.pemx", "a/x", "a/b/x"], ["pemx", "k/.pemx", "ax"]],

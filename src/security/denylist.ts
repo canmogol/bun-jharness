@@ -116,12 +116,11 @@ export class DenyList {
   #compile(g: string): void {
     const pattern = (ps: readonly Part[]): Pattern => new Pattern(ps, this.#ignoreCase), re = (x: string): Pattern => pattern(parts(x));
     const m = re(g), meaning = meaningOf(g), read = this.#reading === "denied" && meaning.name !== "";
+    // A folder glob also applies below nested folders, e.g. sub/.git/config. All are made before one is added: a glob that fails
+    // here adds nothing.
+    const more = g.endsWith("/**") ? [g.slice(0, -3), "**/" + g, "**/" + g.slice(0, -3)].map(re) : [];
     if (!g.includes("/")) this.#byName.push(m);
-    else if (!read || !says(meaning, g)) {
-      this.#byPath.push(m);
-      // A folder glob also applies below nested folders, e.g. sub/.git/config.
-      if (g.endsWith("/**")) this.#byPath.push(re(g.slice(0, -3)), re("**/" + g), re("**/" + g.slice(0, -3)));
-    }
+    else if (!read || !says(meaning, g)) this.#byPath.push(m, ...more);
     if (!read) return;
     // What it means, on top of what it matches as written; the contents of what it names go with it.
     if (meaning.everyLevel && !meaning.name.includes("/")) {
