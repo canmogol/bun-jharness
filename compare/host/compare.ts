@@ -61,6 +61,10 @@ await times("big", 8, async i => {
   const n = 4990 + g.below(20), kinds = g.of([2, 3, 40, 1e9]), text = (): string => some(3, n => "head " + n).join("\n") + "\n" + Array.from({ length: n }, () => "l" + g.below(kinds)).join("\n") + "\ntail\n";
   const before = text(), after = i % 4 === 3 ? before.replaceAll("l1", "k1") : text();
   await ask({ kind: "diff", path: "f", before, after }, () => atOnce(unifying("f", before, after)));
+  // Exactly as many changed lines as the limit, one fewer or one more, with lines both sides share among them.
+  const side = (name: string, count: number): string => Array.from({ length: count }, (_, n) => (n % 500 === 250 ? "both " + n : name + n) + "\n").join("");
+  const a = side("a", 5000), b = side("b", 4999 + i % 3);
+  await ask({ kind: "diff", path: "f", before: a, after: b }, () => atOnce(unifying("f", a, b)));
 });
 
 // --- reads
@@ -131,7 +135,7 @@ if (only === "" || only === "charset") {
 
 const docLines = declaration.split("\n"), words = [...new Set(declaration.match(/\w+/g))];
 await times("docs", 1500, async i => {
-  const source = i % 3 === 0 ? null : some(60, () => g.of(["type A = B;", "interface B {", "}", "  a: C;", "/** x */", "/** @help x */", "/** @help", " * A B", " */", "", "declare const api: {", "};", "  /** m */", "  m(a: A): B;", "  n(", "    b: B): A;", "type C =", "  | 1;", g.of(docLines)])).join("\n");
+  const source = i % 3 === 0 ? null : some(60, () => g.of(["type A = B;", "interface B {", "}", "  a: C;", "/** x */", "/** x */ y", "/** @help x */", "/** @help", " * A B", " */", "", "declare const api: {", "};", "  /** m */", "  m(a: A): B;", "  n(", "    b: B): A;", "type C =", "  | 1;", g.of(docLines)])).join("\n");
   const docs = source === null ? shipped() : new ApiDocs(source), what = g.of(["help", "help", "help", "help", "lists", "prompt"]);
   const word = g.below(4) === 0 ? g.of(["m", "n", "A", "B", "C", "", "jharness", "JHarness", " api.m() ", "nope", "\u2003A"]) : g.of(source === null ? words : ["m", "n", "A", "B", "C"]);
   const name = g.below(40) === 0 ? null : g.of(["", "api."]) + word + g.of(["", "()"]), guide = g.below(2) === 0 ? null : "the guide";
@@ -153,6 +157,8 @@ function ops(): Json[][] {
   const agent = (): Json[][] => {
     const f = file(), t = turn(), between = (): Json[][] => g.below(10) === 0 ? [user()] : [];
     const change: Json[] = g.below(4) === 0 ? ["delete", f, true] : ["save", f, words2(), perms()];
+    // Git, which may leave the file as it was.
+    if (g.below(8) === 0) return [["before", t, f, false], ["changedSince", t, f], ...g.below(2) === 0 ? [change] : [], ["after", t, f], ["changedSince", t, f], ["forgetUnchanged", t, f]];
     return [["before", t, f, g.below(12) === 0], ...between(), change, ...between(), ...g.below(12) === 0 ? [] : [["after", t, f]]];
   };
   for (let n = 5 + g.below(20); n > 0; n--) {

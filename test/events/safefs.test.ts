@@ -9,6 +9,8 @@ import { swapper } from "../support/swapper.ts";
 import { until } from "../support/until.ts";
 
 afterEach(cleanUp);
+/** Who may read and write everything. */
+const ROOT = process.getuid!() === 0;
 const key = (d: Folder, name: string): string | null => { try { return d.attributes(name).key; } catch { return null; } };
 /** Opens `name` as the file it is now, as a caller does that has looked at it. */
 const read = (d: Folder, name: string): OpenFile => d.forReading(name, key(d, name));
@@ -132,7 +134,7 @@ describe("NonBlockingFolderTest", () => {
     expect(thrown(() => d.attributes("none")).message).toBe("none");
   });
 
-  test.skipIf(process.getuid!() === 0)("permissionDeniedIsAccessDenied", () => {
+  test.skipIf(ROOT)("permissionDeniedIsAccessDenied", () => {
     const top = temp();
     chmodSync(file(join(top, "closed.txt")), 0);
     chmodSync(dir(top, "closed"), 0);

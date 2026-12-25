@@ -1,5 +1,5 @@
 // Spec 065: builds docs/api.md from api.d.ts, the file the model gets, so the reference can't drift from it. ApiReferenceTest compares
-// the two. To write the file: bun test/support/apireference.ts
+// the two. To write the file: scripts/api-reference.sh
 import { declaration } from "../../src/host/apidocs.ts";
 
 /** The place the original has it, which the document names. */

@@ -58,7 +58,7 @@ function charset(name: string): Charset {
 export function describe(o: Fields): string {
   if (byLines(o)) {
     const from = number(o, "fromLine", 1);
-    return has(o, "lines") ? ` (lines ${from} to ${from + number(o, "lines", 0) - 1})` : ` (from line ${from})`;
+    return has(o, "lines") ? ` (lines ${from} to ${BigInt(from) + BigInt(number(o, "lines", 0)) - 1n})` : ` (from line ${from})`;
   }
   if (byBytes(o)) return ` (bytes from ${number(o, "offset", 0)}, up to ${number(o, "length", MAX)})`;
   return has(o, "encoding") ? ` (${o["encoding"] as string})` : "";

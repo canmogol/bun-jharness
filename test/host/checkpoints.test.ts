@@ -400,6 +400,14 @@ describe("Checkpoints", () => {
     expect(everything).not.toMatch(/\.env|key\.pem|SECRET/);
     expect(text(at("build/key.pem"))).toBe("SECRET");
   });
+  // As in the original, whose diff ends in an error there.
+  test("the diff of a turn that changed a file that wasn't text says so", async () => {
+    writeFileSync(at("b"), Buffer.from([0xff, 0]));
+    await agentWrites(1, "b", "x");
+    await expect(cp.diff(1)).rejects.toThrow("b: it isn't valid UTF-8");
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([...readFileSync(at("b"))]).toEqual([0xff, 0]);
+  });
   // Spec 227: the agent's change of the bits is taken back; the user's stays.
   test("permission bits come back, but for the user's own", async () => {
     chmodSync(put("private", "k"), 0o600);

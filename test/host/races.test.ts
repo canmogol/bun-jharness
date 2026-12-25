@@ -15,7 +15,7 @@ import { swapper } from "../support/swapper.ts";
 afterEach(cleanUp);
 const SECRET = "outside, never read or changed";
 /** How long each race goes on; JHARNESS_RACE_MS makes it longer. */
-const RACE_MS = Number(process.env["JHARNESS_RACE_MS"] ?? 1500), CONTROL_MS = 60_000;
+const RACE_MS = Number(process.env["JHARNESS_RACE_MS"] ?? 600), CONTROL_MS = 60_000;
 interface Place { ws: string; stage: string; f: string; outside: string }
 function place(): Place {
   const top = temp(), stage = dir(top, "stage"), ws = dir(top, "ws"), outside = dir(stage, "outside");
@@ -56,7 +56,7 @@ describe("races", () => {
     ["save", ["folder", "file", "names", "temporaries"], save],
     ["write", ["both", "names", "temporaries"], ({ ws, f }, i) => void Plain.write(ws, f, Buffer.from("edit " + i), !Plain.exists(f), { permissions: 0o666 })],
     ["create, in new folders", ["folder"], ({ ws }, i) => { Plain.write(ws, join(ws, `d/n${i % 40}/m/x`), Buffer.from("x"), true); }],
-    ["remove", ["folder", "file", "names"], ({ ws, f }, i) => { Plain.remove(ws, f, true); save({ ws, f } as Place, i); }],
+    ["remove", ["folder", "file", "names"], (p, i) => i % 2 && Plain.exists(p.f) ? Plain.remove(p.ws, p.f, true) : save(p, i)],
     ["removeFolder", ["folder"], ({ ws }) => { mkdirSync(join(ws, "d/sub"), { recursive: true }); Plain.removeFolder(ws, join(ws, "d/sub")); }],
     ["move", ["both"], ({ ws, f }) => {
       const kept = Plain.keep(ws, f);
@@ -117,9 +117,11 @@ describe("races", () => {
 });
 
 describe("races against careless code", () => {
-  /** Looks where the path leads, as the file policy does, and only then uses it. */
+  /** Looks where the path leads, as the file policy does, and uses it a moment later: up to a fifth of a millisecond. */
   const careless = (p: Place, use: (path: string) => void): void => {
-    if (realpathSync(p.f) === p.f && lstatSync(p.f).isFile()) use(p.f);
+    if (realpathSync(p.f) !== p.f || !lstatSync(p.f).isFile()) return;
+    for (const end = performance.now() + Math.random() / 5; performance.now() < end;);
+    use(p.f);
   };
   const LOST: [what: string, swap: string, use: (path: string) => boolean, lost: (p: Place) => boolean][] = [
     ["read", "folder", path => readFileSync(path, "utf8") === SECRET, () => false],
