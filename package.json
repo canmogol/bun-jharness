@@ -1,11 +1,10 @@
 {
-  "name": "bun-jharness",
-  "version": "0.0.4-bun-spike",
+  "name": "jharness",
+  "version": "0.0.4",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "devDependencies": {
-    "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
-    "@types/bun": "1.5.0",
-    "quickjs-emscripten-core": "0.32.0"
+    "@types/bun": "1.5.0"
   }
 }

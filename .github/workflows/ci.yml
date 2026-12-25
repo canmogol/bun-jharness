@@ -1,0 +1,39 @@
+# Linux x86-64 for every pull request. ARM64 and macOS are run before a milestone (D-305), by hand from the Actions page.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      all: { description: "Also on Linux ARM64 and macOS", type: boolean, default: false }
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.all && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: bubblewrap, and user namespaces for it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -qq -y bubblewrap ripgrep > /dev/null
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - run: scripts/setup.sh --no-original
+      - run: . ./env.sh && bun check && ./build.sh
+      - run: . ./env.sh && bun test ./test
+      - name: Limits and escape attempts on the built engine
+        run: |
+          python3 test/engine/hostile.py --quick
+          [ "$RUNNER_OS" != Linux ] || python3 test/engine/hostile.py --quick --no-cgroup
