@@ -33,8 +33,8 @@ export const tempFolder = (): string => process.platform === "darwin" ? tmpdir()
 
 const REASONS: Record<string, string> = {
   EACCES: "Permission denied", EBADF: "Bad file descriptor", EDQUOT: "Disk quota exceeded", EEXIST: "File exists", EFBIG: "File too large", EIO: "Input/output error",
-  EISDIR: "Is a directory", ELOOP: "Too many levels of symbolic links", EMFILE: "Too many open files", ENAMETOOLONG: "File name too long",
-  ENOENT: "No such file or directory", ENOSPC: "No space left on device", ENOTDIR: "Not a directory", EPERM: "Operation not permitted", EROFS: "Read-only file system",
+  EILSEQ: "Illegal byte sequence", EISDIR: "Is a directory", ELOOP: "Too many levels of symbolic links", EMFILE: "Too many open files", ENAMETOOLONG: "File name too long",
+  ENOENT: "No such file or directory", ENOSPC: "No space left on device", ENOTDIR: "Not a directory", ENOTEMPTY: "Directory not empty", EPERM: "Operation not permitted", EROFS: "Read-only file system",
 };
 /** What went wrong with a file, in the system's words, as Java's messages have it. */
 export const reason = (e: unknown): string => REASONS[(e as NodeJS.ErrnoException | null)?.code ?? ""] ?? (e as Error).message;

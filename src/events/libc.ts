@@ -1,5 +1,5 @@
 // The host's calls into the C library that Bun has no function for.
-import { dlopen, FFIType, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
+import { dlopen, FFIType, ptr, read, toArrayBuffer, toBuffer, type Pointer } from "bun:ffi";
 
 let make: ((at: Int32Array) => number) | null = null;
 
@@ -50,3 +50,85 @@ export function clearStartBlock(): void {
   const argc = read.i32(got(c._NSGetArgc()), 0), argv = at(got(c._NSGetArgv()), 0);
   for (let i = 1; i < argc; i++) clear(at(argv, i));
 }
+
+/** What a call that takes a folder's descriptor and one name in it failed with: the errors callers tell apart, by number (sys/errno.h). */
+const ERRNO: Record<number, string> = {
+  1: "EPERM", 2: "ENOENT", 5: "EIO", 6: "ENXIO", 13: "EACCES", 17: "EEXIST", 18: "EXDEV", 20: "ENOTDIR", 21: "EISDIR", 23: "ENFILE", 24: "EMFILE", 28: "ENOSPC", 30: "EROFS",
+  62: "ELOOP", 63: "ENAMETOOLONG", 66: "ENOTEMPTY", 69: "EDQUOT", 92: "EILSEQ", 102: "EOPNOTSUPP",
+};
+const EINTR = 4, AT_SYMLINK_NOFOLLOW = 0x20, AT_REMOVEDIR = 0x80;
+/** `struct stat` of macOS on Apple silicon: 144 bytes, 64-bit inodes. */
+const STAT_BYTES = 144;
+/** `struct dirent` there: the name's length and where the name starts. */
+const NAMLEN = 18, NAME = 21;
+
+/** Opened when first asked for, so that other systems can load this file. */
+let mac: ReturnType<typeof openMac> | null = null;
+function openMac() {
+  const { symbols: c } = dlopen("/usr/lib/libSystem.B.dylib", {
+    // openat(int, const char *, int, ...): Apple's ABI passes what "..." takes on the stack, and the first eight arguments in
+    // registers. So five zeros nobody reads come before the mode.
+    openat: { args: ["i32", "ptr", "i32", "i32", "i32", "i32", "i32", "i32", "i64"], returns: "i32" },
+    fstatat: { args: ["i32", "ptr", "ptr", "i32"], returns: "i32" },
+    mkdirat: { args: ["i32", "ptr", "u16"], returns: "i32" },
+    renameat: { args: ["i32", "ptr", "i32", "ptr"], returns: "i32" },
+    unlinkat: { args: ["i32", "ptr", "i32"], returns: "i32" },
+    fdopendir: { args: ["i32"], returns: "ptr" },
+    readdir: { args: ["ptr"], returns: "ptr" },
+    closedir: { args: ["ptr"], returns: "i32" },
+    __error: { args: [], returns: "ptr" },
+  });
+  return { c, errno: c.__error()! };
+}
+/** A name as C has it. Kept by the caller until the call is over. */
+const cName = (name: string): Buffer => Buffer.from(name + "\0");
+/** Makes the call again while a signal cuts it off, and throws an error with its `code` when it fails. */
+function done(what: string, call: () => number): number {
+  for (;;) {
+    const got = call();
+    if (got >= 0) return got;
+    // A plain read of this thread's errno, right after the call: nothing else runs on the thread in between.
+    const n = read.i32(mac!.errno, 0);
+    if (n !== EINTR) throw Object.assign(new Error(`${what} failed (errno ${n})`), { code: ERRNO[n] ?? "E" + n, errno: n });
+  }
+}
+/**
+ * macOS: the calls that take an open folder and one name in it, which node:fs doesn't have and which no path replaces there: it
+ * has no /proc, and /dev/fd/N can't be gone through. (O_NOFOLLOW_ANY would do for opening, but not for renaming or removing.)
+ */
+export const macAt = {
+  open(dir: number, name: string, flags: number, mode = 0): number {
+    const { c } = mac ??= openMac(), n = cName(name);
+    return done("openat", () => c.openat(dir, ptr(n), flags, 0, 0, 0, 0, 0, BigInt(mode)));
+  },
+  /** What has the name, a link not followed: `st_dev`, `st_ino`, `st_mode`, `st_nlink` and `st_size`. */
+  stat(dir: number, name: string): { dev: bigint; ino: bigint; mode: number; nlink: number; size: number } {
+    const { c } = mac ??= openMac(), n = cName(name), b = Buffer.alloc(STAT_BYTES);
+    done("fstatat", () => c.fstatat(dir, ptr(n), ptr(b), AT_SYMLINK_NOFOLLOW));
+    return { dev: BigInt(b.readInt32LE(0)), mode: b.readUInt16LE(4), nlink: b.readUInt16LE(6), ino: b.readBigUInt64LE(8), size: Number(b.readBigInt64LE(96)) };
+  },
+  mkdir(dir: number, name: string, mode: number): void {
+    const { c } = mac ??= openMac(), n = cName(name);
+    done("mkdirat", () => c.mkdirat(dir, ptr(n), mode));
+  },
+  rename(dir: number, from: string, to: string): void {
+    const { c } = mac ??= openMac(), a = cName(from), b = cName(to);
+    done("renameat", () => c.renameat(dir, ptr(a), dir, ptr(b)));
+  },
+  remove(dir: number, name: string, folder: boolean): void {
+    const { c } = mac ??= openMac(), n = cName(name);
+    done("unlinkat", () => c.unlinkat(dir, ptr(n), folder ? AT_REMOVEDIR : 0));
+  },
+  /** The names in the folder `own` is open on, without "." and ".."; closes `own`, which shares its place in the list with no other. */
+  list(own: number): string[] {
+    const { c } = mac ??= openMac(), d = c.fdopendir(own), names: string[] = [];
+    if (d === null) throw Object.assign(new Error("fdopendir failed"), { code: "EIO" });
+    try {
+      for (let e = c.readdir(d); e !== null; e = c.readdir(d)) {
+        const name = toBuffer(e, NAME, read.u16(e, NAMLEN)).toString();
+        if (name !== "." && name !== "..") names.push(name);
+      }
+    } finally { c.closedir(d); }
+    return names;
+  },
+};
