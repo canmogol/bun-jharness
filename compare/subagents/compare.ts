@@ -38,7 +38,7 @@ const NAMES = ["sub-1", "sub-2", "sub-3", "sub-4", "sub-5"], AGENTS = ["reader",
 const block = (calls: readonly Call[]): string => "```js\n" + JSON.stringify(calls) + "\n```";
 const FILES = ["a.txt", "b.txt", "src/c.txt", ".env", "../x"];
 /** Calls that a subagent or a plugin makes: allowed, asked about, refused by its tools or mode. */
-const work = (): Call => g.of<() => Call>([
+const work = (): Call => one(2) ? ["writeFile", g.of(["a.txt", "b.txt", "src/c.txt"]), "x".repeat(g.below(40))] : g.of<() => Call>([
   () => ["readFile", g.of(FILES)], () => ["writeFile", g.of(FILES), "x".repeat(g.below(40))], () => ["writeFile", g.of(FILES), "x".repeat(g.below(40))],
     () => ["deleteFile", g.of(FILES)],
   () => ["todos", g.of(['["a","b"]', "null", '[{"text":"a","status":"done"}]'])], () => ["mode"], () => ["emit", g.of(['{"type":"agent.note","n":1}',

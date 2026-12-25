@@ -188,7 +188,7 @@ export class SubagentRunner implements SessionSubagents {
       fails(`"maxSteps" must be a whole number from 1 to ${most} (this session's agent.maxSteps)`);
     const steps = maxSteps as number | null ?? Math.min(def?.maxSteps ?? limits.subagentMaxSteps, most);
     const room = (): void => {
-      if (background) this.#room(`start this one when one of them has finished`, byUser);
+      if (background) this.#room("start this one when one of them has finished", byUser);
       if (!byUser && this.#startedIn(s.turns.current) >= limits.subagentsPerTurn)
         fails(`this turn already started ${limits.subagentsPerTurn} subagents, the most one turn may (agent.subagentsPerTurn)`);
     };
@@ -214,11 +214,10 @@ export class SubagentRunner implements SessionSubagents {
     engine.functions = s.functions.sources;
     engine.helpers = def?.helpers ?? null;
     engine.skillHelpers = () => s.skills.helpers(name);
+    const live = { loop: this.#loop({ provider, engine, services, turns, system, maxSteps: steps }), engine, own };
     const run: Run = {
-      name, task, customAgent: def?.name ?? "default", model: profile ?? (modelId === "" ? "session" : modelId), modelId, background, byUser, mode, turns,
-        questions,
-      tools: both(s.agent?.tools ?? null, def?.tools ?? null), live: { loop: this.#loop({ provider, engine, services, turns, system, maxSteps: steps }), engine,
-        own },
+      name, task, customAgent: def?.name ?? "default", model: profile ?? (modelId === "" ? "session" : modelId), modelId, background, byUser, mode, turns, live,
+      questions, tools: both(s.agent?.tools ?? null, def?.tools ?? null),
       status: "running", steps: 0, startedAt: SYSTEM.now(), durationMs: -1, endedAt: 0, reply: "", replyLine: "", error: null, current: "", stopped: false,
       // A run that the user started is never delivered to the main agent (spec 072).
       collected: byUser || !background, ended: Promise.withResolvers(),
@@ -228,7 +227,7 @@ export class SubagentRunner implements SessionSubagents {
     this.#runs.set(name, run);
     this.#publish(run, "subagent.started", { task: cut(task, 2000), customAgent: run.customAgent, model: run.model, modelId, maxSteps: steps, background,
       mode: this.#modeOf(run), by: byUser ? "user" : "agent" });
-    return this.#run(run, run.live!, task);
+    return this.#run(run, live, task);
   }
   /** The count of this turn, which starts anew with each. */
   #startedIn(turn: number): number {

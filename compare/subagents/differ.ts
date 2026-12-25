@@ -4,11 +4,13 @@ import { join } from "node:path";
 const read = async (name: string): Promise<any[]> => (await Bun.file(join(process.argv[2]!, name)).text()).trimEnd().split("\n").map(l => JSON.parse(l));
 const each = Number(process.argv[3] ?? 3);
 /** Without what is another each time: ids, times and how long something took, in events and in texts that hold their JSON. */
-const same = (s: string): string => s.replace(/(\\*"(?:durationMs|idleMs|contextTokens)\\*":)\d+/g, "$10").replace(/(\\*"ts\\*":\\*")[^"\\]*/g,
+const same = (s: string): string => tail(s.replace(/(\\*"(?:durationMs|idleMs|contextTokens)\\*":)\d+/g, "$10").replace(/(\\*"ts\\*":\\*")[^"\\]*/g,
   "$1TIME").replace(/(\\*"id\\*":\\*")[0-9a-f]{22}/g, "$1ID")
   .replace(/s-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-f]{4}/g, "SESSION").replace(/\bok [0-9a-f]{22}\b/g, "ok ID")
   // The end of an id, where the cut fell.
-  .replace(/(characters cut\]\\*n?\n?)[0-9a-f]{1,21}\b/g, "$1ID");
+  .replace(/(characters cut\]\\*n?\n?)[0-9a-f]{1,21}\b/g, "$1ID"));
+/** Of a result that was cut only its end, when it has times in it: how long they were moves the cut. */
+const tail = (s: string): string => /\[\d+ characters cut\]/.test(s) && s.includes("durationMs") ? s.slice(0, s.search(/\[\d+ characters cut\]/)) + s.slice(-1200) : s;
 /** Events of other parts, which their own comparisons look at. */
 const other = (l: string): boolean => /^events of \S+: \d+ (sandbox|session|model|checkpoints?|tools|hooks|instructions|network|git)\./.test(l);
 /** A question's call whose agent was stopped meanwhile: denied there, broken off here, as product/differences.md says. */
