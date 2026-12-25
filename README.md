@@ -1,12 +1,13 @@
 # JHarness in TypeScript on Bun: a spike
 
-Throwaway code that answers `BRIEF.md`. The findings are in [REPORT.md](REPORT.md), the choices in [DECISIONS.md](DECISIONS.md).
+Throwaway code that answers `BRIEF.md`. The findings are in [REPORT.md](REPORT.md), the cost of a port and the other systems in [PORTING.md](PORTING.md), the choices in [DECISIONS.md](DECISIONS.md).
 
 | Folder | What it holds |
 | --- | --- |
 | `src/engine.ts` | The host's side of the engine: starts a locked process for each run, watches it, stops it |
 | `src/worker/` | The engine's process: `lock.ts`, `worker.ts`, `realm.js` (what a script sees) and JHarness's own shim |
-| `src/seccomp.ts` | Both system call filters |
+| `src/seccomp.ts`, `mac.ts` | Both system call filters, for x86-64 and ARM64; the lock and the watching on macOS |
+| `port/` | `jharness-security` ported in full, with its tests, and the comparison with the Java classes |
 | `src/policy.ts`, `safefs.ts`, `glob.ts` | A thin port of the file policy, and safe opening |
 | `src/cli/bun-jharness.ts` | The drop-in for `scripts/eval.py --replay` and `scripts/perf-bench.py`; `api.ts`, `loop.ts` and `events.ts` belong to it |
 | `src/cli/jsbox.ts`, `bench.ts`, `tui.ts` | One script in one process; the benchmarks; the terminal probe |
@@ -77,6 +78,21 @@ Program and engine numbers with JHarness's own `perf-bench.py`, memory with the 
 ```sh
 scripts/perf.sh
 scripts/speed.sh
+```
+
+The ported module: its tests, then the same random questions to it and to JHarness's Java classes (needs a JDK 25, and Jackson in `~/.m2`, where building JHarness puts it). It says which answers differ: 4 of 100,292, all names with new Unicode letters:
+
+```sh
+bun test ./port/test
+port/compare/run.sh third_party/jharness work/compare
+```
+
+Programs for another system, built here (`bun-linux-arm64`, `bun-darwin-arm64`, `bun-darwin-x64`). Copy both to its `bin/`, with this folder; `hostile.py` and `escape.py` then run there too. macOS needs nothing else, ARM64 Linux needs bubblewrap and systemd as here:
+
+```sh
+SAFE="--no-compile-autoload-dotenv --no-compile-autoload-bunfig"
+bun build --compile --bytecode $SAFE --target=bun-darwin-arm64 --outfile work/mac/jharness-engine src/worker/main.ts
+bun build --compile $SAFE --target=bun-darwin-arm64 --outfile work/mac/jsbox src/cli/jsbox.ts
 ```
 
 One script, by hand:

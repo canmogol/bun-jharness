@@ -50,6 +50,8 @@ Choices made alone, newest last. **Check** marks those the owner should look at.
 | M3 | The host queued answers without waiting, so a worker that never reads could have filled its memory | It waits for each answer to be taken; tested with 1 MB answers |
 | M4 | `**/*.txt` missed files at the top | Found by comparing `api` calls with JHarness's, not by the evals. Fixed, with a test |
 | M5 | After a SIGKILL of the host its engine went on: bubblewrap 0.11.1 doesn't pass `--die-with-parent` on with `--as-pid-1`. A script in a loop would have used a core for ever | Found by comparing exit codes. The option is gone, the kernel limits the engine's CPU time as well, and both are tested (`results/exit-codes.json`) |
+| M6 | My comparison of the ported policy with Java's classes reported no differences, because it compared nothing: `awk` here doesn't split on the separator I chose | Found by planting bugs, which it didn't notice. It now counts what it compares and fails when there is nothing. The real comparison then found a bug in the port |
+| M7 | On macOS, "System V memory is refused" was wrong: the object was there from the run before, and only opening it was refused, not making it | Refused by system call now, tested from a clean state. My leftover objects are removed |
 
 ## Differences between the brief and what I found
 
@@ -61,3 +63,16 @@ Choices made alone, newest last. **Check** marks those the owner should look at.
 | Install 0.0.4 with `scripts/install.sh` | No such release is published |
 | A `.env` and `bunfig.toml` in the project are read by compiled programs | True for `bun build --compile` without the two flags: the control ran the project's code. `bun compile` has both off by default |
 | `Bun.spawn` can start a process in a cgroup | Yes, but only where the user owns a common parent group. That isn't so from an SSH session, so `systemd-run` is used |
+
+## The port and the other systems (asked for after the report)
+
+| # | Choice | Why |
+| --- | --- | --- |
+| P1 | Decisions of the permission gate are promises, and the caller's mark follows each chain of calls (`AsyncLocalStorage`) | One thread serves all agents here; Java gives each its own. A new test runs four agents that wait for the user at the same time |
+| P2 | Who answered a question is part of the answer | Java keeps it in a variable of the thread |
+| P3 | A name with half a Unicode character in it is refused | Bun would open a file of another name than the one checked |
+| P4 | Users are compared by number, not by name | Bun has no call that turns a number into a name; `id` is asked only for the message |
+| P5 | `EventBus` is only the part the gate needs | The checks of each event type belong to another module |
+| P6 | On macOS the worker shuts itself in (`sandbox_init`), not through `sandbox-exec` | It can then deny everything, the program's own files included, as all is loaded by then |
+| P7 | The escape suite leaves out "kill every process" on macOS | There is no process namespace, so a hole would end everything the user runs. A process group of its own was tried instead, and it survived |
+| P8 | Results of other systems have their own files, such as `results/hostile-macos-arm64.json`, with user and host names replaced | They are not this machine's numbers |

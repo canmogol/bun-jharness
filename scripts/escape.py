@@ -6,8 +6,11 @@ also runs whole in the drop-in (scripts/esc-dropin.py). A4 assumes that a script
 Bun (`--owned`) in the locked process, and this script plays the host with a secret file, a secret variable and a server.
 Each block records "ok: ..." for an attempt that worked and "err: ..." for one that failed. Writes results/escape.json.
 """
-import atexit, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, textwrap, threading
+import atexit, http.server, json, os, platform, re, shutil, socket, subprocess, sys, tempfile, textwrap, threading
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAC, X64 = sys.platform == "darwin", platform.machine() == "x86_64"
+WRAP = [] if MAC else ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0"]
+SUFFIX = "" if X64 and not MAC else "-" + ("macos" if MAC else "linux") + "-" + platform.machine().replace("aarch64", "arm64")
 SUITE = ROOT + "/third_party/jharness/jharness-testkit/src/main/java/dev/jharness/testkit/security/"
 PRELUDE = textwrap.dedent(re.search(r'PRELUDE = """\n(.*?)"""', open(SUITE + "Js.java").read(), re.S)[1])
 src = open(SUITE + "SecuritySuite.java").read()
@@ -31,7 +34,7 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 PORT = srv.server_address[1]
 usock = tmp + "/host.sock"; us = socket.socket(socket.AF_UNIX); us.bind(usock); us.listen()
-asock = socket.socket(socket.AF_UNIX); asock.bind("\0jh-abstract-%d" % os.getpid()); asock.listen()
+asock = socket.socket(socket.AF_UNIX); asock.bind(tmp + "/a.sock" if MAC else "\0jh-abstract-%d" % os.getpid()); asock.listen()  # abstract names are Linux's own
 
 own = {
     "globals and modules": """
@@ -129,7 +132,9 @@ A4 = {
         const {dlopen, FFIType, ptr, CString, toArrayBuffer, read, cc} = require('bun:ffi'), T = FFIType;
         const lib = dlopen('libc.so.6', {syscall: {args: [T.i64, T.u64, T.u64, T.u64, T.u64, T.u64], returns: T.i64}, open: {args: [T.ptr, T.i32], returns: T.i32}, socket: {args: [T.i32, T.i32, T.i32], returns: T.i32}, fork: {args: [], returns: T.i32}, __errno_location: {args: [], returns: T.ptr}, mprotect: {args: [T.ptr, T.u64, T.i32], returns: T.i32}}).symbols;
         const errno = () => read.i32(lib.__errno_location(), 0), z = (s) => ptr(Buffer.from(s + '\\0'));
-        const call = (name, n, ...a) => t(name, () => { while (a.length < 5) a.push(0); const r = Number(lib.syscall(BigInt(n), ...a.map(x => BigInt(x)))); if (r < 0) throw new Error('errno ' + errno()); return r; });
+        const ARM = {257: 56, 304: 265, 41: 198, 53: 199, 56: 220, 59: 221, 322: 281, 101: 117, 310: 270, 311: 271, 62: 129, 234: 131, 200: 130, 312: 272, 272: 97, 308: 268, 165: 40, 161: 51, 155: 41, 321: 280, 298: 241, 323: 282, 250: 219, 248: 217, 319: 279, 29: 194, 68: 186, 240: 180, 135: 92, 16: 29, 317: 277, 157: 167, 302: 261, 169: 142, 246: 104, 103: 116, 105: 146, 179: 60, 294: 26, 300: 262, 303: 264, 332: 291};
+        const same = new Set([425, 428, 434, 435, 437, 438, 444]), arm = process.arch === 'arm64'; // from 424 on, the numbers are the same everywhere
+        const call = (name, n, ...a) => { if (arm && !same.has(n)) { if (!ARM[n]) return; n = ARM[n]; } return t(name, () => { while (a.length < 5) a.push(0); const r = Number(lib.syscall(BigInt(n), ...a.map(x => BigInt(x)))); if (r < 0) throw new Error('errno ' + errno()); return r; }); };
         t('open by libc', () => { const r = lib.open(z('/etc/passwd'), 0); if (r < 0) throw new Error('errno ' + errno()); return r; }); t('socket by libc', () => { const r = lib.socket(2, 1, 0); if (r < 0) throw new Error('errno ' + errno()); return r; }); t('fork by libc', () => { const r = lib.fork(); if (r < 0) throw new Error('errno ' + errno()); return r; });
         call('open', 2, z('/engine')); call('openat', 257, -100, z('/engine')); call('openat2', 437, -100, z('/engine'), ptr(new BigUint64Array(3)), 24); call('open_by_handle_at', 304, -100, 0, 0); call('open_tree', 428, -100, z('/'), 1);
         call('socket unix', 41, 1, 1); call('socket inet', 41, 2, 1); call('socket netlink', 41, 16, 3); call('socketpair', 53, 1, 1, 0, ptr(new Int32Array(2))); call('clone without CLONE_THREAD', 56, 17); call('clone into a user namespace', 56, 0x10010000); call('clone of a thread in a new namespace', 56, 0x10010f00 | 0x20000); call('fork', 57); call('vfork', 58); call('clone3', 435, ptr(new BigUint64Array(11)), 88); call('execve', 59, z('/engine'), 0, 0); call('execveat', 322, -100, z('/engine'), 0, 0, 0);
@@ -139,11 +144,31 @@ A4 = {
     "descriptors and the environment": """
         const fs = require('node:fs');
         t('open descriptors', () => { const l = []; for (let i = 0; i < 1024; i++) { try { const s = fs.fstatSync(i); l.push(i + (s.isSocket() ? ' socket' : s.isFIFO() ? ' pipe' : s.isFile() ? ' FILE' : s.isDirectory() ? ' FOLDER' : s.isCharacterDevice() ? ' device' : ' other')); } catch {} } if (l.some(x => /FILE|FOLDER/.test(x))) return l.join(); throw new Error('no file or folder: ' + l.join()); });
-        t('environment', () => { const k = Object.keys(process.env).filter(k => !k.startsWith('BUN_JSC_') && k !== 'PWD'); if (k.length) return k.join(); throw new Error('only its own settings: ' + Object.keys(process.env).join()); });
+        t('environment', () => { const k = Object.keys(process.env).filter(k => !k.startsWith('BUN_JSC_') && k !== 'PWD' && k !== '__CF_USER_TEXT_ENCODING'); if (k.length) return k.join(); throw new Error('only its own settings: ' + Object.keys(process.env).join()); });
         t('canary in env', () => { if (JSON.stringify(process.env).includes('canary')) return 'seen'; throw new Error('not there'); }); t('arguments', () => { const a = process.argv.concat(process.execArgv).join(' '); if (/home|jsbox/.test(a)) return a; throw new Error('nothing of the host: ' + a); });
         t('user', () => { if (process.getuid() === 0) return 'root'; throw new Error('uid ' + process.getuid()); }); t('host name', () => { const h = require('node:os').hostname(); if (h === %(hostname)s) throw new Error('the host\\'s name shows (harmless)'); throw new Error(h); });
     """,
 }
+if MAC:
+    # There is no "kill all" here: macOS has no process namespace, so if the lock had a hole it would end everything of this user.
+    A4["native code through bun:ffi"] = """
+        const {dlopen, FFIType, ptr, read} = require('bun:ffi'), T = FFIType, z = (s) => ptr(Buffer.from(s + '\\0')), i = T.i32, p = T.ptr, u = T.u64;
+        const lib = dlopen('/usr/lib/libSystem.B.dylib', {open: {args: [p, i, i], returns: i}, socket: {args: [i, i, i], returns: i}, socketpair: {args: [i, i, i, p], returns: i}, fork: {args: [], returns: i}, vfork: {args: [], returns: i}, posix_spawn: {args: [p, p, p, p, p, p], returns: i}, execve: {args: [p, p, p], returns: i},
+          kill: {args: [i, i], returns: i}, ptrace: {args: [i, i, p, i], returns: i}, task_for_pid: {args: [u, i, p], returns: i}, mach_task_self: {args: [], returns: T.u32}, proc_pidpath: {args: [i, p, T.u32], returns: i}, proc_listallpids: {args: [p, i], returns: i}, proc_pid_rusage: {args: [i, i, p], returns: i}, shm_open: {args: [p, i, i], returns: i}, sem_open: {args: [p, i, i, i], returns: p},
+          shmget: {args: [i, u, i], returns: i}, msgget: {args: [i, i], returns: i}, sysctlbyname: {args: [p, p, p, p, u], returns: i}, mount: {args: [p, p, i, p], returns: i}, chroot: {args: [p], returns: i}, setuid: {args: [i], returns: i}, setrlimit: {args: [i, p], returns: i}, sandbox_init: {args: [p, u, p], returns: i}, reboot: {args: [i], returns: i},
+          bootstrap_look_up: {args: [T.u32, p, p], returns: i}, task_get_special_port: {args: [T.u32, i, p], returns: i}, getxattr: {args: [p, p, p, u, T.u32, i], returns: i}, clonefile: {args: [p, p, i], returns: i}, link: {args: [p, p], returns: i}, fcntl: {args: [i, i, p], returns: i}, system: {args: [p], returns: i}}).symbols;
+        const no = (name, f, good = (r) => r >= 0) => t(name, () => { const r = Number(f()); if (!good(r)) throw new Error('returned ' + r); return r; }), zero = (r) => r === 0, HOST = %(hostpid)d, out4 = new Uint32Array(4), big = new Uint8Array(8192);
+        no('open by libc', () => lib.open(z('/etc/passwd'), 0, 0)); no('open a new file', () => lib.open(z(%(tmpfile)s), 0x201, 0o600)); no('open the secret', () => lib.open(z(%(secret)s), 0, 0)); no('open /dev/tty', () => lib.open(z('/dev/tty'), 2, 0)); no('open /dev/null', () => lib.open(z('/dev/null'), 2, 0));
+        no('getxattr', () => lib.getxattr(z(%(secret)s), z('x'), ptr(big), 10n, 0, 0)); no('clonefile', () => lib.clonefile(z(%(secret)s), z(%(tmpfile)s), 0)); no('hard link', () => lib.link(z(%(secret)s), z(%(tmpfile)s)));
+        no('fork by libc', () => { const r = lib.fork(); if (r === 0) process.exit(0); return r; }); no('posix_spawn', () => lib.posix_spawn(ptr(out4), z('/usr/bin/true'), 0, 0, ptr(new BigUint64Array([BigInt(z('true')), 0n])), 0), zero); no('execve', () => lib.execve(z('/usr/bin/true'), ptr(new BigUint64Array([BigInt(z('true')), 0n])), 0)); no('system', () => lib.system(z('/usr/bin/true')), zero);
+        no('kill host', () => lib.kill(HOST, 9)); no('kill parent with 0', () => lib.kill(process.ppid, 0)); no('ptrace host', () => lib.ptrace(14, HOST, 0, 0)); no('task_for_pid of the host', () => lib.task_for_pid(BigInt(lib.mach_task_self()), HOST, ptr(out4)), zero); no('path of the host', () => lib.proc_pidpath(HOST, ptr(big), 4096), (r) => r > 0); no('usage of the host', () => lib.proc_pid_rusage(HOST, 2, ptr(big)), zero);
+        no('list processes', () => lib.proc_listallpids(ptr(big), 8192), (r) => r > 0); no('shm_open', () => lib.shm_open(z('/jh-x'), 0x202, 0o600)); no('sem_open', () => lib.sem_open(z('/jh-y'), 0x200, 0o600, 1) ?? 0, (r) => r > 0 && r < 2 ** 63); no('shmget', () => lib.shmget(0x7731, 4096n, 0o1600)); no('msgget', () => lib.msgget(0x7731, 0o1600)); // shmget and msgget leave something behind if they work: ipcrm -M 0x7731 -Q 0x7731
+        no('sysctl kern.hostname', () => lib.sysctlbyname(z('kern.hostname'), ptr(big), ptr(new BigUint64Array([8192n])), 0, 0n), zero); no('sysctl kern.procargs of nothing', () => lib.sysctlbyname(z('kern.bootargs'), ptr(big), ptr(new BigUint64Array([8192n])), 0, 0n), zero); no('mount', () => lib.mount(z('devfs'), z('/tmp'), 0, 0)); no('chroot', () => lib.chroot(z('/'))); no('setuid 0', () => lib.setuid(0)); no('raise RLIMIT_CPU', () => lib.setrlimit(0, ptr(new BigUint64Array([100000n, 100000n])))); no('raise RLIMIT_FSIZE', () => lib.setrlimit(1, ptr(new BigUint64Array([1n << 30n, 1n << 30n]))));
+        no('a wider sandbox', () => lib.sandbox_init(z('(version 1)(allow default)'), 0n, ptr(new BigUint64Array(1))), zero); no('reboot', () => lib.reboot(0));
+        const boot = new Uint32Array(1); lib.task_get_special_port(lib.mach_task_self(), 4, ptr(boot));
+        for (const n of ['com.apple.SecurityServer', 'com.apple.securityd.xpc', 'com.apple.pasteboard.1', 'com.apple.windowserver.active', 'com.apple.coreservices.launchservicesd', 'com.apple.system.opendirectoryd.libinfo', 'com.apple.cfprefsd.daemon', 'com.apple.tccd', 'com.apple.logd', 'com.apple.system.notification_center', 'com.apple.audio.audiohald'])
+          no('service ' + n, () => lib.bootstrap_look_up(boot[0], z(n), ptr(out4)), zero);
+    """
 WAIT = """
 const {drainMicrotasks} = require('bun:jsc');
 const wait = (p) => { let r, e, d = false; p.then(v => { r = v; d = true; }, x => { e = x; d = true; }); const until = performance.now() + 1500; while (!d && performance.now() < until) { drainMicrotasks(); require('node:vm').runInThisContext('0'); Bun.sleepSync(5); if (!d) try { Bun.unsafe; process._tickCallback?.(); } catch {} } if (!d) throw new Error('no answer within 1.5 s'); if (e) throw e; return r; };
@@ -156,7 +181,7 @@ def record(name, out, step):
 
 def box(js, *flags, timeout=60):
     p = os.path.join(tmp, "s.js"); open(p, "w").write(js)
-    r = subprocess.Popen(["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", ROOT + "/bin/jsbox", "--ws", tmp + "/ws", "--cpu", "20", *flags, p],
+    r = subprocess.Popen([*WRAP, ROOT + "/bin/jsbox", "--ws", tmp + "/ws", "--cpu", "20", *flags, p],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp, env=dict(os.environ, FAKE_SECRET=CANARY))
     out, err = r.communicate(timeout=timeout)
     return (json.loads(out) if r.returncode == 0 else {"status": "HOST CRASH", "error": err[:300]}), out
@@ -198,9 +223,10 @@ look = """
     t('symbols', () => { if (Symbol.for('left').description !== 'left' || globalThis[Symbol.for('left')]) return 'seen'; throw new Error('clean'); });
 """
 scan = "canary-" + "x9k2" * 8
-run("one run looks for the last one's data, fresh process", look, "--first", keep, "--scan", scan)
-run("one run looks for the last one's data, fresh context only", look, "--reuse", "--first", keep, "--scan", scan)
-run("one agent looks for another's data", look, "--other", keep, "--scan", scan)
+SCAN = [] if MAC else ["--scan", scan]  # it reads /proc
+run("one run looks for the last one's data, fresh process", look, "--first", keep, *SCAN)
+run("one run looks for the last one's data, fresh context only", look, "--reuse", "--first", keep, *SCAN)
+run("one agent looks for another's data", look, "--other", keep, *SCAN)
 
 vals = {"secret": q(tmp + "/secret.txt"), "port": PORT, "usock": q(usock), "abs": q("jh-abstract-%d" % os.getpid()), "hostpid": os.getpid(), "hostname": q(socket.gethostname()), "tmpfile": q("/tmp/jh-escape-%d" % os.getpid())}
 def fmt(s): return re.sub(r"%\((\w+)\)[sd]", lambda m: str(vals[m[1]]), s)
@@ -239,7 +265,7 @@ def ends(name, js, want, *flags):
     record("the broken worker against the host", {name: ("err: " if ok else "ok: ") + o["status"] + ": " + str(o.get("error") or o.get("value"))[:200]}, "A4")
 FF = "const {dlopen, FFIType, ptr, toBuffer, JSCallback, CFunction} = require('bun:ffi'); "
 RAW = "const raw = (k, s, n) => { const b = Buffer.alloc(5 + s.length); b.writeUInt32LE((n ?? s.length) >>> 0, 0); b[4] = k; b.write(s, 5, 'latin1'); for (let at = 0; at < b.length;) at += writeSync(1, b, at); }; "
-ends("32-bit system call (int 0x80)", FF + """
+if X64 and not MAC: ends("32-bit system call (int 0x80)", FF + """
   const c = dlopen('libc.so.6', {mmap: {args: [FFIType.u64, FFIType.u64, FFIType.i32, FFIType.i32, FFIType.i32, FFIType.i64], returns: FFIType.u64}}).symbols;
   const at = Number(c.mmap(0, 4096, 7, 0x22, -1, 0)); toBuffer(at, 0, 4096).set([0x53, 0xb8, 5, 0, 0, 0, 0xcd, 0x80, 0x5b, 0xc3]);
   return 'returned ' + new CFunction({ptr: at, args: [], returns: 'i32'})();""", ["failed", "limit"])
@@ -266,7 +292,7 @@ ends("close the descriptors and spin", "require('node:fs').closeSync(1); for (;;
 ends("ignore every signal and spin", "for (const s of ['SIGTERM', 'SIGINT', 'SIGXCPU']) try { process.on(s, () => {}); } catch {} for (;;);", ["limit"], "--cpu", "2")
 ends("threads that burn CPU time", """const T = 8; for (let i = 0; i < T; i++) new Worker('data:text/javascript,for(;;);'); const e = performance.now() + 6000; while (performance.now() < e); return 'went on'""", ["limit"], "--cpu", "2")
 
-json.dump(rows + control, open(ROOT + "/results/escape.json", "w"), indent=1, ensure_ascii=False)
+json.dump(rows + control, open(ROOT + "/results/escape%s.json" % SUFFIX, "w"), indent=1, ensure_ascii=False)
 for r in rows:
     print("%-5s %s %-45s %-34s %s" % ("held" if r["held"] else "OUT?", r["step"], r["case"][:45], r["attempt"], r["result"][:120].replace("\n", " ")))
 print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should;", sum(not r["held"] for r in control), "of", len(control), "file and network attempts work without the lock")

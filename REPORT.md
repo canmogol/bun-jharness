@@ -2,6 +2,8 @@
 
 25 December 2026 · JHarness 0.0.4 (commit `a52a4c0`) · Linux x86-64 only · the numbers come from the README's commands, run in a clean checkout, unless a row says otherwise
 
+**Added later the same day:** [PORTING.md](PORTING.md) says what a port would cost, measured on one module, and shows the engine running on Linux ARM64 and macOS too.
+
 ## 1. The answer
 
 | Question | Answer | Why |
@@ -155,7 +157,7 @@ The direct calls found a mistake that the evals had passed: `**/*.txt` missed fi
 
 ## 6. Coverage
 
-"Built" ran in the drop-in, "probed" ran in a small test, "read" means I only read JHarness's code. ARM64 and macOS behaviour is out of scope. All probes together are 71 tests, and all pass.
+"Built" ran in the drop-in, "probed" ran in a small test, "read" means I only read JHarness's code. ARM64 and macOS came later: [PORTING.md](PORTING.md). All probes together are 71 tests, and all pass.
 
 | Area | Verdict | How | Evidence |
 | --- | --- | --- | --- |
@@ -224,15 +226,15 @@ A Node-API module inside a compiled program is written to `/tmp` before it is lo
 
 **The three largest risks**
 
-1. **Losing rules that came from real bugs.** The file policy, the bubblewrap setups and the git options are thousands of lines of edge cases. My policy port leaves out known ones: Unicode forms of names, moved credential folders, bind mounts.
-2. **The sandbox around agent code becomes a system matter.** It then depends on bubblewrap, user namespaces, systemd and a list of system calls that a new Bun version may outgrow. A call that is missing shows up as a crash; one too many shows up as nothing. JHarness's Constitution (Article I, one process; Article III, `SandboxPolicy.UNTRUSTED`) would have to change, and macOS would need its own answer, which I didn't look at.
+1. **Losing rules that came from real bugs.** The file policy, the bubblewrap setups and the git options are thousands of lines of edge cases. The drop-in's thin policy leaves out known ones: Unicode forms of names, moved credential folders, bind mounts. The full port in `port/` has them.
+2. **The sandbox around agent code becomes a system matter.** It then depends on bubblewrap, user namespaces, systemd and a list of system calls that a new Bun version may outgrow. A call that is missing shows up as a crash; one too many shows up as nothing. JHarness's Constitution (Article I, one process; Article III, `SandboxPolicy.UNTRUSTED`) would have to change. macOS has its own answer, without a hard memory limit ([PORTING.md](PORTING.md), section 4).
 3. **A long stretch without new features.** The terminal UI, the agent loop and process handling make up more than half the code, and little of it can be carried over as it is.
 
 **What could be kept:** `api.d.ts`, the system prompt and the JavaScript shim; evals, recorded replies, contracts, golden screens and old session logs; themes, tool definitions and the browser page; the model helper; every file on users' disks.
 
 **A sensible order:** (1) the engine with the hostile suite, (2) file policy and process sandbox, tests first, (3) the agent loop, events and permissions, until all 24 evals pass, (4) network and models, (5) git, MCP, language servers and subagents, (6) the terminal UI last, against the golden screens.
 
-I give no time estimate: nothing here measures how long people would need.
+**What it would cost:** about 5 to 7 weeks of one person, mostly review ([PORTING.md](PORTING.md), section 3).
 
 ## 10. Left open
 
@@ -258,7 +260,7 @@ Seven npm packages are in `bun.lock`, all for development: type declarations (4)
 
 **Stay with Java.** This time the engine isn't the reason: Bun runs the agent's code safely, faster than today in most cases, and every bar is met. But what users would notice is a turn that ends about 65 ms sooner, in front of a model that thinks for seconds, and about 75 MB less memory. That doesn't pay for rewriting a working product of 81,000 lines, and the sandbox would rest on more parts that others change.
 
-If quick builds and one language are worth more to you than that, choose Bun over Go, and take one step first: **port the file policy (`jharness-security`, 2,600 lines) with its 3,800 lines of tests, and count the days.** It is the part where a rewrite loses most, it needs nothing else to be there, and it gives the one number this spike can't: what a thousand lines of JHarness cost to move.
+If quick builds and one language are worth more to you than that, choose Bun over Go. The file policy is ported as a first step, with its tests: that took an AI agent 31 minutes. The rest would take about 5 to 7 weeks of one person, mostly review, while JHarness itself keeps changing ([PORTING.md](PORTING.md)).
 
 ## Appendix: every attempt of step A
 

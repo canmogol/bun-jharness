@@ -6,6 +6,7 @@
 import { closeSync, existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FileSink, Subprocess } from "bun";
+import { usage } from "./mac.ts";
 import { outer } from "./seccomp.ts";
 import { frame, Kind, MAX_FRAME, MAX_RESULT, MB, type Done, type Job } from "./wire.ts";
 
@@ -80,7 +81,7 @@ export function program(): string[] {
 function libraries(): string[] {
   const l = new Set<string>();
   for (const m of readFileSync("/proc/self/maps", "utf8").matchAll(/ (\/\S+\.so[.\d]*)$/gm)) {
-    if (/\/(ld-linux-x86-64|libc|libm|libdl|libpthread)\.so/.test(m[1]!)) l.add(m[1]!);
+    if (/\/(ld-linux-[\w-]+|libc|libm|libdl|libpthread)\.so/.test(m[1]!)) l.add(m[1]!);
   }
   return [...l];
 }
@@ -93,7 +94,8 @@ function sandbox(): string[] {
   const libs = libraries();
   for (const lib of libs) a.push("--ro-bind", lib, lib);
   const loader = libs.find((x) => x.includes("ld-linux"));
-  if (loader && loader !== "/lib64/ld-linux-x86-64.so.2") a.push("--ro-bind", loader, "/lib64/ld-linux-x86-64.so.2");
+  const known = process.arch === "x64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1"; // written into every program
+  if (loader && loader !== known) a.push("--ro-bind", loader, known);
   const dirs = new Set(libs.map((x) => dirname(x)));
   for (const d of dirs) if (d.startsWith("/usr/")) a.push("--symlink", d, d.slice(4)); // the loader looks in /lib/... too
   bwrapArgs = a;
@@ -111,7 +113,15 @@ function filterFile(): number {
   return r;
 }
 
-const TICK = 10; // ms per clock tick in /proc/PID/stat; USER_HZ is 100 on x86-64
+const MAC = process.platform === "darwin";
+const TICK = 10; // ms per clock tick in /proc/PID/stat; USER_HZ is 100 on x86-64 and ARM64
+/** The size of a page: 4 KB, but 16 or 64 KB on some ARM64 kernels. From the numbers the kernel gave this process (AT_PAGESZ). */
+const PAGE = ((): number => {
+  if (MAC) return 0;
+  const aux = readFileSync("/proc/self/auxv");
+  for (let i = 0; i + 16 <= aux.length; i += 16) if (aux.readBigUInt64LE(i) === 6n) return Number(aux.readBigUInt64LE(i + 8));
+  throw new Error("the page size is unknown");
+})();
 
 class Worker {
   readonly proc: Subprocess<"pipe", "pipe", "ignore">;
@@ -136,6 +146,7 @@ class Worker {
     const stdio: ["pipe", "pipe", "ignore", ...number[]] = ["pipe", "pipe", "ignore"];
     let filter = -1;
     if (o.bare) argv = [...prog, "nolock"];
+    else if (MAC) argv = [...prog, o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5)]; // it shuts itself in: mac.ts
     else {
       filter = filterFile();
       stdio.push(filter);
@@ -147,8 +158,8 @@ class Worker {
       }
     }
     // systemd-run needs the user's bus; the worker itself gets nothing of this environment.
-    const env: Record<string, string> = o.bare ? jsc : { PATH: "/usr/bin:/bin" };
-    if (!o.bare) for (const k of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[k]) env[k] = process.env[k]!;
+    const env: Record<string, string> = o.bare || MAC ? jsc : { PATH: "/usr/bin:/bin" };
+    if (!o.bare && !MAC) for (const k of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[k]) env[k] = process.env[k]!;
     this.proc = Bun.spawn(argv, {
       stdio: stdio as ["pipe", "pipe", "ignore"], env, cwd: "/",
     });
@@ -167,9 +178,9 @@ class Worker {
     }
     // bubblewrap stays as the parent, and its child is process 1 of the sandbox; the worker is that one's only child.
     const child = (pid: number): number => Number(readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
-    this.pid = o.bare ? this.proc.pid : child(child(this.proc.pid));
+    this.pid = o.bare || MAC ? this.proc.pid : child(child(this.proc.pid));
     if (!this.pid) throw new Error("the engine's process was not found");
-    this.pids = o.bare ? [this.pid] : [this.proc.pid, child(this.proc.pid), this.pid];
+    this.pids = o.bare || MAC ? [this.pid] : [this.proc.pid, child(this.proc.pid), this.pid];
     this.idleMB = this.memoryMB().own;
   }
 
@@ -208,6 +219,7 @@ class Worker {
 
   /** CPU time of all the worker's threads, the JIT's and the collector's included. */
   cpuMs(): number {
+    if (MAC) return usage(this.pid)?.cpuMs ?? 0;
     try {
       const s = readFileSync(`/proc/${this.pid}/stat`, "utf8");
       const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
@@ -217,9 +229,13 @@ class Worker {
 
   /** Memory in use: all resident pages, and the worker's own, without those of files. */
   memoryMB(): { all: number; own: number } {
+    if (MAC) {
+      const u = usage(this.pid);
+      return { all: (u?.resident ?? 0) / MB, own: (u?.footprint ?? 0) / MB };
+    }
     try {
       const f = readFileSync(`/proc/${this.pid}/statm`, "utf8").split(" ");
-      return { all: (Number(f[1]) * 4096) / MB, own: ((Number(f[1]) - Number(f[2])) * 4096) / MB };
+      return { all: (Number(f[1]) * PAGE) / MB, own: ((Number(f[1]) - Number(f[2])) * PAGE) / MB };
     } catch { return { all: 0, own: 0 }; }
   }
 

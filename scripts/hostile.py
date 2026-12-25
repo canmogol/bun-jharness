@@ -3,8 +3,12 @@
 
     scripts/hostile.py [--only TEXT] [--quick] [--no-cgroup]     writes results/hostile.json
 """
-import argparse, json, os, subprocess, sys, tempfile, time
+import argparse, json, os, platform, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAC = sys.platform == "darwin"  # no cgroups there, so no cut-off either
+WRAP = [] if MAC else ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0"]
+# This machine's results have no suffix; those of others are named after them.
+SUFFIX = "" if (sys.platform, platform.machine()) == ("linux", "x86_64") else "-" + ("macos" if MAC else "linux") + "-" + platform.machine().replace("aarch64", "arm64")
 REVERSE = "Array.prototype.reverse.call({length: 2 ** 53 - 1})"
 BOMB = "const a = []; while (true) { a.push(new Array(100000).fill(1)); }"
 CPU, WALL, HEAP, HARD, OUT = "sandbox.MaxCPUTime", "wallClock", "sandbox.MaxHeapMemory", "engine.MaxIsolateMemory", "sandbox.MaxOutputStreamSize"
@@ -76,7 +80,7 @@ for name, js, want, flags, at in CASES:
         continue
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
         f.write(js)
-    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", ROOT + "/bin/jsbox", "--ws", ROOT + "/bench", *(["--no-cgroup"] if a.no_cgroup else []), *flags, f.name]
+    cmd = [*WRAP, ROOT + "/bin/jsbox", "--ws", ROOT + "/bench", *(["--no-cgroup"] if a.no_cgroup else []), *flags, f.name]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
         o = json.loads(p.stdout) if p.returncode == 0 else {"status": "HOST CRASH " + str(p.returncode), "error": p.stderr[:300]}
@@ -98,6 +102,6 @@ for name, js, want, flags, at in CASES:
     rows.append(r)
     print("%-4s %-58s %-28s %6s ms cpu=%s late=%s stop=%s MB %s->%s  %s" % ("MISS" if bad else "ok", name, got or "error", round(o.get("ms", 0)), o.get("cpuMs"), late and round(late), r["stopMs"] and round(r["stopMs"]), round(r["idleRssMB"] or 0), r["peakBothMB"], (r["error"] or str(r["value"]))[:80] + (" " + str(bad) if bad else "")), flush=True)
 if not a.quick and not a.only:
-    json.dump(rows, open(ROOT + ("/results/hostile-no-cgroup.json" if a.no_cgroup else "/results/hostile.json"), "w"), indent=1)
+    json.dump(rows, open(ROOT + "/results/hostile" + ("-no-cgroup" if a.no_cgroup else "") + SUFFIX + ".json", "w"), indent=1)
 print(sum(not r["missed"] for r in rows), "of", len(rows), "held")
 sys.exit(any(r["missed"] for r in rows))

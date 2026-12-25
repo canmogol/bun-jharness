@@ -9,5 +9,6 @@
 - [x] README run from a clean checkout (`git clone` of this repository, then every command in it; JHarness's own programs were copied)
 - [x] REPORT.md
 - [x] Pushed to `github.com/canmogol/bun-jharness`, branch `bun-spike`
+- [x] Afterwards: `jharness-security` ported and timed; engine on Linux ARM64 and macOS; [PORTING.md](PORTING.md)
 
 To repeat something: `README.md`, "Set up", then the step's command.
