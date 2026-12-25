@@ -1,8 +1,8 @@
-node_modules/
-tools/
-bin/
-work/
-third_party/
+node_modules
+tools
+bin
+work
+third_party
 __pycache__/
 *.log
 .env

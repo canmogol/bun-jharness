@@ -17,7 +17,7 @@ bun check && bun test ./test
 
 1. Read the class, its tests, and what calls it. Comments that give a reason are part of the behaviour.
 2. Port its tests first, in `test/<folder>/`, with `describe("<JavaTestClass>")` and the Java method's name as the test's name, so that `scripts/test-map.py` can list what is missing. A test that can't exist here is listed in `test/not-ported.md` with the reason.
-3. Write the module. Same behaviour, same limits, same messages to the letter (models, scripts and saved files depend on them); not the same shape. Prefer functions and plain objects to classes with one method, and leave out what Java needed and TypeScript doesn't. Expect about half the lines.
+3. Write the module, in the folder `product/architecture.md` gives it. A file is named after the Java class in lower case (`SessionLog.java` is `sessionlog.ts`), or after what several small classes became together. Same behaviour, same limits, same messages to the letter (models, scripts and saved files depend on them); not the same shape. Prefer functions and plain objects to classes with one method, and leave out what Java needed and TypeScript doesn't. Expect about half the lines.
 4. Compare with the original's own classes on random input where the input is data (paths, rules, settings, diffs, parsers, output filters): a small Java main in `compare/`, as `compare/security` does. **Prove the comparison can fail** (plant a bug and see it reported) before you trust a zero.
 5. Record every intended difference in `product/differences.md`.
 
@@ -47,4 +47,8 @@ bun check && bun test ./test
 
 - Branches and pull requests to `master`; never push to `master`. Short imperative subjects. No `Co-Authored-By` line and no Claude attribution in commits or pull requests.
 - Builders and reviewers work in worktrees of their own. A reviewer changes nothing.
+- `scripts/worktree.sh BRANCH [BASE]` makes a worktree. Commit early and often, and push the branch: work that isn't pushed is lost when a session ends.
+- Another part may be ported at the same time. If you need a module that isn't there yet, write against a small interface in your own folder, named after the original, and say so in the pull request. Don't port someone else's part.
+- A pull request says what was ported, how many of the original's tests have a counterpart (`scripts/test-map.py`), what the comparison asked and found, what differs, and what is left. It never claims a check that wasn't run.
+- This machine is shared and has 8 cores. Don't leave processes behind, and end only your own.
 - Never change another repository. `third_party/jharness` stays as it was fetched.
