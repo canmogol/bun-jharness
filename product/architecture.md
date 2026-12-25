@@ -24,6 +24,7 @@ The host has one thread for everything. What blocked a thread in Java is a promi
 
 - What Java kept per thread (`Caller`, `Unattended`) follows a chain of calls through `AsyncLocalStorage`.
 - `synchronized` around code that awaits becomes `Mutex` (`src/events/mutex.ts`); around code that doesn't, nothing.
+- What a session shares and how each part is kept is said at the top of `src/agent/session.ts` and `agentloop.ts`; `test/agent/orders.test.ts` tries prompts, Esc, switches, reloads and the end in random orders (`ORDERS=500` for more of them).
 - Anything that can take longer than about 20 ms on 5 MB of input (diffs, pattern search, parsing big files) must yield, stream, or run in a child or the engine, so that the prompt stays live.
 - An untrusted regular expression never becomes a `RegExp` in the host, as those can't be stopped. Use `rg`, the engine, or `src/events/javapattern.ts`, which reads Java's patterns and takes linear time.
 - Other agents' calls go on whenever a call of `api` waits. So it holds a change to the text it was made from right before it writes, with no wait in between, and a run that ends takes its call along: `Call.live()` before each change, `Cancel` for processes, the signal for requests (`src/host/api/call.ts`).

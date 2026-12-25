@@ -7,7 +7,8 @@
 //   at a time (`#reloads`).
 // - The system prompt is made of the instruction files, the user's file and the tools; /model and a reload change it, one after the other (`#prompt`).
 // - The slash commands are loaded one load at a time (`#commandLoads`), when a file of theirs changed.
-// - Closing runs once. It ends the turns first, so that nothing starts anything on what is being closed.
+// - Models are switched one after the other (`#switches`), as a switch asks its server first.
+// - Closing runs once. It ends the turns first, so that nothing starts anything on what is being closed, and waits for a reload and a switch under way.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ModelProfile, ModelProfiles } from "../config/modelprofiles.ts";
 import type { McpSettings } from "../config/mcpsettings.ts";

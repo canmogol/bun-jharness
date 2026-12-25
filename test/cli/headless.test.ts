@@ -1,6 +1,6 @@
 // jharness -p: options, what goes to stdout and stderr, exit codes, and what a signal or a crash leaves.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
@@ -427,7 +427,7 @@ describe("MainEndingTest", () => {
   class Running implements AsyncDisposable {
     readonly c = new Cli();
     readonly temps = new Set<string>();
-    readonly #before = new Set(readdirSync(TEMP));
+    readonly #before = new Set(sessionFolders());
     #p!: Bun.Subprocess<"ignore", "pipe", "pipe">;
     said = "";
     #reading!: Promise<void>;
@@ -442,7 +442,7 @@ describe("MainEndingTest", () => {
     get exited(): boolean { return this.#p.exitCode !== null; }
     event(type: string, n = 1): Promise<void> { return until(`${n} ${type}`, () => this.said.split(`"type":"${type}"`).length > n || this.exited); }
     /** The session's own temp folder: the one its log names. */
-    get temp(): string { return /"tmp":"([^"]*)\/tmp"/.exec(this.said)?.[1] ?? readdirSync(TEMP).filter(f => f.startsWith("jharness-") && !this.#before.has(f)).map(f => join(TEMP, f))[0] ?? ""; }
+    get temp(): string { return /"tmp":"([^"]*)\/tmp"/.exec(this.said)?.[1] ?? sessionFolders().find(f => !this.#before.has(f) && heldBy(f, this.pid)) ?? ""; }
     signal(name: "SIGHUP" | "SIGTERM" | "SIGINT"): void { process.kill(this.pid, name); }
     /** Its exit code, once it ended by itself. */
     async code(ms = 30_000): Promise<number> {
@@ -453,6 +453,14 @@ describe("MainEndingTest", () => {
     async [Symbol.asyncDispose](): Promise<void> { this.#p.kill("SIGKILL"); await this.#p.exited; }
   }
   const TEMP = MAC ? process.env["TMPDIR"] ?? "/tmp" : "/tmp", SOON = FINISH - 2000;
+  /** Every session's temp folder, also of other programs than these tests'. */
+  const sessionFolders = (): string[] => readdirSync(TEMP).filter(f => /^jharness-\w{6}$/.test(f)).map(f => join(TEMP, f));
+  /** Whether a process has the proxy's socket in this folder; with no pid, whether any has. macOS doesn't say, and there nobody else runs sessions beside the tests. */
+  function heldBy(folder: string, pid?: number): boolean {
+    if (MAC) return pid !== undefined;
+    const socket = readFileSync("/proc/net/unix", "utf8").split("\n").find(l => l.includes(folder + "/"))?.trim().split(/\s+/)[6];
+    return socket !== undefined && (pid === undefined || readdirSync(`/proc/${pid}/fd`).some(fd => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === `socket:[${socket}]`; } catch { return false; } }));
+  }
   const signals = [["SIGHUP", 129, 1], ["SIGHUP", 129, 3], ["SIGTERM", 143, 1], ["SIGINT", 130, 1]] as const;
   test("aSignalEndsTheSessionInOrder", async () => {
     for (const [name, code, times] of signals) {
@@ -487,11 +495,12 @@ describe("MainEndingTest", () => {
     const r0 = new Running();
     // The saved rules are read when the temp folder is there.
     file(ProjectRules.fileFor(r0.c.home, r0.c.ws), "not JSON");
-    const before = readdirSync(TEMP).filter(f => f.startsWith("jharness-"));
+    const before = sessionFolders();
     await using r = r0.start();
     expect(await r.code()).not.toBe(0);
     expect(r.said).toContain("permissions.json");
-    expect(readdirSync(TEMP).filter(f => f.startsWith("jharness-") && !before.includes(f) && statSync(join(TEMP, f)).uid === process.getuid!())).toEqual([]);
+    // Another program's session that opens just now has its socket in a moment.
+    await until("only folders of sessions that are open", () => sessionFolders().every(f => before.includes(f) || heldBy(f)));
   });
   test("aSignalStopsARunningCommand", async () => {
     const r0 = new Running();
