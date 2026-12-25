@@ -1,4 +1,5 @@
 // The host's calls into the C library that Bun has no function for.
+import { closeSync } from "node:fs";
 import { dlopen, FFIType, ptr, read, toArrayBuffer, toBuffer, type Pointer } from "bun:ffi";
 
 let make: ((at: Int32Array) => number) | null = null;
@@ -61,6 +62,8 @@ const EINTR = 4, AT_SYMLINK_NOFOLLOW = 0x20, AT_REMOVEDIR = 0x80;
 const STAT_BYTES = 144;
 /** `struct dirent` there: the name's length and where the name starts. */
 const NAMLEN = 18, NAME = 21;
+/** How many names make a part of a listing. */
+const PART = 512;
 
 /** Opened when first asked for, so that other systems can load this file. */
 let mac: ReturnType<typeof openMac> | null = null;
@@ -119,19 +122,59 @@ export const macAt = {
     const { c } = mac ??= openMac(), n = cName(name);
     done("unlinkat", () => c.unlinkat(dir, ptr(n), folder ? AT_REMOVEDIR : 0));
   },
-  /** The names in the folder `own` is open on, without "." and ".."; closes `own`, which shares its place in the list with no other. */
-  list(own: number): string[] {
-    const { c } = mac ??= openMac(), d = c.fdopendir(own), names: string[] = [];
+  /** The names in the folder `own` is open on, without "." and "..", a part at a time; closes `own`, which shares its place in the list with no other. */
+  *parts(own: number): Generator<string[]> {
+    const { c } = mac ??= openMac(), d = c.fdopendir(own);
     if (d === null) throw Object.assign(new Error("fdopendir failed"), { code: "EIO" });
+    let names: string[] = [];
     try {
       for (let e = c.readdir(d); e !== null; e = c.readdir(d)) {
         const name = toBuffer(e, NAME, read.u16(e, NAMLEN)).toString();
+        if (name === "." || name === "..") continue;
+        if (names.push(name) === PART) { yield names; names = []; }
+      }
+      yield names;
+    } finally { c.closedir(d); }
+  },
+  list: (own: number): string[] => [...macAt.parts(own)].flat(),
+};
+
+let linux: ReturnType<typeof openLinux> | null = null;
+function openLinux() {
+  const { symbols: c } = dlopen("libc.so.6", { syscall: { args: ["i64", "i64", "ptr", "i64"], returns: "i64" },
+    __errno_location: { args: [], returns: "ptr" } });
+  return { c, errno: c.__errno_location()! };
+}
+/** getdents64 by its number, as glibc has a function for it only since 2.30. */
+const GETDENTS64 = process.arch === "x64" ? 217 : 61;
+/** Its errors that callers tell apart; these have the same numbers on every Linux we build for. */
+const LINUX_ERRNO: Record<number, string> = { 2: "ENOENT", 5: "EIO", 13: "EACCES", 20: "ENOTDIR" };
+/** `struct linux_dirent64`: the entry's length, and where the name starts, which ends with a zero. */
+const RECLEN = 16, LINUX_NAME = 19;
+/**
+ * Linux: the names in the folder `own` is open on, without "." and "..", a part at a time, one with bytes that aren't UTF-8 with U+FFFD in it; closes `own`.
+ * All of node:fs, opendir too, reads a folder whole before it gives the first name: half a second for a million.
+ */
+export function* linuxParts(own: number): Generator<string[]> {
+  const { c, errno } = linux ??= openLinux(), b = Buffer.alloc(32 * 1024);
+  try {
+    for (;;) {
+      const n = Number(c.syscall(GETDENTS64, own, ptr(b), b.length));
+      if (n < 0) {
+        const e = read.i32(errno, 0);
+        if (e === EINTR) continue;
+        throw Object.assign(new Error(`getdents64 failed (errno ${e})`), { code: LINUX_ERRNO[e] ?? "E" + e, errno: e });
+      }
+      if (n === 0) return;
+      const names: string[] = [];
+      for (let at = 0; at < n; at += b.readUInt16LE(at + RECLEN)) {
+        const name = b.toString("utf8", at + LINUX_NAME, b.indexOf(0, at + LINUX_NAME));
         if (name !== "." && name !== "..") names.push(name);
       }
-    } finally { c.closedir(d); }
-    return names;
-  },
-};
+      yield names;
+    }
+  } finally { closeSync(own); }
+}
 
 let usage: ReturnType<typeof openUsage> | null = null;
 function openUsage() {
