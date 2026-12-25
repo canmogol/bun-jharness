@@ -135,6 +135,33 @@ describe("CodeEditsTest", () => {
     expect([r.applyEdits, readFileSync(f, "utf8")]).toEqual([2, "import x\nan FIXED here\nend\n"]);
   });
 
+  // Without a version nothing says which text the second was made for, and it came before the server had the one that the first left.
+  test("two edits of a command at once: the second is refused for the same file, but for a version, and not for another", async () => {
+    const l = servers(["--at-once"]), f = join(k.ws, "q.fake"), other = join(k.ws, "other.fake");
+    const run = async (title: string): Promise<Record<string, unknown>[]> => {
+      await step(l, "other.fake", "ERROR there\n");
+      await step(l, "q.fake", "an ERROR here\nend\n");
+      const e = await l.code.action(find(await l.code.actions(f, 1), title).id);
+      const r = await l.code.runCommand(e, async edit => {
+        const p = await l.code.plan(e, edit);
+        for (const c of p.changes) writeFileSync(c.path, c.after!);
+        await l.code.applied(e, p);
+        return { applied: true };
+      });
+      return JSON.parse(r.result).answers;
+    };
+    const why = `the server's edit of ${f} is stale: an edit before it changed the file since, and it gives no version; nothing of it was applied`;
+    expect(await run("Twice at once")).toEqual([{ applied: true }, { applied: false, failureReason: why }]);
+    expect(readFileSync(f, "utf8")).toBe("import x\nan ERROR here\nend\n");
+    expect(k.of("code.refused"), "the user hears of it").toEqual([{ op: "applyEdit", server: "fake", via: "applyEdit", reason: why }]);
+
+    expect(await run("Twice with versions")).toEqual([{ applied: true }, { applied: true }]);
+    expect(readFileSync(f, "utf8")).toBe("import x\nan FIXED here\nend\n");
+
+    expect(await run("Two files at once")).toEqual([{ applied: true }, { applied: true }]);
+    expect([f, other].map(x => readFileSync(x, "utf8"))).toEqual(["import x\nan ERROR here\nend\n", "FIXED there\n"]);
+  }, 20_000);
+
   test("an action of a server that started again since is refused", async () => {
     const l = servers(), f = join(k.ws, "q.fake");
     await step(l, "q.fake", "an ERROR here\n");

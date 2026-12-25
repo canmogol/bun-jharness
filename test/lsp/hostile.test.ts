@@ -131,7 +131,7 @@ describe("a hostile language server", () => {
     const r = await s.runCommand(new Map([["command", "x"]]), 5000, async () => {
       asked++;
       stdin.write = async b => { await free.promise; return take(b); };
-      await s.handOver([a]);
+      await s.handOver([a], [a]);
       setTimeout(free.resolve, 200);
       return { applied: true };
     });
@@ -144,13 +144,41 @@ describe("a hostile language server", () => {
     await s.stop();
   }, 20_000);
 
+  test("an edit that began to come before the text after another was there is made for the text before", async () => {
+    const answers = new Map<unknown, Fields>(), { s, ws, send, refused } = await started((m, say) => {
+      if (m["method"] === "workspace/executeCommand") say({ id: "e1", method: "workspace/applyEdit", params: {} });
+      else if (!("method" in m)) answers.set(m["id"], m["result"] as Fields);
+      if (m["id"] === "e3") say({ id: 2, result: null });
+    }), a = file(join(ws, "a.fake"), "text\n"), b = join(ws, "b.fake");
+    const asks = (id: string, edit: Fields): Buffer => framed({ id, method: "workspace/applyEdit", params: { edit } });
+    // For each way to touch the file: by its text, or by its name.
+    const early = [asks("e2", { changes: { [uri(b)]: [], [uri(a)]: [] } }), asks("r2", { documentChanges: [{ kind: "rename", oldUri: uri(a), newUri: uri(b) }] })];
+    let asked = 0;
+    await s.runCommand(new Map([["command", "x"]]), 5000, async () => {
+      if (++asked > 1) return { applied: true };
+      send(early[0]!);
+      send(early[1]!.subarray(0, 40));
+      await Bun.sleep(50);
+      await s.handOver([a], [a]);
+      setTimeout(() => {
+        send(early[1]!.subarray(40));
+        send(asks("e3", { changes: { [uri(a)]: [] } })); // made for the text that it has by now, as far as anyone can tell
+      }, 50);
+      return { applied: true };
+    });
+    await until("the answers", () => answers.size === 4);
+    expect(["e1", "e2", "r2", "e3"].map(id => answers.get(id)!["applied"])).toEqual([true, false, false, true]);
+    expect([asked, refused.length]).toEqual([2, 2]);
+    await s.stop();
+  });
+
   test("so are those of a command that starts before the text after an edit is there", async () => {
     const answers: Fields[] = [], { s, ws } = await started((m, say) => {
       if (m["method"] === "workspace/executeCommand") say({ id: "e1", method: "workspace/applyEdit", params: {} });
       else if (!("method" in m)) { answers.push(m["result"] as Fields); say({ id: 2, result: null }); }
     }), a = file(join(ws, "a.fake"), "text\n"), free = Promise.withResolvers<void>(), { stdin } = s.live!, take = stdin.write.bind(stdin);
     stdin.write = async b => { await free.promise; return take(b); };
-    await s.handOver([a]);
+    await s.handOver([a], [a]);
     setTimeout(free.resolve, 100);
     let asked = 0;
     await s.runCommand(new Map([["command", "x"]]), 5000, async () => { asked++; return { applied: true }; });

@@ -39,6 +39,10 @@ The port's own:
 
   --two-edits        the action "Import and fix" is a command ("fake.both") that sends two edits without versions: a line at the
                      start, and once that is answered the fix, where the text it then has holds the first ERROR
+  --at-once          three actions are commands ("fake.pair") that send two edits in one write, without waiting for an answer: "Twice at
+                     once" for one file without versions, "Twice with versions" for the versions it then has, "Two files at once" for
+                     the file and other.fake. The second is always "ERROR" to "FIXED", made for the text before the first, but in
+                     "Twice with versions"
   --tell NAME        the first didOpen gets a diagnostic with what the variable NAME holds
   --many N           a code action with N empty diagnostics is offered first, and a file has N symbols named foo
 
@@ -305,6 +309,10 @@ def code_actions(params):
                         "edit": fix_edit(uri, line)})
             out.append({"title": "Fix by command", "kind": "quickfix", "diagnostics": [d],
                         "command": {"title": "Fix by command", "command": "fake.fix", "arguments": [uri, line]}})
+            if "--at-once" in opts:
+                other = uri[: uri.rfind("/") + 1] + "other.fake"
+                for title, rest in (("Twice at once", [uri, False]), ("Twice with versions", [uri, True]), ("Two files at once", [other, False])):
+                    out.append({"title": title, "command": "fake.pair", "arguments": [uri] + rest})
             if "--two-edits" in opts:
                 out.append({"title": "Import and fix", "command": "fake.both", "arguments": [uri]})
     if "--many" in opts:
@@ -337,6 +345,31 @@ def execute(m):
         apply_edit(fix_edit(args[0], args[1]), done)
     elif cmd == "fake.organize":
         apply_edit(organize_edit(args[0]) or {"changes": {}}, done)
+    elif cmd == "fake.pair":
+        first, then, versioned = args
+        start = {"line": 0, "character": 0}
+        fix = fix_edit(then, [n for n, line in enumerate(text_of(then).split("\n")) if "ERROR" in line][0])["documentChanges"][0]["edits"]
+        line = {"range": {"start": start, "end": start}, "newText": "import x\n"}
+        pair = [{"changes": {first: [line]}}, {"changes": {then: fix}}]
+        if versioned:
+            for end in fix[0]["range"].values():
+                end["line"] += 1
+            v = versions[first]
+            pair = [{"documentChanges": [{"textDocument": {"uri": first, "version": v + n}, "edits": e}]} for n, e in enumerate([[line], fix])]
+
+        def answered(result):
+            answers.append(result)
+            if len(answers) == 2:
+                send({"jsonrpc": "2.0", "id": m["id"], "result": {"answers": answers}})
+
+        both = b""
+        for n, e in enumerate(pair):
+            pending["p%d" % n] = answered
+            body = json.dumps({"jsonrpc": "2.0", "id": "p%d" % n, "method": "workspace/applyEdit", "params": {"edit": e}}).encode()
+            both += b"Content-Length: %d\r\n\r\n" % len(body) + body
+        with lock:
+            out.write(both)
+            out.flush()
     elif cmd == "fake.both":
         start = {"line": 0, "character": 0}
 
@@ -363,6 +396,8 @@ edit_capabilities = {
     "executeCommandProvider": {"commands": ["fake.fix", "fake.organize", "fake.hostile"]},
 }
 
+if "--at-once" in opts:
+    edit_capabilities["executeCommandProvider"]["commands"].append("fake.pair")
 if "--two-edits" in opts:
     edit_capabilities["executeCommandProvider"]["commands"].append("fake.both")
 

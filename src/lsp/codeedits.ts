@@ -337,13 +337,14 @@ export class CodeEdits {
    * and the command's later ones are then refused.
    */
   async applied(e: Edit, p: Plan): Promise<void> {
-    const files = p.changes.map(c => c.path).filter(f => e.by.sent(f) !== null || this.#servers.checks(e.by.config, this.#servers.shown(f)));
-    if (files.length > 0) await e.by.handOver(files);
+    const changed = p.changes.map(c => c.path), files = changed.filter(f => e.by.sent(f) !== null || this.#servers.checks(e.by.config, this.#servers.shown(f)));
+    if (changed.length > 0) await e.by.handOver(files, changed);
   }
 }
 
 /** @param all how many there are, when these are only the first */
-const listed = (some: readonly string[], all = some.length): string => some.slice(0, MAX_NOTED).join(", ") + (all > MAX_NOTED ? ` and ${all - MAX_NOTED} more` : "");
+const listed = (some: readonly string[], all = some.length): string => some.slice(0, MAX_NOTED).join(", ")
+  + (all > MAX_NOTED ? ` and ${all - MAX_NOTED} more` : "");
 const edit = (op: Edit["op"], title: string, p: Plan, command: Json, by: LspServer): Edit => {
   const commandName = command === undefined ? null : asText(at(command, "command"));
   const commandTitle = commandName === null ? null : asText(at(command, "title"), commandName);

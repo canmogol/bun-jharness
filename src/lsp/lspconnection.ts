@@ -24,8 +24,12 @@ export interface Listener {
   notification(method: string, params: Json): void | Promise<void>;
   /** The server's output ended or broke; called once. */
   closed(why: string): void;
-  /** Spec 180: the server asks the client to apply an edit; must answer with `reply`, now or later. The next message is read once it is done. Without it, it is refused. */
-  applyEdit?(c: LspConnection, id: Exact, params: Json): void | Promise<void>;
+  /**
+   * Spec 180: the server asks the client to apply an edit; must answer with `reply`, now or later. The next message is read once it is done. Without it,
+   * it is refused.
+   * @param at when the request began to come, by performance.now()
+   */
+  applyEdit?(c: LspConnection, id: Exact, params: Json, at: number): void | Promise<void>;
 }
 /** An ApplyWorkspaceEditResult that says no. */
 export const refusedEdit = (why: string): Fields => ({ applied: false, failureReason: why });
@@ -35,12 +39,15 @@ export class LspException extends Error {}
 /**
  * One framed message's body, or null at the end of the stream before a header. Throws a ConnError for a missing or bad Content-Length,
  * a message over MAX_MESSAGE, or a cut one.
+ *
+ * @param began hears when its first byte came
  */
-export async function readMessage(from: Input): Promise<Buffer | null> {
+export async function readMessage(from: Input, began: (at: number) => void = () => {}): Promise<Buffer | null> {
   let length: bigint | null = null;
   for (let first = true; ; first = false) {
     const l = await from.line(MAX_HEADER, true);
     if (l === null && first) return null;
+    if (l && first) began(l.at);
     if (l?.tooLong) throw new ConnError(`the server sent a header line over ${MAX_HEADER} bytes`);
     if (!l?.ended) throw new ConnError("the server's output ended inside a header");
     const line = withoutCr(l.bytes).toString("latin1").replace(/[\x80-\xff]/g, "\ufffd"), colon = line.indexOf(":");
@@ -78,25 +85,27 @@ export class LspConnection {
   get open(): boolean { return this.#peer.closed === null; }
 
   async #read(from: Input): Promise<void> {
-    for (let body = await readMessage(from); body !== null; body = await readMessage(from)) {
+    let came = 0;
+    const next = (): Promise<Buffer | null> => readMessage(from, at => { came = at; });
+    for (let body = await next(); body !== null; body = await next()) {
       let m: Exact;
       try { m = await inSlices(reading(body)); }
       catch (e) { if (e instanceof JsonError) continue; throw e; }
       if (this.#secrets.length > 0) m = await inSlices(cleaning(m, this.#secrets));
       if (!has(m, "method")) { this.#peer.answered(m, body.length); continue; }
       const method = asText(at(m, "method")), params = at(m, "params");
-      if (has(m, "id")) await this.#answer(at(m, "id")!, method, params);
+      if (has(m, "id")) await this.#answer(at(m, "id")!, method, params, came);
       // A listener's bug must not end the connection.
       else try { await this.#listener.notification(method, params); } catch { /* the next message goes on */ }
     }
   }
   /** Answers a request from the server. */
-  async #answer(id: Exact, method: string, params: Json): Promise<void> {
+  async #answer(id: Exact, method: string, params: Json, came: number): Promise<void> {
     const result = (r: unknown): Promise<void> => this.#peer.reply(id, { result: r });
     switch (method) {
       case "workspace/applyEdit":
         if (!this.#listener.applyEdit) return result(refusedEdit("JHarness applies a language server's edits only through api.code"));
-        try { return await this.#listener.applyEdit(this, id, params); }
+        try { return await this.#listener.applyEdit(this, id, params, came); }
         catch (e) { return result(refusedEdit("JHarness couldn't take the edit: " + (e as Error).message)); }
       case "workspace/configuration": {
         const asked = at(params, "items");

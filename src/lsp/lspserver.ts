@@ -10,7 +10,7 @@ import { inSlices, STEP } from "../events/slices.ts";
 import { TimedOut } from "../net/httpclient.ts";
 import { Cancel } from "../process/cancel.ts";
 import type { Live } from "../process/runner.ts";
-import { asText, at, has, isInt, items, type Json } from "../process/serverjson.ts";
+import { asText, at, finding, has, isInt, items, type Json } from "../process/serverjson.ts";
 import { waiting } from "../process/serverpipe.ts";
 import { diagnostic, isError, isWarning, type Diagnostic } from "./diagnostics.ts";
 import { languageIdFor, path, uri } from "./documents.ts";
@@ -59,7 +59,15 @@ interface Published { readonly diagnostics: readonly Diagnostic[]; readonly at: 
  * While a command that the host sent runs: the edits the server asks for, waiting for their answers, and how many there were; and whether
  * they may be made for an older text than the host's, as the server didn't take the newer one in time.
  */
-interface Window { readonly queue: { readonly id: Exact; readonly params: Json }[]; asked: number; stale: boolean }
+interface Window {
+  readonly queue: Asked[];
+  asked: number;
+  stale: boolean;
+  /** The files that an edit changed meanwhile, and when the server had their new texts. */
+  readonly changed: Map<string, number>;
+}
+/** An edit that the server asks for, and when that began to come. */
+interface Asked { readonly id: Exact; readonly params: Json; readonly at: number }
 export interface CommandRun { readonly result: Json; readonly applyEdits: number }
 
 export class LspServer {
@@ -136,7 +144,7 @@ export class LspServer {
     const c = new LspConnection(process.stdout, process.stdin, {
       notification: (method, params) => method === "textDocument/publishDiagnostics" ? this.#publish(params) : undefined,
       closed: why => { this.#ended(why).catch(() => {}); }, // whoever hears of it has failed, and the server is stopped all the same
-      applyEdit: (conn, id, params) => this.#editRequested(conn, id, params),
+      applyEdit: (conn, id, params, at) => this.#editRequested(conn, { id, params, at }),
     }, folders, secrets);
     // Spec 202: stopped (the session closing, /lsp off) while its process was starting: nothing may outlive the stop.
     if (this.#stopping) {
@@ -243,12 +251,15 @@ export class LspServer {
   /**
    * Gives the server the texts that an edit left, before it hears that the edit was applied: its next one is made for them. Waits a request's
    * longest time at most. Past it the running command's later edits are refused, and all those of a command that starts before they are there.
+   *
+   * @param changed every file that the edit changed, also those that the server gets no text of
    */
-  async handOver(files: readonly string[]): Promise<void> {
+  async handOver(files: readonly string[], changed: readonly string[]): Promise<void> {
     this.#handing++;
     const sent = this.sync(files).finally(() => { this.#handing--; });
     try { await waiting(sent, this.config.edits.request, Cancel.current()); }
     catch { if (this.#window) this.#window.stale = true; }
+    for (const f of changed) this.#window?.changed.set(f, performance.now());
   }
   #keep(f: string): void { const d = this.#docs.get(f); if (d) d.kept = true; }
   /** Whether the sandbox this server runs in hides a file from it; false before it runs. */
@@ -374,7 +385,7 @@ export class LspServer {
   async runCommand(command: Json, ms: number, onEdit: (params: Json) => Promise<unknown>): Promise<CommandRun> {
     const c = this.#ready(), signal = Cancel.current(), method = "workspace/executeCommand";
     if (this.#window) throw new LspException("another command of this server is running");
-    const w: Window = this.#window = { queue: [], asked: 0, stale: this.#handing > 0 };
+    const w: Window = this.#window = { queue: [], asked: 0, stale: this.#handing > 0, changed: new Map() };
     let deadline = performance.now() + ms, isAnswered = false;
     const p = c.ask(method, { command: asText(at(command, "command")), ...has(command, "arguments") && { arguments: at(command, "arguments") } });
     const done = (): void => { isAnswered = true; this.#bell.ring(); };
@@ -389,7 +400,11 @@ export class LspServer {
         if (r) {
           const asked = performance.now();
           let answer: unknown;
-          try { answer = w.stale ? refusedEdit("the server hadn't taken the text after the edit before in time") : await onEdit(r.params); }
+          try {
+            const why = w.stale ? "the server hadn't taken the text after the edit before in time" : await this.#madeBefore(w, r);
+            if (why !== null) this.#events.applyEditRefused?.(this, why);
+            answer = why === null ? await onEdit(r.params) : refusedEdit(why);
+          }
           catch (e) { answer = refusedEdit((e as Error).message); }
           // The user's time on the edit's question isn't the server's.
           deadline += performance.now() - asked;
@@ -404,16 +419,37 @@ export class LspServer {
       await Promise.all(w.queue.map(r => this.#tell(c, r.id, refusedEdit("the command it came with had ended"))));
     }
   }
+  /**
+   * Why an edit can't be taken for one of the text the host has, or null: the server asked for it before it had the text that another edit
+   * left in the same file, and gives no version that would say which one it is for. Applied, it would garble the file.
+   */
+  async #madeBefore(w: Window, { params, at: came }: Asked): Promise<string | null> {
+    if (w.changed.size === 0) return null;
+    const edit = at(params, "edit"), documents = at(edit, "documentChanges") ?? null, changes = at(edit, "changes");
+    let file: string | null = null;
+    const isOne = (uri: Json): boolean => {
+      const f = typeof uri === "string" ? path(uri) : null, had = f === null ? undefined : w.changed.get(f);
+      if (had === undefined || came > had) return false;
+      file = f;
+      return true;
+    };
+    // As the plan reads it: `changes`, which has no versions, only without documentChanges.
+    if (documents !== null) await inSlices(finding(items(documents), c => has(c, "kind") ? ["uri", "oldUri", "newUri"].some(n => isOne(at(c, n)))
+      : (at(c, "textDocument", "version") ?? null) === null && isOne(at(c, "textDocument", "uri"))));
+    else if (changes instanceof Map) await inSlices(finding(changes.keys(), isOne));
+    return file && `the server's edit of ${file} is stale: an edit before it changed the file since, and it gives no version; nothing of it was applied`;
+  }
   /** Answers one of a command's edits, of which there are at most MAX_APPLY_EDITS; a server that reads nothing doesn't hold the command up. */
   async #tell(c: LspConnection, id: Exact, answer: unknown): Promise<void> {
     try { await waiting(c.reply(id, answer), STOP_WAIT); } catch { /* it is read later, or never */ }
   }
   /** A workspace/applyEdit came: queued for the running command, else refused at once. */
-  async #editRequested(c: LspConnection, id: Exact, params: Json): Promise<void> {
+  async #editRequested(c: LspConnection, asked: Asked): Promise<void> {
+    const { id } = asked;
     const w = this.#window;
     if (w) {
       if (++w.asked > MAX_APPLY_EDITS) return c.reply(id, refusedEdit(`a command may send at most ${MAX_APPLY_EDITS} edits`));
-      w.queue.push({ id, params });
+      w.queue.push(asked);
       return this.#bell.ring();
     }
     const why = "JHarness applies a language server's edits only for api.code, and only while a command it ran is running";
