@@ -48,7 +48,7 @@ public final class Answers {
             case CheckSettings.Check c ->
                 "{\"label\":" + show(c.label()) + ",\"paths\":" + show(c.paths()) + ",\"request\":" + show(c.requestJson())
                         + ",\"tool\":" + show(c.tool()) + "}";
-            case JsonNode n -> show(new ObjectMapper().readValue(Json.write(n), Object.class));
+            case JsonNode n -> show(Json.write(n));
             case ModelProfiles m -> {
                 Map<String, Object> own = new LinkedHashMap<>();
                 m.all().keySet().forEach(k -> own.put(k, m.instructions(k)));
@@ -124,6 +124,13 @@ public final class Answers {
         String user = q.get("user").asText();
         String what = q.get("what").asText();
         Path uf = Settings.userFile(home);
+        if (q.path("plain").asBoolean()) {
+            // The home's .jharness is a file.
+            Files.createDirectories(home);
+            Files.writeString(home.resolve(".jharness"), "x");
+            return what.equals("load") ? show(Settings.load(home)) : Themes.resolve(home, q.get("name").asText()).problem()
+                    + " " + show(Themes.list(home).problems()) + " " + show(Secrets.load(home, k -> null).apply("A"));
+        }
         if (what.equals("theme")) {
             Files.createDirectories(Themes.dir(home));
             Files.write(Themes.dir(home).resolve(q.get("name").asText() + ".json"), bytes(user));
@@ -159,7 +166,9 @@ public final class Answers {
         Path pf = Settings.projectFile(ws);
         String link = q.get("link").asText();
         Path real = link.equals("folder") || link.equals("file") ? base.resolve("other/settings.json") : pf;
-        if (link.equals("folder")) {
+        if (link.equals("plain")) {
+            Files.write(ws.resolve(".jharness"), bytes("{}"));
+        } else if (link.equals("folder")) {
             Files.createSymbolicLink(ws.resolve(".jharness"), base.resolve("other"));
         } else {
             Files.createDirectories(pf.getParent());
@@ -167,9 +176,13 @@ public final class Answers {
         if (link.equals("file")) {
             Files.createSymbolicLink(pf, real);
         }
+        if (link.equals("through")) {
+            Files.write(ws.resolve("file"), bytes("{}"));
+            Files.createSymbolicLink(pf, ws.resolve("file/settings.json"));
+        }
         if (link.equals("users")) {
             Files.createSymbolicLink(pf, uf);
-        } else if (!q.get("project").isNull()) {
+        } else if (!q.get("project").isNull() && !link.equals("plain") && !link.equals("through")) {
             Files.createDirectories(real.getParent());
             Files.write(real, bytes(q.get("project").asText()));
         }

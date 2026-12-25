@@ -2,6 +2,7 @@
 // HOST/OWNER/REPO; the most specific key that matches the URL wins. Matching is exact per path segment: the host and owner
 // ignore case, the repository doesn't, and .git is stripped from the URL. A URL whose path is encoded (%) or isn't plain
 // names matches host keys only.
+import { withoutSlashes } from "../events/paths.ts";
 import * as Uri from "./uri.ts";
 
 /** A host name in lower case, with an optional port. */
@@ -42,7 +43,7 @@ export function targetOf(url: string): Target {
   if (u?.scheme?.toLowerCase() !== "https" || u.host === null) throw new Error("not an https:// URL with a host");
   if (u.userInfo !== null) throw new Error("the URL has a user name or password in it");
   const host = u.host.toLowerCase() + (u.port === -1 || u.port === 443 ? "" : ":" + u.port);
-  const names = u.path.replace(/\/+$/, "").replace(/\.git$/, "").split("/").slice(1);
+  const names = withoutSlashes(u.path).replace(/\.git$/, "").split("/").slice(1);
   if (names.length < 2 || !names.every(isName)) return { host, owner: null, repo: null };
   return { host, owner: names[0]!, repo: names.length === 2 ? names[1]! : null };
 }

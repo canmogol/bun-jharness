@@ -55,3 +55,9 @@ export function relativize(from: string, to: string): string {
 }
 /** As String.isBlank: a no-break space or a byte order mark is a character, unlike for trim(). */
 export const isBlank = (s: string): boolean => /^[\t-\r\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/.test(s);
+/** Without the slashes at its end, however many. Not by a pattern: one takes the square of the length of a run elsewhere. */
+export function withoutSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end);
+}

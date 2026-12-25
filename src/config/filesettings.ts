@@ -4,7 +4,7 @@ import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { fail, section } from "./check.ts";
 import { isText, isWhole, type Node, write } from "./jsonread.ts";
-import { reason } from "./readtext.ts";
+import { reason } from "../events/readtext.ts";
 
 export interface FileSettings {
   /** Absolute, real paths of folders the agent may read but not change. */

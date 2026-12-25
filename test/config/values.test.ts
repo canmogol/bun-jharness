@@ -108,7 +108,6 @@ describe("the JSON reader", () => {
   test("keeps what a number was written as, the order of keys and the last of two", () => {
     const n = J.parse('{"b": 1, "10": 5.0, "a": 12345678901234567890, "b": 1e10, "__proto__": -0.0} what follows is ignored');
     expect(J.write(n)).toBe('{"b":1.0E10,"10":5.0,"a":12345678901234567890,"__proto__":-0.0}');
-    expect(J.toPlain(J.parse("[1, 5.0, null]"))).toEqual([1, 5, null]);
   });
   test("words a refusal as Jackson does", () => {
     for (const [text, says] of [["", "empty JSON"], ["{\"a\":1,}", "invalid JSON: Unexpected character ('}' (code 125)): was expecting double-quote to start field name"],

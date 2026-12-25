@@ -4,8 +4,15 @@ export const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, KB = 1024,
 const SIZE = /^([0-9]{1,12})(B|KB|MB|GB)$/, DURATION = /^([0-9]{1,12})(ms|s|m|h)$/;
 const SHIFT: Record<string, bigint> = { B: 0n, KB: 10n, MB: 20n, GB: 30n };
 const MILLIS: Record<string, number> = { ms: 1, s: SECOND, m: MINUTE, h: HOUR };
+/** A text without what `drop` says at its ends. Not by a pattern: one takes the square of the length of a run in the middle. */
+export function cut(s: string, drop: (c: string) => boolean): string {
+  let from = 0, to = s.length;
+  while (from < to && drop(s[from]!)) from++;
+  while (to > from && drop(s[to - 1]!)) to--;
+  return s.slice(from, to);
+}
 /** As Java's String.trim: every control character goes, a no-break space stays. */
-export const trim = (s: string): string => s.replace(/^[\0-\x20]+|[\0-\x20]+$/g, "");
+export const trim = (s: string): string => cut(s, c => c <= " ");
 function canonical(v: string, form: RegExp): string | null {
   const m = form.exec(v), n = Number(m?.[1]);
   return m && n > 0 ? `${n}${m[2]}` : null;

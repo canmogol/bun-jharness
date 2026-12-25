@@ -445,7 +445,7 @@ describe("LanguageServerSettingsTest", () => {
     const s = servers({ java: { env: { JAVA_HOME: "/opt/jdk" } }, typescript: { initializationOptions: { tsserver: { path: "/x/tsserver.js" }, locale: "en" } }, go: { env: { GOPROXY: "https://proxy.example" } } });
     expect(s.get("java")!.env.get("JAVA_HOME")).toBe("/opt/jdk");
     expect(s.get("java")!.env.get("JAVA_TOOL_OPTIONS")).toContain('-Duser.home="{cache}/home"');
-    expect(s.get("typescript")!.initializationOptions).toEqual({ tsserver: { path: "/x/tsserver.js", useSyntaxServer: "never" }, locale: "en" });
+    expect(s.get("typescript")!.initializationOptions).toBe('{"tsserver":{"useSyntaxServer":"never","path":"/x/tsserver.js"},"locale":"en"}');
     expect(Object.fromEntries(s.get("go")!.env)).toMatchObject({ GOPROXY: "https://proxy.example", GOTOOLCHAIN: "local" });
     allBad("languageServers", [[{ go: { env: "x" } }, ".env must map"]]);
     // The shipped ones themselves stay as they are.
@@ -463,7 +463,7 @@ describe("LanguageServerSettingsTest", () => {
     });
     expect(s.get("go")).toMatchObject({ args: ["serve"], command: "gopls", memoryBytes: 2 ** 30, wait: 2 * SECOND });
     expect(Servers.enabled(s).map(x => x.name)).toEqual(["java", "typescript", "go", "rust"]);
-    expect(s.get("rust")).toMatchObject({ network: true, initializationOptions: { check: { command: "clippy" } }, cpu: 30 * MINUTE, maxDiagnostics: 50, languageId: "rust", env: new Map([["RA_LOG", "error"]]) });
+    expect(s.get("rust")).toMatchObject({ network: true, initializationOptions: '{"check":{"command":"clippy"}}', cpu: 30 * MINUTE, maxDiagnostics: 50, languageId: "rust", env: new Map([["RA_LOG", "error"]]) });
   });
   test("editLimitsHaveDefaultsAndRanges", () => {
     for (const s of S.defaults().languageServers.values()) expect(s.edits).toEqual(EDITS);

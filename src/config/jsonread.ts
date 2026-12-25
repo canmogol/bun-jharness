@@ -62,8 +62,6 @@ export function from(v: unknown): Node {
   if (typeof v !== "object") throw new TypeError("not JSON: " + typeof v);
   return new Map(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, from(x)]));
 }
-/** A node as the JavaScript value JSON.parse would give. */
-export const toPlain = (n: Node): unknown => JSON.parse(write(n));
 
 const LISTED = "(JSON String, Number, Array, Object or token 'null', 'true' or 'false')";
 const MAX_DEPTH = 1000, MAX_DIGITS = 1000, MAX_NAME = 50_000, MAX_TOKEN = 256;

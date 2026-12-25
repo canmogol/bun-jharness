@@ -18,7 +18,7 @@ import * as Permissions from "./permissionsettings.ts";
 import * as Plugins from "./pluginsettings.ts";
 import * as Processes from "./processsettings.ts";
 import * as ProjectFolder from "./projectfolder.ts";
-import { NotText, readText, reason } from "./readtext.ts";
+import { NotText, readText, reason } from "../events/readtext.ts";
 import * as Reviewer from "./reviewersettings.ts";
 import * as Sandbox from "./sandboxsettings.ts";
 import * as Timeouts from "./timeouts.ts";

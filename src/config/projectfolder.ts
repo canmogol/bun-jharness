@@ -11,7 +11,7 @@ import { opendirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as F from "../events/files.ts";
 import { fail } from "./check.ts";
-import { readText, reason } from "./readtext.ts";
+import { readText, reason, TooLong } from "../events/readtext.ts";
 
 /** The kinds that are one file. Some of what makes them stricter counts behind a link too. */
 const FILES = ["settings.json", "network.rules"];
@@ -99,21 +99,21 @@ function walk(dir: string, prefix: string, depth: number, budget: { left: number
 }
 
 /**
- * The text of a project's settings or rules file, or null when there is none, as behind a link to nothing. What it leads to must
+ * The text of a project's settings or rules file, or null when there is none, as behind a link to nothing or where
+ * .jharness is a plain file. What it leads to must
  * be a regular file of at most MAX_FILE_BYTES: a pipe or device would hold the start up or never end. One that can't be read
  * so stops the start, since leaving it out could leave out what it denies.
  */
 export function read(file: string): string | null {
-  const plain = (s: { isFile(): boolean; readonly size: number }): void => {
-    if (!s.isFile()) throw new Error("it isn't a regular file");
-    if (s.size > MAX_FILE_BYTES) throw new Error(`it is larger than ${MAX_FILE_BYTES >> 20} MB`);
-  };
+  const none = (e: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
   try {
     // Looked at first: opening some devices does something.
-    plain(statSync(file));
-    return readText(file, plain);
+    try { if (!statSync(file).isFile()) throw new Error("it isn't a regular file"); }
+    catch (e) { if (none(e)) return null; throw e; }
+    return readText(file, { limit: MAX_FILE_BYTES });
   } catch (e) {
     if (F.isNotFound(e)) return null;
-    fail(`cannot read ${file}: ${reason(e, file)}. Put a real file in its place, or remove it if the project needs none`);
+    const why = e instanceof TooLong ? `it is larger than ${MAX_FILE_BYTES >> 20} MB` : reason(e, file);
+    fail(`cannot read ${file}: ${why}. Put a real file in its place, or remove it if the project needs none`);
   }
 }

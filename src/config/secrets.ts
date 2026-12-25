@@ -6,9 +6,10 @@ import { join } from "node:path";
 import * as F from "../events/files.ts";
 import { isBlank } from "../events/paths.ts";
 import { ConfigError, fail, strip } from "./check.ts";
-import { readText, reason } from "./readtext.ts";
+import { readText, reason } from "../events/readtext.ts";
 
 export type Lookup = (name: string) => string | null | undefined;
+interface Me { readonly uid: number; readonly username: string }
 export const fileFor = (home: string): string => join(home, ".jharness", "secrets");
 
 export class Secrets {
@@ -29,18 +30,17 @@ export class Secrets {
   [Symbol.for("nodejs.util.inspect.custom")](): string { return this.toString(); }
 }
 
-export function load(home: string, env: Lookup): Secrets {
-  const f = fileFor(home);
+/** @param me the user the file must belong to */
+export function load(home: string, env: Lookup, me: Me = userInfo()): Secrets {
+  const f = fileFor(home), check = (s: Stats): void => checkFile(f, s, me);
   if (!F.isThere(f)) return new Secrets(env, new Map());
   let text: string;
-  try {
-    if (!lstatSync(f).isFile()) fail(f + " must be a regular file, not a link or folder");
-    // Checked on what is opened, so that a file swapped in meanwhile isn't read.
-    text = readText(f, s => check(f, s), constants.O_NOFOLLOW);
-  } catch (e) {
+  // Checked on what is opened, never through a link, so that no other file is read than the one that was looked at.
+  try { text = readText(f, { check, flags: constants.O_NOFOLLOW }); }
+  catch (e) {
     if (e instanceof ConfigError) throw e;
-    // One the user may not read has another mode than 0600, or another owner.
-    if ((e as NodeJS.ErrnoException).code === "EACCES" && F.isThere(f)) check(f, lstatSync(f));
+    // What can't be opened is mostly a link, a socket, or a file with another mode or owner.
+    if (F.isThere(f)) check(lstatSync(f));
     fail(`cannot read ${f}: ${reason(e, f)}`);
   }
   const file = new Map<string, string>(), lines = text.split(/\r\n|\r|\n/);
@@ -52,8 +52,8 @@ export function load(home: string, env: Lookup): Secrets {
   }
   return new Secrets(env, file);
 }
-function check(f: string, s: Stats): void {
-  const me = userInfo();
+function checkFile(f: string, s: Stats, me: Me): void {
+  if (!s.isFile()) fail(f + " must be a regular file, not a link or folder");
   if (s.uid !== me.uid) fail(`${f} is owned by ${ownerName(s.uid)}, not ${me.username}`);
   const mode = [..."rwxrwxrwx"].map((c, i) => s.mode >> (8 - i) & 1 ? c : "-").join("");
   if (mode !== "rw-------") fail(`${f} has mode ${mode}; secrets must be readable by you only: chmod 600 ${f}`);

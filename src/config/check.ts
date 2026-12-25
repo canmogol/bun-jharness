@@ -1,4 +1,5 @@
 // What every section of the settings uses to check its values.
+import { isBlank } from "../events/paths.ts";
 import { asText, isObject, isText, isWhole, type Node, type Obj } from "./jsonread.ts";
 import * as Units from "./units.ts";
 
@@ -23,10 +24,8 @@ export function duration(v: Node | undefined, min: number, max: number): number 
   return ms >= min && ms <= max ? ms : null;
 }
 
-const WHITE = "[\\t-\\r\\x1c-\\x20\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000]+";
-const ENDS = new RegExp(`^${WHITE}|${WHITE}$`, "g");
 /** As String.strip: a no-break space or a byte order mark stays, unlike for trim(). */
-export const strip = (s: string): string => s.replace(ENDS, "");
+export const strip = (s: string): string => Units.cut(s, isBlank);
 export const hasControl = (s: string): boolean => /[\x00-\x1f\x7f-\x9f]/.test(s);
 /** Names in the order the original sorts them, by UTF-16 unit. */
 export const sorted = (names: Iterable<string>): string => [...names].sort().join(", ");

@@ -152,6 +152,12 @@ times(4000, () => {
     `{"reviewer":{"model":"${g.of(["local", "x"])}","askBelow":${share()},"denyBelow":${share()}${g.of(["", `,"askBelowByKind":{"mcp":${share()},"build":${share()}}`])}}}`]);
   ask({ kind: "settings", text }, () => show(S.parse(text, "s")));
 });
+// A language server gets its options digit by digit.
+times(500, () => {
+  const n = (): string => g.of(["5.0", "5", "-0", "-0.0", "1e3", "1E400", "12345678901234567890", "9007199254740993", "0.1", "1.10", '{"2":1,"1":2.0}', '"\\u00e9\\u001f/"', "null", "[ ]"]);
+  const text = `{"languageServers":{"${g.of(["go", "typescript", "java"])}":{"initializationOptions":{"a":${n()},"settings":{"java":${n()}},"tsserver":{"x":${n()}}}}}}`;
+  ask({ kind: "settings", what: "options", text }, () => show(S.parse(text, "s")));
+});
 times(6000, () => {
   const glob = Array.from({ length: 1 + g.below(6) }, () => g.of(["a", "b", "a-[", "-", "!", "^", "[", "]", "[", "]", "{", "}", ",", "*", "**", "?", "\\", "/", "&&", "\t", "é", "😀", "\n", ".", "[a-c]", "[!b]", "{a,b}", "$", "("])).join("");
   const text = JSON.stringify({ checks: { afterEdit: [{ tool: "go", op: "vet", paths: [glob] }] } });
@@ -230,18 +236,23 @@ const TIGHT = [{ permissions: { mode: "plan" } }, { permissions: { mode: "ask" }
 times(9000, () => {
   const user = g.below(12) === 0 ? null : document(1, 6), tight = toRaw(g.of(TIGHT));
   const project = g.below(12) === 0 ? null : g.below(3) === 0 ? bytes(toText(g.below(2) === 0 ? mutate(g, tight) : tight)) : document(1, 5);
-  const link = g.of(["", "", "", "file", "folder", "users"]), trusted = g.below(3) !== 0, session = g.of(SESSIONS);
+  const link = g.of(["", "", "", "", "", "", "file", "file", "folder", "folder", "users", "users", "plain", "through"]), trusted = g.below(3) !== 0, session = g.of(SESSIONS);
   askFile({ what: "layered", user, project, link, trusted, session }, (home, ws) => {
     const uf = S.userFile(home), pf = S.projectFile(ws), other = base + "/other/settings.json";
     if (user !== null) file(uf, user);
     mkdirSync(ws, { recursive: true });
-    if (link === "folder") symlinkSync(dirname(other), dirname(pf)); else mkdirSync(dirname(pf));
+    if (link === "plain") file(dirname(pf), "{}"); else if (link === "folder") symlinkSync(dirname(other), dirname(pf)); else mkdirSync(dirname(pf));
+    if (link === "through") { file(ws + "/file", "{}"); symlinkSync(ws + "/file/settings.json", pf); }
     if (link === "file") symlinkSync(other, pf);
-    if (link === "users") symlinkSync(uf, pf); else if (project !== null) file(link === "" ? pf : other, project);
+    if (link === "users") symlinkSync(uf, pf); else if (project !== null && link !== "plain" && link !== "through") file(link === "" ? pf : other, project);
     return show(S.layered(home, ws, trusted, session));
   });
 });
 times(300, () => { const user = document(2, 4); askFile({ what: "load", user }, home => { file(S.userFile(home), user); return show(S.load(home)); }); });
+for (const what of ["load", "theme"]) askFile({ what, plain: true, user: null, name: "mine" }, home => {
+  file(home + "/.jharness", "x");
+  return what === "load" ? show(S.load(home)) : `${Themes.resolve(home, "mine").problem} ${show(Themes.list(home).problems)} ${show(Secrets.load(home, () => null).get("A"))}`;
+});
 times(3000, () => {
   const user = g.below(8) === 0 ? null : document(1, 6), [section, key, value] = g.of([["ui", "theme", '"dracula"'], ["ui", "theme", '"Bad"'], ["agent", "maxSteps", "7"], ["agent", "compactAt", "0.5"], ["model", "x", "1"], ["files", "deny", '["\u00e9"]']]);
   askFile({ what: "set", user, section, key, value }, home => {

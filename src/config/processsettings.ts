@@ -48,7 +48,7 @@ export function readable(where: string, v: Node, home: string): string[] {
   return v.map(n => {
     const s = isText(n) ? n : "", inHome = s.startsWith("~/");
     if (!inHome && !s.startsWith("/") || s.length > 300 || /[\0\\]/.test(s) || !s.isWellFormed()) fail(`${where}: ${write(n)} must be a folder or file written as ~/PATH or /PATH`);
-    const rel = s.slice(inHome ? 2 : 1), clean = rel.replace(/\/+$/, "");
+    const rel = s.slice(inHome ? 2 : 1), clean = P.withoutSlashes(rel);
     if (rel.split("/").some(part => part === ".." || part === ".")) fail(`${where}: ${s} can't hold . or .. parts`);
     if (clean === "") fail(`${where}: ${s} is the whole ${inHome ? "home" : "computer"}; name the folders tools need`);
     if (inHome && (clean === ".jharness" || clean.startsWith(".jharness/"))) fail(`${where}: ${s} holds JHarness's own settings and secrets; no process reads it`);

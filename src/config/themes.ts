@@ -1,10 +1,10 @@
 // Spec 121 (D-155): the built-in themes, which the program embeds, and the user's, from ~/.jharness/themes/NAME.json. A project
 // can't add themes. A broken user theme is reported, never fatal.
-import { readdirSync, type Stats } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import * as F from "../events/files.ts";
 import { ConfigError, fail } from "./check.ts";
-import { readText, reason } from "./readtext.ts";
+import { readText, reason, TooLong } from "../events/readtext.ts";
 import * as T from "./theme.ts";
 import { THEME_NAME, THEMES } from "./uisettings.ts";
 import ayuLight from "../../assets/themes/ayu-light.json" with { type: "text" };
@@ -74,12 +74,13 @@ function problem(e: unknown): string {
 }
 
 function readUser(f: string): T.Theme {
-  const stem = basename(f).replace(/\.json$/, ""), small = (s: Stats): void => { if (s.size > MAX_BYTES) fail(`${f}: larger than ${MAX_BYTES} bytes`); };
+  const stem = basename(f).replace(/\.json$/, "");
   let text: string;
-  try { text = readText(f, small); }
+  try { text = readText(f, { limit: MAX_BYTES }); }
   catch (e) {
-    if (e instanceof ConfigError) throw e;
-    if (F.isNotFound(e)) fail(`no theme ${stem} (built in: ${THEMES.join(", ")}; yours go in ${dirname(f)})`);
+    if (e instanceof TooLong) fail(`${f}: larger than ${MAX_BYTES} bytes`);
+    // Where a folder on the way is a plain file, there is no theme either.
+    if (F.isNotFound(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") fail(`no theme ${stem} (built in: ${THEMES.join(", ")}; yours go in ${dirname(f)})`);
     fail(`cannot read ${f}: ${reason(e, f)}`);
   }
   const t = T.parse(text, f, false, builtIn());

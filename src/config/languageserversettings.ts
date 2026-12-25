@@ -3,7 +3,7 @@
 // user's settings change or add servers. A trusted project may only turn servers the user's settings or the shipped entries
 // define on or off (projectLayer); an untrusted project sets nothing.
 import { duration, fail, sorted } from "./check.ts";
-import { copyObject, from, isObject, isText, isWhole, type Node, type Obj, toPlain, write } from "./jsonread.ts";
+import { copyObject, from, isObject, isText, isWhole, type Node, type Obj, write } from "./jsonread.ts";
 import { homeFolders } from "./mcpsettings.ts";
 import * as Units from "./units.ts";
 
@@ -30,8 +30,8 @@ export interface LanguageServer {
   readonly network: boolean;
   /** The LSP language id; by file extension when null. */
   readonly languageId: string | null;
-  /** Sent in `initialize`; null for none. */
-  readonly initializationOptions: Readonly<Record<string, unknown>> | null;
+  /** Sent in `initialize`, as this JSON text: a value would lose digits of large numbers. Null for none. */
+  readonly initializationOptions: string | null;
   /** How long diagnostics must be quiet, the longest wait for them, the start's limit and the time until an idle server ends, in milliseconds. */
   readonly settle: number;
   readonly wait: number;
@@ -190,7 +190,7 @@ function server(name: string, n: Obj, where: string): LanguageServer {
   };
   return {
     name, enabled: on, command, args: strings(n, "args", where), files, rootMarkers, programs, env, writable, network: bool(n, "network", false, where), languageId,
-    initializationOptions: init === undefined ? null : toPlain(init) as Record<string, unknown>, settle, wait, start, idle, memoryBytes, cpu, maxDiagnostics, edits,
+    initializationOptions: init === undefined ? null : write(init), settle, wait, start, idle, memoryBytes, cpu, maxDiagnostics, edits,
   };
 }
 function bool(n: Obj, key: string, otherwise: boolean, where: string): boolean {

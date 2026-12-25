@@ -1,6 +1,6 @@
 // The model and models sections: named profiles and the default (D-032), and the instructions lists (spec 144, D-179): the
 // top-level list and each profile's own, which replaces it for that profile.
-import { isBlank } from "../events/paths.ts";
+import { isBlank, withoutSlashes } from "../events/paths.ts";
 import { compactAt, MAX_COMPACT_AT, MIN_COMPACT_AT } from "./agentsettings.ts";
 import { duration, fail, flag, hasControl } from "./check.ts";
 import { asInt, asLong, asText, fitsInt, isNumber, isObject, isText, isWhole, type Node, type Obj } from "./jsonread.ts";
@@ -166,7 +166,7 @@ function profile(name: string, n: Node, where: string): ModelProfile {
   if (ttl !== "5m" && ttl !== "1h") fail(`${where}.promptCacheTtl=${asText(ttl)}: expected "5m" or "1h"`);
   const cost = n.get("price"), price = cost === undefined ? null : prices(cost, where + ".price", claude, model, contextWindowSet ? contextWindow : 0);
   return {
-    name, provider, baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKeyEnv, maxTokens, notes, retries, retryMaxWait, responseTimeout, contextWindow, contextWindowSet, promptCache,
+    name, provider, baseUrl: withoutSlashes(baseUrl), model, apiKeyEnv, maxTokens, notes, retries, retryMaxWait, responseTimeout, contextWindow, contextWindowSet, promptCache,
     promptCacheTtl: ttl, price, summaryTokens, compactAt: n.has("compactAt") ? compactAt(n.get("compactAt")!, where + ".compactAt") : 0,
     compactBelowTier: bool("compactBelowTier", true), logBodies: bool("logBodies", false),
   };
