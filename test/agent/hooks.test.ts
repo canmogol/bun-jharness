@@ -12,7 +12,7 @@ import { Cancel } from "../../src/process/cancel.ts";
 import type { Prompter } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { Fixture } from "../support/fixture.ts";
-import { git } from "../support/git.ts";
+import { sh as git } from "../support/git.ts";
 import { chmod, cleanUp, dir, exists, file, link } from "../support/help.ts";
 import { put } from "./help.ts";
 import { js, open, tries, type Opened, type Setup } from "./opened.ts";
