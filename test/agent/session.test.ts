@@ -369,7 +369,7 @@ describe("HomeWorkspaceTest", () => {
     expect(text(f)).toBe("{nope");
   });
   test("settings changed while they are gone through keep the change", async () => {
-    const s = setup(), other = dir(s.tmp, "other"), f = put(s.workspace, "settings.json", JSON.stringify({ files: { mounts: Array(3000).fill("/nowhere") } })),
+    const s = setup(), other = dir(s.tmp, "other"), f = put(s.workspace, "settings.json", JSON.stringify({ files: { mounts: Array(100_000).fill("/nowhere") } })),
       m = store(s);
     const adding = m.add(other, "project", "user"), now = '{"agent":{"maxSteps":7}}';
     // As soon as others get a turn: after the settings were read, and before they are written.
