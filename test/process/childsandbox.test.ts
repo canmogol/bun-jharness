@@ -836,9 +836,10 @@ describe("ChildSandboxTest", () => {
     expect(SOCKET_FOLDERS).toContain("/nix/var/nix/daemon-socket");
   });
   test.if(LINUX)("an emptied system socket folder shows a run nothing", async () => {
-    const sys = dir(b.outside, "nix/daemon-socket"), root = new RootAllowlist([...RootAllowlist.of({ home: b.home, sessionTmp: b.tmp, runtime: [], readable: [],
-      toolReads: [], commands: [["/bin/ls"]], workspace: b.ws, confined: NO_GRANTS.confined }).folders, b.outside + "/nix"]);
+    const sys = dir(b.outside, "nix/daemon-socket");
+    const root = RootAllowlist.of({ home: b.home, sessionTmp: b.tmp, runtime: [], readable: [b.outside + "/nix"], commands: [["/bin/ls"]], workspace: b.ws });
     file(sys + "/socket", "");
+    dir(b.ws, ".jharness");
     for (const [socketFolders, says] of [[[], "socket\n"], [[sys], ""]] as const) {
       const argv = [...bubblewrapArgs(policyOf(b), b.ws, NO_GRANTS, null, { root, socketFolders }), "--", "/bin/ls", sys];
       expect(await probe(argv, b.ws, 30_000)).toEqual({ exitCode: 0, output: says });
