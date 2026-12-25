@@ -160,7 +160,11 @@ export function message(e: unknown): string {
   if (e instanceof NotPlain || e instanceof NotAFile || e instanceof NotTheFileChecked) return `${e.constructor.name}: ${e.message}`;
   const c = code(e);
   // What a path no check foresaw ends in: without the system call that Bun's own message names.
-  if (e instanceof FileError) return c === "ENOENT" ? "no such file: " + e.message : `${JAVA[c] ?? "FileSystemException"}: ${e.message}`;
+  if (e instanceof FileError) {
+    if (c === "ENOENT") return "no such file: " + e.message;
+    // One that was to be opened as a folder says in brackets what it is instead; the original's names tell that from a system call's own no.
+    return `${c === "ENOTDIR" && !e.message.endsWith(")") ? "FileSystemException" : JAVA[c] ?? "FileSystemException"}: ${e.message}`;
+  }
   if (/^E[A-Z0-9]+$/.test(c)) {
     const path = (e as NodeJS.ErrnoException).path ?? "";
     return c === "ENOENT" ? "no such file: " + path : `${JAVA[c] ?? "FileSystemException"}: ${path}${JAVA[c] === undefined ? `: ${reason(e)}` : ""}`;

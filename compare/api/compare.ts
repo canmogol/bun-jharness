@@ -34,6 +34,8 @@ import { GIT } from "../../test/support/git.ts";
 
 const [given = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), k = Number(size);
 fs.mkdirSync(given, { recursive: true });
+/** Short for rg, which waits for a pipe that nobody writes to. */
+const TIMEOUTS = { ...Timeouts.DEFAULTS, rg: 700 };
 const out = fs.realpathSync(given), base = join(out, "tree"), ws = join(base, "ws");
 interface Step { do: string; at?: string; text?: string; size?: number; n?: number; to?: string; bits?: string; latin1?: true; args?: string[] }
 interface Session {
@@ -56,7 +58,8 @@ function make(s: Step): void {
   const p = join(base, s.at ?? "");
   switch (s.do) {
     case "dir": fs.mkdirSync(p, { recursive: true }); break;
-    case "file": fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p, s.size !== undefined ? Buffer.alloc(s.size) : Buffer.from(s.text!, s.latin1 ? "latin1" : "utf8")); break;
+    // A pipe would be waited on for ever.
+    case "file": if (fs.statSync(p, { throwIfNoEntry: false })?.isFIFO()) return; fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p, s.size !== undefined ? Buffer.alloc(s.size) : Buffer.from(s.text!, s.latin1 ? "latin1" : "utf8")); break;
     case "many": fs.mkdirSync(p, { recursive: true }); for (let i = 0; i < s.n!; i++) fs.writeFileSync(join(p, "f" + i), "x"); break;
     case "link": fs.symlinkSync(s.to!, p); break;
     case "hard": fs.linkSync(join(base, s.to!), p); break;
@@ -139,7 +142,7 @@ async function answers(q: Session): Promise<string[]> {
   };
   const server = (s: Partial<Server>): Server => ({ name: "", kind: "stdio", client: null, tools: [], error: null, timeout: 5000, process: null, ...s });
   const s: ApiServices = {
-    files, gate, bus, origin, search: q.walks ? new WalkSearch(w, Timeouts.DEFAULTS.rg, files.denyList) : search(w, runner, Timeouts.DEFAULTS, files.denyList),
+    files, gate, bus, origin, search: q.walks ? new WalkSearch(w, TIMEOUTS.rg, files.denyList) : search(w, runner, TIMEOUTS, files.denyList),
     git: has("git") ? new GitOperations(runner, GIT, w, { timeoutMs: 30_000, forges: forges() }) : null, checkpoints, builds,
     http: has("http") ? new HttpOperations(bus, origin, HTTP, Timeouts.DEFAULTS) : null,
     subagents: has("subagents") ? {
@@ -197,8 +200,8 @@ const lines = { fromLine: () => 1 + g.below(5), lines: () => 1 + g.below(5) }, b
 const max = (): unknown => g.of([1, 2, 5, 200, 5000, 5001, 0]);
 const GLOBS = ["*.txt", "*.java", "**/*.md", "src/**", "[", "*", "", "{a,b}.txt", "*.key"], PATTERNS = ["TODO", "a", "^line 1", "(", "one|two", "\\bclass\\b", "", "é", "x{2}"];
 const text = (): string => g.of(TEXTS);
-/** A part of a text that is likely in a file. */
-const part = (): string => { const t = text(), at = g.below(t.length + 1); return chance(3) ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)); };
+/** A part of a text that is likely in a file. Whole characters, as the engine sends no halves. */
+const part = (): string => { const t = [...text()], at = g.below(t.length + 1); return chance(3) ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)).join(""); };
 type Make = () => (string | null)[];
 const CALLS: Record<string, Record<string, Make>> = {
   files: {

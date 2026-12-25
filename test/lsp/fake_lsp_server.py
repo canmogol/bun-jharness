@@ -17,6 +17,7 @@ Spec 180 adds rename, document symbols, code actions and commands:
   --extra PATH       a JSON list of extra documentChanges entries ("{root}" is the root URI) added to every rename,
                      and sent by the "fake.hostile" command
   --rename-files     a rename of NAME also renames NAME.fake to NEW.fake
+  --fix-all          "fake.fix" sends an edit for each ERROR in the line, one after the other's answer
   --organize-command organize imports is a command ("fake.organize") that sends workspace/applyEdit
   --edit-on-open     on the first didOpen, ask the client to apply an edit by itself (it must refuse)
   --unversioned      rename edits use the "changes" map, without versions
@@ -321,7 +322,15 @@ def execute(m):
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"answers": answers}})
 
     if cmd == "fake.fix":
-        apply_edit(fix_edit(args[0], args[1]), done)
+        def fixed(result):
+            # Made from the text the client sent after it applied the edit before.
+            more = fix_edit(args[0], args[1]) if "--fix-all" in opts and result.get("applied") and len(answers) < 5 else None
+            if more:
+                answers.append(result)
+                apply_edit(more, fixed)
+            else:
+                done(result)
+        apply_edit(fix_edit(args[0], args[1]), fixed)
     elif cmd == "fake.organize":
         apply_edit(organize_edit(args[0]) or {"changes": {}}, done)
     elif cmd == "fake.hostile":

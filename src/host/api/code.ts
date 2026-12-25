@@ -277,7 +277,8 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
     const to = all.find(o => o.movedFrom === f.path)?.rel;
     c.publish("file.changed", { path: f.rel, diff: "", deleted: true, ...to !== undefined && { movedTo: to } });
   }
-  c.s.code!.applied(e, { changes: all, edits: 0 });
+  // Before the server gets its answer: it makes the next edit of its command from the text it has.
+  await c.s.code!.applied(e, { changes: all, edits: 0 });
   applied(c, e, all);
 }
 /** Puts every touched file back as it was before the plan, then records it in the checkpoint; gives those that it couldn't. */

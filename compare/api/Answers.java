@@ -1,6 +1,7 @@
 package dev.jharness.sandbox;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.jharness.config.HttpSettings;
 import dev.jharness.config.Settings;
@@ -47,6 +48,8 @@ import org.graalvm.polyglot.HostAccess;
 
 /** The original's own api, asked the sessions of a file made by compare.ts: one line of JSON for each, a list of texts, in order. */
 public final class Answers {
+    /** Halves of characters, which some questions have, have no UTF-8. */
+    static final ObjectMapper ASCII = new ObjectMapper().configure(com.fasterxml.jackson.core.JsonGenerator.Feature.ESCAPE_NON_ASCII, true);
     static final Map<String, Method> METHODS = new HashMap<>();
     static final Map<Path, ChildSandbox> BOXES = new HashMap<>();
 
@@ -63,7 +66,7 @@ public final class Answers {
             for (String line : Files.readAllLines(Path.of(args[0]))) {
                 var a = Json.array();
                 new Answers(Json.parse(line)).run().forEach(a::add);
-                out.write(Json.write(a));
+                out.write(ASCII.writeValueAsString(a));
                 out.newLine();
             }
         }
@@ -120,6 +123,9 @@ public final class Answers {
         switch (s.get("do").asText()) {
             case "dir" -> Files.createDirectories(p);
             case "file" -> {
+                if (Files.exists(p) && Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class).isOther()) {
+                    return;
+                }
                 Files.createDirectories(p.getParent());
                 Files.write(p, s.has("size") ? new byte[s.get("size").asInt()] : s.get("text").asText().getBytes(s.has("latin1") ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8));
             }
@@ -323,7 +329,7 @@ public final class Answers {
         });
         ApiServices s = new ApiServices(
                 files, new Gate(), bus, () -> origin,
-                q.path("walks").asBoolean() ? new JavaSearch(w, files.denyList()) : Search.create(w, runner, Timeouts.defaults(), files.denyList()),
+                q.path("walks").asBoolean() ? new JavaSearch(w, files.denyList()) : Search.create(w, runner, Settings.parse("{\"timeouts\": {\"rg\": \"700ms\"}}", "test").timeouts(), files.denyList()),
                 has.contains("git") ? new GitOperations(runner, Executables.resolve("git", ws).orElseThrow(), w, Duration.ofSeconds(30)) : null,
                 cp, builds, has.contains("http") ? new HttpOperations(bus, () -> origin, HttpSettings.defaults(), Timeouts.defaults()) : null,
                 has.contains("subagents") ? new Others() : null, q.has("hooks") ? new Watching() : null, has.contains("planning") ? new Plans() : null,

@@ -4,6 +4,8 @@ import { join } from "node:path";
 const read = async (name: string): Promise<any[]> => (await Bun.file(join(process.argv[2]!, name)).text()).trimEnd().split("\n").map(l => JSON.parse(l));
 /** Without what is another each time: ids, times, how long something took, and commits, whose hashes have the time in them. */
 const same = (s: string): string => s
+  // The made MCP servers have no client: a call that is allowed ends there, in each runtime's own words.
+  .replace(/NullPointerException: Cannot invoke .*callTool.* is null|null is not an object \(evaluating 's\.client\.callTool'\)/g, "no client")
   .replace(/(\\*"modified\\*":\\*")[^"\\]*/g, "$1TIME").replace(/(\\*"durationMs\\*":)\d+/g, "$10").replace(/\[(\w+)( \(root-commit\))? [0-9a-f]{4,64}\]/g, "[$1$2 HASH]")
   .replace(/(human\\*":\\*"|nanos\\*":|secs\\*":)[\d.]+/g, "$1N").replace(/ event ok [0-9a-f]{22} null$/, " event ok ID null");
 const [questions, java, own] = [await read("questions"), (await read("java")).map((a: string[]) => a.map(same)), (await read("bun")).map((a: string[]) => a.map(same))], each = Number(process.argv[3] ?? 4);
