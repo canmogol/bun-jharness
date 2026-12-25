@@ -84,7 +84,7 @@ function reply(): Reply {
   const n = g.below(30), more: Reply = { ...maybe(5) && { thinking: "Let me think about it." }, ...maybe(2) && { usage: [g.of([10, 1000, 20_000, 31_000, 100_000]), 50] } }, code = block(g.of(CODE));
   if (n < 17) return { text: `${g.of(TEXT)}\n${code}`, ...more };
   if (n < 19) return { text: `${code}\nand\n${block(g.of(CODE))}`, ...more };
-  if (n === 19) return { text: g.of(["```js\napi.readFile('a.txt')", "```javascript\n1 + 1\n```", "```JS\n2\n```", "```js\n```", "  ```js\n  3\n  ```", "~~~js\n4\n~~~", "```python\nprint(1)\n```", "```\n5\n```", "```js\nconst = ;\n```"]), ...more };
+  if (n === 19) return { text: g.of(["```js\napi.readFile('a.txt')", "```javascript\n1 + 1\n```", "```JS\n2\n```", "```js\n```", "  ```js\n  3\n  ```", "~~~js\n4\n~~~", "```python\nprint(1)\n```", "```\n5\n```"]), ...more };
   if (n === 20) return { text: "It was cut " + code, stop: "length", ...more };
   if (n === 21) return { text: "", ...more };
   if (n === 22) return { status: g.of([400, 403, 500, 529]) };

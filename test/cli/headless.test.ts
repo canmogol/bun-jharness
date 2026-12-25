@@ -7,6 +7,7 @@ import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
 import { Ending, FINISH } from "../../src/cli/ending.ts";
 import { help, parse } from "../../src/cli/options.ts";
+import { Kept, Lines } from "../../src/cli/output.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -20,6 +21,7 @@ import { ProjectRules } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { js } from "../agent/opened.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { until } from "../support/until.ts";
 import { Cli } from "./help.ts";
 
@@ -602,6 +604,25 @@ describe("CrashReportTest", () => {
     const c = new Cli();
     expect(await c.run("-p", "x")).toBe(2);
     expect(reports(c)).toEqual([]);
+  });
+});
+
+describe("a reply of megabytes", () => {
+  test("leaves the thread to others, whatever the format, and comes out whole", async () => {
+    for (const reply of ["word \x1b[31m ".repeat(300_000), js("/*" + "y\n".repeat(300_000) + "*/ 1"), "```js\n".repeat(200_000)]) for (const format of ["text", "json", "stream-json"]) {
+      const c = new Cli(), r = c.replay(reply, "A summary.", "Done.", "Done."), { longest, took } = await longestWait(() => c.run("--replay", r, "--output", format, "--debug", "-p", "x"));
+      expect(longest, `${format} of ${reply.slice(0, 12)}`).toBeLessThan(fair(took));
+      if (format === "text") expect(c.out.length).toBeGreaterThan(reply.length);
+      else for (const l of c.out.trim().split("\n")) JSON.parse(l);
+    }
+  }, 60_000);
+  test("lines keep their order around a large one", async () => {
+    const kept = new Kept(), lines = new Lines(kept), all = [{ n: 1 }, { n: 2, big: "\x9b".repeat(1_000_000) }, { n: 3 }, { n: 4, big: "x".repeat(200_000) }, { n: 5 }];
+    for (const v of all) lines.add(v);
+    await lines.done();
+    lines.add({ n: 6 });
+    expect(kept.text.trim().split("\n").map(l => JSON.parse(l) as Fields)).toEqual([...all, { n: 6 }]);
+    expect(kept.text).not.toContain("\x9b");
   });
 });
 

@@ -97,8 +97,18 @@ export function double(v: number): string {
 const number = (v: number): string => Number.isInteger(v) && Math.abs(v) < 1e21 ? String(v) : double(v);
 
 const SHORT: Record<string, string> = { "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
-const quote = (s: string): string => s.isWellFormed() && !/[\0-\x07\x0b\x0e-\x1f]/.test(s) ? JSON.stringify(s)
-  : `"${s.replace(/["\\\0-\x1f]/g, c => SHORT[c] ?? "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))}"`;
+/** The control characters that JSON.stringify writes with a letter, which it takes from abcdef and Jackson from ABCDEF; found again in its text after an even number of `\\`. */
+const LETTERS = [0x0b, 0x0e, 0x0f, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f].map(c => {
+  const hex = c.toString(16).padStart(4, "0");
+  return { char: String.fromCharCode(c), written: new RegExp(`(?<!\\\\)((?:\\\\\\\\)*\\\\u)${hex}`, "g"), as: "$1" + hex.toUpperCase() };
+});
+function quote(s: string): string {
+  if (!s.isWellFormed()) return `"${s.replace(/["\\\0-\x1f]/g, c => SHORT[c] ?? "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))}"`;
+  let text = JSON.stringify(s);
+  // Without a function for each: a reply may hold millions of them.
+  if (/[\x0b\x0e\x0f\x1a-\x1f]/.test(s)) for (const { char, written, as } of LETTERS) if (s.includes(char)) text = text.replace(written, as);
+  return text;
+}
 
 /** JSON text; a field that is undefined is left out. */
 export function write(v: unknown): string {

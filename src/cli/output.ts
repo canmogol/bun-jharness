@@ -1,6 +1,9 @@
 // Where a run without a terminal writes. Nothing here waits for a reader that is slow: the run goes on, as Esc and signals must, and `flushed` waits at the
 // end.
 import type { Writable } from "node:stream";
+import { write, writing } from "../events/json.ts";
+import { CHUNK, inSlices } from "../events/slices.ts";
+import { escapeJson } from "./terminalsafe.ts";
 
 export interface Output {
   write(text: string): void;
@@ -25,4 +28,28 @@ export class Kept implements Output {
   text = "";
   write(text: string): void { this.text += text; }
   async flushed(): Promise<void> {}
+}
+
+/** JSON values and events as lines, in the order they are given; a large one is written in slices, so that Esc and signals still get their turn. */
+export class Lines {
+  #last: Promise<void> | null = null;
+  constructor(private readonly to: Output) {}
+  add(v: unknown): void {
+    if (this.#last === null && small(v)) { this.to.write(escapeJson(write(v)) + "\n"); return; }
+    const mine: Promise<void> = (this.#last ?? Promise.resolve()).then(async () => {
+      for (const part of await inSlices(writing(v))) this.to.write(escapeJson(part));
+      this.to.write("\n");
+      if (this.#last === mine) this.#last = null;
+    });
+    this.#last = mine;
+    // Told to who waits for the end; it isn't waited for before.
+    mine.catch(() => {});
+  }
+  async done(): Promise<void> { await this.#last; }
+}
+/** Whether a value's own texts are short. What lies deeper in it is short, but for a list of denied calls. */
+function small(v: unknown): boolean {
+  let n = 0;
+  for (const x of v instanceof Map ? v.values() : Object.values(v as object)) n += typeof x === "string" ? x.length : Array.isArray(x) ? x.length * 64 : 8;
+  return n < CHUNK;
 }

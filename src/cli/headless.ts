@@ -5,13 +5,13 @@ import { retryLine } from "../agent/modeltrouble.ts";
 import type { Session } from "../agent/session.ts";
 import { forPrint, type TurnResult } from "../agent/turnstop.ts";
 import type { Event } from "../events/bus.ts";
-import { toLine } from "../events/bus.ts";
+import { exact } from "../events/bus.ts";
 import { write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import type { OnDelta } from "../llm/modelprovider.ts";
 import { asBool, asText } from "../net/jsonfields.ts";
 import { updateLines } from "../process/tooldefinitions.ts";
-import type { Output } from "./output.ts";
+import { Lines, type Output } from "./output.ts";
 import * as Safe from "./terminalsafe.ts";
 import { millionths, Tally } from "./usage.ts";
 
@@ -70,15 +70,15 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
   for (const n of s.takeStartNotices()) say(Safe.escape(n));
   for (const r of s.instructions.refused) say(InstructionFiles.line(r));
   if (s.contextNotice !== null && !s.contextNotice.startsWith("Context window:")) say(s.contextNotice);
-  const line = (e: Event): string => Safe.escapeJson(toLine(e)) + "\n";
-  if (format === "stream-json") for (const e of before) out.write(line(e));
+  const lines = new Lines(out), log = new Lines(err);
+  if (format === "stream-json") for (const e of before) lines.add(exact(e));
   s.bus.subscribe(e => {
     result.onEvent(e);
     if (text && e.type === "loop.result") out.write("\n");
     // Spec 171 (D-207): each retry in words.
     if (text && !debug && e.type === "model.retry" && e.agent === "main") say(Safe.escape(retryLine(e.body)));
-    if (format === "stream-json") out.write(line(e));
-    if (debug && !e.type.endsWith("delta")) err.write(line(e));
+    if (format === "stream-json") lines.add(exact(e));
+    if (debug && !e.type.endsWith("delta")) log.add(exact(e));
   });
   const cost = maxCost === null ? null : watchCost(s, maxCost), onDelta: OnDelta = d => { if (text) out.write(Safe.text(d)); };
   let printed: string | null = null, r: Outcome;
@@ -97,7 +97,8 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
   const stopped = cost?.stopped() ?? null;
   if (stopped !== null) r = { reply: r.reply, stopReason: "max_cost", steps: r.steps, error: stopped };
   const code = ended() || exitCode(r);
-  out.write(text ? "\n" : jsonLine(result.result(r, printed ?? r.reply, code)));
+  if (text) out.write("\n"); else lines.add(result.result(r, printed ?? r.reply, code));
+  await Promise.all([lines.done(), log.done()]);
   if (r.stopReason === "error") say(r.notice === undefined ? r.error ?? "null" : forPrint(r.notice));
   else if (text && r.stopReason !== "done") say(`stopped: ${r.stopReason}${r.error === null ? "" : ` (${r.error})`}`);
   return code;
