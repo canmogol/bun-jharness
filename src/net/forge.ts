@@ -5,6 +5,7 @@
 // The token is the git host's, picked by `target`. It is sent only to `api` and `readBase`, which an adapter derives from the git
 // host by a fixed rule (the same host, or a fixed API host for a known one), never from a project, an answer or a redirect; the
 // client refuses a request whose address isn't that API's.
+import { asText } from "./jsonfields.ts";
 import type { HostKind } from "../config/gitsettings.ts";
 import type { Target } from "../config/gitcredentials.ts";
 import { withoutSlashes, strip } from "../events/paths.ts";
@@ -38,6 +39,8 @@ export interface Opened { readonly number: number; readonly url: string; readonl
 export interface Refusal { readonly status: number; readonly answer: unknown; readonly raw: string; readonly repo: ForgeRepo; readonly proposal: Proposal; readonly source: string }
 /** One GET that follows a view: a name for `read`, and the path with its query under the read base. */
 export interface Call { readonly name: string; readonly path: string }
+
+export * from "./jsonfields.ts";
 
 export interface Forge {
   /** As git.hosts names it. */
@@ -116,26 +119,6 @@ export const NEW_TOKEN = " was refused: it may have expired or been revoked. The
   + " ~/.jharness/secrets (mode 0600) or the environment, then restarts JHarness, which reads secrets only at start)";
 export const pushFirst = (head: string): string => `push ${head} first: api.git({op: "push", ref: "${head}", setUpstream: true})`;
 
-// --- Answers, read as the original's JSON library reads them: a field that is missing or of another kind has a default
-
-type Step = string | number;
-/** A field, or an item of a list, some levels down; undefined when it isn't there. */
-export function at(v: unknown, ...path: Step[]): unknown {
-  for (const p of path) v = typeof v === "object" && v !== null && Object.hasOwn(v, p) && Array.isArray(v) === (typeof p === "number") ? (v as Record<Step, unknown>)[p] : undefined;
-  return v;
-}
-/** Text, or a number or a boolean as text; else `otherwise`, and "" for a list or an object. */
-export const asText = (v: unknown, otherwise = ""): string => v === undefined || v === null ? otherwise : typeof v === "object" ? "" : String(v);
-export function asInt(v: unknown): number {
-  const n = typeof v === "boolean" ? Number(v) : typeof v === "string" && /^[+-]?[0-9]+$/.test(v.trim()) ? Number(v) : typeof v === "number" ? v : 0;
-  return Math.trunc(n) | 0;
-}
-export const asBool = (v: unknown, otherwise = false): boolean => typeof v === "boolean" ? v : typeof v === "number" ? Math.trunc(v) !== 0
-  : typeof v === "string" && ["true", "false"].includes(v.trim()) ? v.trim() === "true" : otherwise;
-/** Only text; "" for anything else. */
-export const str = (v: unknown): string => typeof v === "string" ? v : "";
-/** The items of a list, or the values of an object; none for anything else. */
-export const items = (v: unknown): unknown[] => typeof v === "object" && v !== null ? Object.values(v) : [];
 /** The fields of a refusal that names them, such as {"title": ["is", "too long"]}: one text for each. */
 export const fields = (v: unknown): string[] => typeof v !== "object" || v === null || Array.isArray(v) ? []
   : Object.entries(v).map(([k, x]) => [k, ...Array.isArray(x) ? x.map(plainText) : [plainText(x)]].join(" "));

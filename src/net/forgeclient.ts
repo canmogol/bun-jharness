@@ -192,7 +192,8 @@ export function unanswered(product: string, url: string, e: ConnError): string {
   const host = parseUri(url)?.host;
   return `the proxy refused ${host}: the network rules don't allow it, or it was denied when asked; allow it with /network allow ${host} (an allow line in ~/.jharness/network.rules), then try again`;
 }
-function jsonOf(body: string): unknown {
+/** An answer as JSON; an empty object when it is none. */
+export function jsonOf(body: string): unknown {
   try { return isBlank(body) ? {} : parseJson(body); }
   catch { return {}; }
 }

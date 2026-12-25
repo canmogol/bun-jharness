@@ -8,3 +8,4 @@
 | `BodyLogTest.anInterruptedCallerStillGetsItsLineWrittenAndKeepsTheInterrupt` | The same; that a cancelled response is written is in `BodyLogTest` here |
 | `VersionTest.theModulesKeepTheirInternalVersion` | There are no Maven modules |
 | `SessionViewerTest.everyPageFileIsInTheNativeResourceList` | The page's files are imports, so a missing one fails the build |
+| `LocalReviewerTest.theScriptShortensTheSameWay` | `scripts/helper-cases.py` measures the model with the original and isn't here; `compare/net` compares the shortening with the original's |

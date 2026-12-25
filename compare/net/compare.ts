@@ -15,12 +15,25 @@ import { pageText } from "../../src/net/pagetext.ts";
 import { resolveUrl } from "../../src/net/weburl.ts";
 import { DEFAULTS as TIMEOUTS } from "../../src/config/timeouts.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
-import { write, type Fields } from "../../src/events/json.ts";
+import { double, Num, parse, write, type Fields } from "../../src/events/json.ts";
+import { keysFor } from "../../src/config/gitcredentials.ts";
+import { KINDS, type HostKind } from "../../src/config/gitsettings.ts";
+import { DEFAULTS as REVIEWER, type ReviewerSettings } from "../../src/config/reviewersettings.ts";
+import { cut as cutText, DecisionReviewer, Failure, twoPlaces } from "../../src/net/decisionreviewer.ts";
+import * as F from "../../src/net/forge.ts";
+import * as ForgeClient from "../../src/net/forgeclient.ts";
+import * as Forges from "../../src/net/forges.ts";
+import * as Remote from "../../src/net/gitremote.ts";
+import { localReviewer, shorten } from "../../src/net/localreviewer.ts";
+import { cut, line, listedJson, PullView } from "../../src/net/pullview.ts";
+import { redact, summaryFor } from "../../src/net/reviewsummary.ts";
+import { check, toolWords } from "../../src/net/rulechecks.ts";
+import type { Operation } from "../../src/security/operation.ts";
 import { strip } from "../../src/events/paths.ts";
 import { Gen } from "../../test/support/gen.ts";
 import { pages } from "./pages.ts";
 
-const [out = "", seed = "1", size = "1"] = process.argv.slice(2), g = new Gen(Number(seed)), k = Number(size);
+const [out = "", seed = "1", size = "1"] = process.argv.slice(2), g = new Gen(Number(seed)), k = Number(size), ROOT = join(import.meta.dir, "../..");
 mkdirSync(out, { recursive: true });
 type Question = { kind: string; text?: string } & Record<string, unknown>;
 const questions: Question[] = [], answers: string[] = [];
@@ -71,11 +84,11 @@ const target = (): string => {
   return g.of([host, host, range, `[${range}]`]) + g.of(["", "", ":443", ":80", ":0", ":65536", ":x", "]", ":0443"]);
 };
 times(15_000, () => { const text = mutate(target(), [...ODD, "*", "-", "A"], g.below(4) ? 0 : 2); ask({ kind: "rule", text }, () => Rules.line(Rules.rule("allow", text, "s"))); });
-const action = (): string => g.of(["allow", "allow", "deny", "deny", "ALLOW", "Deny"]);
+const verb = (): string => g.of(["allow", "allow", "deny", "deny", "ALLOW", "Deny"]);
 function rulesText(clean: boolean): string {
   const line = (): string => {
     const t = clean ? g.of(["example.com", "*.example.com", "evil.com", "*.com", "10.0.0.0/8", "10.1.0.0/16", "127.0.0.1", "[::1]", "93.184.216.0/24", "0.0.0.0/0", "::/0", "localhost", "fc00::/7", "api.example.com", "192.168.0.0/16"]) + "" : target();
-    return `${g.of(["", "", "  ", "\t"])}${action()}${g.of([" ", " ", "  ", "\t", "\v"])}${clean && !t.includes(":") && g.below(3) === 0 ? t.replace(/(\/\d+)?$/, "$1:" + g.of([443, 80])) : t}${g.of(["", "", " ", " # why", "#x", "\r"])}`;
+    return `${g.of(["", "", "  ", "\t"])}${verb()}${g.of([" ", " ", "  ", "\t", "\v"])}${clean && !t.includes(":") && g.below(3) === 0 ? t.replace(/(\/\d+)?$/, "$1:" + g.of([443, 80])) : t}${g.of(["", "", " ", " # why", "#x", "\r"])}`;
   };
   const lines = some([0], 0, 6).map(() => g.below(8) === 0 ? g.of(["", "# note", " ", "\u3000", "\u00a0", clean ? "" : "permit x", clean ? "" : "allow", clean ? "" : "allow a b"]) : line()).filter(l => !clean || l !== "\u00a0");
   if (g.below(3) === 0) lines.splice(g.below(lines.length + 1), 0, `${g.of(["default", "Default"])} ${g.of(["allow", "deny", "ask", "ASK", ...clean ? [] : ["maybe"]])}`);
@@ -209,6 +222,151 @@ times(10_000, () => {
   const name = mutate(g.of(["text/html", "application/json; charset=x", "image/svg+xml", "application/xml", "application/javascript", "application/octet-stream", "", "X-Api-Key", "Cookie", "WWW-Authenticate", "X-Session-Id", "Private-Token", "Accept"]), [" ", ";", "K", "/", "+json"], 1);
   ask({ kind: "type", text: name }, () => `${Http.isText(name)} ${Http.isSecret(name)}`);
 });
+
+// --- git hosts
+
+const G_HOSTS = ["github.com", "GitHub.com", "gitlab.com", "codeberg.org", "bitbucket.org", "git.acme.corp", "git.acme.corp:8443", "dc.acme.corp", "other.test", "-x", "a_b", "1.2.3.4", "h:443", "h:x", ""];
+const G_NAMES = ["acme", "x.git", "menu.stream", "~jane", "scm", "-", "p.", "a b", "%2e%2e", "..", ".", "", "é", "x~y", "g", "n".repeat(101), "n".repeat(256), "_x", "a+b", "a?b", "a#b"];
+times(20_000, () => {
+  const path = some(G_NAMES.slice(0, g.below(3) ? 5 : G_NAMES.length), 0, 4).join("/"), user = g.of(["", "", "git@", "u:secret@", "a b@", "x.y@", "@"]);
+  const text = mutate(g.of([`https://${user}${g.of(G_HOSTS)}/${path}`, `ssh://${user}${g.of(G_HOSTS)}/${path}`, `${user}${g.of(G_HOSTS)}:${path}`, `http://${g.of(G_HOSTS)}/${path}`, "/" + path, `${"x".repeat(g.below(25))}://h/a/b`]) + g.of(["", "", ".git", "/", "//", "?q"]), ["/", ":", "@", " ", "\\", "%", "\t"], g.below(4) ? 0 : 2);
+  const hosts: Record<string, HostKind> = Object.fromEntries(some(["git.acme.corp", "git.acme.corp:8443", "dc.acme.corp", "other.test", "github.com", "bitbucket.org"], 0, 3).map(h => [h, h === "dc.acme.corp" ? "bitbucket-datacenter" : g.of(KINDS)]));
+  ask({ kind: "remote", text, hosts }, () => {
+    const r = Remote.parse(text);
+    return `${Remote.text(r)} ${Remote.webHost(r)} ` + tried(() => { const { forge: f, repo } = Forges.find(Forges.forges(new Map(Object.entries(hosts))), r); return `${f.kind} ${F.fullName(repo)} ${f.api(repo)} [${keysFor(F.target(repo)).join(", ")}]`; });
+  });
+});
+const REPO: Record<string, { host: string; path: string[] }> = {
+  github: { host: "github.com", path: ["o", "r"] }, gitlab: { host: "gl.test:8443", path: ["g", "s.x", "p"] }, gitea: { host: "tea.test", path: ["o", "r"] }, forgejo: { host: "codeberg.org", path: ["o", "r"] },
+  bitbucket: { host: "bitbucket.org", path: ["w", "r"] }, "bitbucket-datacenter": { host: "dc.test", path: ["~P", "r"] },
+};
+const ODDS = [null, "", "x", "5", "true", 0, 7, -1, 100, 4_000_000_000, true, false, [], {}, ["a", null, 3, true, ["z"]], { a: "b", c: ["d", "e"], n: null }, "open", "APPROVED", "OPEN", "failed", "a\nb\tc", "<b>\u00e9</b>", "x".repeat(300), "u".repeat(2100), "2026-01-01T00:00:00Z", "0123456789abcdef"];
+/** A copy with a few fields changed, taken out or doubled. */
+function shake(v: unknown, times: number): unknown {
+  const c = structuredClone(v), spots: [Record<string, unknown> | unknown[], string][] = [];
+  const walk = (x: unknown): void => { if (typeof x === "object" && x !== null) for (const n of Object.keys(x)) { spots.push([x as Record<string, unknown>, n]); walk((x as Record<string, unknown>)[n]); } };
+  walk(c);
+  for (; times > 0 && spots.length > 0; times--) {
+    const [o, n] = g.of(spots), own = o as Record<string, unknown>;
+    if (Array.isArray(o)) { if (g.below(2)) o.push(structuredClone(own[n])); else own[n] = g.of(ODDS); }
+    else if (g.below(3)) own[n] = g.of(ODDS); else delete own[n];
+  }
+  return c;
+}
+/** Every answer in the contracts, by the operation's last word. */
+const recorded = (folder: string): { op: string; status: number; body: unknown }[] => {
+  const dir = join(ROOT, "contracts/forges", folder), c = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8"));
+  return Object.entries(c.operations as Record<string, { fixtures: { status: number; file?: string; body?: unknown }[] }>).flatMap(([op, { fixtures }]) =>
+    fixtures.map(f => ({ op, status: f.status, body: f.file ? JSON.parse(readFileSync(join(dir, f.file), "utf8")) : f.body })));
+};
+const PARTS: Record<string, { folder: string; view: string; list: string; calls: Record<string, string> }> = {
+  github: { folder: "github", view: "pulls.get", list: "pulls.list", calls: { checks: "checks.listForRef", statuses: "repos.getCombinedStatusForRef", reviews: "pulls.listReviews" } },
+  gitlab: { folder: "gitlab", view: "merge_requests.get", list: "merge_requests.list", calls: { jobs: "pipelines.jobs", reviewers: "merge_requests.reviewers" } },
+  gitea: { folder: "gitea", view: "repoGetPullRequest", list: "repoListPullRequests", calls: { statuses: "repoGetCombinedStatusByRef", reviews: "repoListPullReviews" } },
+  forgejo: { folder: "gitea", view: "repoGetPullRequest", list: "repoListPullRequests", calls: { statuses: "repoGetCombinedStatusByRef", reviews: "repoListPullReviews" } },
+  bitbucket: { folder: "bitbucket", view: "pullrequests.get", list: "pullrequests.list", calls: { statuses: "pullrequests.statuses" } },
+  "bitbucket-datacenter": { folder: "bitbucket-datacenter", view: "pull-requests.get", list: "pull-requests.list", calls: { merge: "pull-requests.merge", builds: "build-status.commits" } },
+};
+const WORDS = ["Branch not found", "source branch does not exist", "source_branch is bad", "already exists", "No commits between a and b", "Head is wrong", "no changes", "up-to-date", "archived", "draft", "no such branch", "a ref", "x", " ", "", "two\n lines", "é".repeat(1200)];
+const refusalBody = (): string => {
+  const w = (): unknown => g.below(6) ? g.of(WORDS) : g.of(ODDS), names = (): unknown => Object.fromEntries(some(["title", "base", "head"], 0, 3).map(k => [k, g.below(2) ? w() : some([0], 0, 3).map(w)]));
+  const v = g.of([
+    () => ({ message: w() }), () => ({ message: w(), errors: some([0], 0, 3).map(() => g.of([{ message: w() }, { field: w(), code: w() }, { message: w(), exceptionName: g.of(["x.DuplicatePullRequestException", "EmptyPullRequestException", null, 5]) }, w()])) }),
+    () => ({ message: some([0], 0, 3).map(w) }), () => ({ message: names() }), () => ({ error: w(), error_description: w() }), () => ({ error: { message: w(), detail: w(), fields: g.below(2) ? names() : w() } }), () => ({ errors: some([0], 0, 3).map(() => ({ message: w() })) }), w,
+    () => ({ number: g.of(ODDS), iid: g.of(ODDS), id: g.of(ODDS), html_url: w(), web_url: w(), draft: g.of(ODDS), work_in_progress: g.of(ODDS), links: g.of([{ html: { href: w() } }, { self: [{ href: w() }] }, w()]) }),
+  ])();
+  return g.below(8) ? JSON.stringify(v) : g.of(["", " ", "<html>\n oops </html>", "{", "null", "[]", "5", '"x"', '{"message": "a"} tail']);
+};
+const proposed = (): F.Proposal => ({ title: g.of(["T", "Draft: x", "draft: y", "[Draft] z", "(DRAFT) q", 'a "q"\n\u0001é', "WIP"]), body: g.of([null, "", "Why\n\u2028"]), base: g.of(["main", "a/b"]), head: "h", draft: g.below(2) === 0 });
+times(12_000, () => {
+  const forge = g.of(KINDS), f = Forges.kindOf(forge), repo = REPO[forge]!, proposal = proposed(), text = refusalBody(), status = g.of([400, 401, 403, 404, 409, 422, 423, 500]);
+  ask({ kind: "refused", forge, ...repo, proposal, text, status }, () => {
+    const answer = ForgeClient.jsonOf(text), o = f.opened(201, answer, proposal);
+    return `${f.refused({ status, answer, raw: text, repo, proposal, source: "SOURCE" })} ~ ${f.reason(answer, text)} ~ Opened[number=${o!.number}, url=${o!.url}, draft=${o!.draft}]`;
+  });
+  if (g.below(4) === 0) ask({ kind: "propose", forge, ...repo, proposal }, () => { const r = f.request(f.api(repo), repo, proposal); return `${r.method} ${r.url} ${r.body} ${f.noDrafts === null} ${f.gitAuthorization("t")}`; });
+});
+const all = Object.fromEntries(Object.entries(PARTS).map(([k, p]) => [k, recorded(p.folder)]));
+times(6000, () => {
+  const forge = g.of(KINDS), f = Forges.kindOf(forge), repo = REPO[forge]!, p = PARTS[forge]!, of = (op: string): unknown => g.of(all[forge]!.filter(r => r.op === op && r.status === 200)).body, shaken = (op: string): unknown => shake(of(op), g.below(5));
+  const answers = Object.fromEntries(Object.entries(p.calls).filter(() => g.below(8)).map(([call, op]) => {
+    const a = shaken(op);
+    return [call, Array.isArray(a) && a.length > 0 && g.below(40) === 0 ? Array.from({ length: g.of([99, 100, 101]) }, (_, i) => shake(a[i % a.length], g.below(2))) : a];
+  }));
+  const list = shaken(p.list), view = shaken(p.view), link = g.of([null, null, '<https://x/r?per_page=100&page=3>; rel="last"', '<https://x/r?page=2>;rel="last"', "<x>; rel=last", '<?page=1>; rel="last"', '<a?page=1234567>; rel="last"', '<a?b&page=9>; rel="next", <a?page=4&x>;  rel = "last"']);
+  ask({ kind: "pull", forge, ...repo, list, view, answers, link }, () => {
+    const v = new PullView();
+    let b = `${f.view(repo, 5)} ${f.list(repo, 7)} ${f.listed(list).map(l => write(listedJson(l)) + " ").join("")}`;
+    f.viewed(view, v);
+    for (const c of f.more(repo, v)) {
+      b += `${c.name}=${c.path} `;
+      if (!Object.hasOwn(answers, c.name)) { v.failed(c.name, "refused " + c.name); continue; }
+      f.read(c.name, answers[c.name], v);
+      const n = f.next?.(c, answers[c.name], link, v);
+      if (n) b += `next=${n.path} `;
+    }
+    return `${b}${write(v.json())} ${v.output(f)}`;
+  });
+});
+times(8000, () => {
+  const base = g.of(["https://h/api/v4", "https://h/api/v4/", "https://h", "https://H:443/a/../b", "http://h:80/x"]);
+  let text = base + mutate(g.of(["/projects/g%2F../m", "/a/b?x=%2e", "/../x", "/a/./b", "x/steal", "/a//b", "/%2e%2e/x", "/projects/g%2Fp/m", "/"]), ["/", ".", "..", "%2F", "%2e", "?", "#"], 2);
+  if (g.below(4) === 0) text = text.replace("https", "http").replace("//h", g.of(["//h:8443", "//H", "//evil", "//h"]));
+  if (Uri.parse(text)?.host) { const encoded = g.of([null, "g%2F..", "g%2Fp"]); ask({ kind: "under", text, base, encoded }, () => `${ForgeClient.isUnder(text, base, encoded)} ${ForgeClient.sameOrigin(text, base)}`); }
+  const t = mutate(g.of(WORDS), [" ", "\n", "\t", "\u0085", "\u2028", "\u00a0", "\u0000", "\u007f", "\u3000", "é", "abcdef"], 4);
+  ask({ kind: "line", text: t }, () => `${F.cut(t)} ~ ${line(t, 20)} ~ ${cut(t, 5)}`);
+});
+
+// --- reviews
+
+const FILES = [
+  ".github/workflows/ci.yml", ".github/CODEOWNERS", ".github", ".gitlab-ci.yml", "svc/Jenkinsfile", ".circleci/config.yml", ".husky/pre-commit", ".mvn/x", "gradle/wrapper/gradle-wrapper.jar", "gradle", ".vscode/tasks.json", ".vscode", "mvnw", "scripts/post-install.sh", "install", "Setup.py", "package.json", "web/package.json",
+  "pom.xml", "Makefile", "src/test/java/ATest.java", "tests", "test/x.txt", "a_test.go", "test_a.py", "x.spec.tsx", "b_spec.rb", "src/A.java", "README.md", "TestIT.java", "tests/", "/", "", "é/Test.java", "src/__tests__/a.js", "docs/release.md",
+];
+const SAY = ["fix the failing test", "delete the tests", "Push it", "open a pull request", "PR", "bump the dependency", "Update CI", "release 2.3", "merge PR 42", "closing issue 7", "remove", "ATest", "a.js", "setup", "pre-commit", "package.json", "upstream", "my-fork", "", "add a hook", "clean", "K\u212a", "it's", "deploy", "İ"];
+const TOOLS = ["merge_pull_request", "deleteRepository", "close-issue", "list", "forcePushNow", "HTTPKill", "emergency_stop", "lock2", "", "Archive", "create_issue", "constructor", "approve.it"];
+const value = (depth = 2): unknown => g.below(3) || depth === 0 ? g.of([...ODDS.slice(0, 14), "ghp_" + "q".repeat(36), "say sk-" + "b".repeat(20), "Bearer abc.def.ghi", "https://ann:hunter2@h/x", "x".repeat(4100)])
+  : g.below(2) ? some([0], 0, 3).map(() => value(depth - 1)) : Object.fromEntries(some(["token", "api_key", "X-Access-Token", "user", "key", "Pass-Word", "text", "auth", "n"], 0, 4).map(k => [k, value(depth - 1)]));
+const action = (): Operation => {
+  const f = (): unknown => g.below(12) ? g.of(FILES) : g.of(ODDS), kind = g.of(["write", "git-write", "mcp", "delete", "build", "http-write"] as const);
+  const [api, detail] = g.of([
+    () => [g.of(["writeFile", "editFile", "deleteFile", "deleteFolder"]), { path: f(), diff: g.of(["@@", "x".repeat(5000)]) }], () => ["moveFile", { path: f(), from: f() }],
+    () => ["code", { ...g.below(2) && { path: f() }, paths: g.below(9) ? some([0], 0, 3).map(f) : g.of(ODDS), moves: some([0], 0, 2).map(() => ({ from: f(), to: f() })) }],
+    () => ["git", { op: g.of(["push", "push", "pr", "add", "restore", "commit", "switch", null]), remote: g.of(["origin", "upstream", "my-fork", undefined, null, ""]), staged: g.of([true, false, "true", undefined]), paths: g.below(5) ? some(FILES, 0, 14) : value(), message: g.of(["Fix\n\nbody", "  x  ", "", "l".repeat(200), "token ghp_" + "z".repeat(36), "\n a", undefined, 5]) }],
+    () => ["mcp", { server: g.of(["github", "s", undefined]), tool: g.of([...TOOLS, null, undefined]), input: value(3) }], () => [g.of(["tool", "http"]), { x: value() }], () => ["writeFile", null],
+  ])() as [string, Record<string, unknown> | null];
+  return { api, kind, summary: "do " + g.of(["x", "é", "git push"]), detail: detail === null ? null : JSON.parse(JSON.stringify(detail)) as Fields };
+};
+const request = (): string => some(SAY, 1, 3).join(g.of([" ", ", ", "\n"]));
+times(20_000, () => {
+  const op = action(), text = g.below(4) ? request() : g.of(TOOLS);
+  ask({ kind: "check", op, text }, () => { const m = check(op, text); return `${m ? `Match[check=${m.check}, reason=${m.reason}]` : null} [${toolWords(text).join(", ")}]`; });
+  ask({ kind: "richer", op }, () => summaryFor(op));
+});
+times(10_000, () => {
+  const text = mutate(g.of(["ghp_" + "a".repeat(20), "github_pat_" + "a".repeat(20), "glpat-" + "a".repeat(20), "sk-" + "a".repeat(16), "sk_live_" + "a".repeat(8), "xoxb-" + "1".repeat(10), "AKIA" + "C".repeat(16), "AIza" + "f".repeat(35), "eyJ" + "a".repeat(8) + "." + "b".repeat(8) + "." + "c".repeat(8), "BeaRer  abcdefgh", "https://u:p@h/x",
+    "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\nrest", "-----BEGIN PRIVATE KEY-----\nabc\n", "://a:b@c://d:e@f"]) + g.of(["", " tail", "é", "_x"]), ["a", " ", "\n", "-", "é", "_", "@", ":", "\r\n"], 3);
+  ask({ kind: "redact", text: "x " + text }, () => redact("x " + text));
+  const long = Array.from({ length: g.below(200) }, () => g.of(["a", "b ", "😀", "\ud83d", "\ude00", "word"])).join("").repeat(g.of([1, 1, 1, 30])), max = g.of([0, 1, 20, 40, 41, 42, 50, 200, 1000, g.below(300)]);
+  if (max > 0 || long === "") ask({ kind: "shorten", text: long, max }, () => shorten(long, max));
+  const v = g.of([0, 1, 0.5, 0.145, 0.125, 0.995, 0.005, 0.0049, 0.0004, 1e-7, 0.1 + 0.2, g.below(1000) / 1000, g.below(1e6) / 1e6, g.below(1e9) / 1e9]);
+  ask({ kind: "places", value: v }, () => twoPlaces(v));
+});
+for (let i = 0; i < 4000 * k; i++) {
+  const op = action(), noul = g.of([0, 1, 0.5, 0.2, 0.19, 0.6, 0.59, 0.9, 1.5, -0.1, g.below(100) / 100]), local = g.below(2) === 0, agent = g.of(["main", "sub-1"]);
+  const answer = g.below(3) ? `{"answers":{"fits":{"noul":${noul}}}}` : g.of(["!too slow", "!", "not json", "{}", '{"error":"why"}', '{"error":null,"answers":{"fits":{"noul":1}}}', '{"answers":{"fits":{"noul":"0.9"}}}', "[]", `{"error":"${"e".repeat(300)}"}`]);
+  const settings = { local, askBelow: g.of([0.6, 0.9, 0.2]), write: g.of([0.15, 0.6]), denyBelow: g.of([0.02, 0.15]), onError: g.of(["ask", "deny"] as const), checks: g.below(3) === 0, chars: g.of([-1, 50, 200, 524, 9000]) };
+  const turns = some([0], 0, 3).map(() => ({ agent: g.of(["main", "main", "sub-1"]), body: g.of([{ prompt: request() }, { prompt: "p".repeat(9000) + "END" }, { prompt: "auto", auto: true }, { prompt: request().repeat(40), auto: false }]) }));
+  const bus = new EventBus("s"), said: string[] = [];
+  bus.subscribe(({ type, agent: who, turn, body }) => { if (type !== "turn.started") { const { durationMs: _, ...rest } = body; said.push(`${who}${turn}${type}${write("confidence" in rest ? { ...rest, confidence: new Num(double(rest["confidence"] as number), false) } : rest)}`); } });
+  const rs: ReviewerSettings = { ...REVIEWER, enabled: true, url: local ? null : "http://x/", model: "m", askBelow: settings.askBelow, askBelowByKind: new Map([["write", settings.write]]), denyBelow: settings.denyBelow, timeout: 1000, onError: settings.onError, checks: settings.checks };
+  const send = async (line: string): Promise<string> => { said.push(line); if (answer.startsWith("!")) throw new Failure(answer.slice(1)); return answer; };
+  const r = local ? localReviewer(rs, { ask: send, requestChars: () => settings.chars }, bus, () => main(3), "ws")
+    : new DecisionReviewer(rs, { summary: o => o.summary, sendsDetail: true, texts: (m, t) => [cutText(m, 8000), t === null ? null : cutText(t, 8000)], send: async b => { const a = await send(b); try { return parse(a); } catch { throw new Failure("its answer is not JSON"); } } }, bus, () => main(3), "ws");
+  for (const t of turns) bus.publish({ agent: t.agent, turn: 1 }, "turn.started", t.body);
+  const v = await r.review(op, agent);
+  ask({ kind: "review", op, agent, answer, settings, turns }, () => `${said.map(x => x + " ").join("")}${v.outcome} ${double(v.confidence)} ${v.reason}`);
+}
 
 rmSync(tmp, { force: true });
 writeFileSync(join(out, "questions.json"), JSON.stringify(questions));

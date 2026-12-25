@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 /** What stopped a connection, in the system's words as Java's messages have them. */
 export class ConnError extends Error {
   /** @param kind refused: nothing was connected, so nothing was sent. denied: the proxy refused the host. timeout: a wait ended. */
-  constructor(message: string, readonly kind: "refused" | "denied" | "timeout" | "tls" | "io" = "io") { super(message); this.name = "ConnError"; }
+  constructor(message: string, readonly kind: "refused" | "denied" | "timeout" | "tls" | "io" = "io") { super(message); this.name = "IOException"; }
 }
 const SAYS: Record<string, string> = {
   ECONNREFUSED: "Connection refused", ECONNRESET: "Connection reset", EPIPE: "Broken pipe", EHOSTUNREACH: "No route to host", ENETUNREACH: "Network is unreachable", ETIMEDOUT: "Connection timed out",
