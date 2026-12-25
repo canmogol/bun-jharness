@@ -443,6 +443,6 @@ describe("ToolArgsPropertiesTest", () => {
       clearInterval(beat);
       expect(longest, p).toBeLessThan(60);
     }
-    for (const p of ["(.{0,9}){0,1100}x", "((a{1,9}){1,9}b){1,99}"]) expect(error(A({ type: "string", pattern: p })), p).toContain("make more than 2000 steps");
+    for (const p of ["(.{0,9}){0,1100}x", "((a{1,9}){1,9}b){1,999}"]) expect(error(A({ type: "string", pattern: p })), p).toContain("make more than 2000 steps");
   });
 });
