@@ -66,7 +66,8 @@ const GLOBS = [null, null, null, "*.txt", "*.java", "!*.txt", "*", "**/*", "src/
 const DENY = ["vault", "secrets/**", "*.md", "/a", "d/", "**/src", "b/*", "node_modules/d"];
 
 for (let n = 0; n < 60 * k; n++) {
-  const root = join(work, "t" + n), at = join(root, "ws"), mount = join(root, "mnt"), folders = [at, mount], odd = !chance(3), names = chance(4) ? [...NAMES, "a\nb"] : NAMES;
+  const root = join(work, "t" + n), at = join(root, "ws"), mount = join(root, "mnt"), folders = [at, mount], odd = !chance(3), names = chance(4)
+    ? [...NAMES, "a\nb"] : NAMES;
   for (const d of folders) mkdirSync(d, { recursive: true });
   for (let i = 0; i < 25; i++) {
     const p = join(g.of(folders), g.of(names));

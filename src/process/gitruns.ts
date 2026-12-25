@@ -21,8 +21,8 @@ import type { Env, ProcessResult, ProcessRunner, RunOptions, Separate } from "./
  */
 export const LOCAL = grants({ reads: DENIED_FILES });
 /**
- * No protocol may be used, whatever protocol.NAME.allow in the repository says: an object that is missing on purpose would else make a mere status fetch it, with a program that
- * the repository names. A git before 2.44 doesn't know GIT_NO_LAZY_FETCH, and the protocols stop it there.
+ * No protocol may be used, whatever protocol.NAME.allow in the repository says: an object that is missing on purpose would else make a mere status fetch it,
+ * with a program that the repository names. A git before 2.44 doesn't know GIT_NO_LAZY_FETCH, and the protocols stop it there.
  */
 export const ENV: Env = { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 
@@ -100,8 +100,8 @@ export class GitRuns {
     };
   }
   /**
-   * Gives `each` every name of a git listing for a check, of any length; one not read to its end refuses the call. Names come from whoever made the commit, so they are worked
-   * through in slices while git goes on writing, within the check's time.
+   * Gives `each` every name of a git listing for a check, of any length; one not read to its end refuses the call. Names come from whoever made the commit, so
+   * they are worked through in slices while git goes on writing, within the check's time.
    */
   async eachName(each: (name: Buffer) => Generator<void, void> | void, ...args: readonly string[]): Promise<void> {
     const names = new Tokens(each), deadline = performance.now() + this.checkTime, queue: Buffer[] = [], bell = new Bell();
@@ -139,14 +139,15 @@ export class GitRuns {
   }
 
   /**
-   * The repositories inside this one that git may look into: recorded in the index or in `rev`, and with a .git on the disk. To say whether one changed, git runs git status in it,
-   * with that repository's own filters, which nothing given here turns off; so what would look is not run, or told to leave these out. Paths from the repository's top, null for
-   * one that isn't UTF-8.
+   * The repositories inside this one that git may look into: recorded in the index or in `rev`, and with a .git on the disk. To say whether one changed, git
+   * runs git status in it, with that repository's own filters, which nothing given here turns off; so what would look is not run, or told to leave these out.
+   * Paths from the repository's top, null for one that isn't UTF-8.
    */
   async nested(rev: string | null): Promise<(string | null)[]> {
     const found = new Map<string, string | null>(), link = Buffer.from("160000 ");
     const take = (name: Uint8Array): void => { found.set(Buffer.from(name).toString("latin1"), utf8(name)); };
-    await this.eachName(b => { if (b.subarray(0, link.length).equals(link)) take(b.subarray(b.indexOf(9) + 1)); }, "ls-files", "-s", "-z", "--full-name", "--", ":/");
+    await this.eachName(b => { if (b.subarray(0, link.length).equals(link)) take(b.subarray(b.indexOf(9) + 1)); }, "ls-files", "-s", "-z", "--full-name", "--",
+      ":/");
     // ":MODE MODE HASH HASH STATUS", the second mode being that of the commit, then the path.
     let next = false;
     if (rev !== null) await this.eachName(b => {

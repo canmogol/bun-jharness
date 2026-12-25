@@ -122,7 +122,10 @@ export class GitWorkFiles {
     const files = await inSlices(this.#select(staged.concat(await this.#hiddenInTheIndexAt(paths))));
     return { refused: null, files: { ...files, gone: files.files.filter(f => gone.has(f)) }, exitCode: exit, warnings: await this.#withoutHidden(dry.stderr) };
   }
-  /** The repositories inside this one that are at or below the paths: git add --dry-run would run git status in each, with that one's own filters (GitRuns.nested). */
+  /**
+   * The repositories inside this one that are at or below the paths: git add --dry-run would run git status in each, with that one's own filters
+   * (GitRuns.nested).
+   */
   async #nestedAt(paths: readonly string[]): Promise<string[]> {
     const all = await this.#nested(), found: string[] = [];
     if (all.length === 0) return [];
@@ -138,7 +141,8 @@ export class GitWorkFiles {
   async #dryRunWithout(inside: readonly string[], paths: readonly string[], options: readonly string[]): ReturnType<Git["run"]> {
     const others = paths.filter(p => !inside.includes(p));
     if (others.length === 0) return { exitCode: 0, stdout: Buffer.alloc(0), stdoutCut: false, stderr: "", timedOut: false, durationMs: 0 };
-    const r = await this.#git.run(false, ["add", "--dry-run", ...options, "--", ...others.map(p => ":(literal)" + p), ...inside.map(p => ":(exclude,literal)" + p)]);
+    const r = await this.#git.run(false, ["add", "--dry-run", ...options, "--", ...others.map(p => ":(literal)" + p),
+      ...inside.map(p => ":(exclude,literal)" + p)]);
     return { ...r, stderr: r.stderr.replaceAll(":(literal)", "") };
   }
   /** The names that the dry run has a line `add 'NAME'` or `remove 'NAME'` for. It only ever leaves a file out. */

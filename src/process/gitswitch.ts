@@ -15,8 +15,8 @@ import { MAX_AT_RISK, OtherSpellings, type Lost } from "./otherspellings.ts";
 import type { ProcessResult } from "./runner.ts";
 
 /**
- * A merge that only moves the branch on. branch.NAME.mergeOptions gives options too, of which the last counts: a stash put back after the merge would merge files, with a program
- * that the repository names, and a squash would leave the branch where it is.
+ * A merge that only moves the branch on. branch.NAME.mergeOptions gives options too, of which the last counts: a stash put back after the merge would merge
+ * files, with a program that the repository names, and a squash would leave the branch where it is.
  */
 export const FAST_FORWARD: readonly string[] = ["merge", "--ff-only", KEEP_IGNORED, "--no-autostash", "--no-squash", "--commit", "--no-stat",
   "--no-verify-signatures", "--no-edit"];
@@ -51,7 +51,8 @@ function* projectFile(names: string): Generator<void, string | null> {
 export async function changedProjectFile(g: GitRuns, between: readonly string[]): Promise<string | null> {
   // Patterns, so without --literal-pathspecs; they are fixed, and nothing of the request is among the paths.
   // Filters are off, and git doesn't look into the folders of other repositories, whose own configuration names programs too.
-  const r = answered(await g.run([...HARDENING_MAGIC, ...await g.filtersOff(g.checkTime), "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+  const r = answered(await g.run([...HARDENING_MAGIC, ...await g.filtersOff(g.checkTime), "diff", "--name-only", "-z", "--relative", "--no-renames",
+    "--no-ext-diff", "--no-textconv",
     ...between.length === 0 ? ["--ignore-submodules=dirty"] : [], ...between,
     "--",
     ...PROJECT_CANDIDATES], g.checkTime));
@@ -232,15 +233,16 @@ export class GitSwitch {
   /** Makes a branch at the current commit and switches to it. */
   create(branch: string, timeoutMs: number): Promise<ProcessResult> { return this.#go(["-c", branch], branch, null, true, timeoutMs); }
   /**
-   * git switch, which ends by listing the changed files. With a repository nested in this one that would run its programs, so git then says nothing and the list is made here,
-   * without looking into it.
+   * git switch, which ends by listing the changed files. With a repository nested in this one that would run its programs, so git then says nothing and the
+   * list is made here, without looking into it.
    */
   async #go(args: readonly string[], branch: string, target: string | null, made: boolean, timeoutMs: number): Promise<ProcessResult> {
     const g = this.#g, command = ["switch", KEEP_IGNORED];
     if ((await g.nested(target)).length === 0) return g.local([...command, ...args], timeoutMs);
     const r = await g.local([...command, "--quiet", ...args], timeoutMs);
     if (r.exitCode !== 0) return r;
-    const changed = await g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--"], g.checkTime);
+    const changed = await g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--"],
+      g.checkTime);
     return prefixed(r, `${changed.exitCode === 0 ? changed.output : ""}Switched to ${made ? "a new branch" : "branch"} '${branch}'\n`);
   }
   async #updateHint(branch: string): Promise<string> {

@@ -223,9 +223,11 @@ describe("CommandExecutionTest", () => {
   });
 
   test("repoFiltersAreFoundByScope", () => {
-    const read = (stdout: string, exitCode = 0, stderr = "", stdoutCut = false) => settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
+    const read = (stdout: string, exitCode = 0, stderr = "", stdoutCut = false) =>
+      settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
     const all = read("local\0filter.evil.clean\nx\ny\0worktree\0filter.a.b.smudge\nz\0global\0filter.lfs.clean\nl\0command\0filter.x.clean\n\0local\0filter.x\0");
-    expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"], ["filter.x", null, "true"]]);
+    expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"],
+      ["filter.x", null, "true"]]);
     expect(read("")).toEqual([]);
     expect(() => read("", 128, "broken\n")).toThrow("git config failed (exit 128): broken");
     const off = (d: string): string[] => ["clean=", "smudge=", "process=", "required=false"].flatMap(k => ["-c", `filter.${d}.${k}`]);
@@ -276,7 +278,8 @@ describe("CommandExecutionTest", () => {
   });
 });
 
-const HOSTS: Record<string, HostKind> = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea", "bitbucket.acme.corp": "bitbucket-datacenter",
+const HOSTS: Record<string, HostKind> = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea",
+  "bitbucket.acme.corp": "bitbucket-datacenter",
   "bb.acme.corp": "bitbucket-datacenter" };
 const PR = { op: "pr", title: "Move the docs", base: "main" }, DRAFT = { ...PR, draft: true };
 /** A branch `work` with a remote. */

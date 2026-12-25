@@ -1,6 +1,6 @@
-// What a repository's own configuration may decide. Whoever made the repository wrote all of it, included files too, so before git runs JHarness reads every setting git has
-// there and judges the repository's own: filter drivers are turned off by name, and for network operations the settings that start a program, choose a host, carry credentials or
-// loosen a check are refused by one rule (`refused`), instead of a list of the bad ones.
+// What a repository's own configuration may decide. Whoever made the repository wrote all of it, included files too, so before git runs JHarness reads every
+// setting git has there and judges the repository's own: filter drivers are turned off by name, and for network operations the settings that start a program,
+// choose a host, carry credentials or loosen a check are refused by one rule (`refused`), instead of a list of the bad ones.
 import * as P from "../events/paths.ts";
 import type { Separate } from "./runner.ts";
 import { OperationException } from "./operationexception.ts";
@@ -59,8 +59,8 @@ const shown = (s: Setting): string => s.key.length > 200 ? s.key.slice(0, 200) +
 /** The most filter drivers that are turned off; each takes room on every command line. */
 const MAX_DRIVERS = 200;
 /**
- * What turns off each filter driver the repository sets itself (D-052, AC-01), with an empty clean, smudge and process. A driver whose name can't be written in an option, so
- * that it might stay on, is refused, and so is a hook in the configuration, which core.hooksPath doesn't turn off.
+ * What turns off each filter driver the repository sets itself (D-052, AC-01), with an empty clean, smudge and process. A driver whose name can't be written in
+ * an option, so that it might stay on, is refused, and so is a hook in the configuration, which core.hooksPath doesn't turn off.
  */
 export function filterOverrides(all: readonly Setting[]): string[] {
   const drivers = new Set<string>();
@@ -80,13 +80,13 @@ export function filterOverrides(all: readonly Setting[]): string[] {
 // ---- Network operations ----
 
 /** Whole sections that a fetch or push doesn't read, or reads for how things look, how they are stored, or the text of what the user's own commands do. */
-const HARMLESS = new Set(("add advice alias am apply attr author blame branch browser checkout clean color column commit commitgraph committer completion diff difftool extensions"
-  + " feature filter format fsck gitcvs gitweb gpg grep gui guitool help i18n imap include includeif index init instaweb interactive log lsrefs mailinfo mailmap man merge mergetool notes"
+const HARMLESS = new Set(("add advice alias am apply attr author bitmappseudomerge blame branch browser checkout clean clone color column commit commitgraph committer completion diff difftool extensions"
+  + " fastimport feature filter format fsck fsmonitor gitcvs gitweb gpg grep gui guitool help i18n imap include includeif index init instaweb interactive log lsrefs mailinfo mailmap man merge mergetool notes"
   + " pack pager pretty pull rebase receive reftable repack replay rerere revert safe sendemail sequence showbranch sparse splitindex ssh stash status submodule tag tar trailer"
   + " uploadarchive uploadpack uploadpackfilter url user versionsort web worktree").split(" "));
 /**
- * The harmless ones of the other sections. `url` is above because the question shows, and the run uses, the URL after insteadOf; recursion into submodules, pruned tags, mirroring
- * and what a push sends are set by JHarness's own options, whatever is written here.
+ * The harmless ones of the other sections. `url` is above because the question shows, and the run uses, the URL after insteadOf; recursion into submodules,
+ * pruned tags, mirroring and what a push sends are set by JHarness's own options, whatever is written here.
  */
 const HARMLESS_NAMES: Readonly<Record<string, string>> = {
   core: "abbrev alternaterefsprefixes attributesfile autocrlf bare bigfilethreshold checkroundtripencoding checkstat commentchar commentstring commitgraph compression createobject"
@@ -106,7 +106,8 @@ const HARMLESS_NAMES: Readonly<Record<string, string>> = {
 };
 const NAMES = new Map(Object.entries(HARMLESS_NAMES).map(([s, names]) => [s, new Set(names.split(" "))]));
 /** Sections where any other name is refused, known to this git or not. */
-const STRICT = new Set(["bundle", "credential", "credentialcache", "credentialstore", "fetch", "hook", "http", "gc", "maintenance", "promisor", "protocol", "push", "remotes", "trace2",
+const STRICT = new Set(["bundle", "credential", "credentialcache", "credentialstore", "fetch", "hook", "http", "gc", "maintenance", "promisor", "protocol",
+  "push", "remotes", "trace2",
   "transfer"]);
 /** In core and remote other tools keep notes of their own, so here the ones that count are named; a git that knows more of them adds its own. */
 const NAMED: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -125,8 +126,8 @@ export function known(help: string): ReadonlySet<string> {
   return found;
 }
 /**
- * The repository's own settings that a network operation refuses. Allowed is what is known to be harmless, and what git doesn't read at all: other tools keep their own sections
- * there. So a setting that a newer git brings (`git` is what the installed one says it reads) is refused until it was looked at.
+ * The repository's own settings that a network operation refuses. Allowed is what is known to be harmless, and what git doesn't read at all: other tools keep
+ * their own sections there. So a setting that a newer git brings (`git` is what the installed one says it reads) is refused until it was looked at.
  */
 export function refused(all: readonly Setting[], git: ReadonlySet<string>): string[] {
   const bad = (s: Setting): boolean => {
@@ -142,8 +143,8 @@ export function refused(all: readonly Setting[], git: ReadonlySet<string>): stri
 export const ofRemote = (all: readonly Setting[], remote: string, name: string): string[] =>
   all.filter(s => s.section === "remote" && s.sub === remote && s.name === name).map(s => s.value);
 /**
- * Refuses a remote whose fetch settings write anything but its own branches under refs/remotes/REMOTE/ and new tags: git would move or overwrite the user's branches with a mere
- * fetch, and after a push too.
+ * Refuses a remote whose fetch settings write anything but its own branches under refs/remotes/REMOTE/ and new tags: git would move or overwrite the user's
+ * branches with a mere fetch, and after a push too.
  */
 export function checkRemote(all: readonly Setting[], remote: string): void {
   const own = `refs/remotes/${remote}/`;

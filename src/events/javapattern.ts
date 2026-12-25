@@ -1,9 +1,10 @@
 // A regular expression of java.util.regex, for patterns that come from files and models: tool definitions, and a search without rg. It says whether
 // a text matches, and nothing else.
 //
-// The host has one thread and a JavaScript pattern can't be stopped: "(a+)+b" holds one up for minutes. Here all ways through a pattern are followed
-// at once, so the time is at most its size times the text's. All of it is counted by one Meter for a whole search, and what is kept for a text has a limit. What can't be answered that way is refused by name: references to a group's text,
-// possessive and atomic parts, looking back, and a few rare constructs whose meaning only Java's own class has.
+// The host has one thread and a JavaScript pattern can't be stopped: "(a+)+b" holds one up for minutes. Here all ways through a pattern are followed at once,
+// so the time is at most its size times the text's. All of it is counted by one Meter for a whole search, and what is kept for a text has a limit. What can't
+// be answered that way is refused by name: references to a group's text, possessive and atomic parts, looking back, and a few rare constructs whose meaning
+// only Java's own class has.
 import { atOnce, Meter } from "./slices.ts";
 
 /** Not a pattern; the message is PatternSyntaxException's description. */
@@ -36,7 +37,10 @@ function within(p: Pairs, c: number): boolean {
   }
   return false;
 }
-/** What one character may be. Where case is ignored, Java compares a single character by its folded form, and a range with the text's character in upper and in folded form too. */
+/**
+ * What one character may be. Where case is ignored, Java compares a single character by its folded form, and a range with the text's character in upper and in
+ * folded form too.
+ */
 class Members {
   readonly exact: [number, number][] = [];
   readonly alike: [number, number][] = [];
@@ -53,7 +57,8 @@ class Members {
     else this.ranges.push([from, to]);
     if (!ignoreCase || unicodeCase) return;
     // Only ASCII letters have another case then.
-    for (const [a, z, other] of [[65, 90, 32], [97, 122, -32]] as const) if (from <= z && to >= a) this.exact.push([Math.max(from, a) + other, Math.min(to, z) + other]);
+    for (const [a, z, other] of [[65, 90, 32], [97, 122, -32]] as const) if (from <= z
+      && to >= a) this.exact.push([Math.max(from, a) + other, Math.min(to, z) + other]);
   }
 }
 const letterIn = (from: number, to: number): boolean => from <= 90 && to >= 65 || from <= 122 && to >= 97;
@@ -189,7 +194,8 @@ class Parser {
       parts.push(n === null ? EMPTY : this.#repeats(n));
     }
     for (const [i, p] of parts.entries()) {
-      if (p.kind === "chars" && p.one && p.one.c > 127 && p.one.flags.unicodeCase && [parts[i - 1], parts[i + 1]].some(x => x?.kind === "chars" && x.one)) parts[i] = this.#one(p.one.c, p.one.flags, true);
+      if (p.kind === "chars" && p.one && p.one.c > 127 && p.one.flags.unicodeCase
+        && [parts[i - 1], parts[i + 1]].some(x => x?.kind === "chars" && x.one)) parts[i] = this.#one(p.one.c, p.one.flags, true);
     }
     return parts.length === 1 ? parts[0]! : { kind: "all", parts };
   }
@@ -228,7 +234,8 @@ class Parser {
     return this.#once(`${ignoreCase} ${unicodeCase} ${inRow} ${c}`, () => {
       const m = new Members();
       m.add(c, c, flags, inRow);
-      return { kind: "chars", chars: new Chars(m), literal: !ignoreCase || c < 128 && !letterIn(c, c) ? String.fromCodePoint(c) : null, one: { c, flags: { ...flags } } };
+      return { kind: "chars", chars: new Chars(m), literal: !ignoreCase || c < 128 && !letterIn(c, c) ? String.fromCodePoint(c) : null,
+        one: { c, flags: { ...flags } } };
     });
   }
   readonly #made = new Map<string | Test, Node>();
@@ -723,7 +730,10 @@ export class JavaPattern {
     yield* follow(this.#program, text, word, tables, meter, find, at => found ||= find || at === text.length);
     return found;
   }
-  /** Whether the whole text is what it says: Matcher.matches. Work on many texts gives them one `meter`, as each alone may be too short to pause. Throws Unsupported for too much. */
+  /**
+   * Whether the whole text is what it says: Matcher.matches. Work on many texts gives them one `meter`, as each alone may be too short to pause. Throws
+   * Unsupported for too much.
+   */
   matching(s: string, meter = new Meter()): Generator<void, boolean> { return this.#asks(s, false, meter); }
   /** The same without a pause. */
   matches(s: string): boolean { return atOnce(this.matching(s)); }

@@ -195,14 +195,16 @@ export const changed = (current: ReadonlyMap<string, string>, confirmed: Readonl
  * @param others the folders the session's MCP and language servers may write. A user tool whose `reads` entry lies in, or holds, a folder any child may
  *   write is refused with an error, since a child there could replace a folder on the entry's path with a link between the check and bubblewrap's bind
  */
-export async function load(home: string, workspace: string, confirmed: ReadonlyMap<string, string> | null, others: readonly Writes[] = []): Promise<ToolDefinitions> {
+export async function load(home: string, workspace: string, confirmed: ReadonlyMap<string, string> | null,
+  others: readonly Writes[] = []): Promise<ToolDefinitions> {
   const users = await readUser(home), tools = new Map<string, ToolDefinition>(), errors = new Map<string, string>();
   for (const [n, { is: d }] of users) if (typeof d === "string") errors.set(n, d); else if (!d.disabled) tools.set(n, d);
   refuseReadsInWritable(tools, errors, home, workspace, others);
   if (confirmed === null) return { tools, errors, project: [] };
   const own = await readProject(home, workspace), project = described(workspace, users, own);
   for (const [n, { is, hash }] of own) {
-    const d = typeof is === "string" || confirmed.get(n) === hash ? is : `.jharness/tools/${n}.json: isn't the file that was confirmed, so it isn't used; start JHarness again to be asked`;
+    const d = typeof is === "string" || confirmed.get(n) === hash ? is
+      : `.jharness/tools/${n}.json: isn't the file that was confirmed, so it isn't used; start JHarness again to be asked`;
     if (linked(workspace, n) && (tools.has(n) || errors.has(n))) continue; // it doesn't load (D-263), so the user's own stays
     errors.delete(n);
     tools.delete(n);

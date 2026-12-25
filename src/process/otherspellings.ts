@@ -58,8 +58,8 @@ export class OtherSpellings {
   #before: readonly (string | null)[] = [];
   readonly #atRisk = new Map<string, AtRisk>();
   /**
-   * The keys of the entries at risk and of their folders, true for an entry's own; and what added files take the place of, and folders of added files. By key, as many entries can
-   * lie in one folder that many added names spell.
+   * The keys of the entries at risk and of their folders, true for an entry's own; and what added files take the place of, and folders of added files. By key,
+   * as many entries can lie in one folder that many added names spell.
    */
   readonly #places = new Map<string, boolean>();
   readonly #byFile = new Map<string, Taken>();

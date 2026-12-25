@@ -47,9 +47,28 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Search without `rg`: the same patterns | Work | Refused with a message that names the part (`rg` refuses most of them too); up to 10,000 steps | The same |
 | Search without `rg`: `\B` alone | Also found between the two halves of an emoji | Not there | Texts are read by characters |
 | Search without `rg`: `**` in a glob, and a name with a line break | Doesn't match past it | Does, as `rg` and the deny list do | One reading of globs |
-| Search without `rg`: a file replaced by a link, a pipe or a device since it was listed | Read, or waited for | Named in `unsearched` | Security, and one thread |
+| Search without `rg`: a file, or a folder above it, replaced by a link, a pipe or a device since it was listed | Read, or waited for | Named in `unsearched` | Security, and one thread |
+| Search without `rg`: time, and Esc | No limit | Ends after `timeouts.rg`, or when the call is cancelled | As `rg` does |
+| Search without `rg`: patterns over 10,000 characters, globs over 500 | Work | Refused | They would hold the one thread up |
+| Search without `rg`: hundreds of parts that look ahead, or counted repeats, on a line of a million characters | Work, slowly | Refused by name | Memory |
+| `\p{...}`, `\b` and letters without case in patterns | Unicode as in Java 25 | A few characters added to Unicode since count too | Bun's Unicode version is newer |
+| A project's tool file that changes after the user confirmed it | The new one is used, and may even be the one whose hash was kept | It isn't used until the user is asked again | Security |
 | Git: a path or clone folder with `\` in it | Shown and passed with `/` | Kept | Java's code for Windows; on Linux and macOS it names another file |
 | Git: Bitbucket's encoded credentials in git's output | Shown if git prints them | Hidden as the token is | Security |
+| Git: filter drivers in the repository's configuration whose name is empty, not UTF-8 or has `=` in it, or more than 200 of them | Stay on, so git runs them | Refused, and the message names the key to remove from `.git/config` | Security: they run beside the files that every other process has hidden |
+| Git: a configuration of over 1 MB, included files too | Cut, so what comes after isn't seen | Refused | Security |
+| Git: hooks in the configuration (`hook.NAME.command`, newer gits) | Run | Refused | Security: `core.hooksPath` doesn't turn them off |
+| Git: `fetch`, `pull` and `push` with settings of the repository's own for `http`, `credential`, `protocol`, `remote.NAME.proxy`, `remotes`, `bundle`, `promisor` and others that git reads | Most are used | Refused by one rule: allowed is what is known to be harmless, and what git doesn't read. That includes an `http.extraHeader` that GitHub's checkout action leaves | Security: a redirect, a check left out or another host gets the token |
+| Git: redirects, certificate checks, cookies and the proxy for the remote's own URL | `http.URL.KEY` wins over what JHarness sets | Set for the exact URL too. Only the user's own `http.sslVerify` counts | The same |
+| Git: what `push` sends | What `remote.NAME.push`, `remote.NAME.mirror`, `push.default` and others make of it | The branch or tag that the question names, never forced; without `ref` the current branch; a tag is shown as `tag NAME` | The question said something else |
+| Git: `push` to a remote with several URLs | Goes to all, and the question names one | Refused | The same |
+| Git: a remote whose `fetch` writes to other places than `refs/remotes/REMOTE/` and new tags, or whose branch there is a symbolic ref to another | Moves or overwrites the user's branches | Refused, with the line for `.git/config`; tags are never pruned | A fetch is a read |
+| Git: a remote that only a file in `.git/remotes` or `.git/branches` names | Used | Refused | Its settings show in no listing |
+| Git: the remote, commit, branch or files are others than in the question the user answered | Goes ahead with the new ones | Refused, and says what it would do now | The user approved something else |
+| Git: an object that a partial clone lacks | Fetched when it is needed, if the repository's settings allow a protocol | Never | It starts programs that the repository names |
+| Git: `add`, `commit` and `switch` where another repository lies inside this one | git runs that one's own filters | git isn't asked to look into it; a commit with nothing staged, and a switch, print a shorter text of ours then | Security |
+| Git: a fast-forward with `merge.autoStash`, or with options in `branch.NAME.mergeOptions` | They count | They don't | A stash put back starts merge programs of the repository |
+| Git: a repository's names that take long to check | JHarness stands still | Checked in slices, and refused after the check's time | One thread |
 | `package.json` over 10 MB, a wrapper's properties over 64 KB | Read | Refused; the wrapper counts as not pinned | They are project files, read in one step |
 | `requirements.txt` and `.yarnrc.yml` that aren't valid UTF-8 | `Input length = 1` | "it isn't valid UTF-8" | It says what is wrong |
 | Tool files and requests: a path with invalid Unicode in `reads` | Accepted, never matches | Refused | As for file names |

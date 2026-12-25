@@ -53,6 +53,8 @@ export const HARDENING: readonly string[] = [...HARDENING_MAGIC, "--literal-path
 export const NETWORK: readonly string[] = set("protocol.https.allow=always", "protocol.http.allow=never", "protocol.file.allow=never",
   "protocol.git.allow=never",
   "protocol.ssh.allow=never", "protocol.ext.allow=never", "http.followRedirects=false", "http.cookieFile=",
+  // A program that lists the refs of an alternate object store: one that lists none. It would run beside the token.
+  "core.alternateRefsCommand=true",
   // A server may not name other hosts to fetch from, and a push sends no options and asks for nothing first.
   "transfer.bundleURI=false", "fetch.uriProtocols=", "promisor.acceptFromServer=none", "push.pushOption=", "push.negotiate=false");
 

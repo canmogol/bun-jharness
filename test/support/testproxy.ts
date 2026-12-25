@@ -13,12 +13,14 @@ export const BODY = "hello from the stub\n";
 /** The egress proxy on 127.0.0.1 and on a Unix socket, its rules allowing only the port of a stub server, and a sandbox that leads to it. */
 export class TestProxy {
   private constructor(
-    private readonly proxy: EgressProxy, private readonly stub: ReturnType<typeof createServer>, readonly sandbox: ChildSandbox, private readonly hosts: string[],
+    private readonly proxy: EgressProxy, private readonly stub: ReturnType<typeof createServer>, readonly sandbox: ChildSandbox,
+      private readonly hosts: string[],
   ) {}
 
   /** @param folder where its socket goes, not under the session's temp folder */
   static async open(s: ChildSandbox, folder: string, bus: EventBus): Promise<TestProxy> {
-    const stub = createServer(c => c.once("data", () => c.end(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\nConnection: close\r\n\r\n${BODY}`)).on("error", () => {}));
+    const stub = createServer(c => c.once("data",
+      () => c.end(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\nConnection: close\r\n\r\n${BODY}`)).on("error", () => {}));
     await new Promise<void>(done => stub.listen(0, "127.0.0.1", done));
     const port = (stub.address() as AddressInfo).port, socket = folder + "/proxy.sock";
     const hosts = [`127.0.0.1:${port}`], here = parseAddress("127.0.0.1")!;

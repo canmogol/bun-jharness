@@ -89,8 +89,8 @@ export interface CredentialHint {
 }
 
 /**
- * What an approval question says. The user approves this and nothing else, so `run` takes it back and refuses when it would do something else by now: whoever can write to the
- * repository can change a remote's URL, a branch or a file while the question waits.
+ * What an approval question says. The user approves this and nothing else, so `run` takes it back and refuses when it would do something else by now: whoever
+ * can write to the repository can change a remote's URL, a branch or a file while the question waits.
  */
 export interface Question {
   readonly text: string;
@@ -328,7 +328,8 @@ export class GitOperations {
     const r = none ? refusedWith(1, "", { timedOut: false, durationMs: 0 }) : await g.local(args, t);
     if (hidden === null && !none) return r;
     if (r.exitCode !== 0) {
-      const f = this.#filter(g, "commit", hidden ?? NOTHING_HIDDEN, t, await g.filtersOff(t)), staged = r.exitCode === 1 && !r.timedOut ? await f.count(STAGED) : null;
+      const f = this.#filter(g, "commit", hidden ?? NOTHING_HIDDEN, t, await g.filtersOff(t)), staged = r.exitCode === 1 && !r.timedOut ? await f.count(STAGED)
+        : null;
       if (staged === null || staged.all > 0) return r;
       // git then prints a status for people to read; the agent gets the one that is read entry by entry.
       const said = "Nothing is staged, so nothing was committed.\n", s = await f.status(STATUS);
@@ -377,13 +378,14 @@ export class GitOperations {
   }
 
   /**
-   * The remote's URL as git will use it (after insteadOf), whatever it is. One that only an old .git/remotes or .git/branches file names is refused, as what that says shows in no
-   * listing.
+   * The remote's URL as git will use it (after insteadOf), whatever it is. One that only an old .git/remotes or .git/branches file names is refused, as what
+   * that says shows in no listing.
    */
   async #urlOf(remote: string, push: boolean, t: number): Promise<string> {
     const g = this.#runs(), r = await g.query(t, "remote", "get-url", ...push ? ["--push", "--all"] : [], remote);
     if (r.exitCode !== 0) return no(`no remote named "${remote}" (${P.strip(r.output)})`);
-    if (ofRemote(await g.settings(t), remote, "url").length === 0) no(`remote "${remote}" has no URL in git's configuration; the user sets it with git remote add ${remote} URL`);
+    if (ofRemote(await g.settings(t), remote,
+      "url").length === 0) no(`remote "${remote}" has no URL in git's configuration; the user sets it with git remote add ${remote} URL`);
     const urls = P.strip(r.full).split("\n");
     // git pushes to each of them, and one question names one.
     return urls.length === 1 ? urls[0]! : no(`remote "${remote}" has ${urls.length} URLs to push to (${urls.map(withoutUserInfo).join(", ")}); git push sends to one.`
@@ -401,16 +403,19 @@ export class GitOperations {
   }
 
   /**
-   * GIT_CONFIG_* entries for a network operation (AC-05, AC-06): the proxy with its credentials, Basic proxy auth, and at most one extraHeader: the most specific key's token,
-   * scoped to the remote's URL (spec 134), so that git sends it only to this URL and below it. What NETWORK sets for every URL is set for this one too, as http.URL.KEY wins over
-   * http.KEY and the longest URL over the others; and what a remote's own settings would choose. The repository's are refused before (gitconfig.ts); these hold if it changes then.
+   * GIT_CONFIG_* entries for a network operation (AC-05, AC-06): the proxy with its credentials, Basic proxy auth, and at most one extraHeader: the most
+   * specific key's token, scoped to the remote's URL (spec 134), so that git sends it only to this URL and below it. What NETWORK sets for every URL is set for
+   * this one too, as http.URL.KEY wins over http.KEY and the longest URL over the others; and what a remote's own settings would choose. The repository's are
+   * refused before (gitconfig.ts); these hold if it changes then.
    */
   networkConfig(route: ProxyRoute, url: string, { remote = null, ownVerify = false }: { remote?: string | null; ownVerify?: boolean } = {}): (readonly [string, string])[] {
     const auth = this.#authorization(url), via = [["proxy", `http://${route.user}:${route.password}@127.0.0.1:${route.port}`], ["proxyAuthMethod", "basic"]] as const;
-    const under = (section: string, entries: readonly (readonly [string, string])[]): (readonly [string, string])[] => entries.map(([k, v]) => [`${section}.${k}`, v]);
+    const under = (section: string, entries: readonly (readonly [string, string])[]): (readonly [string, string])[] =>
+      entries.map(([k, v]) => [`${section}.${k}`, v]);
     return [
       ...under("http", via), ...auth === null ? [] : [[`http.${url}.extraHeader`, "Authorization: " + auth] as const], ...this.#o.extraConfig ?? [],
-      ...under("http." + url, [...via, ["followRedirects", "false"], ["cookieFile", ""], ["saveCookies", "false"], ...ownVerify ? [] : [["sslVerify", "true"] as const]]),
+      ...under("http." + url, [...via, ["followRedirects", "false"], ["cookieFile", ""], ["saveCookies", "false"], ...ownVerify ? []
+        : [["sslVerify", "true"] as const]]),
       ...remote === null ? [] : under("remote." + remote, [...via, ["mirror", "false"]]),
     ];
   }
@@ -460,9 +465,11 @@ export class GitOperations {
     const given = typeof req["ref"] === "string" ? req["ref"] : null, planned = { op, remote, url, ownVerify };
     if (op !== "push") {
       const text = `git ${op} ${remote}${given === null ? "" : " " + given} → ${url}`, prune = Request.bool(req, "prune") ? ["--prune"] : [];
-      return { ...planned, text, terms: text, args: ["fetch", "--no-recurse-submodules", "--no-prune-tags", ...prune, remote, ...given === null ? [] : [given]] };
+      return { ...planned, text, terms: text, args: ["fetch", "--no-recurse-submodules", "--no-prune-tags", ...prune, remote, ...given === null ? []
+        : [given]] };
     }
-    const ref = await this.#pushed(g, given), text = `git push ${remote} ${ref.startsWith(TAGS) ? "tag " + ref.slice(TAGS.length) : ref.slice(HEADS.length)} → ${url}`;
+    const ref = await this.#pushed(g, given),
+      text = `git push ${remote} ${ref.startsWith(TAGS) ? "tag " + ref.slice(TAGS.length) : ref.slice(HEADS.length)} → ${url}`;
     return {
       ...planned, text, terms: `${text} ${ref} ${await g.objectOf(ref)}`,
       // A whole refspec made here: neither remote.NAME.push nor push.default chooses, and only a '+' in it would force.

@@ -33,6 +33,12 @@ describe("patterns of java.util.regex", () => {
       expect(() => new JavaPattern(p), p).toThrow(says);
     }
   });
+  test("what is kept for a text has a limit", () => {
+    const over = (p: string, text: string): string => { try { atOnce(new JavaPattern(p).finding(text)); return "answered"; } catch (e) { return e instanceof Unsupported ? e.message : String(e); } };
+    expect(over("(?=b)".repeat(300) + "b", "a".repeat(1 << 20))).toBe("300 parts that look ahead on a line of 1048576 characters");
+    expect(over("(?=b)".repeat(3) + "b", "a".repeat(1 << 20))).toBe("answered");
+    expect(over("(?:" + Array(9).fill("(?:ab)*[ab]{1,1000000}").join("c|") + "c)", "ab".repeat(1 << 20))).toBe("counted repeats that can begin at more than 2097152 places of a line");
+  });
   test("time grows with the text alone", async () => {
     for (const p of ["(a+)+b", "(a|a)*b", "(?=(a*)*b)a", "(.*)*x"]) {
       const t0 = performance.now();

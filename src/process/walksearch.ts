@@ -93,7 +93,8 @@ export class WalkSearch implements Search {
     const matches = matcher(glob), base = P.startsWith(dir, this.#ws.root) ? this.#ws.root : dir, denyRoot = this.#denyRoot(dir), files: string[] = [],
       unread: string[] = [], globSize = glob?.length ?? 0;
     // The deny list leaves nothing out below a real build folder, as no child is kept from it.
-    const open = givenInBuildFolder && inBuildFolder(this.#ws, this.#deny, dir), denied = (p: string): boolean => !open && this.#deny.denied(P.relativize(denyRoot, p));
+    const open = givenInBuildFolder && inBuildFolder(this.#ws, this.#deny, dir), denied = (p: string): boolean => !open
+      && this.#deny.denied(P.relativize(denyRoot, p));
     const file = (p: string, name: string): void => { if (!name.startsWith(".") && !denied(p) && matches(P.relativize(base, p))) files.push(p); };
     if (!F.isRealDirectory(dir)) {
       if (F.isFile(dir) && !F.isLink(dir)) file(dir, P.fileName(dir) ?? "");

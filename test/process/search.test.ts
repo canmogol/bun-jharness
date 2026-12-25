@@ -110,11 +110,17 @@ describe("SearchTest", () => {
     return { said, ...wait, grew: (Math.max(most, process.memoryUsage.rss()) - before) / 2 ** 20 };
   }
   const HOSTILE: [string, string, string][] = [
-    ["a+ in a+", "(a+)+b", "a".repeat(3 << 20)], ["ways in ways", "(a|aa)+$b", "a".repeat(1 << 20)], ["looking ahead for that", "(?=(a+)+b)a+", "a".repeat(1 << 20)], ["words", "\\bxx\\b", "aaaa aaaa\n".repeat(200_000)],
-    ["plain text", "zz", "aaaa aaaa\n".repeat(200_000)], ["many parts in many short lines", "a?".repeat(900) + "b$", ("a".repeat(100) + "\n").repeat(5000)], ["looking ahead often in short lines", "(?=.*x)".repeat(1400) + "b", ("a".repeat(100) + "\n").repeat(500)],
-    ["a class of twenty thousand characters", `[${Array.from({ length: 9000 }, (_, i) => String.fromCodePoint(0x4e00 + 2 * i)).join("")}]zz`, ("\u00e9".repeat(99) + "\n").repeat(5000)], ["many classes", "[\\p{L}\\p{N}\\p{P}\\p{S}\\p{Z}]?".repeat(330) + "\u4e00\u4e00", ("\u00e9".repeat(99) + "\n").repeat(5000)],
-    ["counted repeats", "(?:" + Array(400).fill("a{1,9999999}").join("c|") + "c)", "a".repeat(1 << 20)], ["counted repeats that begin everywhere", "(?:" + Array(400).fill("(?:ab)*[ab]{1,99999}").join("c|") + "c)", "ab".repeat(1 << 19)],
-    ["looking ahead often in a long line", "(?=b)".repeat(1900) + "b", "a".repeat(1 << 20)], ["a class where case is ignored", `(?iu)[${"b".repeat(9900)}]x`, "\u00e9".repeat(1 << 20)],
+    ["a+ in a+", "(a+)+b", "a".repeat(3 << 20)], ["ways in ways", "(a|aa)+$b", "a".repeat(1 << 20)],
+      ["looking ahead for that", "(?=(a+)+b)a+", "a".repeat(1 << 20)], ["words", "\\bxx\\b", "aaaa aaaa\n".repeat(200_000)],
+    ["plain text", "zz", "aaaa aaaa\n".repeat(200_000)], ["many parts in many short lines", "a?".repeat(900) + "b$", ("a".repeat(100) + "\n").repeat(5000)],
+      ["looking ahead often in short lines", "(?=.*x)".repeat(1400) + "b", ("a".repeat(100) + "\n").repeat(500)],
+    ["a class of twenty thousand characters", `[${Array.from({ length: 9000 }, (_, i) => String.fromCodePoint(0x4e00 + 2 * i)).join("")}]zz`,
+      ("\u00e9".repeat(99) + "\n").repeat(5000)],
+      ["many classes", "[\\p{L}\\p{N}\\p{P}\\p{S}\\p{Z}]?".repeat(330) + "\u4e00\u4e00", ("\u00e9".repeat(99) + "\n").repeat(5000)],
+    ["counted repeats", "(?:" + Array(400).fill("a{1,9999999}").join("c|") + "c)", "a".repeat(1 << 20)],
+      ["counted repeats that begin everywhere", "(?:" + Array(400).fill("(?:ab)*[ab]{1,99999}").join("c|") + "c)", "ab".repeat(1 << 19)],
+    ["looking ahead often in a long line", "(?=b)".repeat(1900) + "b", "a".repeat(1 << 20)],
+      ["a class where case is ignored", `(?iu)[${"b".repeat(9900)}]x`, "\u00e9".repeat(1 << 20)],
   ];
   for (const [what, pattern, text] of HOSTILE) test("a hostile pattern can't freeze or fill the host: " + what, async () => {
     file(ws.root + "/x.txt", text);
@@ -126,8 +132,10 @@ describe("SearchTest", () => {
   });
   test("a pattern or glob that is too long is refused, and a hostile glob holds nothing up", async () => {
     const s = new WalkSearch(ws, 3000, NONE);
-    expect(await refused(() => s.grep("ab".repeat(5001), ws.root))).toBe("bad pattern: it is longer than 10000 characters, the most the search takes where rg isn't installed");
-    for (const call of [() => s.listFiles(ws.root, { glob: "a".repeat(501) }), () => s.grep("a", ws.root, { glob: "a".repeat(501) })]) expect(await refused(call)).toContain("the glob is longer than 500 characters");
+    expect(await refused(() => s.grep("ab".repeat(5001),
+      ws.root))).toBe("bad pattern: it is longer than 10000 characters, the most the search takes where rg isn't installed");
+    for (const call of [() => s.listFiles(ws.root, { glob: "a".repeat(501) }),
+      () => s.grep("a", ws.root, { glob: "a".repeat(501) })]) expect(await refused(call)).toContain("the glob is longer than 500 characters");
     for (let i = 0; i < 1500; i++) file(`${ws.root}/${"a".repeat(200)}${i}`);
     const { said, longest, turns } = await held(x => x.listFiles(ws.root, { glob: `{${"*a?".repeat(160)}q,z}` }), 30_000);
     expect(said).toBe("{\"files\":[],\"truncated\":false}");
@@ -150,8 +158,12 @@ describe("SearchTest", () => {
     file(out + "/f.txt", "SECRET outside\n");
     const again = (): void => { rmSync(ws.root + "/swap", { recursive: true }); file(at + "/f.txt", "nothing\n"); };
     const swaps: [string, () => void][] = [
-      ["the folder for a link", () => { renameSync(at, ws.root + "/swap/.old"); link(at, out); }], ["a folder above it for a link", () => { rmSync(ws.root + "/swap", { recursive: true }); dir(b.outside, "p"); renameSync(out, b.outside + "/p/in"); link(ws.root + "/swap", b.outside + "/p"); }],
-      ["the file for a link", () => { rmSync(at + "/f.txt"); link(at + "/f.txt", b.outside + "/p/in/f.txt"); }], ["the file for a pipe", () => { rmSync(at + "/f.txt"); Bun.spawnSync(["/usr/bin/mkfifo", at + "/f.txt"]); }], ["the file for a folder", () => { rmSync(at + "/f.txt"); dir(at, "f.txt"); }],
+      ["the folder for a link", () => { renameSync(at, ws.root + "/swap/.old"); link(at, out); }],
+        ["a folder above it for a link", () => { rmSync(ws.root + "/swap", { recursive: true }); dir(b.outside, "p"); renameSync(out, b.outside + "/p/in");
+        link(ws.root + "/swap", b.outside + "/p"); }],
+      ["the file for a link", () => { rmSync(at + "/f.txt"); link(at + "/f.txt", b.outside + "/p/in/f.txt"); }],
+        ["the file for a pipe", () => { rmSync(at + "/f.txt"); Bun.spawnSync(["/usr/bin/mkfifo", at + "/f.txt"]); }],
+        ["the file for a folder", () => { rmSync(at + "/f.txt"); dir(at, "f.txt"); }],
     ];
     for (const [what, swap] of swaps) {
       again();

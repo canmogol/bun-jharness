@@ -41,7 +41,8 @@ describe("ToolDefinitionTest", () => {
   beforeEach(() => { const t = temp(); home = dir(t, "home"); root = dir(t, "ws"); });
   const put = (name: string, text: string, folder = T.userFolder(home)): string =>
     { const f = file(`${folder}/${name}.json`, text); chmodSync(f, 0o600); return f; };
-  const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> => T.load(home, ws, useProject ? T.projectHashes(home, ws) : null, others);
+  const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> =>
+    T.load(home, ws, useProject ? T.projectHashes(home, ws) : null, others);
   const read = (name: string): string => readFileSync(`${T.userFolder(home)}/${name}.json`, "utf8");
   const mode = (p: string): string => (statSync(p).mode & 0o777).toString(8);
 
@@ -230,8 +231,10 @@ describe("ToolDefinitionTest", () => {
 
   // The question shows one reading of a file, and the hash the user's yes is kept under is that reading's.
   test("a tool file that changes after the question isn't the one that was confirmed", async () => {
-    const p = T.projectFolder(root), tool = (arg: string): string => JSON.stringify(X({ operations: { [arg]: { args: [arg] } } })), slow = JSON.stringify({ executable: "go", proxy: "none",
-      operations: { a: { args: Array.from({ length: 100 }, (_, i) => `{f${i}}`) } }, fields: Object.fromEntries(Array.from({ length: 100 }, (_, i) => ["f" + i, { type: "string", pattern: `(?iu)[${"b".repeat(480)}]` }])) });
+    const p = T.projectFolder(root), tool = (arg: string): string => JSON.stringify(X({ operations: { [arg]: { args: [arg] } } })),
+      slow = JSON.stringify({ executable: "go", proxy: "none",
+      operations: { a: { args: Array.from({ length: 100 }, (_, i) => `{f${i}}`) } },
+        fields: Object.fromEntries(Array.from({ length: 100 }, (_, i) => ["f" + i, { type: "string", pattern: `(?iu)[${"b".repeat(480)}]` }])) });
     const sha = (s: string): string => new Bun.CryptoHasher("sha256").update(s).digest("hex");
     put("a", tool("harmless"), p);
     put("bad", "{", p);
@@ -259,7 +262,8 @@ describe("ToolDefinitionTest", () => {
       expect([(await T.describeProject(home, root)).length, T.projectHashes(home, root).size, (await load([], true)).tools.size], at).toEqual([0, 0, 0]);
     }
     put("go", GO_TOOL);
-    expect([(await T.describeProject(home, home)).length, T.projectHashes(home, home).size, (await load([], true, home)).tools.get("go")?.source]).toEqual([0, 0, "user"]);
+    expect([(await T.describeProject(home, home)).length, T.projectHashes(home, home).size, (await load([], true, home)).tools.get("go")?.source]).toEqual([0,
+      0, "user"]);
   });
   test("a pattern, a value and an argument have a longest length", async () => {
     expect(defined(A({ type: "string", pattern: "a".repeat(500) })).fields.size).toBe(1);

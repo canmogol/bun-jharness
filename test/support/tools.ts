@@ -27,6 +27,7 @@ export interface ToolSetup extends Partial<Omit<BuildOptions, "runner" | "worksp
 }
 export interface Tools {
   readonly ops: BuildOperations;
+  readonly runner: ProcessRunner;
   readonly ws: string;
   readonly home: string;
   /** The message a check of the request ends in. */
@@ -39,7 +40,7 @@ export async function tools({ ws = dir(temp(), "ws"), home = dir(temp(), "home")
   const ops = new BuildOperations({ runner, workspace: new Workspace(ws), timeouts: Timeouts.DEFAULTS, trusted: true, tools: defaults(), onPath: new Map(),
     home, ...o });
   return {
-    ops, ws, home,
+    ops, runner, ws, home,
     fails: async (tool, req) => {
       const e = await failure(() => ops.check(tool, req));
       if (!(e instanceof OperationException)) throw e;
