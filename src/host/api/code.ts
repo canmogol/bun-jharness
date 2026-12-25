@@ -15,7 +15,7 @@ import { MAX_BYTES } from "../checkpoints.ts";
 import * as Diffs from "../diffs.ts";
 import * as Plain from "../plainfiles.ts";
 import { ApiError, json, optText, type Answer, type Call } from "./call.ts";
-import { MAX_WRITE_BYTES } from "./files.ts";
+import { holds, MAX_WRITE_BYTES } from "./files.ts";
 
 const FIELDS = new Map([
   ["rename", ["column", "line", "newName", "op", "path", "symbol"]], ["organizeImports", ["op", "path"]],
@@ -256,6 +256,8 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
       // A write or delete happens whole or leaves the file as it was, also when someone else created it meanwhile. So only the files that it changed are put
       // back, never one that this edit didn't write.
       try {
+        // Again, as other agents went on while this call waited.
+        if (f.before !== null) holds(c, f.path, f.rel, utf8(f.before));
         if (f.after === null) Plain.remove(c.root, f.path, false);
         else Plain.write(c.root, f.path, utf8(f.after), f.before === null, { permissions: f.movedFrom === null ? null : permissions.get(f.movedFrom) ?? null });
       } catch (x) {

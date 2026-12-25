@@ -54,15 +54,30 @@ async function currentText(c: Call, path: string): Promise<string | null> {
   return b === null ? null : inSlices(decoded(b), c.signal);
 }
 
-/**
- * Saves a checkpoint, writes, records the result and emits file.changed (D-044). A new file gets the `permissions` from its creation (spec 227), null for the
- * default.
- */
-async function change(c: Call, path: string, rel: string, diff: string, bytes: Uint8Array, permissions: number | null = null): Promise<void> {
+/** Throws when the file doesn't hold these bytes any more, null for one that must not be there. Asked right before it is written, with nothing in between. */
+export function holds(c: Call, path: string, rel: string, bytes: Uint8Array | null): void {
+  if (bytes === null) {
+    if (F.isThere(path)) throw new ApiError(rel + " already exists");
+    return;
+  }
+  using f = Plain.openForReading(c.root, path);
+  if (f.size !== bytes.length || !Reads.all(f, bytes.length).equals(bytes)) throw new ApiError(rel + " changed meanwhile; nothing was written");
+}
+interface Write {
+  /** The permission bits that a new file gets from its creation (spec 227); null for the default. */
+  readonly permissions?: number;
+  /** What the change was made from, as `holds` takes it: another agent, or the user, may have written while this call waited. */
+  readonly from?: Uint8Array | null;
+}
+/** Saves a checkpoint, writes, records the result and emits file.changed (D-044). */
+async function change(c: Call, path: string, rel: string, diff: string, bytes: Uint8Array, { permissions, from }: Write = {}): Promise<void> {
   const { checkpoints } = c.s;
   await checkpoints?.beforeChange(c.turn, path, rel);
   c.live();
-  try { Plain.save(c.root, path, bytes, permissions); }
+  try {
+    if (from !== undefined) holds(c, path, rel, from);
+    Plain.save(c.root, path, bytes, permissions ?? null);
+  }
   catch (e) { throw refused(rel, e, "written"); }
   await checkpoints?.afterChange(c.turn, path);
   c.publish("file.changed", { path: rel, diff });
@@ -216,7 +231,7 @@ export async function editFile(c: Call, path: string | null, oldText: string | n
     if (count === 0) throw new ApiError("oldText was not found in " + rel);
     if (count > 1) throw new ApiError(`oldText occurs ${count} times in ${rel}; include more context so it occurs once`);
     const after = replaced(text, first);
-    await change(c, t.path, rel, await Diffs.unified(rel, text, after, c.signal), utf8(after));
+    await change(c, t.path, rel, await Diffs.unified(rel, text, after, c.signal), utf8(after), { from: old });
     return json({ path: rel, replacements: 1 });
   });
 }
@@ -267,7 +282,7 @@ export async function moveFile(c: Call, from: string | null, to: string | null):
     try { moved = Plain.keep(c.root, a.path); }
     catch (e) { throw refused(source, e, "moved"); }
     if (moved === null) throw new ApiError("no such file: " + source);
-    await change(c, b.path, target, diff, moved.data, moved.permissions);
+    await change(c, b.path, target, diff, moved.data, { permissions: moved.permissions, from: null });
     // The file is in its new place, so the old name goes too, whatever happens to the run.
     await remove(c, a.path, source);
     c.publish("file.changed", { path: source, diff: "", deleted: true, movedTo: target });
