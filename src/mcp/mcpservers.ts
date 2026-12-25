@@ -122,7 +122,8 @@ export class McpServers {
     }
     for (const s of await Promise.all(starts)) {
       out.set(s.name, s);
-      this.#bus.publish(this.#origin(), "mcp.connected", { server: s.name, transport: s.kind, tools: s.tools.length, ...s.error !== null && { error: s.error } });
+      const error = s.error !== null && { error: s.error };
+      this.#bus.publish(this.#origin(), "mcp.connected", { server: s.name, transport: s.kind, tools: s.tools.length, ...error });
     }
     return out;
   }
@@ -184,7 +185,8 @@ export class McpServers {
       .map(s => ({ server: s.name, transport: s.kind, available: s.error === null, ...s.error !== null && { error: s.error }, tools: s.tools }));
   }
   #unknown(server: string): string {
-    return `no MCP server "${server}"` + (this.any ? ` (servers: ${[...this.#servers.keys()].join(", ")})` : ' (none are set up in ~/.jharness/settings.json "mcp")');
+    return `no MCP server "${server}"` + (this.any ? ` (servers: ${[...this.#servers.keys()].join(", ")})`
+      : ' (none are set up in ~/.jharness/settings.json "mcp")');
   }
   /** Checks a call before it is approved: the server is up and has the tool. */
   check(server: string, tool: string): Server {
@@ -220,7 +222,8 @@ export class McpServers {
 }
 
 const kind = (cfg: McpServer): Server["kind"] => cfg.command === null ? "http" : "stdio";
-const failed = (cfg: McpServer, error: string): Server => ({ name: cfg.name, kind: kind(cfg), client: null, tools: [], error, timeout: cfg.timeout, process: null });
+const failed = (cfg: McpServer, error: string): Server => ({ name: cfg.name, kind: kind(cfg), client: null, tools: [], error, timeout: cfg.timeout,
+  process: null });
 function secret(secrets: Lookup, name: string, what: string): string {
   const v = secrets(name) ?? "";
   if (P.isBlank(v)) throw new Error(`secret ${name}${what} is not set (environment or ~/.jharness/secrets)`);
@@ -235,6 +238,7 @@ export const handshakeError = (cfg: McpServer, why: string, m: Mechanism): strin
  * Spec 184 (D-220): on macOS, every stdio server that started but failed its handshake is told what to do if it read its token from
  * the keychain. Keytar says only "An unknown error occurred.", so no output test can tell; the note is conditional.
  */
-export const keychainNote = (m: Mechanism): string => m !== "seatbelt" ? "" : ". If it reads its token from the macOS keychain: the OS sandbox keeps the keychain"
+export const keychainNote = (m: Mechanism): string => m !== "seatbelt" ? ""
+  : ". If it reads its token from the macOS keychain: the OS sandbox keeps the keychain"
   + ' out of reach of MCP servers; pass the token with "secretEnv" in ~/.jharness/settings.json and its value in ~/.jharness/secrets (the user'
   + ' guide\'s "Tokens kept in the keychain" section)';

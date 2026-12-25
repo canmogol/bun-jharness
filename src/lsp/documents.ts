@@ -33,8 +33,10 @@ export function path(text: string): string | null {
 }
 
 const LANGUAGES: Record<string, string> = {
-  java: "java", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascriptreact",
-  py: "python", pyi: "python", go: "go", rs: "rust", kt: "kotlin", kts: "kotlin", c: "c", h: "c", cc: "cpp", cpp: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", rb: "ruby",
+  java: "java", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact", js: "javascript", mjs: "javascript", cjs: "javascript",
+    jsx: "javascriptreact",
+  py: "python", pyi: "python", go: "go", rs: "rust", kt: "kotlin", kts: "kotlin", c: "c", h: "c", cc: "cpp", cpp: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp",
+    rb: "ruby",
 };
 export function languageIdFor(file: string, fallback: string): string {
   const dot = file.lastIndexOf("."), ext = dot < 0 ? "" : file.slice(dot + 1).toLowerCase();

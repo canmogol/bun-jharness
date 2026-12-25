@@ -82,10 +82,13 @@ export class CodeEdits {
    * has checked them: the answer is then for the text the host has. They are closed again after it. Files that hold the name and stay as they
    * are, are named in the edit's note.
    */
-  async rename(file: string, where: { line?: number | null; column?: number | null; symbol?: string | null }, newName: string | null, project: Project): Promise<Edit> {
+  async rename(file: string, where: { line?: number | null; column?: number | null; symbol?: string | null }, newName: string | null,
+    project: Project): Promise<Edit> {
     const { line = null, column = null, symbol = null } = where;
-    if (newName === null || P.isBlank(newName) || newName.length > MAX_NAME || /[\n\r]/.test(newName)) throw new Failed(`rename needs a newName of one line, at most ${MAX_NAME} characters`);
-    if (symbol === null && (line === null || column === null)) throw new Failed("rename needs line and column (from 1), or symbol: the name declared in the file");
+    if (newName === null || P.isBlank(newName) || newName.length > MAX_NAME || /[\n\r]/.test(newName))
+      throw new Failed(`rename needs a newName of one line, at most ${MAX_NAME} characters`);
+    if (symbol === null && (line === null || column === null))
+      throw new Failed("rename needs line and column (from 1), or symbol: the name declared in the file");
     const to = await this.#servers.locate(file), srv = to.server, { config, rel } = to;
     need(srv, "renameProvider", "rename");
     const { text } = await synced(srv, file, rel), starts = await inSlices(lineStarts(text));
@@ -119,7 +122,8 @@ export class CodeEdits {
       for (const f of new Set(files)) { await breath.take(); if (ok(f)) out.push(f); }
       return out;
     };
-    const checked = (u: string): boolean => u !== file && P.startsWith(u, this.#workspace) && this.#servers.checks(config, this.#servers.shown(u)) && this.#servers.readable(u);
+    const checked = (u: string): boolean => u !== file && P.startsWith(u, this.#workspace) && this.#servers.checks(config, this.#servers.shown(u))
+      && this.#servers.readable(u);
     return {
       project: await some(found.project, checked), others: await some(found.others, checked), complete: found.complete,
       unsearched: await some(found.unsearched ?? [], u => F.isRealDirectory(u) ? this.#servers.readable(u) : checked(u)),
@@ -143,7 +147,8 @@ export class CodeEdits {
     const add = async (u: string): Promise<void> => {
       await breath.take();
       const f = path(u);
-      if (f !== null && !out.has(f) && P.startsWith(f, this.#workspace) && this.#servers.checks(config, this.#servers.shown(f)) && srv.sent(f) === null && !srv.hides(f) && this.#servers.readable(f)) out.add(f);
+      if (f !== null && !out.has(f) && P.startsWith(f, this.#workspace) && this.#servers.checks(config, this.#servers.shown(f)) && srv.sent(f) === null
+        && !srv.hides(f) && this.#servers.readable(f)) out.add(f);
     };
     const full = (): boolean => out.size > 2 * config.edits.maxFiles;
     for (const c of items(at(edit, "documentChanges"))) { if (full()) break; await add(asText(at(c, "textDocument", "uri"), "")); }
@@ -153,10 +158,14 @@ export class CodeEdits {
   /** Says which files hold the old name and weren't changed: a wrong rename must not read as a plain success. */
   #note(p: Plan, old: string, uses: Required<Uses> | null, loaded: boolean): Pick<Edit, "unchanged" | "note"> {
     const loading = (uses && !uses.complete ? ` There were too many matches to list every file; search for ${old}.` : "")
-      + (uses && uses.unsearched.length > 0 ? ` Not searched for ${old} (too large or unreadable), so the list may be incomplete: ${listed(uses.unsearched.map(u => this.#servers.shown(u)))}.` : "")
+      + (uses && uses.unsearched.length > 0
+        ? ` Not searched for ${old} (too large or unreadable), so the list may be incomplete: ${listed(uses.unsearched.map(u => this.#servers.shown(u)))}.`
+        : "")
       + (loaded ? "" : " The server may not have finished loading the project; the same rename may find more later.");
-    if (uses === null) return { unchanged: [], note: `JHarness couldn't check whether other files still use ${old === "" ? "the old name" : old}; search for it.${loading}` };
-    const changed = new Set(p.changes.map(c => c.movedFrom ?? c.path)), unchanged = [...uses.project, ...uses.others].filter(u => !changed.has(u)).map(u => this.#servers.shown(u));
+    if (uses === null)
+      return { unchanged: [], note: `JHarness couldn't check whether other files still use ${old === "" ? "the old name" : old}; search for it.${loading}` };
+    const changed = new Set(p.changes.map(c => c.movedFrom ?? c.path)),
+      unchanged = [...uses.project, ...uses.others].filter(u => !changed.has(u)).map(u => this.#servers.shown(u));
     return {
       unchanged, note: unchanged.length > 0 ? `not changed, but the word ${old} is in: ${listed(unchanged)}. Check whether they use the renamed symbol`
         + ` (a comment, a string or another symbol of that name doesn't).${loading}` : loading === "" ? null : P.strip(loading),
@@ -164,13 +173,20 @@ export class CodeEdits {
   }
 
   /** Where `symbol` is declared in the file, from the server's document symbols; exactly one must match. */
-  async #symbolPosition({ server: srv, config, rel }: Located, file: string, text: string, starts: readonly number[], symbol: string, loaded: boolean): Promise<Position> {
+  async #symbolPosition({ server: srv, config, rel }: Located, file: string, text: string, starts: readonly number[], symbol: string,
+    loaded: boolean): Promise<Position> {
     if (!truthy(at(srv.capabilities, "documentSymbolProvider")))
       throw new Failed(label(config) + " doesn't list a file's symbols (documentSymbolProvider); give line and column instead");
     const r = await ask(srv, "textDocument/documentSymbol", { textDocument: { uri: uri(file) } }), names = new Set<string>();
     const found = await inSlices(symbols(r, file, symbol, names)), [start] = found;
-    if (start === undefined) throw new Failed(`no symbol ${symbol} in ${rel}${names.size === 0 ? "" : ` (its symbols: ${[...names].join(", ")})`}; give line and column instead${loaded ? "" : this.#notLoaded(srv)}`);
-    if (found.length > 1) throw new Failed(`${symbol} names ${found.length} symbols in ${rel} (lines ${found.map(n => asInt(at(n, "line")) + 1).join(", ")}); give line and column instead`);
+    if (start === undefined) {
+      const known = names.size === 0 ? "" : ` (its symbols: ${[...names].join(", ")})`;
+      throw new Failed(`no symbol ${symbol} in ${rel}${known}; give line and column instead${loaded ? "" : this.#notLoaded(srv)}`);
+    }
+    if (found.length > 1) {
+      const lines = found.map(n => asInt(at(n, "line")) + 1).join(", ");
+      throw new Failed(`${symbol} names ${found.length} symbols in ${rel} (lines ${lines}); give line and column instead`);
+    }
     // The name itself, at or after the symbol's start on its line (a range may start at a keyword).
     const line = asInt(at(start, "line")), character = asInt(at(start, "character")), from = starts[line];
     if (from !== undefined && symbol.length <= MAX_WORD) {
@@ -193,7 +209,8 @@ export class CodeEdits {
     const { server: srv, config, rel } = await this.#servers.locate(file), want = "source.organizeImports";
     need(srv, "codeActionProvider", "code actions");
     const kinds = at(srv.capabilities, "codeActionProvider", "codeActionKinds");
-    if (Array.isArray(kinds) && kinds.length > 0 && !kinds.some(k => { const s = asText(k, ""); return want === s || want.startsWith(s + ".") || s.startsWith(want); }))
+    const offers = (k: string): boolean => want === k || want.startsWith(k + ".") || k.startsWith(want);
+    if (Array.isArray(kinds) && kinds.length > 0 && !kinds.some(k => offers(asText(k, ""))))
       throw new Failed(`${label(config)} doesn't offer ${want} (its code action kinds: ${(await inSlices(writing(kinds))).join("")})`);
     const { text } = await synced(srv, file, rel), starts = await inSlices(lineStarts(text)), last = starts.length - 1;
     await srv.awaitLoaded(new Set([file]));
@@ -212,14 +229,18 @@ export class CodeEdits {
    * The code actions the server offers for a range of the file (lines and columns from 1; the whole line by default), with the server's
    * diagnostics there, each with an id for `action`. `only` is quickfix, refactor or source.
    */
-  async actions(file: string, line: number, column: number | null = null, endLine: number | null = null, endColumn: number | null = null, only: string | null = null): Promise<Fields> {
+  async actions(file: string, line: number, column: number | null = null, endLine: number | null = null, endColumn: number | null = null,
+    only: string | null = null): Promise<Fields> {
     if (only !== null && !["quickfix", "refactor", "source"].includes(only)) throw new Failed("only must be quickfix, refactor or source");
     const { server: srv, config, rel } = await this.#servers.locate(file);
     need(srv, "codeActionProvider", "code actions");
     const { text } = await synced(srv, file, rel), starts = await inSlices(lineStarts(text)), lastLine = endLine ?? line;
     const start = position(text, starts, line, column ?? 1, rel);
     let end = position(text, starts, lastLine, endColumn ?? 1, rel);
-    if (endColumn === null) { const from = starts[lastLine - 1]!; end = { line: end.line, character: lineEnd(text, from, starts[lastLine] ?? text.length) - from }; }
+    if (endColumn === null) {
+      const from = starts[lastLine - 1]!;
+      end = { line: end.line, character: lineEnd(text, from, starts[lastLine] ?? text.length) - from };
+    }
     if (end.line < start.line || end.line === start.line && end.character < start.character) throw new Failed("the range ends before it starts");
     // Its diagnostics for the text it has, after a short wait for them as after a step.
     await srv.settled(new Set([file]), performance.now() + Math.min(config.wait, config.edits.request));
@@ -296,11 +317,12 @@ export class CodeEdits {
   async #plan(srv: LspServer, workspaceEdit: Json): Promise<Plan> {
     const { edits, name } = srv.config;
     try {
-      const p = await plan(workspaceEdit, { workspace: this.#workspace, sent: f => srv.sent(f), mayBeOld: f => srv.mayHoldOldText(f), limits: edits, deadline: performance.now() + edits.request });
+      const p = await plan(workspaceEdit, { workspace: this.#workspace, sent: f => srv.sent(f), mayBeOld: f => srv.mayHoldOldText(f), limits: edits,
+        deadline: performance.now() + edits.request });
       // At another name its sandbox would no longer hide the file.
       for (const c of p.changes) for (const f of [c.path, c.movedFrom]) if (f !== null && srv.hides(f))
-        throw new Refused(`the server's edit changes ${this.#servers.shown(f)}, which its sandbox hides from it (the deny list names it or a link to it, or it is a`
-          + " hidden home file); api.code doesn't apply that");
+        throw new Refused(`the server's edit changes ${this.#servers.shown(f)}, which its sandbox hides from it (the deny list names it or a link to it,`
+          + " or it is a hidden home file); api.code doesn't apply that");
       return p;
     } catch (e) { throw e instanceof Refused ? new Refused(e.message.replaceAll("languageServers.NAME.", () => `languageServers.${name}.`), name) : e; }
   }
@@ -311,10 +333,12 @@ export class CodeEdits {
   }
 }
 
-const listed = (files: readonly string[]): string => files.slice(0, MAX_NOTED).join(", ") + (files.length > MAX_NOTED ? ` and ${files.length - MAX_NOTED} more` : "");
+const listed = (files: readonly string[]): string => files.slice(0, MAX_NOTED).join(", ")
+  + (files.length > MAX_NOTED ? ` and ${files.length - MAX_NOTED} more` : "");
 const edit = (op: Edit["op"], title: string, p: Plan, command: Json, by: LspServer): Edit => {
   const commandName = command === undefined ? null : asText(at(command, "command"));
-  return { op, server: by.config.name, title, plan: p, unchanged: [], note: null, commandName, commandTitle: commandName === null ? null : asText(at(command, "title"), commandName), command, by };
+  const commandTitle = commandName === null ? null : asText(at(command, "title"), commandName);
+  return { op, server: by.config.name, title, plan: p, unchanged: [], note: null, commandName, commandTitle, command, by };
 };
 const truthy = (v: Json): boolean => v instanceof Map || asBool(v);
 function need(srv: LspServer, capability: string, what: string): void {
@@ -331,12 +355,14 @@ async function ask(srv: LspServer, method: string, params: unknown): Promise<Jso
   const { config } = srv;
   try { return await srv.request(method, params, config.edits.request); }
   catch (e) {
-    throw e instanceof LspException ? new Failed(`${label(config)}: ${method}: ${e.message}${e.message.includes("took longer") ? ` (languageServers.${config.name}.request)` : ""}`) : e;
+    throw e instanceof LspException
+      ? new Failed(`${label(config)}: ${method}: ${e.message}${e.message.includes("took longer") ? ` (languageServers.${config.name}.request)` : ""}`) : e;
   }
 }
 /** codeAction/resolve for an action without its edit, when the server resolves them. */
 async function resolved(srv: LspServer, a: Exact): Promise<Exact> {
-  if (typeof at(a, "command") === "string" || has(a, "edit") || !has(a, "data") || !asBool(at(srv.capabilities, "codeActionProvider", "resolveProvider"))) return a;
+  if (typeof at(a, "command") === "string" || has(a, "edit") || !has(a, "data")
+    || !asBool(at(srv.capabilities, "codeActionProvider", "resolveProvider"))) return a;
   const r = await ask(srv, "codeAction/resolve", a);
   return r instanceof Map ? r : a;
 }
@@ -345,7 +371,8 @@ function commandOf(srv: LspServer, c: Exact): Exact {
   const name = asText(at(c, "command"), ""), p = at(srv.capabilities, "executeCommandProvider"), list = at(p, "commands");
   if (name === "") throw new Failed("the action's command has no name");
   if (!(p instanceof Map)) throw new Failed(`${label(srv.config)} offered command ${name} but doesn't run commands (executeCommandProvider)`);
-  if (Array.isArray(list) && !list.some(n => asText(n) === name)) throw new Failed(`${label(srv.config)} offered command ${name}, which isn't among the commands it runs`);
+  if (Array.isArray(list) && !list.some(n => asText(n) === name))
+    throw new Failed(`${label(srv.config)} offered command ${name}, which isn't among the commands it runs`);
   return c;
 }
 const actionParams = (file: string, range: Fields, diagnostics: readonly Exact[], only: string | null): Fields =>

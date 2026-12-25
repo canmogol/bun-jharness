@@ -113,7 +113,8 @@ class Planner {
 
   /** Document changes and text edits together are at most `editCount`. */
   #counts(n: number): void {
-    if ((this.#count += n) > this.#limits.maxEdits) throw new Refused(`the edit has more than ${this.#limits.maxEdits} changes (languageServers.NAME.editCount)`);
+    if ((this.#count += n) > this.#limits.maxEdits)
+      throw new Refused(`the edit has more than ${this.#limits.maxEdits} changes (languageServers.NAME.editCount)`);
   }
   *#check(): Generator<void, void> {
     if (this.#signal?.aborted) throw new Refused("planning the edit was interrupted");
@@ -194,7 +195,8 @@ class Planner {
     if (sent !== null && sent.text !== e.original) throw new Refused(of + " is stale: the file changed since the server got it; ask again");
     if (version !== null && !(version === 0 && sent === null && current)) {
       if (sent === null) throw new Refused(`the server's edit is for version ${version} of ${e.path}, which the server doesn't have open; ask again`);
-      if (sent.version !== version) throw new Refused(`the server's edit is for version ${version} of ${e.path}, but it has version ${sent.version} from JHarness; ask again`);
+      if (sent.version !== version)
+        throw new Refused(`the server's edit is for version ${version} of ${e.path}, but it has version ${sent.version} from JHarness; ask again`);
     }
     if (e.current === null) throw new Refused(`the server's edit changes ${e.path}, which doesn't exist`);
     if (!Array.isArray(edits)) throw new Refused(`the server's edits of ${e.path} aren't a list`);

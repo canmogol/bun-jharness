@@ -22,16 +22,19 @@ import { settings, wordSearch } from "./help.ts";
 afterEach(cleanUp);
 const missing = (...programs: string[]): boolean => programs.some(p => resolve(p, null) === null);
 type Name = "python" | "typescript" | "go";
-const NEEDS: Record<Name, string[]> = { python: ["pyright-langserver", "node"], typescript: ["typescript-language-server", "node", "tsc"], go: ["gopls", "go"] };
+const NEEDS: Record<Name, string[]> = { python: ["pyright-langserver", "node"], typescript: ["typescript-language-server", "node", "tsc"],
+  go: ["gopls", "go"] };
 const NAMES = Object.keys(NEEDS) as Name[], STRICT = '{"compilerOptions": {"strict": true}}\n';
 /** How many new sessions in a row the first-use tests start. */
 const FIRST_USES = Number(process.env["JHARNESS_LSP_FIRST_USES"] ?? 3), SLOW = 300_000;
 
 /** One session's servers for a workspace. */
-async function session(base: string, home: string, ws: string, servers: Fields, use: (l: LanguageServers, step: (rel: string) => Promise<string>) => Promise<void>): Promise<void> {
+async function session(base: string, home: string, ws: string, servers: Fields,
+  use: (l: LanguageServers, step: (rel: string) => Promise<string>) => Promise<void>): Promise<void> {
   const bus = new EventBus("test"), policy = new FilePolicy(new Workspace(ws), { home });
   const runner = new ProcessRunner(bus, () => main, 4000, await sandbox(policyOf({ ws, childTmp: dir(base, "ctmp"), home })));
-  const l = new LanguageServers({ settings: settings(servers), runner, workspace: ws, home, trusted: true, bus, origin: () => main, readable: f => policy.readsPlain(f) });
+  const l = new LanguageServers({ settings: settings(servers), runner, workspace: ws, home, trusted: true, bus, origin: () => main,
+    readable: f => policy.readsPlain(f) });
   try {
     await use(l, rel => {
       l.beginStep("main");
@@ -56,9 +59,12 @@ const WRONG: Record<Name, [string, string][]> = {
 };
 /** Two files that use `total`, the one that declares it first, and the project file. */
 const TWO_FILES: Record<Name, [string, string][]> = {
-  python: [["a.py", "def total(x: int) -> int:\n    return x\n"], ["b.py", "from a import total\n\nprint(total(1))\n"], ["pyproject.toml", '[project]\nname = "a"\n']],
-  typescript: [["a.ts", "export function total(x: number): number {\n  return x;\n}\n"], ["b.ts", 'import { total } from "./a";\n\nconsole.log(total(1));\n'], ["tsconfig.json", STRICT]],
-  go: [["a.go", "package a\n\nfunc total(x int) int {\n\treturn x\n}\n"], ["b.go", "package a\n\nvar three = total(3)\n"], ["go.mod", "module example.com/a\n\ngo 1.21\n"]],
+  python: [["a.py", "def total(x: int) -> int:\n    return x\n"], ["b.py", "from a import total\n\nprint(total(1))\n"],
+    ["pyproject.toml", '[project]\nname = "a"\n']],
+  typescript: [["a.ts", "export function total(x: number): number {\n  return x;\n}\n"], ["b.ts", 'import { total } from "./a";\n\nconsole.log(total(1));\n'],
+    ["tsconfig.json", STRICT]],
+  go: [["a.go", "package a\n\nfunc total(x int) int {\n\treturn x\n}\n"], ["b.go", "package a\n\nvar three = total(3)\n"],
+    ["go.mod", "module example.com/a\n\ngo 1.21\n"]],
 };
 function project(ws: string, name: Name, files: readonly [string, string][]): void {
   for (const [f, text] of files) file(join(ws, f), text);
@@ -112,16 +118,19 @@ describe("RealServersTest", () => {
   // that folder. The cache is in its default place, or where the user's GOPATH or GOMODCACHE puts it.
   const noGo = missing(...NEEDS.go), caches = [["home/go/pkg/mod", null, ""], ["data/pkg/mod", "GOPATH", "data"], ["mods", "GOMODCACHE", "mods"]] as const;
   test.skipIf(noGo).each(caches)("goSeesTheModuleCache", async (cache, variable, value) => {
-    const base = outsideTmp(), home = dir(base, "home"), ws = dir(base, "ws"), mod = "module example.com/dep\n\ngo 1.21\n", proxy = join(base, "proxy/example.com/dep/@v");
+    const base = outsideTmp(), home = dir(base, "home"), ws = dir(base, "ws"), mod = "module example.com/dep\n\ngo 1.21\n",
+      proxy = join(base, "proxy/example.com/dep/@v");
     file(join(ws, "go.mod"), "module example.com/a\n\ngo 1.21\n\nrequire example.com/dep v1.0.0\n");
     file(join(ws, "a.go"), 'package a\n\nimport "example.com/dep"\n\nfunc total(x int) int {\n\treturn x + dep.One()\n}\n');
     file(join(ws, "a_test.go"), 'package a\n\nimport "testing"\n\nfunc TestTotal(t *testing.T) {\n\ttotal(1)\n}\n');
     // A module proxy in a folder, and the go tool filling the test home's cache from it.
     for (const [f, text] of [["list", "v1.0.0\n"], ["v1.0.0.info", '{"Version": "v1.0.0"}'], ["v1.0.0.mod", mod]] as const) file(join(proxy, f), text);
-    await host(base, PYTHON, "-I", "-c", "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],'w')\nfor n,t in zip(sys.argv[2::2],sys.argv[3::2]): z.writestr('example.com/dep@v1.0.0/'+n,t)\nz.close()",
+    await host(base, PYTHON, "-I", "-c",
+      "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],'w')\nfor n,t in zip(sys.argv[2::2],sys.argv[3::2]): z.writestr('example.com/dep@v1.0.0/'+n,t)\nz.close()",
       join(proxy, "v1.0.0.zip"), "go.mod", mod, "dep.go", "package dep\n\nfunc One() int { return 1 }\n");
     const go = resolve("go", ws)!.path;
-    await host(ws, "/usr/bin/env", "HOME=" + home, `GOPROXY=file://${base}/proxy`, "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS=-modcacherw", `GOMODCACHE=${join(base, cache)}`, go, "mod", "tidy");
+    await host(ws, "/usr/bin/env", "HOME=" + home, `GOPROXY=file://${base}/proxy`, "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS=-modcacherw",
+      `GOMODCACHE=${join(base, cache)}`, go, "mod", "tidy");
     // Go finds its default folder from HOME, which children get from this.
     userHomeForTests(home);
     try {
@@ -143,7 +152,8 @@ describe("RealServersTest", () => {
     const d = join(m2, artifact);
     return existsSync(d) ? readdirSync(d).filter(v => existsSync(join(d, v, `${P.fileName(d)}-${v}.jar`))).sort().at(-1) ?? null : null;
   };
-  const compiler = version("org/apache/maven/plugins/maven-compiler-plugin"), resources = version("org/apache/maven/plugins/maven-resources-plugin"), jackson = version("com/fasterxml/jackson/core/jackson-core");
+  const compiler = version("org/apache/maven/plugins/maven-compiler-plugin"), resources = version("org/apache/maven/plugins/maven-resources-plugin"),
+    jackson = version("com/fasterxml/jackson/core/jackson-core");
   const noJava = missing("jdtls") || compiler === null || resources === null || jackson === null;
   test.skipIf(noJava)("javaChecksAMavenProjectOffline", async () => {
     // A home of the test's own whose repository is the real one.

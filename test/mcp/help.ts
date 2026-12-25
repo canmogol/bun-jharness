@@ -66,4 +66,5 @@ export class RawHttp {
   get url(): string { return `http://127.0.0.1:${(this.#s.address() as AddressInfo).port}/mcp`; }
   close(): void { this.#s.close(); }
 }
-export const ok = (json: string): string => `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${json.length}\r\n\r\n${json}`;
+export const ok = (json: string): string =>
+  `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${json.length}\r\n\r\n${json}`;

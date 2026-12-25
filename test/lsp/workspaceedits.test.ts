@@ -31,7 +31,8 @@ beforeEach(() => {
 afterEach(() => { watchOpens(null); cleanUp(); });
 
 const plan = (json: string, sent: (f: string) => Sent | null = f => open.get(f) ?? null, mayBeOld?: (f: string) => boolean): Promise<Plan> =>
-  planning(parseExact(json.replaceAll("{ws}", uri(ws).slice(0, -1))), { workspace: ws, sent, limits, deadline: Math.min(deadline, performance.now() + 60_000), ...mayBeOld && { mayBeOld } });
+  planning(parseExact(json.replaceAll("{ws}", uri(ws).slice(0, -1))),
+    { workspace: ws, sent, limits, deadline: Math.min(deadline, performance.now() + 60_000), ...mayBeOld && { mayBeOld } });
 async function why(call: Promise<unknown>): Promise<string> {
   try { await call; }
   catch (e) { expect(e).toBeInstanceOf(Refused); return (e as Error).message; }
@@ -42,14 +43,16 @@ const edit = (l1: number, c1: number, l2: number, c2: number, text: string): str
   `{"range": {"start": {"line": ${l1}, "character": ${c1}}, "end": {"line": ${l2}, "character": ${c2}}}, "newText": "${text}"}`;
 const changes = (f: string, ...edits: string[]): string => `{"changes": {"{ws}/${f}": [${edits.join()}]}}`;
 const documents = (...c: string[]): string => `{"documentChanges": [${c.join()}]}`;
-const on = (f: string, version: number | null, ...edits: string[]): string => `{"textDocument": {"uri": "{ws}/${f}", "version": ${version}}, "edits": [${edits.join()}]}`;
+const on = (f: string, version: number | null, ...edits: string[]): string =>
+  `{"textDocument": {"uri": "{ws}/${f}", "version": ${version}}, "edits": [${edits.join()}]}`;
 const after = async (json: string): Promise<string | null> => (await plan(json)).changes[0]!.after;
 const ONE = edit(0, 0, 0, 3, "ONE");
 
 describe("WorkspaceEditsTest", () => {
   test("changesAndDocumentChangesBecomeAPlan", async () => {
     expect(await plan(`{"changes": {"{ws}/a.txt": [${edit(0, 4, 0, 7, "2")}, ${edit(1, 6, 1, 9, "2")}], "{ws}/b.txt": [${edit(0, 0, 0, 3, "2")}]}}`)).toEqual({ edits: 3, changes: [
-      { path: join(ws, "a.txt"), before: "one two\nthree two\n", after: "one 2\nthree 2\n", edits: 2, movedFrom: null }, { path: join(ws, "b.txt"), before: "two\n", after: "2\n", edits: 1, movedFrom: null }] });
+      { path: join(ws, "a.txt"), before: "one two\nthree two\n", after: "one 2\nthree 2\n", edits: 2, movedFrom: null },
+        { path: join(ws, "b.txt"), before: "two\n", after: "2\n", edits: 1, movedFrom: null }] });
     expect(readFileSync(join(ws, "a.txt"), "utf8"), "planning writes nothing").toBe("one two\nthree two\n");
     for (const same of ["null", "{}", changes("a.txt", edit(0, 0, 0, 3, "one"))]) expect((await plan(same)).changes).toEqual([]);
   });
@@ -63,7 +66,8 @@ describe("WorkspaceEditsTest", () => {
     expect(gone).toMatchObject({ path: join(ws, "b.txt"), after: null });
     expect(moved).toMatchObject({ movedFrom: join(ws, "b.txt"), after: "four\n" });
     expect(isCreated(moved!)).toBeFalse();
-    expect((await plan(documents('{"kind": "create", "uri": "{ws}/a.txt", "options": {"ignoreIfExists": true}}'))).changes, "an existing target is skipped with ignoreIfExists").toEqual([]);
+    expect((await plan(documents('{"kind": "create", "uri": "{ws}/a.txt", "options": {"ignoreIfExists": true}}'))).changes,
+      "an existing target is skipped with ignoreIfExists").toEqual([]);
   });
 
   // Every path must be a file in the workspace, not through a link; one bad path refuses the whole edit.
@@ -83,7 +87,8 @@ describe("WorkspaceEditsTest", () => {
 
   test("deletesFoldersAndOverwritesAreRefused", async () => {
     dir(ws, "dir");
-    const rename = (from: string, to: string, more = ""): string => documents(`{"kind": "rename", "oldUri": "{ws}/${from}", "newUri": "{ws}/${to}"${more}}`), over = ', "options": {"overwrite": true}';
+    const rename = (from: string, to: string, more = ""): string => documents(`{"kind": "rename", "oldUri": "{ws}/${from}", "newUri": "{ws}/${to}"${more}}`),
+      over = ', "options": {"overwrite": true}';
     await refused(documents('{"kind": "delete", "uri": "{ws}/a.txt"}'), "doesn't let a server delete");
     await refused(rename("dir", "dir2"), "a folder");
     await refused(documents(`{"kind": "create", "uri": "{ws}/a.txt"${over}}`), "never overwrites");
@@ -129,7 +134,8 @@ describe("WorkspaceEditsTest", () => {
 
   test("limitsCapAnEdit", async () => {
     limits = { maxFiles: 2, maxEdits: 5000, maxBytes: 64 * KB, request: 5000 };
-    await refused(documents(...[0, 1, 2].map(i => `{"kind": "create", "uri": "{ws}/n${i}.txt"}`)), "touches 3 files; at most 2 (languageServers.NAME.editFiles)");
+    await refused(documents(...[0, 1, 2].map(i => `{"kind": "create", "uri": "{ws}/n${i}.txt"}`)),
+      "touches 3 files; at most 2 (languageServers.NAME.editFiles)");
     await refused(changes("a.txt", edit(0, 0, 0, 0, "x".repeat(70 * KB))), "editBytes");
     file(join(ws, "huge.txt"), "y".repeat(65 * KB));
     await refused(changes("huge.txt", edit(0, 0, 0, 0, "x")), "larger than");
@@ -226,14 +232,16 @@ describe("WorkspaceEditsTest", () => {
     open.set(join(ws, "b.txt"), { version: 1, text: "two\n" });
     expect(await why(plan(zero, known, () => false))).toMatch(/version 0 of .* has version 1/);
     // A file the same edit creates has no older text.
-    expect((await plan(documents('{"kind": "create", "uri": "{ws}/n.txt"}', on("n.txt", 0, edit(0, 0, 0, 0, "hi"))), known, () => true)).changes[0]!.after).toBe("hi");
+    expect((await plan(documents('{"kind": "create", "uri": "{ws}/n.txt"}', on("n.txt", 0, edit(0, 0, 0, 0, "hi"))), known,
+      () => true)).changes[0]!.after).toBe("hi");
   });
 
   // A file that is open in the server when its older texts are looked for and closed right after hasn't been looked at: version 0 isn't
   // taken as the text on disk for it.
   test("versionZeroOfAFileClosedMeanwhileIsRefused", async () => {
     let asked = 0;
-    expect(await why(plan(documents(on("b.txt", 0, edit(0, 0, 0, 3, "2"))), () => asked++ === 0 ? { version: 1, text: "two\n" } : null))).toMatch(/b\.txt.*ask again/);
+    expect(await why(plan(documents(on("b.txt", 0, edit(0, 0, 0, 3, "2"))), () => asked++ === 0 ? { version: 1, text: "two\n" }
+      : null))).toMatch(/b\.txt.*ask again/);
   });
 
   // A server's edit names no file by a path that starts with a name the system reserves.

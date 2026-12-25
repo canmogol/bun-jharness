@@ -32,7 +32,12 @@ const CRASHES_ALLOWED = 1, WATCH_EVERY = 2000, PENDING_FOR = 10 * Units.MINUTE;
 const START_WAIT = 10_000;
 
 /** @param unavailable why it isn't used: its program isn't on PATH, or the settings turn it off */
-interface Config { readonly server: LanguageServer; readonly exe: Executable | null; readonly unavailable: string | null; readonly matches: (rel: string) => boolean }
+interface Config {
+  readonly server: LanguageServer;
+  readonly exe: Executable | null;
+  readonly unavailable: string | null;
+  readonly matches: (rel: string) => boolean;
+}
 /** A file whose diagnostics haven't reached the agent that changed it yet. */
 interface Pending { readonly key: string; readonly file: string; readonly since: number }
 /** One server's report for a step, for /lsp. */
@@ -152,7 +157,8 @@ export class LanguageServers {
    * Waits at most the servers' `wait`, less once `signal` says so (Esc).
    */
   async afterStep(who: Origin, step: number, signal: AbortSignal | undefined = Cancel.current()): Promise<string> {
-    const { agent } = who, { workspace, trusted } = this.#o, changed = [...this.#stepChanges.get(agent) ?? []], earlier = this.#pending.get(agent), breath = new Breath();
+    const { agent } = who, { workspace, trusted } = this.#o, changed = [...this.#stepChanges.get(agent) ?? []], earlier = this.#pending.get(agent),
+      breath = new Breath();
     this.#stepChanges.delete(agent);
     this.#pending.delete(agent);
     if (!this.#on || !trusted || this.#closed || changed.length === 0 && !earlier) return "";
@@ -215,7 +221,9 @@ export class LanguageServers {
   #launch(config: LanguageServer, root: string, reopen: readonly string[]): LspServer {
     const { bus, origin } = this.#o;
     const s = new LspServer(config, root, f => this.#textFor(f), {
-      ready: (srv, durationMs) => { bus.publish(origin(), "lsp.started", { server: srv.name, command: srv.config.command, root: this.shown(srv.root), durationMs }); },
+      ready: (srv, durationMs) => {
+        bus.publish(origin(), "lsp.started", { server: srv.name, command: srv.config.command, root: this.shown(srv.root), durationMs });
+      },
       ended: (srv, why, reason) => this.#crashed(srv, why, reason),
       // Spec 180: a server asked to edit files by itself; nothing changed.
       applyEditRefused: (srv, reason) => { bus.publish(origin(), "code.refused", { op: "applyEdit", server: srv.name, via: "applyEdit", reason }); },
@@ -256,7 +264,8 @@ export class LanguageServers {
       for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]) env.set(k, proxy);
       for (const k of ["NO_PROXY", "no_proxy"]) env.set(k, "localhost,127.0.0.1");
     }
-    return runner.start(exe!, s.args.map(a => a.replaceAll("{cache}", () => cache)), root, { env: Object.fromEntries(env), grants: grants({ writable, network: s.network }) });
+    return runner.start(exe!, s.args.map(a => a.replaceAll("{cache}", () => cache)), root,
+      { env: Object.fromEntries(env), grants: grants({ writable, network: s.network }) });
   }
   /**
    * The server's own cache folder for this root, outside the workspace and ~/.jharness (which children can't read):
@@ -291,13 +300,17 @@ export class LanguageServers {
 
   /** Builds one server's lines for the step and records them for /lsp. */
   #report(who: Origin, step: number, srv: LspServer, files: ReadonlySet<string>, w: Waited, late: boolean, t0: number): string[] {
-    const s = srv.config, body = { server: s.name, root: this.shown(srv.root), step, files: files.size, waitedMs: Math.trunc(performance.now() - t0), outcome: w, late };
-    const publish = (errors: number, warnings: number, shown: number): void => { this.#o.bus.publish(who, "lsp.diagnostics", { ...body, errors, warnings, shown }); };
+    const s = srv.config, body = { server: s.name, root: this.shown(srv.root), step, files: files.size, waitedMs: Math.trunc(performance.now() - t0),
+      outcome: w, late };
+    const publish = (errors: number, warnings: number, shown: number): void => {
+      this.#o.bus.publish(who, "lsp.diagnostics", { ...body, errors, warnings, shown });
+    };
     if (w === "starting" || w === "stopped") {
       if (w === "starting") this.#keepPending(who.agent, srv, files);
       if (late) return [];
       publish(0, 0, 0);
-      return [`- ${label(s)}: ${w === "starting" ? "still starting; its diagnostics come with a later step" : "stopped while checking" + (srv.endedFor === null ? "" : ": " + srv.endedFor)}`];
+      const stopped = "stopped while checking" + (srv.endedFor === null ? "" : ": " + srv.endedFor);
+      return [`- ${label(s)}: ${w === "starting" ? "still starting; its diagnostics come with a later step" : stopped}`];
     }
     const mine = srv.freshFor(files);
     this.#keepPending(who.agent, srv, [...files].filter(f => !mine.has(f)));
@@ -322,7 +335,8 @@ export class LanguageServers {
     }
     publish(errors, warnings, shown.length);
     this.#last.set(s.name, { at: new Date().toTimeString().slice(0, 8), errors, warnings, files: mine.size, lines: shown });
-    return [head, ...shown, ...hidden > 0 ? [`  - ${hidden} more not shown (languageServers.${s.name}.maxDiagnostics)`] : [], ...notDownloaded ? ["  - " + GET_MISSING] : []];
+    return [head, ...shown, ...hidden > 0 ? [`  - ${hidden} more not shown (languageServers.${s.name}.maxDiagnostics)`] : [],
+      ...notDownloaded ? ["  - " + GET_MISSING] : []];
   }
   #keepPending(agent: string, srv: LspServer, files: Iterable<string>): void {
     const of = this.#pending.get(agent) ?? new Map<string, Pending>(), key = keyOf(srv.name, srv.root);
@@ -362,12 +376,16 @@ export class LanguageServers {
    */
   async locate(file: string): Promise<Located> {
     const { trusted, workspace } = this.#o;
-    if (!trusted) throw new Failed("language servers don't start in an untrusted project (they may run its code), and api.code needs one; the user can trust the project");
+    if (!trusted)
+      throw new Failed("language servers don't start in an untrusted project (they may run its code), and api.code needs one; the user can trust the project");
     if (this.#closed) throw new Failed("the session is ending");
     if (!this.#on) throw new Failed("language servers are off for this session (the user turned them off with /lsp off; /lsp on turns them on)");
     if (!P.startsWith(file, workspace) || file === workspace) throw new Failed(file + " is outside the workspace");
     const rel = this.shown(file), s = this.serverFor(rel);
-    if (s === null) throw new Failed(`no language server checks ${rel} (languageServers in settings: ${[...this.#configs.values()].map(c => `${c.server.name} ${c.server.files.join(" ")}`).join(", ")})`);
+    if (s === null) {
+      const all = [...this.#configs.values()].map(c => `${c.server.name} ${c.server.files.join(" ")}`).join(", ");
+      throw new Failed(`no language server checks ${rel} (languageServers in settings: ${all})`);
+    }
     const { unavailable } = this.#configs.get(s.name)!, off = this.#disabled.get(s.name);
     if (unavailable !== null) throw new Failed(`${label(s)} checks ${rel} but can't run here: ${unavailable}`);
     if (off !== undefined) throw new Failed(`${label(s)} is off for this session: ${off}`);
@@ -375,7 +393,8 @@ export class LanguageServers {
     if (server === null) throw new Failed(label(s) + " is off for this session");
     const state = await server.awaitReady(performance.now() + s.edits.request);
     if (state === "stopped") throw new Failed(`${label(s)} stopped${server.endedFor === null ? "" : ": " + server.endedFor}`);
-    if (state !== "ready") throw new Failed(`${label(s)} is still starting after ${Units.text(s.edits.request)} (languageServers.${s.name}.request); try again later`);
+    if (state !== "ready")
+      throw new Failed(`${label(s)} is still starting after ${Units.text(s.edits.request)} (languageServers.${s.name}.request); try again later`);
     return { server, config: s, rel };
   }
   /** Whether a server is still the running, ready one for its root. */
@@ -384,7 +403,9 @@ export class LanguageServers {
   // ---- Watching ----
 
   #watchLater(): void {
-    if (!this.#closed) this.#watching = setTimeout(() => { this.watchOnce().catch(() => {}).finally(() => this.#watchLater()); }, WATCH_EVERY); // the next round tries again
+    if (this.#closed) return;
+    // Whatever goes wrong, the next round tries again.
+    this.#watching = setTimeout(() => { this.watchOnce().catch(() => {}).finally(() => this.#watchLater()); }, WATCH_EVERY);
   }
   /** Every few seconds: stops servers idle for longer than `idle`, and kills those over their memory or CPU-time limit. */
   async watchOnce(now = performance.now()): Promise<void> {
@@ -414,13 +435,16 @@ export class LanguageServers {
   /** `/lsp`: each server, its state, and its last diagnostics. */
   describe(): string[] {
     const out = [!this.#o.trusted ? "Language servers don't start in an untrusted project: they may run its code. Trust the project to use them."
-      : !this.#on ? "Language servers are off for this session; /lsp on turns them on." : "Language servers (languageServers in settings; /lsp off turns them off for this session):"];
+      : !this.#on ? "Language servers are off for this session; /lsp on turns them on."
+        : "Language servers (languageServers in settings; /lsp off turns them off for this session):"];
     for (const { server: s, unavailable } of this.#configs.values()) {
-      const mine = [...this.#running.values()].filter(x => x.name === s.name), off = this.#disabled.get(s.name), last = this.#lastStop.get(s.name), r = this.#last.get(s.name);
+      const mine = [...this.#running.values()].filter(x => x.name === s.name), off = this.#disabled.get(s.name), last = this.#lastStop.get(s.name),
+        r = this.#last.get(s.name);
       out.push(`  ${label(s)}: ${unavailable ?? (off !== undefined ? "off for this session: " + off : mine.length > 0
         ? mine.map(x => `${x.state === "ready" ? "running" : x.state} in ${this.shown(x.root)}, ${count(x.openFiles, "file")} open`).join("; ")
         : `starts when the agent edits ${s.files.join(", ")}${last === undefined ? "" : ` (last stop: ${last})`}`)}`);
-      if (r) out.push(`    last diagnostics at ${r.at}: ${count(r.errors, "error")}, ${count(r.warnings, "warning")} in ${count(r.files, "file")}`, ...r.lines.slice(0, 10).map(l => "    " + P.strip(l)));
+      if (r) out.push(`    last diagnostics at ${r.at}: ${count(r.errors, "error")}, ${count(r.warnings, "warning")} in ${count(r.files, "file")}`,
+        ...r.lines.slice(0, 10).map(l => "    " + P.strip(l)));
     }
     return out;
   }

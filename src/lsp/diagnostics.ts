@@ -38,7 +38,8 @@ export function firstLine(message: string): string {
 export function diagnostic(d: Json): Diagnostic {
   const start = at(d, "range", "start"), message = asText(at(d, "message"), ""), part = (n: string): string => asText(at(d, n), "").slice(0, TAG_CHARS);
   return {
-    line: asInt(at(start, "line")) + 1 | 0, column: asInt(at(start, "character")) + 1 | 0, severity: asInt(at(d, "severity"), 1), message: own(firstLine(message)),
+    line: asInt(at(start, "line")) + 1 | 0, column: asInt(at(start, "character")) + 1 | 0, severity: asInt(at(d, "severity"), 1),
+      message: own(firstLine(message)),
     tag: own(P.strip(`${part("source")} ${part("code")}`)), missing: MISSING.test(message.slice(0, LOOKED_AT)),
   };
 }

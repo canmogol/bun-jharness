@@ -94,11 +94,15 @@ export class McpClient {
       let r: Answer;
       try { r = await this.#to.request(++this.#ids, method, params, ms, Cancel.current()); }
       catch (e) {
-        if (e instanceof TimedOut || e instanceof ConnError && e.message === CONNECT_TIMED_OUT) throw new McpException(`${method} took longer than ${Math.trunc(ms / 1000)} s`);
+        if (e instanceof TimedOut || e instanceof ConnError && e.message === CONNECT_TIMED_OUT)
+          throw new McpException(`${method} took longer than ${Math.trunc(ms / 1000)} s`);
         throw e instanceof BadAnswer ? new McpException(e.shown(this.#secrets)) : e;
       }
       const m = r.message, clean = async (v: Json): Promise<Json> => v === undefined ? v : inSlices(cleaning(v, this.#secrets));
-      if (has(m, "error")) throw new McpException(`the server answered ${asInt(at(m, "error", "code"))}: ${said(asText(await clean(at(m, "error", "message"))))}`);
+      if (has(m, "error")) {
+        const message = said(asText(await clean(at(m, "error", "message"))));
+        throw new McpException(`the server answered ${asInt(at(m, "error", "code"))}: ${message}`);
+      }
       return { result: await clean(at(m, "result")), size: r.size };
     });
   }
@@ -112,7 +116,8 @@ export class McpClient {
     catch (e) {
       const text = (e as Error).message || (e as Error).name;
       throw new McpException(e instanceof Cancelled ? "interrupted" : said(redact(e instanceof McpException ? text
-        : (e instanceof ConnError || e instanceof TimedOut ? "the server closed the connection: " : "the server's answer couldn't be read: ") + text, this.#secrets)));
+        : (e instanceof ConnError || e instanceof TimedOut ? "the server closed the connection: " : "the server's answer couldn't be read: ") + text,
+          this.#secrets)));
     }
   }
 }
@@ -122,7 +127,8 @@ class Stdio implements Transport {
   readonly #peer: Peer;
   constructor(from: ReadableStream<Uint8Array>, to: Sink) {
     this.#peer = new Peer(to, "line");
-    this.#read(Input.of(from)).then(() => "the server's output ended", (e: Error) => e.message || "the server's output broke").then(why => { this.#peer.end(why); });
+    this.#read(Input.of(from)).then(() => "the server's output ended", (e: Error) => e.message || "the server's output broke")
+      .then(why => { this.#peer.end(why); });
   }
   async #read(from: Input): Promise<void> {
     for (let l = await from.line(MAX_MESSAGE); l !== null; l = await from.line(MAX_MESSAGE)) {
@@ -161,14 +167,18 @@ class Http implements Transport {
   /** What every request carries besides what is its own. */
   #headers(...own: Header[]): Header[] {
     return [...own, ...this.#token === null ? [] : [["Authorization", "Bearer " + this.#token] as const],
-      ...this.#session === null ? [] : [["Mcp-Session-Id", this.#session] as const], ...this.#version === null ? [] : [["MCP-Protocol-Version", this.#version] as const]];
+      ...this.#session === null ? [] : [["Mcp-Session-Id", this.#session] as const],
+      ...this.#version === null ? [] : [["MCP-Protocol-Version", this.#version] as const]];
   }
   async #post(m: Fields, signal: AbortSignal): Promise<HttpResponse> {
     const body = (await inSlices(writing({ jsonrpc: "2.0", ...m }), signal)).join("");
-    const request: HttpRequest = { method: "POST", url: this.#url, headers: this.#headers(["Content-Type", "application/json"], ["Accept", "application/json, text/event-stream"]), body };
+    const request: HttpRequest = { method: "POST", url: this.#url,
+      headers: this.#headers(["Content-Type", "application/json"], ["Accept", "application/json, text/event-stream"]), body };
     return this.#http.send(request, signal);
   }
-  #refused(r: HttpResponse): BadAnswer | null { return Math.trunc(r.status / 100) === 2 ? null : new BadAnswer(`the server answered HTTP ${r.status} (${this.#url})`); }
+  #refused(r: HttpResponse): BadAnswer | null {
+    return Math.trunc(r.status / 100) === 2 ? null : new BadAnswer(`the server answered HTTP ${r.status} (${this.#url})`);
+  }
 
   request(id: number, method: string, params: Fields, ms: number, signal?: AbortSignal): Promise<Answer> {
     // Spec 163: the body gets what the head left of the call's time.
@@ -197,7 +207,8 @@ class Http implements Transport {
   }
   async close(): Promise<void> {
     if (this.#session === null) return;
-    try { await limited(END_MS, undefined, async cut => (await this.#http.send({ method: "DELETE", url: this.#url, headers: this.#headers() }, cut)).body.close()); }
+    const request: HttpRequest = { method: "DELETE", url: this.#url, headers: this.#headers() };
+    try { await limited(END_MS, undefined, async cut => (await this.#http.send(request, cut)).body.close()); }
     catch { /* the server forgets the session on its own */ }
   }
 }
@@ -242,4 +253,5 @@ async function event(r: HttpResponse, id: number, cut: AbortSignal): Promise<Ans
 }
 
 /** The texts of a result's content. */
-export const texts = (result: Json): string[] => [...items(at(result, "content"))].filter(c => asText(at(c, "type")) === "text").map(c => asText(at(c, "text")));
+export const texts = (result: Json): string[] =>
+  [...items(at(result, "content"))].filter(c => asText(at(c, "type")) === "text").map(c => asText(at(c, "text")));

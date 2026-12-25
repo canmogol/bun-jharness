@@ -51,8 +51,10 @@ function fake(m: Fields): Fields | null {
   const body = ((): Fields | null => {
     switch (m["method"]) {
       case "initialize": return { result: INFO };
-      case "tools/list": return { result: "cursor" in p ? { tools: [tool("fail", "Always fails")] } : { tools: [tool("echo", "Echoes text")], nextCursor: "page2" } };
-      case "tools/call": return p["name"] === "echo" ? { result: { content: [{ type: "text", text: (p["arguments"] as Fields)["text"] }] } } : { error: { code: -32000, message: "it failed" } };
+      case "tools/list": return { result: "cursor" in p ? { tools: [tool("fail", "Always fails")] }
+        : { tools: [tool("echo", "Echoes text")], nextCursor: "page2" } };
+      case "tools/call": return p["name"] === "echo" ? { result: { content: [{ type: "text", text: (p["arguments"] as Fields)["text"] }] } }
+        : { error: { code: -32000, message: "it failed" } };
       default: return null;
     }
   })();
@@ -216,7 +218,8 @@ describe("McpContractTest", () => {
     // Before its first tools/list answer the server asks two things: ping (answered) and sampling (refused).
     let first = true;
     const { client: c, sent } = stdio((m, { say }) => {
-      if (m["method"] === "tools/list" && first) say('{"jsonrpc":"2.0","id":"123","method":"ping"}\n{"jsonrpc":"2.0","id":7,"method":"sampling/createMessage","params":{}}\n');
+      if (m["method"] === "tools/list"
+        && first) say('{"jsonrpc":"2.0","id":"123","method":"ping"}\n{"jsonrpc":"2.0","id":7,"method":"sampling/createMessage","params":{}}\n');
       if (m["method"] === "tools/list") first = false;
       const a = "id" in m && "method" in m ? example(m) : null;
       if (a) say(write(a) + "\n");
@@ -229,7 +232,8 @@ describe("McpContractTest", () => {
     await c.close();
     const asked: Record<string, string> = { 123: "ping", 7: "sampling/createMessage" };
     for (const m of sent) expect(mcp.errors(m, "method" in m ? null : asked[String(m["id"])]!), write(m)).toEqual([]);
-    expect(new Set(sent.map(m => m["method"] ?? ("error" in m ? "error" : "result")))).toEqual(new Set(["initialize", "notifications/initialized", "tools/list", "tools/call", "result", "error"]));
+    expect(new Set(sent.map(m => m["method"] ?? ("error" in m ? "error" : "result")))).toEqual(new Set(["initialize", "notifications/initialized", "tools/list",
+      "tools/call", "result", "error"]));
     expect(sent[0]!["params"]).toMatchObject({ protocolVersion: PROTOCOL });
   });
 
@@ -269,7 +273,8 @@ describe("McpContractTest", () => {
       await c.listTools(T);
       await c.close();
     } finally { await server.stop(true); }
-    for (const { h } of seen.filter(x => x.method === "POST")) expect([h.get("accept"), h.get("content-type")]).toEqual(["application/json, text/event-stream", "application/json"]);
+    for (const { h } of seen.filter(x => x.method === "POST")) expect([h.get("accept"), h.get("content-type")]).toEqual(["application/json, text/event-stream",
+      "application/json"]);
     const agreed = seen.map(({ h }) => [h.get("mcp-protocol-version"), h.get("mcp-session-id")]);
     expect(agreed[0], "initialize goes before any version is agreed").toEqual([null, null]);
     expect(agreed.length).toBeGreaterThanOrEqual(4);
@@ -317,11 +322,13 @@ describe("McpServersTest", () => {
   test("aBrokenAnswerStillPublishesTheCallWithItsErrorRedacted", async () => {
     const secret = "tok-5f3a9c2e71abcdef", events: Event[] = [], bus = new EventBus("s-r6");
     bus.subscribe(e => events.push(e));
-    const raw = await RawHttp.start([ok(write({ jsonrpc: "2.0", id: 1, result: INFO })), "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n", `XTTP/1.1 ${secret} 200\r\n\r\n`]);
+    const raw = await RawHttp.start([ok(write({ jsonrpc: "2.0", id: 1, result: INFO })), "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n",
+      `XTTP/1.1 ${secret} 200\r\n\r\n`]);
     try {
       const c = McpClient.http(http(), raw.url, secret);
       await c.initialize(5000);
-      const s = McpServers.of(new Map([["h", { name: "h", kind: "http", client: c, tools: [new Map([["name", "t"]])], error: null, timeout: 5000, process: null }]]), bus, () => main(1));
+      const s = McpServers.of(new Map([["h", { name: "h", kind: "http", client: c, tools: [new Map([["name", "t"]])], error: null, timeout: 5000,
+        process: null }]]), bus, () => main(1));
       expect(await fails(s.call("h", "t", null))).toContain("McpException: ");
       const called = events.filter(e => e.type === "mcp.called");
       expect(called).toHaveLength(1);
@@ -367,7 +374,8 @@ describe("McpChaosTest", () => {
       c.enqueue(Buffer.from("\n" + good(m)));
       wait = Promise.withResolvers();
     } });
-    const c = McpClient.stdio(from, { async write(b) { const m = parse(Buffer.from(b).toString()) as Fields; if ("id" in m) wait.resolve(m); }, async end() {} });
+    const c = McpClient.stdio(from, { async write(b) { const m = parse(Buffer.from(b).toString()) as Fields; if ("id" in m) wait.resolve(m); },
+      async end() {} });
     expect(value(await c.initialize(30_000))["serverInfo"]).toMatchObject({ name: "fake" });
     expect((process.memoryUsage().rss - before) / 2 ** 20).toBeLessThan(200);
   });
@@ -380,16 +388,19 @@ describe("McpChaosTest", () => {
   }
   test("anHttpServerErrorIsNamed", () => faulty([Chaos.json(500, '{"oops":true}')], async c =>
     expect(await fails(c().initialize(T))).toMatch(/^McpException: the server answered HTTP 500 \(http:\/\/127\.0\.0\.1:\d+\/mcp\)$/)));
-  test("anHttpAnswerThatIsNotJsonIsAnMcpError", () => faulty([Chaos.json(200, "<html>proxy login</html>"), Chaos.sse('data: {"jsonrpc":"2.0","id":1,"resu\n\n')], async c => {
+  test("anHttpAnswerThatIsNotJsonIsAnMcpError", () => faulty([Chaos.json(200, "<html>proxy login</html>"),
+    Chaos.sse('data: {"jsonrpc":"2.0","id":1,"resu\n\n')], async c => {
     expect(await fails(c().initialize(T))).toBe("McpException: the server's answer is not JSON: <html>proxy login</html>");
     expect(await fails(c().initialize(T))).toContain("not JSON");
   }));
   test("anHttpServerThatResetsMidAnswerFails", () => faulty([{ kind: "drop", type: "text/event-stream",
     prefix: 'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":1,"progress":0.5}}\n\n' }], async c =>
     expect(await fails(c().initialize(T))).toContain("closed the connection")));
-  test("anHttpServerThatHangsBeforeOrInsideItsAnswerTimesOut", () => faulty([{ kind: "silent", ms: 60_000 }, { kind: "stall", type: "text/event-stream", prefix: ": hold on\n\n", ms: 60_000 },
+  test("anHttpServerThatHangsBeforeOrInsideItsAnswerTimesOut",
+    () => faulty([{ kind: "silent", ms: 60_000 }, { kind: "stall", type: "text/event-stream", prefix: ": hold on\n\n", ms: 60_000 },
     { kind: "stall", type: "application/json", prefix: '{"jsonrpc":', ms: 60_000 }], async c => {
-    for (let i = 0; i < 3; i++) expect(await timed(async () => expect(await fails(c().initialize(T))).toBe("McpException: initialize took longer than 2 s"))).toBeLessThan(10_000);
+    for (let i = 0; i < 3; i++) expect(await timed(async () =>
+      expect(await fails(c().initialize(T))).toBe("McpException: initialize took longer than 2 s"))).toBeLessThan(10_000);
   }), 30_000);
   test("anHttpEventStreamWithoutLineEndsIsCutOff", () => faulty([{ kind: "flood", type: "text/event-stream", bytes: 64 << 20, fill: "q" }], async c =>
     expect(await fails(c().initialize(20_000))).toBe("McpException: the server sent an event longer than 8 MiB")), 30_000);

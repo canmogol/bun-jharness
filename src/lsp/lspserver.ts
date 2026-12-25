@@ -210,7 +210,8 @@ export class LspServer {
   /** Waits until the server is ready, stops, or the deadline passes; answers with its state then. */
   async awaitReady(deadline: number): Promise<State> {
     const signal = Cancel.current();
-    while (this.state === "starting" && performance.now() < deadline && !signal?.aborted) await this.#bell.wait(SYSTEM, Math.min(deadline - performance.now(), LOOK_AGAIN));
+    while (this.state === "starting" && performance.now() < deadline && !signal?.aborted)
+      await this.#bell.wait(SYSTEM, Math.min(deadline - performance.now(), LOOK_AGAIN));
     return this.state;
   }
 
@@ -486,7 +487,8 @@ export class LspServer {
   rawFor(f: string): readonly Exact[] { return this.#fresh(f) ? this.#published.get(f)!.raw : []; }
   /** Other files' diagnostics published since then, with an error or a warning. */
   othersSince(since: number, except: ReadonlySet<string>): Map<string, readonly Diagnostic[]> {
-    return new Map([...this.#published].filter(([f, p]) => !except.has(f) && p.at >= since && p.diagnostics.some(d => isError(d) || isWarning(d))).map(([f, p]) => [f, p.diagnostics]));
+    const says = (p: Published): boolean => p.at >= since && p.diagnostics.some(d => isError(d) || isWarning(d));
+    return new Map([...this.#published].filter(([f, p]) => !except.has(f) && says(p)).map(([f, p]) => [f, p.diagnostics]));
   }
 }
 
@@ -497,7 +499,8 @@ const CAPABILITIES = {
     rename: { dynamicRegistration: false, prepareSupport: false },
     codeAction: {
       dynamicRegistration: false, isPreferredSupport: true, dataSupport: true,
-      codeActionLiteralSupport: { codeActionKind: { valueSet: ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"] } },
+      codeActionLiteralSupport: { codeActionKind: { valueSet: ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source",
+        "source.organizeImports", "source.fixAll"] } },
       resolveSupport: { properties: ["edit"] },
     },
     documentSymbol: { dynamicRegistration: false, hierarchicalDocumentSymbolSupport: true },

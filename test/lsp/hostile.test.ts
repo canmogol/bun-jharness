@@ -19,10 +19,12 @@ type Say = (m: Fields) => void;
 async function started(on: (m: Fields, say: Say) => void, { reads = () => true, more = {} }: { reads?: () => boolean; more?: Fields } = {}) {
   let out!: ReadableStreamDefaultController<Uint8Array>, into!: ReadableStreamDefaultController<Uint8Array>, alive = true;
   const stdout = new ReadableStream<Uint8Array>({ start(c) { out = c; } }), got = Input.of(new ReadableStream<Uint8Array>({ start(c) { into = c; } }));
-  const say: Say = m => { if (alive) { const b = Buffer.from(write({ jsonrpc: "2.0", ...m })); out.enqueue(Buffer.concat([Buffer.from(`Content-Length: ${b.length}\r\n\r\n`), b])); } };
+  const say: Say = m => { if (alive) { const b = Buffer.from(write({ jsonrpc: "2.0",
+    ...m })); out.enqueue(Buffer.concat([Buffer.from(`Content-Length: ${b.length}\r\n\r\n`), b])); } };
   const stop = async (): Promise<void> => { if (alive) out.close(); alive = false; };
   const live = {
-    stdout, stdin: { write: async (b: Uint8Array) => reads() ? into.enqueue(b) : new Promise(() => {}), end: async () => {} }, stderr: "", get alive() { return alive; }, pid: 0,
+    stdout, stdin: { write: async (b: Uint8Array) => reads() ? into.enqueue(b) : new Promise(() => {}), end: async () => {} }, stderr: "",
+      get alive() { return alive; }, pid: 0,
     hides: () => false, awaitExit: async () => 0, close: stop,
   } as unknown as Live;
   void (async () => {
@@ -32,7 +34,8 @@ async function started(on: (m: Fields, say: Say) => void, { reads = () => true, 
     }
   })();
   const refused: string[] = [], ended: string[] = [], ws = temp();
-  const s = new LspServer(settings({ fake: { command: "python3", files: ["*.fake"], settle: "100ms", request: "1s", ...more } }).get("fake")!, ws, async () => "text\n", {
+  const s = new LspServer(settings({ fake: { command: "python3", files: ["*.fake"], settle: "100ms", request: "1s", ...more } }).get("fake")!, ws,
+    async () => "text\n", {
     ready() {}, ended(_, why) { ended.push(why); }, applyEditRefused(_, why) { refused.push(why); },
   });
   await s.attach(live);
@@ -40,7 +43,8 @@ async function started(on: (m: Fields, say: Say) => void, { reads = () => true, 
   return { s, say, refused, ended, ws };
 }
 const published = (f: string, n: number, message = "m", severity = 1): Fields =>
-  ({ method: "textDocument/publishDiagnostics", params: { uri: uri(f), diagnostics: Array.from({ length: n }, (_, line) => ({ range: { start: { line, character: 0 } }, severity, message })) } });
+  ({ method: "textDocument/publishDiagnostics", params: { uri: uri(f),
+    diagnostics: Array.from({ length: n }, (_, line) => ({ range: { start: { line, character: 0 } }, severity, message })) } });
 
 describe("a hostile language server", () => {
   test("a command may send ten edits, however many it asks for, and later ones are refused", async () => {

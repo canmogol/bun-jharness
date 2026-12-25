@@ -23,7 +23,8 @@ beforeEach(async () => {
   a = join(k.ws, "a.fake");
   reader = text;
   server = new LspServer(settings({ fake: { command: "python3", files: ["*.fake"] } }).get("fake")!, k.ws, f => reader(f), { ready() {}, ended() {} });
-  await server.attach(await k.runner(new EventBus("test")).start(resolve("python3", null)!, ["-I", k.script, "--silent", "--log", log], k.ws, { env: { PATH: "/usr/bin:/bin" } }));
+  await server.attach(await k.runner(new EventBus("test")).start(resolve("python3", null)!, ["-I", k.script, "--silent", "--log", log], k.ws,
+    { env: { PATH: "/usr/bin:/bin" } }));
   expect(await server.awaitReady(performance.now() + 20_000)).toBe("ready");
 });
 afterEach(async () => {
@@ -37,7 +38,8 @@ const last = (f: string): string | undefined => received(log).findLast(([u]) => 
 describe("LspServerTest", () => {
   // A text read before another agent's change never goes out after it: the server's last text is the one on disk. For each way a file's text
   // goes out: after a step, before a request about it, for a rename.
-  const uses = [["a step", (f: string) => server.sync([f])], ["a request", (f: string) => server.ensureSynced(f)], ["a rename", (f: string) => server.borrow(f, new Set())]] as const;
+  const uses = [["a step", (f: string) => server.sync([f])], ["a request", (f: string) => server.ensureSynced(f)],
+    ["a rename", (f: string) => server.borrow(f, new Set())]] as const;
   test.each(uses)(
     "anOlderTextNeverGoesOutLast", async (_, use) => {
       writeFileSync(a, "old\n");
@@ -130,6 +132,7 @@ describe("LspServerTest", () => {
     const command = parseExact(`{"command":"fake.fix","arguments":["${uri(a)}",0]}`), asked: Fields[] = [];
     const r = await server.runCommand(command, 10_000, async p => { asked.push(plain(p!) as Fields); return { applied: true }; });
     expect([r.applyEdits, plain(r.result!), asked.length]).toEqual([1, { answers: [{ applied: true }] }, 1]);
-    await expect(server.runCommand(parseExact('{"command":"fake.unlisted"}'), 5000, async () => null)).rejects.toThrow("the server answered -32601: no command fake.unlisted");
+    await expect(server.runCommand(parseExact('{"command":"fake.unlisted"}'), 5000,
+      async () => null)).rejects.toThrow("the server answered -32601: no command fake.unlisted");
   });
 });

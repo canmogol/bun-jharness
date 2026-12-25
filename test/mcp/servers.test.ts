@@ -28,13 +28,15 @@ const MB = 1 << 20;
 
 describe("servers in the sandbox", () => {
   const SECRET = "tok-90ab12cd34";
-  async function session(use: (s: Session, start: (servers: Fields) => Promise<McpServers>, events: Event[], proxy: TestProxy) => Promise<void>): Promise<void> {
+  async function session(use: (s: Session, start: (servers: Fields) => Promise<McpServers>, events: Event[], proxy: TestProxy) =>
+    Promise<void>): Promise<void> {
     const b = box(), events: Event[] = [], bus = new EventBus("s-mcp"), all: McpServers[] = [];
     bus.subscribe(e => events.push(e));
     copyFileSync(join(import.meta.dir, "fake_mcp_server.py"), join(b.ws, "server.py"));
     const proxy = await TestProxy.open(await sandbox(policyOf(b)), dir(b.tmp, "net"), bus);
     try {
-      const s: Session = { runner: new ProcessRunner(bus, () => main, 4000, proxy.sandbox), workspace: b.ws, home: b.home, secrets: n => n === "FAKE" ? ` ${SECRET}\n` : null };
+      const s: Session = { runner: new ProcessRunner(bus, () => main, 4000, proxy.sandbox), workspace: b.ws, home: b.home, secrets: n => n === "FAKE"
+        ? ` ${SECRET}\n` : null };
       await use(s, async servers => { const m = await McpServers.start(parse(servers), s, bus, () => main); all.push(m); return m; }, events, proxy);
       expect(await processesWith(b.ws + "/server.py"), "no server is left").not.toEqual([]);
     } finally {
@@ -50,7 +52,8 @@ describe("servers in the sandbox", () => {
   const connected = (events: Event[]): Fields[] => events.filter(e => e.type === "mcp.connected").map(e => e.body);
 
   test("they start with their secrets and folders, are called, reloaded and stopped", () => session(async (s, start, events) => {
-    const one = { a: python(s.workspace, { secretEnv: { FAKE_TOKEN: "FAKE" }, writable: ["~/state/a"] }), b: python(s.workspace), none: python(s.workspace, { secretEnv: { X: "MISSING" } }),
+    const one = { a: python(s.workspace, { secretEnv: { FAKE_TOKEN: "FAKE" }, writable: ["~/state/a"] }), b: python(s.workspace),
+      none: python(s.workspace, { secretEnv: { X: "MISSING" } }),
       gone: { command: "no-such-program" }, bad: { command: "python3", args: ["-c", "import sys; print('it broke', file=sys.stderr); sys.exit(3)"] } };
     const m = await start(one);
     expect(exists(s.home + "/state/a")).toBeTrue();
@@ -102,7 +105,8 @@ describe("servers in the sandbox", () => {
 describe("hostile servers", () => {
   const items = (n: number, of: string): string => `[${Array.from({ length: n }, () => of).join(",")}]`;
   test("5 MB in any shape don't hold the thread", async () => {
-    const shapes = [`"${"é".repeat(5 * MB / 2)}"`, items(5 * MB / 40, '{"type":"text","text":"some words"}'), items(5 * MB / 9, "73519024"), `{"a":"${"73519".repeat(MB)}"}`,
+    const shapes = [`"${"é".repeat(5 * MB / 2)}"`, items(5 * MB / 40, '{"type":"text","text":"some words"}'), items(5 * MB / 9, "73519024"),
+      `{"a":"${"73519".repeat(MB)}"}`,
       `"${"\\n".repeat(5 * MB / 2)}"`, `[${" ".repeat(5 * MB)}]`];
     for (const [i, shape] of shapes.entries()) {
       const reply = Buffer.from(`{"jsonrpc":"2.0","id":1,"result":${shape}}\n`);
@@ -139,14 +143,16 @@ describe("hostile servers", () => {
 
   test("a list of tools that never ends is given up", async () => {
     const page = (n: number, size: number): string => items(n, `{"name":"t","description":"${"x".repeat(size)}"}`);
-    const of = (tools: string): McpClient => stdio((m, { say }) => say(`{"jsonrpc":"2.0","id":${m["id"]},"result":{"tools":${tools},"nextCursor":"more"}}\n`)).client;
+    const of = (tools: string): McpClient => stdio((m, { say }) =>
+      say(`{"jsonrpc":"2.0","id":${m["id"]},"result":{"tools":${tools},"nextCursor":"more"}}\n`)).client;
     expect(await fails(of(page(10, 100_000)).listTools(10_000))).toBe("McpException: the server's list of tools is longer than 8 MiB");
     expect(await of(page(3000, 1)).listTools(10_000)).toHaveLength(10_000);
     expect(await of("[]").listTools(10_000)).toHaveLength(0);
   }, 30_000);
 
   test("an error of megabytes is cut", async () => {
-    const { client: c } = stdio((m, { say }) => say(`{"id":${m["id"]},"error":{"code":-1,"message":"${"tok-5f3a9c2e71".repeat(100_000)}"}}\n`), ["tok-5f3a9c2e71x"]);
+    const { client: c } = stdio((m, { say }) => say(`{"id":${m["id"]},"error":{"code":-1,"message":"${"tok-5f3a9c2e71".repeat(100_000)}"}}\n`),
+      ["tok-5f3a9c2e71x"]);
     const m = await fails(c.initialize(5000));
     expect(m.length).toBeLessThan(70_000);
     expect(m).toEndWith("…");

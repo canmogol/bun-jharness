@@ -24,7 +24,8 @@ afterEach(async () => {
 });
 const servers = (args: readonly string[] = [], more: Fields = {}, trusted = true): LanguageServers => k.servers(more, ["--extra", extra, ...args], trusted);
 /** Renames foo to bar where a.fake declares it, or as said. */
-const rename = (l: LanguageServers, f = join(k.ws, "a.fake"), where: Parameters<LanguageServers["code"]["rename"]>[1] = { symbol: "foo" }, to: string | null = "bar", project: Project = wordSearch(k.ws)) =>
+const rename = (l: LanguageServers, f = join(k.ws, "a.fake"), where: Parameters<LanguageServers["code"]["rename"]>[1] = { symbol: "foo" },
+  to: string | null = "bar", project: Project = wordSearch(k.ws)) =>
   l.code.rename(f, where, to, project);
 const step = (l: LanguageServers, rel: string, text: string): Promise<string> => k.step(l, 1, rel, text);
 const after = (p: Plan, f: string): string | null => p.changes.find(c => c.path === f)!.after;
@@ -65,8 +66,10 @@ describe("CodeEditsTest", () => {
     const l = servers(), f = k.write("m.fake", "import b\nimport a\nimport b\n\nuse()\n"), e = await l.code.organizeImports(f);
     expect(after(e.plan, f)).toBe("import a\nimport b\n\nuse()\n");
     expect(e.title).toBe("Organize imports");
-    expect(await l.code.organizeImports(k.write("s.fake", "import a\n\nuse()\n"))).toMatchObject({ plan: { changes: [] }, commandName: null, title: "organize imports in s.fake" });
-    expect(await servers(["--organize-command"]).code.organizeImports(f)).toMatchObject({ plan: { changes: [] }, commandName: "fake.organize", commandTitle: "Organize imports" });
+    expect(await l.code.organizeImports(k.write("s.fake", "import a\n\nuse()\n"))).toMatchObject({ plan: { changes: [] }, commandName: null,
+      title: "organize imports in s.fake" });
+    expect(await servers(["--organize-command"]).code.organizeImports(f)).toMatchObject({ plan: { changes: [] }, commandName: "fake.organize",
+      commandTitle: "Organize imports" });
   });
 
   test("actionsAndApplyById", async () => {
@@ -111,7 +114,8 @@ describe("CodeEditsTest", () => {
     expect(readFileSync(f, "utf8"), "the handler decides; nothing was written").toBe("an ERROR here\n");
 
     // A hostile command's edit outside the workspace is refused by the same plan checks.
-    writeFileSync(extra, '[{"textDocument": {"uri": "file:///etc/passwd", "version": null}, "edits": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "x"}]}]');
+    writeFileSync(extra,
+      '[{"textDocument": {"uri": "file:///etc/passwd", "version": null}, "edits": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "x"}]}]');
     expect((await run(await action("Hostile command"))).result).toContain('"applied":false');
     expect(why[0]).toContain("outside the workspace");
   });
@@ -151,7 +155,8 @@ describe("CodeEditsTest", () => {
     const bare = servers(["--no-edits"]);
     await fails(Failed, () => rename(bare, a, at), "doesn't offer rename");
     await fails(Failed, () => bare.code.organizeImports(a), "doesn't offer code actions");
-    await fails(Failed, () => rename(servers(["--slow-rename", "3"], { request: "1s" }), a, at), "textDocument/rename took longer than 1 s (languageServers.fake.request)");
+    await fails(Failed, () => rename(servers(["--slow-rename", "3"], { request: "1s" }), a, at),
+      "textDocument/rename took longer than 1 s (languageServers.fake.request)");
     await fails(Failed, () => rename(servers(["--slow-init", "5"], { request: "1s" }), a, at), "is still starting after 1s (languageServers.fake.request)");
   }, 20_000);
 
@@ -176,7 +181,8 @@ describe("CodeEditsTest", () => {
     expect(e.unchanged, "only files this server checks, with the whole word").toEqual(["q/b.fake"]);
     expect(e.note).toStartWith("not changed, but the word foo is in: q/b.fake. Check whether");
     expect(e.note).toContain("may not have finished loading");
-    expect((await rename(l, a, { symbol: "foo" }, "bar", () => { throw new Error("no search"); })).note).toContain("couldn't check whether other files still use foo");
+    expect((await rename(l, a, { symbol: "foo" }, "bar",
+      () => { throw new Error("no search"); })).note).toContain("couldn't check whether other files still use foo");
   }, 20_000);
 
   // A server that gives version 0 for files that aren't open can rename in them.

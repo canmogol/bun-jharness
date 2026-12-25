@@ -26,7 +26,8 @@ describe("LspConnectionTest", () => {
     const up = pipe(), down = pipe();
     [server, sent] = [up.to, Input.of(down.from)];
     notes.length = closed.length = 0;
-    c = new LspConnection(up.from, down.to, { notification: (m, p) => { notes.push(`${m} ${write(p)}`); }, closed: why => { closed.push(why); } }, [{ uri: "file:///w", name: "w" }]);
+    c = new LspConnection(up.from, down.to, { notification: (m, p) => { notes.push(`${m} ${write(p)}`); }, closed: why => { closed.push(why); } },
+      [{ uri: "file:///w", name: "w" }]);
   });
   afterEach(async () => { c.close(); await server.end(); });
   const says = (json: string): Promise<void> => server.write(frame(json));
@@ -44,7 +45,8 @@ describe("LspConnectionTest", () => {
     expect(await read("Content-Length: 2\n\n{}"), "a bare LF").toBe("{}");
     expect(await read('Content-Length: 10\r\n\r\n{"a":"é"}'), "the length counts bytes, not characters").toBe('{"a":"é"}');
     expect(await read(""), "the end before a message").toBeUndefined();
-    for (const [s, why] of [["Content-Type: x\r\n\r\n{}", "the server sent a message without Content-Length"], ["Content-Length: x\r\n\r\n{}", "the server sent a bad Content-Length: Content-Length: x"],
+    for (const [s, why] of [["Content-Type: x\r\n\r\n{}", "the server sent a message without Content-Length"],
+      ["Content-Length: x\r\n\r\n{}", "the server sent a bad Content-Length: Content-Length: x"],
       ["Content-Length: 10\r\n\r\n{}", "the server's output ended inside a message"], ["Content-Length: 2\r\n", "the server's output ended inside a header"],
       [`Content-Length: ${MAX_MESSAGE + 1}\r\n\r\n`, `the server sent a message of ${MAX_MESSAGE + 1} bytes (at most ${MAX_MESSAGE})`],
       ["X".repeat(MAX_HEADER + 1) + "\r\n", "the server sent a header line over 1024 bytes"]]) expect((await failure(() => read(s!))).message).toBe(why!);
@@ -97,7 +99,8 @@ describe("LspConnectionTest", () => {
     esc.abort();
     expect((await ends).message).toBe("interrupted");
     const up = pipe(), seen: string[] = [];
-    const hiding = new LspConnection(up.from, pipe().to, { notification: (_, p) => { seen.push(write(p)); }, closed: () => { seen.push("closed"); } }, [], ["pass-1234"]);
+    const hiding = new LspConnection(up.from, pipe().to, { notification: (_, p) => { seen.push(write(p)); }, closed: () => { seen.push("closed"); } }, [],
+      ["pass-1234"]);
     await up.to.write(frame('{"method":"x","params":{"pass-1234":["http://u:pass-1234@h"]}}'));
     await up.to.end();
     await until("the end", () => seen.length === 2);
@@ -110,7 +113,8 @@ describe("LspConnectionTest", () => {
     const { longest } = await longestWait(async () => { await server.write(big); await until("it", () => notes.length > 0); });
     expect(longest).toBeLessThan(100); // the test's own write(p) is part of it
     let written = 0;
-    const up = pipe(), stuck = new LspConnection(up.from, { write: () => { written++; return new Promise(() => {}); }, end: async () => {} }, { notification: () => { notes.push("late"); }, closed: () => {} }, []);
+    const up = pipe(), stuck = new LspConnection(up.from, { write: () => { written++; return new Promise(() => {}); }, end: async () => {} },
+      { notification: () => { notes.push("late"); }, closed: () => {} }, []);
     for (let i = 0; i < 40; i++) await up.to.write(frame(`{"id":${i},"method":"workspace/configuration","params":{"items":[{}]}}`));
     await up.to.write(frame('{"method":"after"}'));
     await Bun.sleep(100);

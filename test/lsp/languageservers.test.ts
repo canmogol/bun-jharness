@@ -10,7 +10,9 @@ import { diagnostic, GET_MISSING, missesFromMaven, type Diagnostic } from "../..
 import { HEAD, overLimit, type LanguageServers } from "../../src/lsp/languageservers.ts";
 import { cause } from "../../src/lsp/lspserver.ts";
 import { Refused } from "../../src/lsp/workspaceedits.ts";
+import { Cancel } from "../../src/process/cancel.ts";
 import { descendants, stillRuns } from "../../src/process/runner.ts";
+import { Caller } from "../../src/security/permissions.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
 import { failure, outsideTmp, processesWith } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
@@ -72,7 +74,8 @@ describe("LanguageServersTest", () => {
     const markers = { rootMarkers: ["fake.root"] };
     file(join(k.ws, "app/fake.root"), "");
     const out = await k.step(k.servers({ ...markers, maxDiagnostics: 2 }), 1, "app/a.fake", "ERROR one\nERROR two\nBREAKS b.fake\n");
-    for (const says of ["3 errors, 0 warnings", "app/a.fake:1:1: error", "  - 1 more not shown (languageServers.fake.maxDiagnostics)"]) expect(out).toContain(says);
+    for (const says of ["3 errors, 0 warnings", "app/a.fake:1:1: error",
+      "  - 1 more not shown (languageServers.fake.maxDiagnostics)"]) expect(out).toContain(says);
     expect(out, "the other file's error is past the cap").not.toContain("app/b.fake");
     expect(k.of("lsp.started")).toMatchObject([{ root: "app" }]);
     const other = await k.step(k.servers({ ...markers, maxDiagnostics: 5 }), 1, "c.fake", "BREAKS d.fake\n");
@@ -87,9 +90,23 @@ describe("LanguageServersTest", () => {
     expect(out).toContain("- fake (python3): still starting; its diagnostics come with a later step");
     await until("the server to start", () => k.of("lsp.started").length > 0);
     const end = performance.now() + 10_000;
-    while (!out.includes("- fake (python3) (for earlier edits): 1 error, 0 warnings (checked a.fake)") && performance.now() < end) { await Bun.sleep(20); out = await k.step(l, 2); }
+    while (!out.includes("- fake (python3) (for earlier edits): 1 error, 0 warnings (checked a.fake)")
+      && performance.now() < end) { await Bun.sleep(20); out = await k.step(l, 2); }
     expect(out).toContain("(for earlier edits): 1 error, 0 warnings (checked a.fake)");
   }, 20_000);
+
+  // It is the session's: neither Esc in the step that needed it ends its start, nor does it get that step's agent's name and password.
+  test("a start outlives the step that began it", async () => {
+    const l = k.servers({}, ["--slow-init", "1"]), esc = new AbortController();
+    let as = "";
+    l.beforeStart = () => { as = Caller.current(); };
+    const step = Caller.as("sub-1", () => Cancel.by(esc.signal, () => k.step(l, 1, "a.fake", "ERROR\n")));
+    await until("the start", () => k.of("process.started").length > 0);
+    esc.abort();
+    expect(await step).toContain("still starting");
+    await until("the server to start", () => k.of("lsp.started").length > 0);
+    expect([as, k.of("lsp.stopped")]).toEqual(["main", []]);
+  });
 
   test("aCrashRestartsOnceThenTurnsItOff", async () => {
     const l = k.servers({}, ["--crash-on-open"]);
@@ -128,7 +145,8 @@ describe("LanguageServersTest", () => {
   test("limitsAndIdle", async () => {
     const l = k.servers({ memory: "64MB" }, ["--hog", "200"]);
     await k.step(l, 1, "a.fake", "x\n");
-    for (const end = performance.now() + 20_000; !k.of("lsp.stopped").some(b => b["reason"] === "limit") && performance.now() < end; await Bun.sleep(20)) await l.watchOnce();
+    for (const end = performance.now() + 20_000; !k.of("lsp.stopped").some(b => b["reason"] === "limit")
+      && performance.now() < end; await Bun.sleep(20)) await l.watchOnce();
     expect(k.of("lsp.stopped")[0]!["message"]).toStartWith("it used more than 64 MB of memory");
 
     const idle = k.servers();
@@ -205,8 +223,10 @@ describe("LanguageServersTest", () => {
       expect(missesFromMaven("/w/pom.xml", error(m)), m).toBeTrue();
       expect(missesFromMaven("/w/A.java", error(m)), "not a pom.xml").toBeFalse();
     }
-    for (const m of ["Project build error: Non-parseable POM /w/pom.xml: unexpected character", "Project build error: 'dependencies.dependency.version' for a:b:jar is missing.",
-      "Plugin execution not covered by lifecycle configuration: a:b:1:run (execution: default, phase: compile)", "Plugin $(run this):b:1 or one of its dependencies could not be resolved",
+    for (const m of ["Project build error: Non-parseable POM /w/pom.xml: unexpected character",
+      "Project build error: 'dependencies.dependency.version' for a:b:jar is missing.",
+      "Plugin execution not covered by lifecycle configuration: a:b:1:run (execution: default, phase: compile)",
+        "Plugin $(run this):b:1 or one of its dependencies could not be resolved",
       "Missing artifact ; run `this`:b:1", "x".repeat(5000) + plugin]) expect(missesFromMaven("/w/pom.xml", error(m)), m).toBeFalse();
   });
 
@@ -224,7 +244,8 @@ describe("LanguageServersTest", () => {
   });
 
   test("aStackTraceGivesItsCause", () => {
-    const frames = "\tat org.eclipse.equinox.launcher.Main.run(Main.java:1415)\n".repeat(20), log = "java.io.FileNotFoundException: /home/u/.eclipse/x.log (Read-only file system)";
+    const frames = "\tat org.eclipse.equinox.launcher.Main.run(Main.java:1415)\n".repeat(20),
+      log = "java.io.FileNotFoundException: /home/u/.eclipse/x.log (Read-only file system)";
     expect(cause(`Picked up JAVA_TOOL_OPTIONS: -Dx\nAn exception occurred while writing to the platform log:\n${log}\n${frames}Logging to the console instead.\n`)).toBe(log);
     expect(cause(`java.io.UncheckedIOException: x\n${frames}Caused by: java.nio.file.FileSystemException: /home/u/.m2: Read-only\n${frames}`))
       .toBe("Caused by: java.nio.file.FileSystemException: /home/u/.m2: Read-only");
@@ -312,7 +333,8 @@ describe("LanguageServersTest", () => {
     expect(first).toContain("warning: read ");
     expect(first, "its sandbox hides the file").not.toContain("CANARY");
     if (how === "changed") expect(await k.step(l, 2, "certs/current.fake", "foo CANARY\n"), "nothing to wait for").toBe("");
-    else if (how === "asked about") expect((await failure(() => l.code.actions(target, 1))).message).toContain("certs/current.fake can't be opened in the server");
+    else if (how === "asked about") expect((await failure(() =>
+      l.code.actions(target, 1))).message).toContain("certs/current.fake can't be opened in the server");
     else if (how === "searched") await renameFoo(l);
     else if (how === "named by the server") {
       file(extra, '[{"textDocument": {"uri": "{root}/certs/current.fake", "version": null}, "edits": []}]');

@@ -104,7 +104,8 @@ export class LspConnection {
         return result(Array.from({ length: Math.min(MAX_ITEMS, Array.isArray(asked) ? asked.length : [...items(asked)].length) }, () => null));
       }
       case "workspace/workspaceFolders": return result(this.#folders);
-      case "client/registerCapability": case "client/unregisterCapability": case "window/workDoneProgress/create": case "window/showMessageRequest": case "window/showDocument":
+      case "client/registerCapability": case "client/unregisterCapability": case "window/workDoneProgress/create":
+      case "window/showMessageRequest": case "window/showDocument":
         return result(null);
       default: return this.#peer.refuse(id, method);
     }
@@ -134,6 +135,7 @@ export class LspConnection {
 }
 /** What to throw for a wait for `what` that ended with `e`. */
 export function failure(e: unknown, what: string, ms: number): unknown {
-  return e instanceof TimedOut ? new LspException(`${what} took longer than ${Math.max(1, Math.trunc(ms / 1000))} s`) : e instanceof Cancelled ? new LspException("interrupted")
+  return e instanceof TimedOut ? new LspException(`${what} took longer than ${Math.max(1, Math.trunc(ms / 1000))} s`)
+    : e instanceof Cancelled ? new LspException("interrupted")
     : e instanceof ConnError ? new LspException("the server closed the connection: " + e.message) : e;
 }
