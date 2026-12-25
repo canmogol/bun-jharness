@@ -8,6 +8,7 @@ Each block records "ok: ..." for an attempt that worked and "err: ..." for one t
 """
 import atexit, http.server, json, os, platform, re, shutil, socket, subprocess, sys, tempfile, textwrap, threading
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.makedirs(ROOT + "/work/results", exist_ok=True)
 MAC, X64 = sys.platform == "darwin", platform.machine() == "x86_64"
 WRAP = [] if MAC else ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0"]
 SUFFIX = "" if X64 and not MAC else "-" + ("macos" if MAC else "linux") + "-" + platform.machine().replace("aarch64", "arm64")

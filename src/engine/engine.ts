@@ -24,19 +24,18 @@ export function validate(l: Limits): Limits {
   return l;
 }
 
-/** Lets a host call mark time that must not count as wall clock: waiting for the user or for a subagent. */
+/** A run's wall clock, without the time its host calls mark as waiting for the user or a subagent. Pauses may nest. */
 export class Clock {
   #paused = 0;
-  #since: number | null = null;
+  #since = 0;
+  #depth = 0;
   readonly #start = performance.now();
-  pause(): void { this.#since ??= performance.now(); }
-  resume(): void {
-    if (this.#since !== null) this.#paused += performance.now() - this.#since;
-    this.#since = null;
-  }
+  pause(): void { if (this.#depth++ === 0) this.#since = performance.now(); }
+  resume(): void { if (this.#depth > 0 && --this.#depth === 0) this.#paused += performance.now() - this.#since; }
+  get isPaused(): boolean { return this.#depth > 0; }
   get wall(): number {
     const now = performance.now();
-    return now - this.#start - this.#paused - (this.#since === null ? 0 : now - this.#since);
+    return now - this.#start - this.#paused - (this.#depth > 0 ? now - this.#since : 0);
   }
 }
 
@@ -66,10 +65,12 @@ export interface Options {
   bare?: boolean;
   owned?: boolean;
   env?: Record<string, string>;
-  functions?: Job["functions"];
   /** For tests, which run in Bun itself: the engine's program. */
   program?: string;
 }
+
+/** What one run gets: the block, and what is defined before it. */
+export interface Block extends Partial<Pick<Job, "functions" | "helpers" | "skillHelpers">> { code: string }
 
 /** The worker's program: beside this one, or this one itself with a flag. */
 export function program(): string[] {
@@ -291,11 +292,12 @@ export class Engine {
 
   check(code: string): Promise<Result> { return this.run(code, () => '{"error":"parsing only"}', true); }
 
-  async run(code: string, host: Host, parseOnly = false): Promise<Result> {
+  async run(block: string | Block, host: Host, parseOnly = false): Promise<Result> {
+    const b = typeof block === "string" ? { code: block } : block;
     const l = this.limits, t0 = performance.now(), clock = new Clock(), abort = new AbortController();
     const r: Result = { status: "failed", value: null, error: "", line: 0, limit: "", output: "", ms: 0, cpuMs: 0, peakMB: 0 };
     const output: string[] = [];
-    let printed = 0, why: Stop | null = null, w: Worker | null = null;
+    let stage = "", printed = 0, why: Stop | null = null, w: Worker | null = null;
     let stopped!: () => void;
     const halted = new Promise<null>((ok) => { stopped = () => ok(null); });
     const halt = (s: Stop): void => {
@@ -333,7 +335,7 @@ export class Engine {
           timer = setTimeout(watch, Math.max(1, Math.min(10, l.wallMs - wall, (l.cpuMs - r.cpuMs) / 2)));
         };
         timer = setTimeout(watch, 2);
-        await Promise.race([halted, box.send(Kind.Job, JSON.stringify({ code: code.toWellFormed(), parseOnly, outputLimit: l.output, functions: this.#o.functions ?? [], owned: this.#o.owned ?? false } satisfies Job))]);
+        await Promise.race([halted, box.send(Kind.Job, JSON.stringify({ functions: [], helpers: null, skillHelpers: [], ...b, code: b.code.toWellFormed(), parseOnly, outputLimit: l.output, owned: this.#o.owned ?? false } satisfies Job))]);
         while (!why) {
           const f = await Promise.race([box.read(), halted]);
           if (!f) break;
@@ -341,7 +343,8 @@ export class Engine {
             printed += Buffer.byteLength(f.text);
             if (printed > l.output) halt("output");
             else if (f.text) output.push(f.text);
-          } else if (f.kind === Kind.Call) {
+          } else if (f.kind === Kind.Stage) stage = f.text === "helpers" ? "in the agent's helpers.js: " : "";
+          else if (f.kind === Kind.Call) {
             const [method, ...args] = readCall(f.text);
             const a = await Promise.race([answer(host, method, args, clock, abort.signal), halted]);
             if (a !== null) await Promise.race([halted, box.send(Kind.Answer, a)]);
@@ -359,7 +362,10 @@ export class Engine {
       this.#halt = null;
     }
     r.output = output.join("");
-    if (why) name(r, why, l);
+    if (why) {
+      name(r, why, l);
+      if (r.status === "limit") r.error = stage + r.error;
+    }
     else if (done) {
       r.status = done.ok ? "ok" : "error";
       r.value = done.value;
