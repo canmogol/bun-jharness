@@ -42,6 +42,27 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
 | Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |
 | A glob with an emoji in a range, such as `[😀-😂]` | Refused as an invalid range | Works | Java reads it as two halves |
+| A `deny` line for `evil.com`, and the host written `evil.com.` | Not covered: the default or a wider `allow` decides | Covered | Security: both names are the same host. An `allow` still names only what it says |
+| A name whose answer is an IPv4 address inside an IPv6 one (`::ffff:127.0.0.1`) | May be compared as an IPv6 address, which no built-in deny covers | Compared as the IPv4 address | Security |
+| A host with characters beyond ASCII, asked of the proxy | Looked up | "cannot resolve" | The system would look up another name than the rules saw |
+| Without an egress proxy | The HTTP client connects by itself; only `api.http` and `api.fetch` refuse | No request at all: "no egress proxy in this session, so no request can be sent" | Article V |
+| Proxy credentials of JHarness's own requests | Sent after a 407, which is in the log as `network.refused` | Sent at once | One request less; only other tools still show a 407 |
+| Connections of model requests | Kept for the next request | One for each request, so a `network.allowed` event for each | A small client of our own (D-307) |
+| `User-Agent` of requests that name none (git hosts, reviewer) | `Java-http-client/25…` | `JHarness/VERSION` | Another client |
+| Errors of TLS | Java's wording | OpenSSL's, with the same start | Another library |
+| Trailers after a chunked answer | An error | Read and left out | The standard allows them |
+| Answers with bytes their charset doesn't have, or in a charset only Java knows | As many � as Java counts; that charset | As many as a browser shows; UTF-8 | Bun's decoder |
+| A request to the proxy that is only empty lines | The connection ends | 407 | It is a request without credentials |
+| `jar:`, `jrt:` and `jmod:` links in a page | Read as Java's own URLs | As the page has them | Nothing here opens them |
+| An answer of a System One server over 1 MB | Read whole | A failed review | Nothing may fill the memory; an answer has a few hundred bytes |
+| Esc during an action review | The review ends at once, as failed | It ends with its answer or its time limit | `ActionReviewer` has no signal yet |
+| A request that JHarness gives up, such as by Esc, to a server that says nothing | The egress proxy keeps its connection until the server speaks or closes | Closed at once | A local model stops working on a reply no one waits for |
+| A model server's 401 without `WWW-Authenticate` | "returned HTTP 401" | With the server's own message | Java's client hid the answer |
+| An API key with a character no header can hold, such as a line end | The call fails with an internal error that shows the key | A message that names its variable | Security |
+| An error answer whose body stalls, when bodies aren't logged | Waits without a limit | Its status is reported after `responseTimeout` | No fault may hang a turn |
+| Esc during the question for a model's context size | "The server didn't say" is kept for the session | Asked again the next time | It wasn't the server's answer |
+| `retry-after` with a date that doesn't exist, such as 30 Feb, or `NaN` milliseconds | The nearest date; no wait | JHarness's own back-off | The header says nothing usable |
+| Token counts and context sizes past 2^31, or whose sum is | Wrap, often to a negative number, when written as whole numbers | The largest such number; the sum | A negative count would switch compaction and prices off |
 | `api.readBytes`: charsets | All 173 of the JDK | 137: those whose characters stand alone in one or two bytes, EUC-JP, GB18030 and the UTFs. The others, such as ISO-2022-JP, Big5-HKSCS, EUC-TW and IBM's mixed ones, are "unknown charset" | Bun has no such decoders, and the JDK's code for each would have to be ported; the bytes can still be read as base64 |
 | A new file in a new folder, while another process swaps the folder above for a link | An empty folder may be made where the link leads | Nothing is made there | Security: the folder is made inside the open one, which Java can't |
 | Errors of file calls and checkpoints | At times a Java class in front (`java.nio.file.AccessDeniedException: a.txt`), `null` for a folder that isn't empty | The same without the class, `d: Directory not empty` | Another runtime |
@@ -76,3 +97,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
 | A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
 | A client of the proxy that ended its side, or a server that takes nothing | Waited for without end | Cut after 10 minutes in which the server neither says nor takes anything | Else each killed client could leave a connection |
+| A model's stream that breaks off | "broke: IOException closed", whatever happened | The reason, such as "Connection reset" | It says more |
+| An error without a message, over 4 KB | Shown whole | Its first 4 KB | It goes into the log and onto the screen |
+| A model server's list of over 10,000 models or loaded instances | Searched to its end | The first 10,000 are | One thread |
