@@ -410,19 +410,19 @@ describe("NestedRepositoriesTest", () => {
 
   test("namesArriveInAnyPieces", () => {
     for (let size = 1; size < 12; size++) {
-      const got: string[] = [], names = new Tokens(b => got.push(b.toString())), all = bytes("one\0caf\u00e9/two\0\0three\0");
-      for (let i = 0; i < all.length; i += size) names.accept(all.subarray(i, i + size));
+      const got: string[] = [], names = new Tokens(b => { got.push(b.toString()); }), all = bytes("one\0caf\u00e9/two\0\0three\0");
+      for (let i = 0; i < all.length; i += size) atOnce(names.accept(all.subarray(i, i + size)));
       expect(got).toEqual(["one", "caf\u00e9/two", "", "three"]);
       expect(names.whole).toBeTrue();
-      names.accept(bytes("half"));
+      atOnce(names.accept(bytes("half")));
       expect(names.whole).toBeFalse();
     }
   });
 
   test("aNameWithoutAnEndIsNotKept", () => {
-    const got: Buffer[] = [], names = new Tokens(b => got.push(b));
-    for (let i = 0; i < 100; i++) names.accept(bytes("x".repeat(8192)));
-    names.accept(bytes("\0next\0"));
+    const got: Buffer[] = [], names = new Tokens(b => { got.push(b); });
+    for (let i = 0; i < 100; i++) atOnce(names.accept(bytes("x".repeat(8192))));
+    atOnce(names.accept(bytes("\0next\0")));
     expect([names.whole, got]).toEqual([false, []]);
   });
 
@@ -434,10 +434,10 @@ describe("NestedRepositoriesTest", () => {
     chmodSync(top + "/closed", 0);
     atOnce(n.keepThoseWithFiles(top));
     expect(n.isEmpty).toBeFalse();
-    n.added(bytes("empty"));
-    n.added(bytes("missing/x"));
+    atOnce(n.added(bytes("empty")));
+    atOnce(n.added(bytes("missing/x")));
     expect(n.replaced).toBeNull();
-    n.added(bytes("CLOSED"));
+    atOnce(n.added(bytes("CLOSED")));
     expect(n.replaced).toBe("closed");
   });
 
@@ -445,7 +445,7 @@ describe("NestedRepositoriesTest", () => {
     const ask = (recorded: (string | Buffer)[], ...added: (string | Buffer)[]): string | null => {
       const n = new NestedRepositories();
       for (const r of recorded) n.entry(nested(r));
-      for (const a of added) n.added(bytes(a as string));
+      for (const a of added) atOnce(n.added(bytes(a as string)));
       return n.replaced;
     };
     const all = ["b/c/d", "b/a", "b/c", "x"];
@@ -456,7 +456,7 @@ describe("NestedRepositoriesTest", () => {
     const n = new NestedRepositories(), t0 = performance.now();
     for (let i = 0; i <= MAX; i++) n.entry(nested("nested/n" + i));
     expect(n.tooMany).toBeTrue();
-    for (let i = 0; i < 20_000; i++) n.added(bytes("nested/other" + i));
+    for (let i = 0; i < 20_000; i++) atOnce(n.added(bytes("nested/other" + i)));
     expect(performance.now() - t0).toBeLessThan(1000);
   });
 });

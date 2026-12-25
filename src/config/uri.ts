@@ -193,14 +193,14 @@ export function resolve(base: Uri, child: Uri): Uri {
 export const normalize = (u: Uri): Uri => u.opaque !== null ? u : { ...u, path: normalizePath(u.path) };
 function normalizePath(path: string): string {
   if (!/(^|\/)\.{0,2}(\/|$)/.test(path)) return path;
-  const names = path.split("/").filter(n => n !== ""), kept: string[] = [], root = path.startsWith("/") ? "/" : "";
+  const names = path.split("/").filter(n => n !== ""), kept: string[] = [], from: number[] = [], root = path.startsWith("/") ? "/" : "";
   // Each name with the slash after it, which goes when the name does.
   for (const [i, n] of names.entries()) {
     if (n === ".") continue;
-    if (n === ".." && kept.length > 0 && kept.at(-1) !== "../") kept.pop();
-    else kept.push(n + (i < names.length - 1 || path.endsWith("/") ? "/" : ""));
+    if (n === ".." && kept.length > 0 && kept.at(-1) !== "../") { kept.pop(); from.pop(); }
+    else { kept.push(n + (i < names.length - 1 || path.endsWith("/") ? "/" : "")); from.push(i); }
   }
   // A relative path whose first name could now be read as a scheme gets a '.' before it.
-  const dot = root === "" && kept[0]?.includes(":") && !kept[0].startsWith(names[0]!) ? "./" : "";
+  const dot = root === "" && kept[0]?.includes(":") && from[0] !== 0 ? "./" : "";
   return root + dot + kept.join("");
 }

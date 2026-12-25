@@ -28,7 +28,7 @@ import { workspaceHides } from "./workspacehides.ts";
 
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 /** The most of a package.json and of a wrapper's properties that is read. */
-const MAX_PACKAGE = 10 << 20, MAX_PROPERTIES = 1 << 20;
+const MAX_PACKAGE = 10 << 20, MAX_PROPERTIES = 64 << 10;
 
 export interface BuildOptions {
   readonly runner: ProcessRunner;
@@ -146,20 +146,18 @@ export function property(text: string, key: string): string | null {
     const c = text[i]!, ends = c === "\n" || c === "\r";
     if (start && (BLANK.includes(c) || ends && !joined)) continue;
     start = joined = false;
-    if (line === "" && (c === "#" || c === "!")) {
+    if (line === "" && !escaped && (c === "#" || c === "!")) {
       while (i < text.length && text[i] !== "\n" && text[i] !== "\r") i++;
       start = true;
     } else if (!ends) {
-      line += c;
+      // A backslash waits for what it stands before: at a line's end it isn't part of the line.
+      if (escaped) line += "\\" + c; else if (c !== "\\") line += c;
       escaped = c === "\\" && !escaped;
     } else if (escaped && i < text.length - 1) {
-      line = line.slice(0, -1);
       [start, joined, escaped] = [true, true, false];
       if (c === "\r" && text[i + 1] === "\n") i++;
-    } else if (line === "") start = true;
-    else if (!escaped) take();
+    } else if (!escaped) { if (line === "") start = true; else take(); }
   }
-  if (escaped) line = line.slice(0, -1);
   take();
   return found;
 }
@@ -231,8 +229,10 @@ export class BuildOperations {
    * check drops is never in use, and a run either is counted by the check or sees the checked tools. Returns what was put in use.
    */
   useTools(next: ToolDefinitions, check: (held: readonly Writes[]) => ToolDefinitions = () => next): ToolDefinitions {
-    this.#onPath = findOnPath(next, this.#root);
-    return this.#tools = check(this.runningWrites());
+    // Both or neither: a check that throws leaves what was in use.
+    const onPath = findOnPath(next, this.#root), tools = check(this.runningWrites());
+    [this.#onPath, this.#tools] = [onPath, tools];
+    return tools;
   }
   /** Spec 150: the session's deny list; a folder a tool runs in or names may not be on it. */
   useDenyList(d: DenyList): void { this.#deny = d; }

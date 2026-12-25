@@ -6,16 +6,20 @@ import * as Uri from "../config/uri.ts";
 import { write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { pacer } from "../events/slices.ts";
+import { fullName, target, type Forge, type ForgeRepo } from "../net/forge.ts";
+import { find, type Forges } from "../net/forges.ts";
+import { parse as parseRemote } from "../net/gitremote.ts";
 import * as Spelling from "../security/spelling.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { callTimeout } from "./calltimeout.ts";
 import type { Executable } from "./executables.ts";
-import { fullName, setup, shownRepo, suggestedSecret, target, type Forge, type ForgeRepo, type Forges } from "./forge.ts";
+import { setup, shownRepo, suggestedSecret } from "./forge.ts";
+import { checkRemote, known, ofRemote, refused } from "./gitconfig.ts";
 import { COMMITTED, GitOutputFilter, HIDDEN, STAGED, type HidesPath } from "./gitoutputfilter.ts";
 import * as Request from "./gitrequest.ts";
 import { HARDENING, KEEP_IGNORED, NETWORK, STATUS } from "./gitrequest.ts";
 import { answered, ENV, GitRuns, LOCAL } from "./gitruns.ts";
-import { changedProjectFile, configMessage, GitSwitch, prefixed, type SamePlace } from "./gitswitch.ts";
+import { changedProjectFile, configMessage, FAST_FORWARD, GitSwitch, type FastForward, prefixed, type SamePlace } from "./gitswitch.ts";
 import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownArguments, Unlisted, type RestoreLimits,
   type Selection } from "./gitworkfiles.ts";
 import { OperationException } from "./operationexception.ts";
@@ -84,6 +88,27 @@ export interface CredentialHint {
   readonly notice: string;
 }
 
+/**
+ * What an approval question says. The user approves this and nothing else, so `run` takes it back and refuses when it would do something else by now: whoever can write to the
+ * repository can change a remote's URL, a branch or a file while the question waits.
+ */
+export interface Question {
+  readonly text: string;
+  /** What it stands for in full, such as the commit a push sends. */
+  readonly terms: string;
+}
+/** A network operation, checked and resolved. */
+interface Plan extends Question {
+  readonly op: string;
+  /** Null for a clone. */
+  readonly remote: string | null;
+  readonly url: string;
+  /** The argv after the options for every network operation. */
+  readonly args: readonly string[];
+  /** Whether the user's own settings say how certificates are checked. */
+  readonly ownVerify: boolean;
+}
+
 /** Spec 216: ops whose output names changed files (`create mode ...`, `M\tpath`), with no file text. */
 const NAMING = ["commit", "switch", "pull"];
 /** Spec 227: the most characters of a commit message a question shows. */
@@ -99,7 +124,14 @@ export const AUTH_FAILED = new RegExp("could not read (Username|Password)|Authen
  */
 const NAMES_AS_LISTED = ["-c", "core.precomposeunicode=false"];
 
+const HEADS = "refs/heads/", TAGS = "refs/tags/";
 const no = (why: string): never => { throw new OperationException(why); };
+/** Refuses to do anything but what was asked. */
+function sameAsAsked(asked: Question, now: Question): void {
+  if (asked.text === now.text && asked.terms === now.terms) return;
+  no(`nothing was done: what it would do changed since the question. The user said yes to: ${asked.text}. Now it would be: ${now.text}${
+    asked.text === now.text ? ", with another commit" : ""}. Run it again to ask anew`);
+}
 const NOTHING_HIDDEN: HidesPath = () => false;
 const DONE = refusedWith(0, "", { timedOut: false, durationMs: 0 });
 /** What is left of a call's time for checking its output: a second at least, so that a call that used it all can say why. */
@@ -127,6 +159,7 @@ export class GitOperations {
   readonly #workspace: Workspace;
   readonly #o: GitOptions;
   readonly #max: number;
+  #reads: Promise<ReadonlySet<string>> | null = null;
   /** Spec 134: the parsed git.credentials keys, each with its token. */
   readonly #tokens: readonly (readonly [Key, string])[];
   /** Each key's secret name, for messages; never a token. */
@@ -156,7 +189,7 @@ export class GitOperations {
     return new GitOutputFilter(g.apart(op, t, filters), hidden, this.#workspace.root, this.#runner.outputChars);
   }
   async #workFiles(g: GitRuns, op: string, hidden: HidesPath | null, t: number): Promise<GitWorkFiles> {
-    return new GitWorkFiles(g.apart(op, t, await g.filtersOff(t)), hidden ?? NOTHING_HIDDEN, this.#workspace.root);
+    return new GitWorkFiles(g.apart(op, t, await g.filtersOff(t)), hidden ?? NOTHING_HIDDEN, this.#workspace.root, () => g.nested(null));
   }
   #refuseOffline(op: string): void { if (this.#o.offline) no(`offline mode: git ${op} needs the network`); }
 
@@ -164,20 +197,23 @@ export class GitOperations {
 
   /**
    * Runs a request. Spec 216 (D-250): status, diff and show leave out every path `hidden` hides, and what the others print about such files is left
-   * out too; null leaves the output as git wrote it. Spec 227: `undo` saves the files a restore changes.
+   * out too; null leaves the output as git wrote it. Spec 227: `undo` saves the files a restore changes. `agreed` is
+   * the question the user said yes to, null when none was asked.
    */
-  async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<ProcessResult> {
-    const t0 = performance.now(), r = await this.#run(req, hidden, undo), op = Request.op(req);
+  async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null): Promise<ProcessResult> {
+    const t0 = performance.now(), r = await this.#run(req, hidden, undo, agreed), op = Request.op(req);
     // Spec 216: what commit, switch and pull print about the files they changed.
     return hidden === null || !NAMING.includes(op) ? r : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
   }
-  async #run(req: Fields, hidden: HidesPath | null, undo: Undo | null): Promise<ProcessResult> {
+  async #run(req: Fields, hidden: HidesPath | null, undo: Undo | null, agreed: Question | null): Promise<ProcessResult> {
     const op = Request.op(req);
     if (op === "pr") no("git pr opens a pull request through GitHub, not git");
     if (Request.pullRead(req)) no(`git ${op} reads pull requests through the host's API, not git`);
     const args = this.args(req), t = this.timeout(req);
-    if (op === "pull") return this.#pull(req, hidden, t);
-    if (Request.network(req)) return this.#network(op, args, t);
+    const plan = Request.network(req) ? await this.#plan(req, args, t) : null;
+    if (agreed) sameAsAsked(agreed, plan ?? await this.question(req, hidden, undo));
+    if (op === "pull") return this.#pull(plan!, hidden, t);
+    if (plan) return this.#network(plan, t);
     const g = this.#runs(), staged = Request.bool(req, "staged"), rev = typeof req["rev"] === "string" ? req["rev"] : null;
     switch (op) {
       case "add": return this.#stage(g, Request.pathsOf(args), hidden, t);
@@ -187,7 +223,7 @@ export class GitOperations {
       case "commit": return this.#commit(g, args, hidden, t);
       case "branch": return this.#branches(g, args, t);
       case "switch":
-        if (Request.bool(req, "create")) break;
+        if (Request.bool(req, "create")) return this.#switcher(g, hidden).create(args.at(-1)!, t);
         return this.#switcher(g, hidden)[Request.bool(req, "update") ? "update" : "plain"](args.at(-1)!, t);
       case "status": case "diff": case "show": {
         if (hidden === null) break;
@@ -286,17 +322,20 @@ export class GitOperations {
 
   /** Spec 227: a commit takes what is staged, the user's own hidden files too, and then says how many of those it holds. */
   async #commit(g: GitRuns, args: readonly string[], hidden: HidesPath | null, t: number): Promise<ProcessResult> {
-    const t0 = performance.now(), r = await g.local(args, t);
-    if (hidden === null) return r;
+    const t0 = performance.now(), nested = (await g.nested(null)).length > 0;
+    // Without anything staged git prints a status, for which it looks into other repositories; it isn't asked then. A merge may be committed as it is.
+    const none = nested && await g.objectOf("MERGE_HEAD") === null && (await this.#filter(g, "commit", NOTHING_HIDDEN, t).count(STAGED))?.all === 0;
+    const r = none ? refusedWith(1, "", { timedOut: false, durationMs: 0 }) : await g.local(args, t);
+    if (hidden === null && !none) return r;
     if (r.exitCode !== 0) {
-      const f = this.#filter(g, "commit", hidden, t, await g.filtersOff(t)), staged = r.exitCode === 1 && !r.timedOut ? await f.count(STAGED) : null;
+      const f = this.#filter(g, "commit", hidden ?? NOTHING_HIDDEN, t, await g.filtersOff(t)), staged = r.exitCode === 1 && !r.timedOut ? await f.count(STAGED) : null;
       if (staged === null || staged.all > 0) return r;
       // git then prints a status for people to read; the agent gets the one that is read entry by entry.
       const said = "Nothing is staged, so nothing was committed.\n", s = await f.status(STATUS);
       return { ...s, exitCode: r.exitCode, output: said + s.output, full: said + s.full, timedOut: false, durationMs: r.durationMs };
     }
     let n: Awaited<ReturnType<GitOutputFilter["count"]>>;
-    try { n = await this.#filter(g, "commit", hidden, left(t, t0)).count(COMMITTED); }
+    try { n = await this.#filter(g, "commit", hidden!, left(t, t0)).count(COMMITTED); }
     catch (e) {
       if (!(e instanceof OperationException)) throw e;
       n = null; // out of time, but the commit is made
@@ -312,18 +351,17 @@ export class GitOperations {
    * Spec 114: pull is a fetch, a check that the fetched commit leaves .jharness/ as it is, then a fast-forward merge; a pull that would change project
    * configuration is the user's.
    */
-  async #pull(req: Fields, hidden: HidesPath | null, t: number): Promise<ProcessResult> {
-    const remote = Request.remote(req), f = await this.#network("pull",
-      ["fetch", "--no-recurse-submodules", remote, ...typeof req["ref"] === "string" ? [req["ref"]] : []], t);
+  async #pull(plan: Plan, hidden: HidesPath | null, t: number): Promise<ProcessResult> {
+    const f = await this.#network(plan, t);
     if (f.exitCode !== 0) return f;
     const g = this.#runs(), to = await this.#fetchedToMerge(g);
-    await this.#switcher(g, hidden).refuseConfigChange(to, "pulling from " + remote, "pull");
+    await this.#switcher(g, hidden).refuseConfigChange(to, "pulling from " + plan.remote!, "pull");
     const empty = await g.commitOf("HEAD") === null ? await g.headRef() : null;
     // On a branch without a commit git's merge writes over ignored files whatever it is told; switch doesn't. And -c refuses when the branch got a
     // commit meanwhile.
     if (empty?.startsWith("refs/heads/")) return g.local(["switch", KEEP_IGNORED, "--no-track", "-c", empty.slice("refs/heads/".length), to], t);
     // The commit that was checked, not FETCH_HEAD, which can name several.
-    return g.local(["merge", "--ff-only", KEEP_IGNORED, "--no-stat", "--no-verify-signatures", "--no-edit", to], t);
+    return g.local([...FAST_FORWARD, to], t);
   }
   /**
    * The one commit the last fetch marked to merge, as git's merge reads it. A fetch without a ref brings every branch and marks those the current
@@ -338,10 +376,18 @@ export class GitOperations {
       ?? no("git can't tell which one branch to pull into this one (it has no upstream, or several), so nothing was changed; name the branch to pull in \"ref\"");
   }
 
-  /** The remote's URL as git will use it (after insteadOf), whatever it is. */
+  /**
+   * The remote's URL as git will use it (after insteadOf), whatever it is. One that only an old .git/remotes or .git/branches file names is refused, as what that says shows in no
+   * listing.
+   */
   async #urlOf(remote: string, push: boolean, t: number): Promise<string> {
-    const r = await this.#runs().query(t, "remote", "get-url", ...push ? ["--push"] : [], remote);
-    return r.exitCode === 0 ? P.strip(r.full) : no(`no remote named "${remote}" (${P.strip(r.output)})`);
+    const g = this.#runs(), r = await g.query(t, "remote", "get-url", ...push ? ["--push", "--all"] : [], remote);
+    if (r.exitCode !== 0) return no(`no remote named "${remote}" (${P.strip(r.output)})`);
+    if (ofRemote(await g.settings(t), remote, "url").length === 0) no(`remote "${remote}" has no URL in git's configuration; the user sets it with git remote add ${remote} URL`);
+    const urls = P.strip(r.full).split("\n");
+    // git pushes to each of them, and one question names one.
+    return urls.length === 1 ? urls[0]! : no(`remote "${remote}" has ${urls.length} URLs to push to (${urls.map(withoutUserInfo).join(", ")}); git push sends to one.`
+      + ` The user leaves one remote.${remote}.pushurl (or url) in .git/config, and adds a remote for each other`);
   }
   /** The remote's URL, which must be HTTPS (AC-03). */
   async remoteUrl(remote: string, push: boolean, t: number): Promise<string> {
@@ -355,14 +401,17 @@ export class GitOperations {
   }
 
   /**
-   * GIT_CONFIG_* entries for a network operation (AC-05, AC-06): the proxy with its credentials, Basic proxy auth, and at most one extraHeader: the
-   * most specific key's token, scoped to the remote's URL (spec 134), so that git sends it only to this URL and below it.
+   * GIT_CONFIG_* entries for a network operation (AC-05, AC-06): the proxy with its credentials, Basic proxy auth, and at most one extraHeader: the most specific key's token,
+   * scoped to the remote's URL (spec 134), so that git sends it only to this URL and below it. What NETWORK sets for every URL is set for this one too, as http.URL.KEY wins over
+   * http.KEY and the longest URL over the others; and what a remote's own settings would choose. The repository's are refused before (gitconfig.ts); these hold if it changes then.
    */
-  networkConfig(route: ProxyRoute, url: string): (readonly [string, string])[] {
-    const auth = this.#authorization(url);
+  networkConfig(route: ProxyRoute, url: string, { remote = null, ownVerify = false }: { remote?: string | null; ownVerify?: boolean } = {}): (readonly [string, string])[] {
+    const auth = this.#authorization(url), via = [["proxy", `http://${route.user}:${route.password}@127.0.0.1:${route.port}`], ["proxyAuthMethod", "basic"]] as const;
+    const under = (section: string, entries: readonly (readonly [string, string])[]): (readonly [string, string])[] => entries.map(([k, v]) => [`${section}.${k}`, v]);
     return [
-      ["http.proxy", `http://${route.user}:${route.password}@127.0.0.1:${route.port}`], ["http.proxyAuthMethod", "basic"],
-      ...auth === null ? [] : [[`http.${url}.extraHeader`, "Authorization: " + auth] as const], ...this.#o.extraConfig ?? [],
+      ...under("http", via), ...auth === null ? [] : [[`http.${url}.extraHeader`, "Authorization: " + auth] as const], ...this.#o.extraConfig ?? [],
+      ...under("http." + url, [...via, ["followRedirects", "false"], ["cookieFile", ""], ["saveCookies", "false"], ...ownVerify ? [] : [["sslVerify", "true"] as const]]),
+      ...remote === null ? [] : under("remote." + remote, [...via, ["mirror", "false"]]),
     ];
   }
   /**
@@ -371,7 +420,7 @@ export class GitOperations {
    */
   #authorization(url: string): string | null {
     const token = this.tokenFor(url);
-    return token === null ? null : this.#o.forges.forHost(this.gitTarget(url).host)?.gitAuthorization(token) ?? "Basic " + basic(token);
+    return token === null ? null : this.#o.forges.get(this.gitTarget(url).host)?.gitAuthorization(token) ?? "Basic " + basic(token);
   }
   /** Spec 134: the token of the most specific key that covers the URL, or null. */
   tokenFor(url: string): string | null { return best(this.#tokens, this.gitTarget(url))?.[1] ?? null; }
@@ -385,30 +434,61 @@ export class GitOperations {
     // One that can't be parsed is refused rather than guessed at.
     try { u = Uri.read(url); }
     catch (e) { if (e instanceof Uri.UriError) return no(`the remote's URL isn't a valid URL (${e.message})`); throw e; }
-    const t = targetOf(url), f = this.#o.forges.forHost(t.host);
+    const t = targetOf(url), f = this.#o.forges.get(t.host);
     // Spec 134: a path that isn't plain names matches host keys only. The adapter reads only a plain one, and on Data Center one whose only other part
     // is a leading ~USER owner.
-    if (f === null || t.owner === null && !(f.kind === "bitbucket-datacenter" && u.path.startsWith("/scm/~")
+    if (f === undefined || t.owner === null && !(f.kind === "bitbucket-datacenter" && u.path.startsWith("/scm/~")
       && targetOf(url.replace("/scm/~", "/scm/")).owner !== null)) return t;
-    try { return target(this.#o.forges.find(url).repo); }
+    try { return target(find(this.#o.forges, parseRemote(url)).repo); }
     catch (e) { if (e instanceof RangeError) return t; throw e; }
   }
 
-  async #network(op: string, args: readonly string[], t: number): Promise<ProcessResult> {
+  /** Checks a network operation against the repository's own configuration, and settles what it does: the URL, and the refs a push sends. */
+  async #plan(req: Fields, args: readonly string[], t: number): Promise<Plan> {
+    const op = Request.op(req);
     this.#refuseOffline(op);
-    const route = this.#runner.sandbox.route() ?? no(`git ${op} needs the egress proxy, and this session has none`), g = this.#runs();
-    let url: string, filters: string[] = [];
-    if (op === "clone") url = args[args.indexOf("--") + 1]!;
-    else {
-      const risky = await g.riskyKeys(t);
-      if (risky.length > 0) no(`the repository's own config sets ${risky.join(", ")}, which git network operations don't allow; remove it from .git/config`);
-      // The remote is the first argument after the op that isn't an option.
-      url = await this.remoteUrl(args.slice(1).find(x => !x.startsWith("-"))!, op === "push", t);
-      filters = await g.filtersOff(t);
+    if (op === "clone") {
+      const url = args.at(-2)!, text = `git clone ${url} into ${args.at(-1)}`;
+      return { op, remote: null, url, args, text, terms: text, ownVerify: true };
     }
-    const config = this.networkConfig(route, url), auth = this.#authorization(url);
+    const g = this.#runs(), remote = Request.remote(req), all = await g.settings(t);
+    const bad = refused(all, await this.#known()), ownVerify = all.some(s => !s.own && s.section === "http" && s.name === "sslverify");
+    if (bad.length > 0) no(`the repository's own config sets ${bad.join(", ")}, which git network operations don't allow; remove it from .git/config`);
+    const url = await this.remoteUrl(remote, op === "push", t);
+    checkRemote(all, remote);
+    await g.refuseLinkedBranches(remote);
+    const given = typeof req["ref"] === "string" ? req["ref"] : null, planned = { op, remote, url, ownVerify };
+    if (op !== "push") {
+      const text = `git ${op} ${remote}${given === null ? "" : " " + given} → ${url}`, prune = Request.bool(req, "prune") ? ["--prune"] : [];
+      return { ...planned, text, terms: text, args: ["fetch", "--no-recurse-submodules", "--no-prune-tags", ...prune, remote, ...given === null ? [] : [given]] };
+    }
+    const ref = await this.#pushed(g, given), text = `git push ${remote} ${ref.startsWith(TAGS) ? "tag " + ref.slice(TAGS.length) : ref.slice(HEADS.length)} → ${url}`;
+    return {
+      ...planned, text, terms: `${text} ${ref} ${await g.objectOf(ref)}`,
+      // A whole refspec made here: neither remote.NAME.push nor push.default chooses, and only a '+' in it would force.
+      args: [...args.slice(0, args.indexOf(remote)), "--no-follow-tags", "--recurse-submodules=no", remote, `${ref}:${ref}`],
+    };
+  }
+  /** The branch or tag a push sends, by its full name: the one named, a branch before a tag, or the current branch. */
+  async #pushed(g: GitRuns, given: string | null): Promise<string> {
+    if (given === null || given === "HEAD") {
+      const head = await g.headRef();
+      return head?.startsWith(HEADS) ? head : no("no current branch to push; name the branch or tag in \"ref\"");
+    }
+    const names = [HEADS, TAGS].some(p => given.startsWith(p)) ? [given]
+      : [HEADS + given, TAGS + given, ...[HEADS, TAGS].some(p => ("refs/" + given).startsWith(p)) ? ["refs/" + given] : []];
+    for (const ref of names) if (await g.objectOf(ref) !== null) return ref;
+    return no(`there is no branch or tag ${given} here to push`);
+  }
+  /** What the installed git says it reads, asked once. Without an answer the list in gitconfig.ts stands alone. */
+  #known(): Promise<ReadonlySet<string>> { return this.#reads ??= this.#runs().asked("help", "-c").then(r => known(r.exitCode === 0 ? r.full : "")); }
+
+  async #network(plan: Plan, t: number): Promise<ProcessResult> {
+    const { op, url } = plan;
+    const route = this.#runner.sandbox.route() ?? no(`git ${op} needs the egress proxy, and this session has none`), g = this.#runs();
+    const filters = op === "clone" ? [] : await g.filtersOff(t), config = this.networkConfig(route, url, plan), auth = this.#authorization(url);
     const env = {
-      ...op === "clone" ? ENV : g.env, GIT_ASKPASS: "", GIT_CONFIG_COUNT: String(config.length),
+      ...op === "clone" ? ENV : g.env, GIT_ASKPASS: "", GIT_ALLOW_PROTOCOL: "https", GIT_CONFIG_COUNT: String(config.length),
       ...Object.fromEntries(config.flatMap(([k, v], i) => [["GIT_CONFIG_KEY_" + i, k], ["GIT_CONFIG_VALUE_" + i, v]])),
     };
     const secrets = [...this.#tokens.flatMap(([, tok]) => [tok, basic(tok)]), ...auth === null ? [] : [auth.slice(auth.indexOf(" ") + 1)]];
@@ -416,7 +496,7 @@ export class GitOperations {
     // the run is safe to repeat.
     const refused = `Failed to connect to 127.0.0.1 port ${route.port} `;
     return this.#runner.retryingProxyRefusals(this.#git.name, t, r => r.full.includes(refused) || proxyRefused(r.full, route.port),
-      left => g.run([...HARDENING, ...NETWORK, ...filters, ...args], left, { env, grants: { ...LOCAL, network: true }, secrets }));
+      left => g.run([...HARDENING, ...NETWORK, ...filters, ...plan.args], left, { env, grants: { ...LOCAL, network: true }, secrets }));
   }
 
   // ---- Questions ----
@@ -426,22 +506,23 @@ export class GitOperations {
    * which also checks it is HTTPS. Spec 227: add, restore and commit also say what they act on: the paths or the message, how many files, the names of
    * the files a restore changes, and how many files `hidden` hides.
    */
-  async summary(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<string> {
-    const op = Request.op(req), a = this.args(req);
+  async summary(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<string> { return (await this.question(req, hidden, undo)).text; }
+  /** The same with what it stands for; give it back to `run`. */
+  async question(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<Question> {
+    const a = this.args(req);
+    if (Request.network(req)) { const { text, terms } = await this.#plan(req, a, this.timeout(req)); return { text, terms }; }
+    const ff = Request.op(req) === "switch" && Request.bool(req, "update") ? await this.#switcher(this.#runs(), hidden).fastForward(a.at(-1)!) : null;
+    const text = await this.#question(req, a, ff, hidden, undo);
+    return { text, terms: ff === null ? text : `${text} ${ff.from} ${ff.to}` };
+  }
+  async #question(req: Fields, a: readonly string[], ff: FastForward | null, hidden: HidesPath | null, undo: Undo | null): Promise<string> {
+    const op = Request.op(req);
     switch (op) {
       case "add": case "restore":
         return `git ${op}${Request.bool(req, "staged") ? " --staged" : ""} ${shownArguments(Request.pathsOf(a))}${await this.#acts(req, a, hidden, undo)}`;
       case "commit": return `git commit "${clean(P.strip(req["message"] as string), MESSAGE_SHOWN)}"${await this.#acts(req, a, hidden, undo)}`;
-      case "fetch": case "pull": case "push": {
-        this.#refuseOffline(op);
-        const remote = Request.remote(req), ref = typeof req["ref"] === "string" ? " " + req["ref"] : "";
-        return `git ${op} ${remote}${ref} → ${await this.remoteUrl(remote, op === "push", this.timeout(req))}`;
-      }
-      case "clone":
-        this.#refuseOffline(op);
-        return `git clone ${a.at(-2)} into ${a.at(-1)}`;
       case "switch": {
-        const b = a.at(-1)!, ff = Request.bool(req, "update") ? await this.#switcher(this.#runs(), hidden).fastForward(b) : null;
+        const b = a.at(-1)!;
         return `git switch ${Request.bool(req, "create") ? "-c " : ""}${b}${ff === null ? "" : ff.moves ? ` (fast-forward to ${ff.upstream}: ${ff.counted})` : ` (already at ${ff.upstream})`}`;
       }
       case "pr": {
@@ -488,7 +569,7 @@ export class GitOperations {
    */
   async #repository(remote: string, t: number): Promise<{ forge: Forge; repo: ForgeRepo }> {
     const url = await this.#urlOf(remote, true, t), raw = isHttps(url) ? await this.remoteUrl(remote, true, t) : url;
-    try { return this.#o.forges.find(raw); }
+    try { return find(this.#o.forges, parseRemote(raw)); }
     catch (e) { if (e instanceof RangeError) return no(`remote "${remote}" is ${withoutUserInfo(raw)}; ${e.message}`); throw e; }
   }
   /** Spec 200: checks a prList or prView request and finds its repository. No token is needed: without one the read goes without it. */
@@ -546,7 +627,7 @@ export class GitOperations {
     catch { return null; }
     const permissions = op === "push" ? "Contents: read and write" : "Contents: read", to = `git ${op} to ${keyText(t)}`;
     // Spec 173: a host with another product's adapter says what that product's token needs.
-    const forge = this.#o.forges.forHost(t.host), other = forge?.kind === "github" ? null : forge, chosen = best(this.#tokens, t);
+    const forge = this.#o.forges.get(t.host), other = forge?.kind === "github" ? undefined : forge, chosen = best(this.#tokens, t);
     if (chosen === null) {
       const secret = suggestedSecret(t.host);
       return {

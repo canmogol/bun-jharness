@@ -60,7 +60,7 @@ export class GitServer {
       (q, a) => { s.#cgi(q, a).catch(() => a.destroy()); });
     await new Promise<void>(done => { s.#server.listen({ host: "127.0.0.1", port: 0 }, done); });
     s.proxy = await TestProxy.open(await boxOf(s.ws), net, s.bus);
-    s.proxy.hosts.add(s.hostKey);
+    s.proxy.allow(s.hostKey);
     s.sandbox = s.proxy.sandbox;
     return s;
   }

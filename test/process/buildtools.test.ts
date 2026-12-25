@@ -264,7 +264,7 @@ tasks.named('assemble') { dependsOn 'work' }
   /** The registry that the project's .npmrc names; over https with a certificate that .npmrc gives. */
   async function registry(ca: string | null = null): Promise<Registry> {
     const r = await Registry.open(temp(), ws + "/ran-script", ca);
-    net.hosts.add("127.0.0.1:" + r.port);
+    net.allow("127.0.0.1:" + r.port);
     put(".npmrc", `registry=${ca === null ? "http" : "https"}://127.0.0.1:${r.port}/\n${ca === null ? "" : `cafile=${ca}\n`}`);
     put("package.json", { name: "t", version: "1.0.0" });
     return r;

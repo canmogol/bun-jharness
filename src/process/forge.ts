@@ -1,47 +1,7 @@
-// What git operations need of the git hosts' adapters, which src/net holds (specs 172, 173, 200): which one serves a remote, what its
-// product calls things, and how git sends it a token. An adapter there has all of a Forge's fields.
+// What git operations say about the git hosts' adapters (src/net/forges.ts; specs 134, 172, 173).
 import { keysFor, type Target } from "../config/gitcredentials.ts";
+import { fullName, type Forge, type ForgeRepo } from "../net/forge.ts";
 
-export interface Forge {
-  /** As git.hosts names it. */
-  readonly kind: string;
-  /** For messages: GitHub, GitLab. */
-  readonly product: string;
-  /** What the product calls it, and how it writes a number. */
-  readonly noun: "pull request" | "merge request";
-  readonly mark: "#" | "!";
-  /** The hosts it serves without a git.hosts entry. */
-  readonly hosts: readonly string[];
-  /** Why a draft can't be opened and what to do instead; null when it can. */
-  readonly noDrafts: string | null;
-  /** The token's permissions, short, for a refused token. */
-  readonly permissions: string;
-  /** One sentence on what the token needs, for the message that says how to map one. */
-  readonly tokenNeeds: string;
-  /** The Authorization value that git sends with this host's token over https. */
-  gitAuthorization(token: string): string;
-}
-/** A repository on a git host, as an adapter found it in a remote's URL. */
-export interface ForgeRepo {
-  /** In lower case, with a port when its web server isn't on 443; the token and git.hosts are keyed by it. */
-  readonly host: string;
-  /** OWNER, REPO; for GitLab GROUP, SUBGROUP..., PROJECT; for Bitbucket Data Center PROJECT, REPO without scm. */
-  readonly path: readonly string[];
-}
-export interface Forges {
-  forHost(host: string): Forge | null;
-  /** A remote's adapter and repository; a RangeError says what is wrong with the URL, or which remotes work. */
-  find(url: string): { readonly forge: Forge; readonly repo: ForgeRepo };
-}
-
-export const fullName = (r: ForgeRepo): string => r.path.join("/");
-/** Everything before the repository's name: a GitLab group and its subgroups. */
-export const namespace = (r: ForgeRepo): string => r.path.slice(0, -1).join("/");
-/**
- * What git.credentials matches: HOST/OWNER/REPO for a two-part path, and HOST/GROUP (then HOST) for a longer one, so that a subgroup's
- * project never takes a sibling's token.
- */
-export const target = ({ host, path }: ForgeRepo): Target => ({ host, owner: path[0]!, repo: path.length === 2 ? path[1]! : null });
 /** The repository as a question names it: with its host unless the host is built in. */
 export const shownRepo = (forge: Forge, repo: ForgeRepo): string => forge.hosts.includes(repo.host) ? fullName(repo) : `${repo.host}/${fullName(repo)}`;
 

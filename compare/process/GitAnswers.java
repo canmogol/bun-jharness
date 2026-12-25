@@ -137,9 +137,7 @@ public final class GitAnswers {
         String s = q.get("text").asText();
         return List.of(
                 GitOutputFilter.quote(Base64.getDecoder().decode(q.get("bytes").asText())), GitOutputFilter.sides(s), GitOutputFilter.colon(s), GitOutputFilter.mentions(s, GitAnswers::hidden),
-                GitWorkFiles.clean(s, q.get("max").asInt()), GitWorkFiles.names(List.of(s, "x")), String.valueOf(GitOperations.unmapped(s)), GitOperations.AUTH_FAILED.matcher(s).find(),
-                tried(() -> GitOperations.riskyRepoKeys(new ProcessResult(q.get("exit").asInt(), s, false, s, false, false, 1))),
-                tried(() -> GitOperations.filterOverrides(GitOperations.repoFilters(new ProcessResult(q.get("exit").asInt(), s, false, s, false, false, 1)))));
+                GitWorkFiles.clean(s, q.get("max").asInt()), GitWorkFiles.names(List.of(s, "x")), String.valueOf(GitOperations.unmapped(s)), GitOperations.AUTH_FAILED.matcher(s).find());
     }
 
     public static void main(String[] args) throws Exception {

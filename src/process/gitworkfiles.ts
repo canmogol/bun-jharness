@@ -56,6 +56,8 @@ export interface RestoreLimits {
 }
 
 const RAW = /^:[0-7]{6} [0-7]{6} [0-9a-f]+ [0-9a-f]+ [A-Z][0-9]*$/;
+/** The most repositories inside this one that an add leaves to be looked at one by one. */
+const MAX_NESTED = 500;
 /** The folders on the way to a path: a and a/b for a/b/c. */
 function parents(path: string): string[] {
   const out: string[] = [];
@@ -78,7 +80,10 @@ export class GitWorkFiles {
   readonly #git: Git;
   readonly #hidden: HidesPath;
   readonly #root: string;
-  constructor(git: Git, hidden: HidesPath, root: string) {
+  readonly #nested: () => Promise<readonly (string | null)[]>;
+  /** @param nested the repositories inside this one, from the top of it (GitRuns.nested) */
+  constructor(git: Git, hidden: HidesPath, root: string, nested: () => Promise<readonly (string | null)[]> = async () => []) {
+    this.#nested = nested;
     this.#git = git;
     this.#hidden = hidden;
     this.#root = root;
@@ -93,10 +98,12 @@ export class GitWorkFiles {
    * hold a line break and look like another line.
    */
   async toAdd(paths: readonly string[]): Promise<Add> {
-    let dry = await this.#git.run(true, ["add", "--dry-run", "--", ...paths]), exit = dry.exitCode, unread = false, said = dry.stderr;
+    const inside = await this.#nestedAt(paths), ask = inside.length === 0 ? (...o: string[]) => this.#git.run(true, ["add", "--dry-run", ...o, "--", ...paths])
+      : (...o: string[]) => this.#dryRunWithout(inside, paths, o);
+    let dry = await ask(), exit = dry.exitCode, unread = false, said = dry.stderr;
     if (exit > 1 && !dry.timedOut) {
       // One file git can't read ends it. If only hidden ones are to blame, the others can still be staged.
-      const rest = await this.#git.run(true, ["add", "--dry-run", "--ignore-errors", "--", ...paths]);
+      const rest = await ask("--ignore-errors");
       if (rest.exitCode <= 1 && !rest.timedOut && rest.stderr.length < FULL_OUTPUT_CHARS
         && !(await this.#withoutHidden(rest.stderr)).split(/\r\n|\r|\n/).some(l => /^(error|fatal): [^\n\r\x85\u2028\u2029]*$/.test(l)
           || l.includes(NOT_SHOWN)))
@@ -106,12 +113,33 @@ export class GitWorkFiles {
     }
     if (exit > 1 || dry.timedOut) return { refused: refusedWith(exit, await this.#withoutHidden(said) + "Nothing was staged.\n", dry) };
     if (dry.stdoutCut) throw tooMany("git add");
-    const gone = new Set<string>(), tracked = await this.#tracked(paths, gone);
+    const gone = new Set<string>(), tracked = await this.#tracked(paths, gone), nested = new Set(inside);
     const names = tracked.concat(await this.#list("git add", ["ls-files", "-z", "-o", "--exclude-standard", "--", ...paths]));
     const top = await this.#prefix();
     const staged = await inSlices(this.#dryRunHas(names, top, "\n" + dry.stdout.toString("latin1"), unread));
+    // One that has another commit now is staged as that commit; the dry run wasn't asked about it.
+    if (nested.size > 0) for (const n of tracked) if (nested.has(n.toString()) && !staged.includes(n)) staged.push(n);
     const files = await inSlices(this.#select(staged.concat(await this.#hiddenInTheIndexAt(paths))));
     return { refused: null, files: { ...files, gone: files.files.filter(f => gone.has(f)) }, exitCode: exit, warnings: await this.#withoutHidden(dry.stderr) };
+  }
+  /** The repositories inside this one that are at or below the paths: git add --dry-run would run git status in each, with that one's own filters (GitRuns.nested). */
+  async #nestedAt(paths: readonly string[]): Promise<string[]> {
+    const all = await this.#nested(), found: string[] = [];
+    if (all.length === 0) return [];
+    const top = Buffer.from(await this.#prefix(), "latin1").toString();
+    for (const n of all) {
+      if (n === null) throw new Unlisted("this repository has another inside it whose name isn't valid UTF-8, which git add would run programs of, so nothing was changed; ask the user");
+      const name = n.slice(top.length);
+      if (n.startsWith(top) && paths.some(p => p === "" || p === "." || P.startsWith(name, p))) found.push(name);
+    }
+    if (found.length > MAX_NESTED) throw tooMany("git add");
+    return found;
+  }
+  async #dryRunWithout(inside: readonly string[], paths: readonly string[], options: readonly string[]): ReturnType<Git["run"]> {
+    const others = paths.filter(p => !inside.includes(p));
+    if (others.length === 0) return { exitCode: 0, stdout: Buffer.alloc(0), stdoutCut: false, stderr: "", timedOut: false, durationMs: 0 };
+    const r = await this.#git.run(false, ["add", "--dry-run", ...options, "--", ...others.map(p => ":(literal)" + p), ...inside.map(p => ":(exclude,literal)" + p)]);
+    return { ...r, stderr: r.stderr.replaceAll(":(literal)", "") };
   }
   /** The names that the dry run has a line `add 'NAME'` or `remove 'NAME'` for. It only ever leaves a file out. */
   *#dryRunHas(names: readonly Buffer[], top: string, out: string, unread: boolean): Generator<void, Buffer[]> {

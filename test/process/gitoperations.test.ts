@@ -4,13 +4,19 @@ import type { Event } from "../../src/events/bus.ts";
 import { unmapped, unmappedGithubTarget, suggestedSecret } from "../../src/process/forge.ts";
 import { kind, network, operations, pullRead, withoutUserInfo, type GitOperations } from "../../src/process/gitoperations.ts";
 import { HARDENING, TITLE_MAX } from "../../src/process/gitrequest.ts";
-import { filterOverrides, repoKeys } from "../../src/process/gitruns.ts";
+import { filterOverrides, settings } from "../../src/process/gitconfig.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { ProxyRoute } from "../../src/process/policy.ts";
 import type { ProcessResult } from "../../src/process/runner.ts";
 import { PathError } from "../../src/security/workspace.ts";
 import { parseKey, targetOf, text } from "../../src/config/gitcredentials.ts";
-import { BITBUCKET, DATA_CENTER, forges, GITEA, GITHUB, GITLAB } from "../support/forges.ts";
+import { BITBUCKET_CLOUD as BITBUCKET } from "../../src/net/bitbucketcloud.ts";
+import { BITBUCKET_DATA_CENTER as DATA_CENTER } from "../../src/net/bitbucketdatacenter.ts";
+import type { HostKind } from "../../src/config/gitsettings.ts";
+import { forges } from "../../src/net/forges.ts";
+import { GITEA } from "../../src/net/gitea.ts";
+import { GITHUB } from "../../src/net/github.ts";
+import { GITLAB } from "../../src/net/gitlab.ts";
 import { argvs, boxOf, commitFile, gitIn, ok, refusal, repository, sh, tryGit, type Setup } from "../support/git.ts";
 import { cleanUp, file, temp } from "../support/help.ts";
 import { failure } from "../support/sandbox.ts";
@@ -217,13 +223,16 @@ describe("CommandExecutionTest", () => {
   });
 
   test("repoFiltersAreFoundByScope", () => {
-    const keys = repoKeys(result(0, "local\tfilter.evil.clean\nworktree\tfilter.a.b.smudge\nglobal\tfilter.lfs.clean\ncommand\tfilter.x.clean\n"));
-    expect(keys).toEqual(["filter.evil.clean", "filter.a.b.smudge"]);
-    expect(repoKeys(result(1, ""))).toEqual([]);
-    expect(() => repoKeys(result(128, "broken"))).toThrow("git config failed (exit 128): broken");
+    const read = (stdout: string, exitCode = 0, stderr = "", stdoutCut = false) => settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
+    const all = read("local\0filter.evil.clean\nx\ny\0worktree\0filter.a.b.smudge\nz\0global\0filter.lfs.clean\nl\0command\0filter.x.clean\n\0local\0filter.x\0");
+    expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"], ["filter.x", null, "true"]]);
+    expect(read("")).toEqual([]);
+    expect(() => read("", 128, "broken\n")).toThrow("git config failed (exit 128): broken");
     const off = (d: string): string[] => ["clean=", "smudge=", "process=", "required=false"].flatMap(k => ["-c", `filter.${d}.${k}`]);
-    expect(filterOverrides(keys)).toEqual([...off("a.b"), ...off("evil")]);
-    expect(filterOverrides(["filter.x"])).toEqual([]);
+    expect(filterOverrides(all)).toEqual([...off("a.b"), ...off("evil")]);
+    // One that was cut could go on with anything.
+    for (const cut of ["local\0a.b", "local\0a.b\nc\0local", "local\0a.b\nc\0local\0"]) expect(() => read(cut), cut).toThrow("over 1 MB");
+    expect(() => read("local\0a.b\nc\0", 0, "", true)).toThrow("over 1 MB");
   });
 
   test("signingAndSignatureChecksDoNotRunTheRepoGpgProgram", async () => {
@@ -267,7 +276,7 @@ describe("CommandExecutionTest", () => {
   });
 });
 
-const HOSTS = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea", "bitbucket.acme.corp": "bitbucket-datacenter",
+const HOSTS: Record<string, HostKind> = { "git.acme.corp": "gitlab", "ghe.acme.corp": "github", "code.acme.corp": "gitea", "bitbucket.acme.corp": "bitbucket-datacenter",
   "bb.acme.corp": "bitbucket-datacenter" };
 const PR = { op: "pr", title: "Move the docs", base: "main" }, DRAFT = { ...PR, draft: true };
 /** A branch `work` with a remote. */
@@ -277,8 +286,8 @@ function onWork(url: string): void {
   sh(ws, "remote", "add", "origin", url);
 }
 const remote = (url: string): string => sh(ws, "remote", "set-url", "origin", url);
-const withTokens = (tokens: Record<string, string>, hosts: Record<string, string> = HOSTS, more: Setup = {}): Promise<GitOperations> =>
-  gitIn(ws, { tokens, forges: forges(hosts), ...more });
+const withTokens = (tokens: Record<string, string>, hosts: Record<string, HostKind> = HOSTS, more: Setup = {}): Promise<GitOperations> =>
+  gitIn(ws, { tokens, forges: forges(new Map(Object.entries(hosts))), ...more });
 const refusedPull = async (g: GitOperations, req = PR): Promise<string> => {
   const e = await failure(() => g.pullRequest(req));
   expect(e).toBeInstanceOf(OperationException);

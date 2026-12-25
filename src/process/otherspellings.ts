@@ -47,16 +47,24 @@ export interface Lost {
   /** Whether the entry is in a .jharness; else it has uncommitted changes. */
   readonly project: boolean;
 }
-/** An index entry that would lose something, and the other spellings that may take its place. */
-interface AtRisk { readonly name: Name; readonly project: boolean; readonly taken: { readonly place: string; readonly by: string }[] }
+/** An index entry that would lose something. */
+interface AtRisk { readonly name: Name; readonly project: boolean }
+/** The spellings of one place that added names have, each with the number it came as. */
+type Taken = Map<string, number>;
 
 export class OtherSpellings {
   readonly #names = new Hashes();
   readonly #folders = new Hashes();
   #before: readonly (string | null)[] = [];
   readonly #atRisk = new Map<string, AtRisk>();
-  /** The entries at risk by the key of each of their folders and of themselves. */
-  readonly #byKey = new Map<string, AtRisk[]>();
+  /**
+   * The keys of the entries at risk and of their folders, true for an entry's own; and what added files take the place of, and folders of added files. By key, as many entries can
+   * lie in one folder that many added names spell.
+   */
+  readonly #places = new Map<string, boolean>();
+  readonly #byFile = new Map<string, Taken>();
+  readonly #byFolder = new Map<string, Taken>();
+  #arrived = 0;
   /** Whether an entry may meet an added name; the changed ones aren't asked for without one. */
   meets = false;
   tooMany = false;
@@ -109,13 +117,11 @@ export class OtherSpellings {
       this.tooMany = true;
       return;
     }
-    const r: AtRisk = { name, project, taken: [] };
-    this.#atRisk.set(name.shown, r);
+    this.#atRisk.set(name.shown, { name, project });
     let key = "";
-    for (const k of name.keys) {
+    for (const [i, k] of name.keys.entries()) {
       key += "/" + k;
-      const there = this.#byKey.get(key);
-      if (there) there.push(r); else this.#byKey.set(key, [r]);
+      if (i === name.keys.length - 1) this.#places.set(key, true); else if (!this.#places.has(key)) this.#places.set(key, false);
     }
   }
 
@@ -126,14 +132,28 @@ export class OtherSpellings {
     let key = "";
     for (let i = 1; i <= size; i++) {
       key += "/" + n.keys[i - 1];
-      for (const r of this.#byKey.get(key) ?? []) {
-        // The added file at the entry or a folder above it, or the entry where the added file needs a folder.
-        if (i !== size && i !== r.name.keys.length) continue;
-        const place = first(r.name.shown, i), by = first(n.shown, i);
-        // In the same spelling git itself refuses, and one pair of places is looked at once.
-        if (place !== by && !r.taken.some(t => t.place === place && t.by === by)) r.taken.push({ place, by });
+      const entry = this.#places.get(key);
+      if (entry === undefined) return; // nothing at risk in there
+      // The added file at the entry or a folder above it, or the entry where the added file needs a folder.
+      if (i < size && !entry) continue;
+      const all = i === size ? this.#byFile : this.#byFolder, by = first(n.shown, i), taken = all.get(key) ?? new Map<string, number>();
+      if (!taken.has(by)) all.set(key, taken.set(by, this.#arrived++));
+    }
+  }
+  /** What takes the place of an entry or of a folder above it, in the order it came. */
+  *#takes({ name }: AtRisk): Generator<void, { place: string; by: string }[]> {
+    const found: { place: string; by: string; at: number }[] = [];
+    let key = "";
+    for (const [i, k] of name.keys.entries()) {
+      key += "/" + k;
+      const place = first(name.shown, i + 1);
+      for (const all of [this.#byFile, ...i === name.keys.length - 1 ? [this.#byFolder] : []]) for (const [by, at] of all.get(key) ?? []) {
+        yield;
+        // In the same spelling git itself refuses.
+        if (by !== place) found.push({ place, by, at });
       }
     }
+    return found.sort((a, b) => a.at - b.at);
   }
 
   /**
@@ -141,19 +161,28 @@ export class OtherSpellings {
    * Null for none.
    */
   *lost(top: string, same: (a: string, b: string) => boolean = samePlace): Generator<void, Lost | null> {
+    const known = new Map<string, boolean>();
     for (const project of [true, false]) for (const r of this.#atRisk.values()) {
       yield;
-      if (r.project !== project || r.taken.length === 0 || !stands(top, r.name.shown)) continue;
-      const t = r.taken.find(({ place, by }) => {
-        try { return same(P.resolve(top, place), P.resolve(top, by)); }
-        catch (e) { if (e instanceof P.InvalidPath) return true; throw e; }
-      });
-      if (t) return { entry: r.name.shown, ...t, project };
+      if (r.project !== project) continue;
+      const taken = yield* this.#takes(r);
+      if (taken.length === 0 || !stands(top, r.name.shown)) continue;
+      for (const { place, by } of taken) {
+        yield;
+        // One pair of places is looked at once.
+        const pair = place + "\0" + by, one = known.get(pair) ?? isSame(same, top, place, by);
+        known.set(pair, one);
+        if (one) return { entry: r.name.shown, place, by, project };
+      }
     }
     return null;
   }
 }
 const first = (path: string, parts: number): string => path.split("/").slice(0, parts).join("/");
+function isSame(same: (a: string, b: string) => boolean, top: string, place: string, by: string): boolean {
+  try { return same(P.resolve(top, place), P.resolve(top, by)); }
+  catch (e) { if (e instanceof P.InvalidPath) return true; throw e; }
+}
 const look = (p: string): BigIntStats => lstatSync(p, { bigint: true });
 
 /** Whether something is at the path, through real folders only: a file in a folder's place holds nothing of it. */

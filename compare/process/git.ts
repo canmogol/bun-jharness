@@ -9,7 +9,6 @@ import { atOnce } from "../../src/events/slices.ts";
 import { unmapped } from "../../src/process/forge.ts";
 import { colon, GitOutputFilter, mentions, quote, sides, type Git } from "../../src/process/gitoutputfilter.ts";
 import { AUTH_FAILED, kind, withoutUserInfo } from "../../src/process/gitoperations.ts";
-import { filterOverrides, repoKeys } from "../../src/process/gitruns.ts";
 import { clean, names } from "../../src/process/gitworkfiles.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import type { ProcessResult, Separate } from "../../src/process/runner.ts";
@@ -214,11 +213,10 @@ for (let i = 0; i < 8000 * k; i++) {
     "opening a pull request on a/b needs a GitHub token, and none is mapped for github.com/a/b. ",
       "opening a merge request on x needs a Bitbucket Cloud token, and none is mapped for h:1/x. y"], 6),
       bytes = Buffer.from(times(g.below(9), () => g.of([0x61, 0x20, 7, 13, 0x22, 0x5c, 0xc3, 0xa9, 0xff, 0x7f, 0x2f])));
-  const q = { kind: "words", text: s, bytes: bytes.toString("base64"), max: g.of([5, 100, 200]), exit: g.of([0, 0, 0, 1, 128]) },
-    r = { exitCode: q.exit, full: s, output: s }, u = unmapped(s);
+  const q = { kind: "words", text: s, bytes: bytes.toString("base64"), max: g.of([5, 100, 200]) },
+    u = unmapped(s);
   ask(q, [quote(bytes), sides(s), colon(s), atOnce(mentions(s, hidden)), clean(s, q.max), names([s, "x"]), u === null ? "null"
-    : `Unmapped[noun=${u.noun}, product=${u.product}, target=${u.target}]`, AUTH_FAILED.test(s),
-    tried(() => repoKeys(r).filter(x => !x.startsWith("filter."))), tried(() => filterOverrides(repoKeys(r)))]);
+    : `Unmapped[noun=${u.noun}, product=${u.product}, target=${u.target}]`, AUTH_FAILED.test(s)]);
 }
 
 const lines = (all: readonly unknown[]): string => all.map(a => JSON.stringify(a)).join("\n") + "\n";

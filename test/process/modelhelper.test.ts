@@ -306,6 +306,15 @@ os._exit(137)`);
     await until("the process to be stopped", () => fakes.every(f => !f.alive));
     expect(h.ready).toBeFalse();
   });
+  // The review was given up with Esc, so the helper isn't restarted and answers it during the next one.
+  test("the answer to a cancelled review isn't taken for the next one's", async () => {
+    const h = started([{ answerMs: 200 }]), stop = new AbortController(), first = Cancel.by(stop.signal, () => fails(h));
+    await until("the request to arrive", () => fakes[0]?.receivedAt.length === 1);
+    stop.abort();
+    expect(await first).toBe("interrupted");
+    expect((await ask(h)).id).toBe(2);
+    expect([fakes.length, fakes[0]!.answered.map(r => r.id)]).toEqual([1, [1, 2]]);
+  });
   test("a cancelled review ends at once, waiting or being answered", async () => {
     const h = started([{ loadMs: 300 }]);
     for (const ms of [50, 600]) {

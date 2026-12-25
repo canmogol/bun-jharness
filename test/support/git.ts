@@ -2,6 +2,7 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { EventBus, type Event } from "../../src/events/bus.ts";
 import * as Environment from "../../src/events/environment.ts";
 import type { Fields } from "../../src/events/json.ts";
+import { forges } from "../../src/net/forges.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable, resolve } from "../../src/process/executables.ts";
 import { GitOperations, type GitOptions } from "../../src/process/gitoperations.ts";
@@ -9,7 +10,6 @@ import { sessionPolicy } from "../../src/process/policy.ts";
 import { ProcessRunner, type ProcessResult } from "../../src/process/runner.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { Workspace } from "../../src/security/workspace.ts";
-import { forges } from "./forges.ts";
 import { dir, file, temp } from "./help.ts";
 import { failure, main, sandbox } from "./sandbox.ts";
 

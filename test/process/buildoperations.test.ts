@@ -142,6 +142,23 @@ describe("BuildOperationsTest", () => {
     expect([property("a\\=b=c\n! x=1\ne", "e"), property("! x=1", "! x")]).toEqual(["", null]);
   });
 
+  test("a wrapper's properties are few, and reading them holds up nothing", () => {
+    program("gradlew");
+    const at = root + "/gradle/wrapper/gradle-wrapper.properties", sum = `distributionSha256Sum=${"ab".repeat(32)}\n`;
+    file(at, "a\\\n".repeat(20_000) + "\n" + sum);
+    const t0 = performance.now();
+    expect(pathOf("gradle")).toBe(root + "/gradlew");
+    expect(performance.now() - t0).toBeLessThan(50);
+    file(at, "#" + "x".repeat(64 << 10) + "\n" + sum);
+    expect(() => pathOf("gradle")).toThrow("doesn't pin distributionSha256Sum");
+  });
+  test("a reload whose check fails changes nothing", () => {
+    const before = ops.list();
+    expect(() => ops.useTools(definitions(), () => { throw new Error("check failed"); })).toThrow("check failed");
+    expect(ops.list()).toBe(before);
+    expect(pathOf("maven")).toBe(PATHS.maven);
+  });
+
   test("cachesAreTheToolsOwnFoldersOnly", () => {
     const caches = (tool: string): string[] => ops.caches(ops.definition(tool)), g = caches("gradle");
     expect([caches("maven"), caches("npm")]).toEqual([[home + "/.m2/repository", home + "/.m2/wrapper"], [home + "/.npm"]]);

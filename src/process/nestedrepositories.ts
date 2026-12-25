@@ -5,6 +5,7 @@
 import { opendirSync } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
+import { STEP } from "../events/slices.ts";
 import { Name } from "./otherspellings.ts";
 
 /** The most recorded repositories that are compared. */
@@ -44,13 +45,14 @@ export class NestedRepositories {
   }
 
   /** Takes a path that the commit adds, or makes something else of. */
-  added(path: Uint8Array): void {
+  *added(path: Uint8Array): Generator<void, void> {
     if (this.replaced !== null) return;
     this.#tree ??= this.#folders();
     // As Name.meets for each recorded one, but only those that may meet are looked at.
     const { keys } = new Name(path), open: [Folder, number][] = [[this.#tree, 0]];
-    let first = Infinity;
+    let first = Infinity, steps = 0;
     for (let at = open.pop(); at; at = open.pop()) {
+      if (++steps % STEP === 0) yield;
       const [f, i] = at;
       first = Math.min(first, f.here, i === keys.length ? f.within : Infinity);
       if (i === keys.length) continue;
@@ -92,16 +94,18 @@ function mayHoldFiles(top: string, n: Name): boolean {
 
 /** Splits a `-z` listing that arrives in pieces. */
 export class Tokens {
-  readonly #each: (name: Buffer) => void;
+  readonly #each: (name: Buffer) => Generator<void, void> | void;
   #open: Buffer = Buffer.alloc(0);
   #tooLong = false;
-  constructor(each: (name: Buffer) => void) { this.#each = each; }
+  constructor(each: (name: Buffer) => Generator<void, void> | void) { this.#each = each; }
 
-  accept(piece: Buffer): void {
+  *accept(piece: Buffer): Generator<void, void> {
     if (this.#tooLong) return;
     let start = 0;
     for (let end = piece.indexOf(0); end >= 0; end = piece.indexOf(0, start)) {
-      this.#each(this.#open.length === 0 ? piece.subarray(start, end) : Buffer.concat([this.#open, piece.subarray(start, end)]));
+      const more = this.#each(this.#open.length === 0 ? piece.subarray(start, end) : Buffer.concat([this.#open, piece.subarray(start, end)]));
+      if (more) yield* more;
+      yield;
       this.#open = Buffer.alloc(0);
       start = end + 1;
     }

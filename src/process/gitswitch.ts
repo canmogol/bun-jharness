@@ -14,6 +14,13 @@ import { OperationException } from "./operationexception.ts";
 import { MAX_AT_RISK, OtherSpellings, type Lost } from "./otherspellings.ts";
 import type { ProcessResult } from "./runner.ts";
 
+/**
+ * A merge that only moves the branch on. branch.NAME.mergeOptions gives options too, of which the last counts: a stash put back after the merge would merge files, with a program
+ * that the repository names, and a squash would leave the branch where it is.
+ */
+export const FAST_FORWARD: readonly string[] = ["merge", "--ff-only", KEEP_IGNORED, "--no-autostash", "--no-squash", "--commit", "--no-stat",
+  "--no-verify-signatures", "--no-edit"];
+
 /** Whether two paths are one file or folder on this disk. */
 export type SamePlace = (a: string, b: string) => boolean;
 
@@ -43,7 +50,9 @@ function* projectFile(names: string): Generator<void, string | null> {
  */
 export async function changedProjectFile(g: GitRuns, between: readonly string[]): Promise<string | null> {
   // Patterns, so without --literal-pathspecs; they are fixed, and nothing of the request is among the paths.
-  const r = answered(await g.run([...HARDENING_MAGIC, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv", ...between,
+  // Filters are off, and git doesn't look into the folders of other repositories, whose own configuration names programs too.
+  const r = answered(await g.run([...HARDENING_MAGIC, ...await g.filtersOff(g.checkTime), "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+    ...between.length === 0 ? ["--ignore-submodules=dirty"] : [], ...between,
     "--",
     ...PROJECT_CANDIDATES], g.checkTime));
   const f = await inSlices(projectFile(r.full));
@@ -218,7 +227,21 @@ export class GitSwitch {
     }
     const no = target === null ? null : await this.#refusal(target, "switching to " + branch, "switch");
     if (no !== null) throw new OperationException(no + await this.#updateHint(branch));
-    return g.local(["switch", KEEP_IGNORED, ...from === null ? ["--no-guess", branch] : ["-c", branch, "--track", from]], timeoutMs);
+    return this.#go(from === null ? ["--no-guess", branch] : ["-c", branch, "--track", from], branch, target, from !== null, timeoutMs);
+  }
+  /** Makes a branch at the current commit and switches to it. */
+  create(branch: string, timeoutMs: number): Promise<ProcessResult> { return this.#go(["-c", branch], branch, null, true, timeoutMs); }
+  /**
+   * git switch, which ends by listing the changed files. With a repository nested in this one that would run its programs, so git then says nothing and the list is made here,
+   * without looking into it.
+   */
+  async #go(args: readonly string[], branch: string, target: string | null, made: boolean, timeoutMs: number): Promise<ProcessResult> {
+    const g = this.#g, command = ["switch", KEEP_IGNORED];
+    if ((await g.nested(target)).length === 0) return g.local([...command, ...args], timeoutMs);
+    const r = await g.local([...command, "--quiet", ...args], timeoutMs);
+    if (r.exitCode !== 0) return r;
+    const changed = await g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--"], g.checkTime);
+    return prefixed(r, `${changed.exitCode === 0 ? changed.output : ""}Switched to ${made ? "a new branch" : "branch"} '${branch}'\n`);
   }
   async #updateHint(branch: string): Promise<string> {
     try {
@@ -241,14 +264,14 @@ export class GitSwitch {
     await this.refuseConfigChange(to, `switching to ${branch} at ${upstream}`, "switch");
     const moved = `Fast-forwarded ${branch} from ${short(from)} to ${short(to)} (${ff.counted}, ${upstream}).\n`;
     if (local === await g.headRef()) {
-      const m = await g.local(["merge", "--ff-only", KEEP_IGNORED, "--no-stat", "--no-verify-signatures", "--no-edit", to], timeoutMs);
+      const m = await g.local([...FAST_FORWARD, to], timeoutMs);
       return m.exitCode === 0 ? prefixed(m, moved) : m;
     }
     if (answered(await g.asked("worktree", "list", "--porcelain")).full.split("\n").includes("branch " + local))
       throw new OperationException(branch + " is checked out in another worktree; \"update\" won't move it there. Ask the user");
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
     if (u.exitCode !== 0) throw new OperationException(`${branch} changed while it was being fast-forwarded; nothing was switched (${P.strip(u.output)})`);
-    const s = await g.local(["switch", KEEP_IGNORED, "--no-guess", branch], timeoutMs);
+    const s = await this.#go(["--no-guess", branch], branch, to, false, timeoutMs);
     if (s.exitCode === 0) return prefixed(s, moved);
     const back = await g.asked("update-ref", "-m", "jharness: switch --update failed", local, from, to);
     const note = back.exitCode === 0 ? `\n${branch} was left at ${short(from)}; nothing was switched.`

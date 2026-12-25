@@ -198,6 +198,28 @@ describe("BackgroundProcessesTest", () => {
     ops.useProcessLimits(0, 10_000);
     expect(() => ops.checkRoom()).toThrow("background processes are off");
   });
+  // What a run holds is refused to a tool's reads for as long as it lasts, and one that never started holds nothing.
+  test("a process that couldn't start holds nothing", async () => {
+    const busy = createServer();
+    await new Promise<void>(done => { busy.listen({ host: "127.0.0.1", port }, done); });
+    try {
+      const o = await holding(holder(30, { proxy: "env", operations: { run: { args: ["30"], serves: port } } }));
+      expect(await refusal(() => o.startBackground("holder", { op: "run" }, "main"))).toContain("in use");
+      expect(o.runningWrites()).toEqual([]);
+    } finally { busy.close(); }
+  });
+  test("one that starts while the session ends is stopped", async () => {
+    const o = await holding(holder(30));
+    o.afterPrepare = () => { setTimeout(() => { void o.close(); }, 0); };
+    const late = await o.startBackground("holder", { op: "run" }, "main").then(() => "started", (e: Error) => e.message);
+    await o.close();
+    expect(["started", "the session is ending"]).toContain(late);
+    expect(o.started().map(x => x.process.alive)).toEqual(late === "started" ? [false] : []);
+  });
+  test("a text that comes in two pieces is found", async () => {
+    const o = await make({ tools: definitions(defined({ executable: "python3", proxy: "env", operations: { run: { args: ["-I", "-c", "import time\nprint('rea', end='', flush=True); time.sleep(0.5); print('dy', flush=True); time.sleep(30)"] } } }, "slow")), onPath: found({ slow: PYTHON }) });
+    expect(JSON.parse(await o.startBackground("slow", { op: "run" }, "main", "ready"))).toMatchObject({ matched: true, status: "running" });
+  });
   test("starting ones count towards the limit, and none outlives the session", async () => {
     const all = await Promise.allSettled([1, 2, 3, 4].map(() => start("serve")));
     expect(all.filter(x => x.status === "fulfilled").length).toBe(2);

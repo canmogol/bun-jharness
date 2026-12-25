@@ -58,12 +58,14 @@ const WHITE = "[\\t-\\r\\x1c-\\x20\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\
 const BLANK = new RegExp(`^${WHITE}*$`), LEADING = new RegExp(`^${WHITE}+`), WHITE_ONE = new RegExp(WHITE);
 /** As String.isBlank. */
 export const isBlank = (s: string): boolean => BLANK.test(s);
+/** As String.stripLeading. */
+export const stripLeading = (s: string): string => s.replace(LEADING, "");
 /** As String.strip. */
 export function strip(s: string): string {
   let end = s.length;
   // A pattern for the end would try every run of white space in the middle too.
   while (end > 0 && WHITE_ONE.test(s[end - 1]!)) end--;
-  return s.slice(0, end).replace(LEADING, "");
+  return stripLeading(s.slice(0, end));
 }
 /** Without the slashes at its end, however many. Not by a pattern: one takes the square of the length of a run elsewhere. */
 export function withoutSlashes(s: string): string {
