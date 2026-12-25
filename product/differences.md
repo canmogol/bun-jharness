@@ -159,3 +159,4 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `/mount` list: a settings file with over 1,000 mounts | Each mount shown with where it is saved | One that only a later entry saves is shown as for the session | Each is asked of the disk |
 | `/checks`: a check's answer whose exit code is text, such as `"0"` | Read as a number | The check failed | Only an agent's helpers could make such an answer |
 | Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |
+| A file whose name holds `\`, such as `secrets\prod.key` | Named with `/` in results and rules, so a file that lies elsewhere | Named as it is; a deny rule covers it when it covers either reading, for processes too | Such files come out of archives made on Windows |

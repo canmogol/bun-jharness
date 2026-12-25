@@ -28,7 +28,9 @@ const HAS = Object.fromEntries(T.DEFAULTS.map(t =>
 let ws: string, home: string, net: TestProxy, events: Event[], ops: BuildOperations;
 /** The shipped tools with `env` and `reads` added as in the user's own file; JVMs take their home from the user database, not from HOME. */
 async function make(env: Record<string, Record<string, string>> = {}, reads: Record<string, string[]> = {}, offline = false): Promise<BuildOperations> {
-  const own: Record<string, Record<string, string>> = { maven: { MAVEN_OPTS: "-Duser.home=" + home }, gradle: { GRADLE_USER_HOME: "~/.gradle" } };
+  // rustup's cargo is only a door to the toolchains in the user's own home, which a run may read and not write.
+  const own: Record<string, Record<string, string>> = { maven: { MAVEN_OPTS: "-Duser.home=" + home }, gradle: { GRADLE_USER_HOME: "~/.gradle" },
+    cargo: { RUSTUP_HOME: Environment.get("RUSTUP_HOME") ?? userInfo().homedir + "/.rustup" } };
   const all = T.DEFAULTS.map(n => { const d = JSON.parse(T.defaultText(n));
     return defined({ ...d, env: { ...d.env, ...own[n], ...env[n] }, ...reads[n] ? { reads: reads[n] } : {} }, n); });
   return (await tools({ ws, home, sandbox: net.sandbox, events, tools: definitions(...all), onPath: here, javaHome: JAVA, offline })).ops;
