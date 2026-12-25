@@ -8,7 +8,7 @@ import { glob } from "../events/glob.ts";
 import { parseInSlices, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { Breath } from "../events/slices.ts";
-import { asBool, asInt, asText, at } from "../net/jsonfields.ts";
+import { asInt, asText, at } from "../net/jsonfields.ts";
 import { cut, grouped, WS } from "./javatext.ts";
 
 /** Lines that look like a failure: put first when output is cut. */
@@ -155,15 +155,15 @@ export class Checks {
 /** The code a check runs: one api.tool call; the name and the request are JSON literals, nothing else is put in. */
 export const code = (c: Check): string =>
   `(function () { try { return JSON.stringify({ok: true, result: JSON.parse(api.tool(${write(c.tool)}, ${c.request}))}); } catch (e) { return JSON.stringify({ok: false, error: String(e && e.message || e)}); } })()`;
-/** What the code's answer says. */
+/** What the code's answer says. It comes from the engine, where the agent's helpers ran first, so only an exit code of 0 passes. */
 export async function result(r: RunResult, ms: number): Promise<Result> {
   const error = (summary: string): Result => ({ outcome: "error", exitCode: -1, timedOut: false, durationMs: ms, summary, output: "" });
   if (r.status !== "ok" || r.value === null) return error(cut(r.error ?? r.status + (r.limit === null ? "" : ` (${r.limit})`), 300));
   let v: unknown;
   try { v = await parseInSlices(r.value); }
   catch { return error("the check's result didn't parse"); }
-  if (!asBool(at(v, "ok"))) return error(cut(asText(at(v, "error"), "it failed"), 300));
-  const res = at(v, "result"), exit = at(res, "exitCode"), exitCode = exit === undefined ? -1 : asInt(exit), timedOut = asBool(at(res, "timedOut")), took = at(res, "durationMs");
+  if (at(v, "ok") !== true) return error(cut(asText(at(v, "error"), "it failed"), 300));
+  const res = at(v, "result"), exit = at(res, "exitCode"), exitCode = typeof exit === "number" ? asInt(exit) : -1, timedOut = at(res, "timedOut") === true, took = at(res, "durationMs");
   const output = asText(at(res, "output")), passed = exitCode === 0 && !timedOut;
   return { outcome: passed ? "passed" : "failed", exitCode, timedOut, durationMs: took === undefined ? ms : asInt(took), summary: passed ? "" : summary(output), output };
 }

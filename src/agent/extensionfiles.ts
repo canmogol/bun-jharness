@@ -193,10 +193,11 @@ export function put(dir: Folder, name: string, content: string, permissions = 0o
     moved = true;
   } finally { if (!moved) try { dir.deleteFile(tmp); } catch { /* the reason thrown above says more */ } }
 }
-/** Removes a plain file or a link when it is there. */
+/** Removes a file, a link itself or an empty folder when it is there. */
 export function removeIfThere(dir: Folder, name: string): void {
-  try { dir.deleteFile(name); }
-  catch (e) { if (code(e) !== "ENOENT") throw e; }
+  const a = look(dir, name);
+  if (a?.isFolder) dir.deleteFolder(name);
+  else if (a) dir.deleteFile(name);
 }
 
 // ---- Requests of the model

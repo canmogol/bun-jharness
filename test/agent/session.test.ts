@@ -481,7 +481,7 @@ const CASES = `{"name": "no-push-main", "cases": [
 ]}
 `;
 const reply = (hook: string, cases: string): string => `Here is a hook for the rule.\n\n\`\`\`hook\n${hook}\`\`\`\n\n\`\`\`json\n${cases}\n\`\`\`\n`;
-const drafted = (r: string): FromRule.Reply & { cases: readonly FromRule.Case[] } => { const x = FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
+const drafted = (r: string): Extract<FromRule.Reply, { cases: unknown }> => { const x = FromRule.parse(r); if (!("cases" in x)) throw new Error(JSON.stringify(x)); return x; };
 describe("HookFromRuleTest", () => {
   test("rulesComeFromListItemsAndSentencesWithImperativeWords", () => {
     const agents = ["# Project rules", "", "Read the docs first. Never commit on `master`; open a pull request.", "", "- **Always** run the tests before you finish.", "- Use tabs.", "- Don't edit files under generated/, they are",
@@ -505,7 +505,7 @@ describe("HookFromRuleTest", () => {
     expect(performance.now() - start).toBeLessThan(6000);
   });
   test("theReplyIsReadOrSaysWhatIsWrong", () => {
-    const ok = drafted(reply(HOOK, CASES)), problem = (r: string): string => (FromRule.parse(r) as { problem?: string }).problem ?? "";
+    const ok = drafted(reply(HOOK, CASES)), problem = (r: string): string => { const x = FromRule.parse(r); return "problem" in x ? x.problem : ""; };
     expect([ok.name, ok.cases.map(c => c.kind)], "a case without a kind gets the api's").toEqual(["no-push-main", ["git-write", "git-write", "git-write", "read"]]);
     expect(FromRule.parse('```json\n{"cannot": "not checkable: style is taste"}\n```')).toEqual({ cannot: "not checkable: style is taste" });
     for (const [r, says] of [["```js\n" + HOOK + "```\n```json\n" + CASES + "```", "no block marked hook"], ["```hook\n" + HOOK + "```", "no json block"], [reply(HOOK, CASES.replace("no-push-main", "No Push")), "isn't a hook name"],

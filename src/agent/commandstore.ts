@@ -51,6 +51,7 @@ export class CommandStore {
       if (kind === undefined) throw new Error(`there is no ${"scope" in q ? scope + " " : ""}command ${name}`);
       return { name, kind, scope, text: toShow(dir!, `${name}.${kind}`) ?? "", remove, summary: `delete /c-${name} (${path(kind)})`, path: path(kind) };
     }
+    forChange(this.#base(scope), FOLDER, false)?.close();
     const kind = asText(q["kind"], "md"), { text } = q, file = `${name}.${kind}`, other = `${name}.${kind === "md" ? "js" : "md"}`;
     if (kind !== "md" && kind !== "js") throw new Error('"kind" is md (a prompt) or js (a run(args) function)');
     if (typeof text !== "string" || P.isBlank(text)) throw new Error('"text" is the command file\'s content');

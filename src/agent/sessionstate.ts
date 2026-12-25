@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { opendirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDirectory } from "../events/files.ts";
-import { parseInSlices, utf8, writing } from "../events/json.ts";
+import { parseInSlices, utf8, write, writing } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import { readText } from "../events/readtext.ts";
 import * as RealPath from "../events/realpath.ts";
@@ -57,7 +57,8 @@ export function save(s: SessionState, home: string, workspace: string): Promise<
 /** A saved state's text; an Error says what is wrong with it. */
 export async function parse(text: string): Promise<SessionState> {
   const o = await parseInSlices(text).catch(() => { throw new Error("is not valid JSON"); }), field = (k: string): string | null => (at(o, k) ?? null) === null ? null : asText(at(o, k));
-  if (asInt(at(o, "version")) !== VERSION) throw new Error("has an unknown version " + asText(at(o, "version")));
+  const version = at(o, "version");
+  if (asInt(version) !== VERSION) throw new Error("has an unknown version " + (version === undefined ? "" : write(version)));
   const conversation = items(at(o, "conversation")).map((m): ChatMessage => {
     const role = at(m, "role"), content = at(m, "content");
     if (role !== "user" && role !== "assistant" || typeof content !== "string") throw new Error("has a message that isn't a user or assistant text");

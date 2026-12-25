@@ -49,8 +49,8 @@ function keepsTo<T extends { readonly scope: string }>(c: T, asked: Fields): T {
   if (c.scope !== asText(asked["scope"])) throw new Error(CHANGED);
   return c;
 }
-/** Takes what is in a list and leaves it empty. */
-const drained = (notes: string[] | undefined): string => notes?.splice(0).join("\n") ?? "";
+/** `start` and what is in a list, a line each; the list is empty then. */
+const drained = (notes: string[] | undefined, start = ""): string => notes?.splice(0).reduce((all, n) => all === "" ? n : `${all}\n${n}`, start) ?? start;
 
 export class PlanState implements Planning {
   readonly stores: Stores = {};
@@ -113,7 +113,7 @@ export class PlanState implements Planning {
   note(): string {
     const base = this.planMode ? NOTE : this.#changed;
     this.#changed = "";
-    return [base, drained(this.#extra)].filter(s => s !== "").join("\n");
+    return drained(this.#extra, base);
   }
   addAgentNote(agent: string, text: string): void {
     const notes = this.#agentNotes.get(agent);
