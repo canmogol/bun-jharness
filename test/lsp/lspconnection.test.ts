@@ -137,7 +137,9 @@ describe("ProcessUsageTest", () => {
   test("thisProcessUsesMemoryAndTime", async () => {
     const child = Bun.spawn(["/bin/sleep", "20"], { env: {}, stdio: ["ignore", "ignore", "ignore"] });
     try {
-      const own = process.memoryUsage().rss, spent = process.cpuUsage(), r = await Usage.of(process.pid);
+      // As ps says it: on macOS Bun's own number is another one.
+      const own = Number(Bun.spawnSync(["/bin/ps", "-o", "rss=", "-p", String(process.pid)]).stdout.toString()) * 1024;
+      const spent = process.cpuUsage(), r = await Usage.of(process.pid);
       expect(r.residentBytes / own).toBeWithin(0.7, 1.5);
       expect(r.cpu / ((spent.user + spent.system) / 1000)).toBeWithin(0.8, 1.3);
       expect(Usage.resident(child.pid)).toBeGreaterThan(0);
