@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { forModel, type AgentEngine } from "../../src/engine/agentengine.ts";
-import { Clock, type Host } from "../../src/engine/engine.ts";
-import { MB } from "../../src/engine/wire.ts";
-import { engine, files } from "../support/engine.ts";
+import { Clock, Engine, PROFILES, type Host, type Options } from "../../src/engine/engine.ts";
+import { MB, texts } from "../../src/engine/wire.ts";
+import { ENGINE, engine, files } from "../support/engine.ts";
 
 const open: AgentEngine[] = [];
 const make = (...a: Parameters<typeof engine>): ReturnType<typeof engine> => { const m = engine(...a); open.push(m.e); return m; };
@@ -138,5 +138,92 @@ describe("what a block starts with", () => {
       const r = await e.run(js, () => new Promise<string>(() => {}));
       expect([r.status, r.error]).toEqual(["cancelled", "interrupted"]);
     }
+  });
+});
+
+/** Processes whose command line names this test's engine. */
+const running = (): string[] => Bun.spawnSync(["pgrep", "-f", ENGINE.split("/").slice(-4).join("/").replace("../", "")], { env: {} }).stdout.toString().trim().split("\n").filter(Boolean);
+/** Runs a script that owns the whole worker. */
+const owned = async (code: string, limits = {}, o: Options = {}, host: Host = files): Promise<Awaited<ReturnType<Engine["run"]>>> => {
+  const e = new Engine({ ...PROFILES.main, ...limits }, { program: ENGINE, cgroup: "none", owned: true, ...o });
+  try { return await e.run(code, host); }
+  finally { e.close(); }
+};
+const RAW = "const raw = (k, s) => { const b = Buffer.alloc(5 + s.length); b.writeUInt32LE(s.length, 0); b[4] = k; b.write(s, 5, 'latin1'); for (let at = 0; at < b.length;) at += writeSync(1, b, at); }; ";
+
+describe("the host's side", () => {
+  test("answers and arguments aren't kept until the run ends", async () => {
+    const { e } = make(), big = JSON.stringify({ value: "x".repeat(MB) });
+    Bun.gc(true);
+    const before = process.memoryUsage().rss, r = await e.run("let n = 0; for (let i = 0; i < 1000; i++) n += api.readFile('x'.repeat(200000)).length; n", () => big);
+    expect(r.value).toBe(String(1000 * MB));
+    expect((process.memoryUsage().rss - before) / MB).toBeLessThan(400);
+  }, 60_000);
+  test("a run after close starts nothing", async () => {
+    const { e } = make();
+    e.close();
+    expect(await e.run("1", files)).toMatchObject({ status: "failed", error: "this agent's isolate was stopped; start a new one" });
+  });
+  test("nothing is left of engines closed or cancelled while they start", async () => {
+    const before = new Set(running());
+    for (let i = 0; i < 25; i++) {
+      const { e } = make(), r = e.run("for (;;);", files);
+      await Bun.sleep(i);
+      e.close();
+      expect((await r).status).toBe("cancelled");
+    }
+    await Bun.sleep(1500);
+    expect(running().filter(p => !before.has(p))).toEqual([]);
+  }, 30_000);
+  test("a process that never says it is ready is given up", async () => {
+    const e = new Engine(PROFILES.main, { program: "/usr/bin/cat", bare: true, startMs: 300 }), t0 = performance.now();
+    expect(await e.run("1", files)).toMatchObject({ status: "failed", error: "the engine's process did not start" });
+    expect(performance.now() - t0).toBeLessThan(3000);
+    e.close();
+  });
+  test("a call ends when its engine has died, also while the clock stands still", async () => {
+    let aborted = false;
+    const r = await owned(RAW + "raw(67, '[\"stat\",\"a\"]'); Bun.sleepSync(100); process.exit(3)", {}, {}, (_m, _a, clock, signal) => {
+      clock.pause();
+      signal.onabort = () => { aborted = true; };
+      return new Promise(() => {});
+    });
+    expect([r.status === "ok", aborted]).toEqual([false, true]);
+  });
+  test("memory that could be shared counts, and so do threads", async () => {
+    if (process.platform !== "linux") return;
+    const shared = `const {dlopen, FFIType: T, toBuffer} = require('bun:ffi'); const c = dlopen('libc.so.6', {mmap: {args: [T.u64, T.u64, T.i32, T.i32, T.i32, T.i64], returns: T.u64}}).symbols;
+      const n = 600 * 1048576, b = toBuffer(Number(c.mmap(0, n, 3, 0x21, -1, 0)), 0, n); b.fill(1); const t = performance.now(); while (performance.now() - t < 500); return 'kept';`;
+    expect(await owned(shared)).toMatchObject({ status: "limit", limit: "sandbox.MaxHeapMemory" });
+const threads = `const {dlopen, FFIType: T, ptr} = require('bun:ffi'); const c = dlopen('libc.so.6', {sleep: {args: [T.u32], returns: T.u32},
+      pthread_create: {args: [T.ptr, T.ptr, T.ptr, T.ptr], returns: T.i32}}).symbols; const id = new BigUint64Array(1), n = new Uint32Array([5]);
+      for (let i = 0; i < 100; i++) c.pthread_create(ptr(id), null, c.sleep.ptr, 5); const t = performance.now(); while (performance.now() - t < 2000); return 'kept';`;
+    expect((await owned(threads, { heap: 1500 * MB, memory: 1900 * MB })).status).not.toBe("ok");
+  });
+  test("a script that makes a frame too large gets an error it can catch", async () => {
+    const r = await make().e.run("try { api.writeFile('a', '\\x01'.repeat(12 * 1048576)) } catch (e) { e.message }", files);
+    expect(r.value).toBe("the arguments of this api call are too large");
+  });
+  test("a list of texts, and nothing else", () => {
+    for (const ok of ['["a"]', '["a",null,"b\\"c","\\\\"]', "[null]", '["\\u0041, ]["]']) expect(texts(ok, 8), ok).toEqual(JSON.parse(ok));
+    for (const bad of ["[]", "[1]", "[{}]", '["a"', '["a",]', '["a"]x', '["a" ]', '"a"', "", "[", "]", "[[]]", '["a"]]', '["\\"]', '["\n"]', '["a","b","c"]'])
+      expect(texts(bad, 2), bad).toBeNull();
+  });
+});
+
+describe("names of built-ins in agent code", () => {
+  test.each([
+    ["const Map = 1; let {Set, Promise: Date} = {Set: 2, Promise: 3}; [Map, Set, Date].join()", "1,2,3"],
+    ["if (true) { function Set() { return 5; } } Set()", "5"], ["eval('var Map = 1'); Map", "1"], ["const M\\u0061p = 1; Map", "1"],
+    ["const {a = 1, /* b */ Map = 2} = {}; Map", "2"], ["const /*c*/ Map = 1; Map", "1"], ["globalThis.Map = 7; Map", "7"], ["let Map\n(1)\nMap = 3; Map", "3"],
+    ["function Error() {} class Array {}; typeof Array", "function"], ["Math.max(1, new Map([[1, 2]]).get(1))", "2"], ["var String = 5; String", "5"], ["let api = 1; api", "1"], ["const fn = 3; fn", "3"],
+  ])("%s", async (js, want) => expect(await make().e.run(js, files)).toMatchObject({ status: "ok", value: want }));
+  test("code runs once", async () => {
+    const seen: string[] = [];
+    await make().e.run("api.stat('x'); ({a: 1, Map}); const JSONs = [Map]; JSONs.length", (m) => { seen.push(m); return '{"value":"{}"}'; });
+    expect(seen).toEqual(["stat"]);
+  });
+  test("an error with an odd line keeps its message", async () => {
+    expect(await make().e.run("const e = new SyntaxError('x'); e.line = 1.5; throw e", files)).toMatchObject({ status: "error", error: "SyntaxError: x" });
   });
 });

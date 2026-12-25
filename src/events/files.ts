@@ -9,6 +9,9 @@ export const exists = (p: string): boolean => stat(p, true) !== null;
 /** Whether a name is there, though it may be a link that leads nowhere. */
 export const isThere = (p: string): boolean => stat(p, false) !== null;
 export const isLink = (p: string): boolean => stat(p, false)?.isSymbolicLink() ?? false;
+/** What the disk says about a file, links followed, or null. */
+export const info = (p: string): BigIntStats | null => stat(p, true);
+export const isFile = (p: string): boolean => stat(p, true)?.isFile() ?? false;
 export const isDirectory = (p: string): boolean => stat(p, true)?.isDirectory() ?? false;
 export const isRealDirectory = (p: string): boolean => stat(p, false)?.isDirectory() ?? false;
 export const toRealPath = (p: string): string => realpathSync.native(p);
@@ -18,3 +21,11 @@ export function fileKey(p: string): string | null {
   return s && `${s.dev}:${s.ino}`;
 }
 export const isNotFound = (e: unknown): boolean => (e as NodeJS.ErrnoException | null)?.code === "ENOENT";
+
+const REASONS: Record<string, string> = {
+  EACCES: "Permission denied", EBADF: "Bad file descriptor", EDQUOT: "Disk quota exceeded", EEXIST: "File exists", EFBIG: "File too large", EIO: "Input/output error",
+  EISDIR: "Is a directory", ELOOP: "Too many levels of symbolic links", EMFILE: "Too many open files", ENAMETOOLONG: "File name too long",
+  ENOENT: "No such file or directory", ENOSPC: "No space left on device", ENOTDIR: "Not a directory", EPERM: "Operation not permitted", EROFS: "Read-only file system",
+};
+/** What went wrong with a file, in the system's words, as Java's messages have it. */
+export const reason = (e: unknown): string => REASONS[(e as NodeJS.ErrnoException | null)?.code ?? ""] ?? (e as Error).message;

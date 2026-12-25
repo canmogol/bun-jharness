@@ -9,7 +9,7 @@ import type { FileSink, Subprocess } from "bun";
 import * as Environment from "../events/environment.ts";
 import { usage } from "./mac.ts";
 import { outer } from "./seccomp.ts";
-import { frame, Kind, MAX_FRAME, MAX_RESULT, MB, type Done, type Job } from "./wire.ts";
+import { frame, Kind, MAX_DONE, MAX_FRAME, MAX_RESULT, MAX_SMALL, MB, texts, type Done, type Job } from "./wire.ts";
 
 export interface Limits { memory: number; heap: number; cpuMs: number; wallMs: number; output: number }
 
@@ -60,6 +60,10 @@ export interface Options {
   reuse?: boolean;
   /** Start the next worker as soon as one is taken. */
   spare?: boolean;
+  /** Told once, in a sentence for the user, when something the engine wants from the system is missing. */
+  onNotice?: (notice: string) => void;
+  /** For tests: how long a process may take to start. */
+  startMs?: number;
   /** For tests and measurements only. */
   cgroup?: "scope" | "none";
   bare?: boolean;
@@ -104,6 +108,17 @@ function sandbox(): string[] {
   return a;
 }
 
+/** Whether systemd makes scopes for this user: true until one failed and a plain try failed too. */
+let scopes = true;
+/** Tried after a start failed, as asking every time would cost more than it finds. */
+async function askForScope(env: Record<string, string>): Promise<void> {
+  try { scopes = await Bun.spawn(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], { env, stdio: ["ignore", "ignore", "ignore"], timeout: 5000 }).exited === 0; }
+  catch { scopes = false; }
+}
+export const NO_SCOPE = "there is no systemd user session, so agent code runs without a hard memory limit; JHarness still watches its memory and stops it";
+/** More than Bun's own threads need; a script that got hold of the process could start any number. */
+const MAX_THREADS = 64;
+
 /** The outer filter in an unlinked file: bubblewrap reads it from a descriptor. */
 function filterFile(): number {
   const path = join(Environment.get("XDG_RUNTIME_DIR") ?? "/tmp", `jharness-${process.pid}-${crypto.randomUUID()}.bpf`);
@@ -117,20 +132,15 @@ function filterFile(): number {
 
 const MAC = process.platform === "darwin";
 const TICK = 10; // ms per clock tick in /proc/PID/stat; USER_HZ is 100 on x86-64 and ARM64
-/** The size of a page: 4 KB, but 16 or 64 KB on some ARM64 kernels. From the numbers the kernel gave this process (AT_PAGESZ). */
-const PAGE = ((): number => {
-  if (MAC) return 0;
-  const aux = readFileSync("/proc/self/auxv");
-  for (let i = 0; i + 16 <= aux.length; i += 16) if (aux.readBigUInt64LE(i) === 6n) return Number(aux.readBigUInt64LE(i + 8));
-  throw new Error("the page size is unknown");
-})();
 
 class Worker {
   readonly proc: Subprocess<"pipe", "pipe", "ignore">;
   readonly #in: FileSink;
   readonly #out: { read(): Promise<{ done: boolean; value?: Uint8Array | undefined }> };
+  readonly #maxOutput: number;
   #have: Uint8Array[] = [];
   #size = 0;
+  #state: "starting" | "doomed" | "ready" = "starting";
   pid = 0;
   /** With bubblewrap's two processes, for measuring. */
   pids: number[] = [];
@@ -143,50 +153,56 @@ class Worker {
       BUN_JSC_forceRAMSize: String(2 * l.heap), BUN_JSC_useWasm: "0", BUN_JSC_useShadowRealm: "0",
       BUN_JSC_numberOfGCMarkers: "2", ...o.env,
     };
-    const prog = o.program ? [realpathSync(o.program)] : program();
-    let argv: string[];
-    const stdio: ["pipe", "pipe", "ignore", ...number[]] = ["pipe", "pipe", "ignore"];
-    let filter = -1;
-    if (o.bare) argv = [...prog, "nolock"];
-    else if (MAC) argv = [...prog, o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5)]; // it shuts itself in: mac.ts
-    else {
-      filter = filterFile();
-      stdio.push(filter);
-      argv = ["bwrap", ...sandbox(), "--seccomp", "3", "--ro-bind", prog[0]!, "/engine"];
-      for (const [k, v] of Object.entries(jsc)) argv.push("--setenv", k, v);
-      argv.push("--", "/engine", ...prog.slice(1), o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5));
-      if (o.cgroup !== "none") {
-        argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0", "-p", "TasksMax=64", "-p", "OOMPolicy=continue", "--", ...argv];
-      }
-    }
+    this.#maxOutput = 3 * l.output + MAX_SMALL;
+    const prog = o.program ? [realpathSync(o.program)] : program(), cpu = o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5);
+    const direct = o.bare || MAC, scoped = !direct && o.cgroup !== "none" && scopes;
     // systemd-run needs the user's bus; the worker itself gets nothing of this environment.
-    const env: Record<string, string> = o.bare || MAC ? jsc : { PATH: "/usr/bin:/bin" };
-    if (!o.bare && !MAC) for (const k of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+    const env: Record<string, string> = direct ? jsc : { PATH: "/usr/bin:/bin" };
+    if (!direct) for (const k of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
       const v = Environment.get(k);
       if (v) env[k] = v;
     }
-    this.proc = Bun.spawn(argv, {
-      stdio: stdio as ["pipe", "pipe", "ignore"], env, cwd: "/",
-    });
-    if (filter >= 0) closeSync(filter);
+    let filter = -1;
+    try {
+      let argv: string[];
+      if (o.bare) argv = [...prog, "nolock"];
+      else if (MAC) argv = [...prog, cpu]; // it shuts itself in: mac.ts
+      else {
+        filter = filterFile();
+        argv = ["bwrap", ...sandbox(), "--seccomp", "3", "--ro-bind", prog[0]!, "/engine"];
+        for (const [k, v] of Object.entries(jsc)) argv.push("--setenv", k, v);
+        argv.push("--", "/engine", ...prog.slice(1), cpu);
+        if (scoped) argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0",
+          "-p", `TasksMax=${MAX_THREADS}`, "-p", "OOMPolicy=continue", "--", ...argv];
+      }
+      this.proc = Bun.spawn(argv, { stdio: ["pipe", "pipe", "ignore", ...filter < 0 ? [] : [filter]] as ["pipe", "pipe", "ignore"], env, cwd: "/" });
+    } finally { if (filter >= 0) closeSync(filter); }
     this.#in = this.proc.stdin;
     this.#out = this.proc.stdout.getReader();
-    this.ready = this.#start(o);
+    this.ready = this.#start(o, scoped ? env : null);
     this.ready.catch(() => {});
   }
 
-  async #start(o: Options): Promise<void> {
-    const f = await this.read();
-    if (!f || f.kind !== Kind.Ready || (!o.bare && f.text !== "locked")) {
-      this.kill();
-      throw new Error("the engine's process did not start");
-    }
-    // bubblewrap stays as the parent, and its child is process 1 of the sandbox; the worker is that one's only child.
-    const child = (pid: number): number => Number(readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
-    this.pid = o.bare || MAC ? this.proc.pid : child(child(this.proc.pid));
-    if (!this.pid) throw new Error("the engine's process was not found");
-    this.pids = o.bare || MAC ? [this.pid] : [this.proc.pid, child(this.proc.pid), this.pid];
-    this.idleMB = this.memoryMB().own;
+  /** @param env what systemd was asked with, or null when it wasn't */
+  async #start(o: Options, env: Record<string, string> | null): Promise<void> {
+    const late = setTimeout(() => this.#force(), o.startMs ?? 15_000);
+    try {
+      const f = await this.read();
+      if (!f || f.kind !== Kind.Ready || (!o.bare && f.text !== "locked")) throw new Error("the engine's process did not start");
+      // bubblewrap stays as the parent, and its child is process 1 of the sandbox; the worker is that one's only child.
+      this.pids = o.bare || MAC ? [this.proc.pid] : [this.proc.pid, ...below(this.proc.pid)];
+      if (this.pids.length !== (o.bare || MAC ? 1 : 3)) throw new Error("the engine's process was not found");
+      this.pid = this.pids.at(-1)!;
+      this.idleMB = this.memory().own;
+    } catch (e) {
+      const doomed = this.#state === "doomed";
+      this.#force();
+      if (env && !doomed) await askForScope(env);
+      throw e;
+    } finally { clearTimeout(late); }
+    const doomed = this.#state === "doomed";
+    this.#state = "ready";
+    if (doomed) this.kill();
   }
 
   /** The next frame, or null when the worker is gone or sent nonsense. */
@@ -205,7 +221,8 @@ class Worker {
     const head = this.#have[0]!;
     const n = head[0]! | (head[1]! << 8) | (head[2]! << 16) | (head[3]! << 24);
     const kind = head[4]!;
-    if (n < 0 || n > MAX_FRAME) throw new Refused("a frame of " + (n >>> 0) + " bytes");
+    const most = kind === Kind.Call ? MAX_FRAME : kind === Kind.Done ? MAX_DONE : kind === Kind.Output ? this.#maxOutput : MAX_SMALL;
+    if (n < 0 || n > most) throw new Refused("a frame of " + (n >>> 0) + " bytes");
     if (!(await want(5 + n))) return null;
     const all = this.#have[0]!;
     const text = Buffer.from(all.buffer, all.byteOffset + 5, n).toString("utf8");
@@ -232,16 +249,20 @@ class Worker {
     } catch { return 0; }
   }
 
-  /** Memory in use: all resident pages, and the worker's own, without those of files. */
-  memoryMB(): { all: number; own: number } {
+  /**
+   * All resident memory in MB, and the worker's own: without the pages of files, but with memory it could share with others,
+   * which is a script's own doing. And its threads.
+   */
+  memory(): { all: number; own: number; threads: number } {
     if (MAC) {
       const u = usage(this.pid);
-      return { all: (u?.resident ?? 0) / MB, own: (u?.footprint ?? 0) / MB };
+      return { all: (u?.resident ?? 0) / MB, own: (u?.footprint ?? 0) / MB, threads: 0 };
     }
     try {
-      const f = readFileSync(`/proc/${this.pid}/statm`, "utf8").split(" ");
-      return { all: (Number(f[1]) * PAGE) / MB, own: ((Number(f[1]) - Number(f[2])) * PAGE) / MB };
-    } catch { return { all: 0, own: 0 }; }
+      const s = readFileSync(`/proc/${this.pid}/status`, "utf8");
+      const kb = (name: string): number => { const at = s.indexOf(`\n${name}:`); return at < 0 ? 0 : parseInt(s.slice(at + name.length + 2), 10); };
+      return { all: kb("VmRSS") / 1024, own: (kb("RssAnon") + kb("RssShmem") + kb("VmSwap")) / 1024, threads: kb("Threads") };
+    } catch { return { all: 0, own: 0, threads: 0 }; }
   }
 
   /** How the process ended, or "" while it runs. bubblewrap reports the worker's signal N as code 128 + N. */
@@ -250,15 +271,39 @@ class Worker {
     return this.proc.exitCode === null ? "" : this.proc.exitCode === 137 ? "SIGKILL" : "code " + this.proc.exitCode;
   }
 
+  /**
+   * Ends it for good. One that is still starting ends when it has started: bubblewrap, killed in the middle, can leave a
+   * process behind that waits for ever.
+   */
   kill(): void {
-    try { if (this.pid && this.pid !== this.proc.pid) process.kill(this.pid, "SIGKILL"); } catch { /* gone */ }
+    if (this.ended) return; // its number may be another process's by now
+    if (this.#state === "ready") {
+      if (this.pid !== this.proc.pid) signal(this.pid);
+      this.proc.kill("SIGKILL");
+    } else if (this.#state === "starting") {
+      this.#state = "doomed";
+      try { void Promise.resolve(this.#in.end()).catch(() => {}); } catch { /* it has just died */ }
+    }
+  }
+  /** Ends one that didn't start in time, or didn't start right, with whatever it has started. */
+  #force(): void {
+    if (this.ended) return;
+    if (!MAC) for (const p of below(this.proc.pid)) signal(p);
     this.proc.kill("SIGKILL");
   }
+}
+const signal = (pid: number): void => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } };
+/** The processes below one, parents first. */
+function below(pid: number): number[] {
+  try {
+    const next = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").split(" ").filter((p) => p.trim() !== "").map(Number);
+    return next.flatMap((p) => [p, ...below(p)]);
+  } catch { return []; }
 }
 
 class Refused extends Error {}
 
-type Stop = "cpu" | "wall" | "output" | "heap" | "cancel";
+type Stop = "cpu" | "wall" | "output" | "heap" | "threads" | "cancel";
 
 /** One agent's engine. One run at a time; cancel() may be called whenever. */
 export class Engine {
@@ -271,14 +316,27 @@ export class Engine {
   constructor(limits: Limits, o: Options = {}) {
     this.limits = validate(limits);
     this.#o = { spare: true, ...o };
-    if (this.#o.spare) this.#next = new Worker(limits, this.#o);
+    if (this.#o.spare) this.#next = this.#worker();
+  }
+
+  /** A new process, or null when it can't be started; the run that needs it says why. */
+  #worker(): Worker | null {
+    try { return new Worker(this.limits, this.#o); }
+    catch { return null; }
+  }
+  #noticed = false;
+  /** Says once that the hard memory limit is missing. */
+  #notice(): void {
+    if (this.#noticed || MAC || scopes || this.#o.bare || this.#o.cgroup === "none") return;
+    this.#noticed = true;
+    this.#o.onNotice?.(NO_SCOPE);
   }
 
   /** For measurements: the idle worker, once it is ready. */
   async idle(): Promise<{ pid: number; pids: number[]; idleMB: number }> {
-    this.#next ??= new Worker(this.limits, this.#o);
-    await this.#next.ready;
-    return { pid: this.#next.pid, pids: this.#next.pids, idleMB: this.#next.idleMB };
+    const w = this.#next ??= new Worker(this.limits, this.#o);
+    await w.ready;
+    return { pid: w.pid, pids: w.pids, idleMB: w.idleMB };
   }
 
   cancel(): void { this.#halt?.("cancel"); }
@@ -298,56 +356,70 @@ export class Engine {
     const r: Result = { status: "failed", value: null, error: "", line: 0, limit: "", output: "", ms: 0, cpuMs: 0, peakMB: 0 };
     const output: string[] = [];
     let stage = "", printed = 0, why: Stop | null = null, w: Worker | null = null;
-    let stopped!: () => void;
-    const halted = new Promise<null>((ok) => { stopped = () => ok(null); });
+    // What the run waits for right now, if anything: halt() and the worker's end cut it short. Not a race with one promise that
+    // lives as long as the run: that would keep every frame and every answer until the end.
+    let wake: (() => void) | null = null, calling = false;
+    const waitFor = <T>(p: Promise<T>): Promise<T | null> => why ? (p.catch(() => {}), Promise.resolve(null)) : new Promise((ok, no) => {
+      wake = () => ok(null);
+      p.then(ok, no);
+    });
     const halt = (s: Stop): void => {
       if (why) return;
       why = s;
       w?.kill();
       abort.abort();
-      stopped();
+      wake?.();
     };
+    if (this.#closed) return { ...r, error: "this agent's isolate was stopped; start a new one" };
     if (this.#halt) throw new Error("this engine is running");
     this.#halt = halt;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done: Done | null = null;
     try {
-      // A spare that died while it waited is replaced once.
+      // A spare that died while it waited is replaced once, and so is one that failed for want of systemd.
       for (let i = 0; i < 2 && !w && !why; i++) {
-        const x = this.#next ?? new Worker(l, this.#o);
+        const x = this.#next ?? this.#worker();
         this.#next = null;
-        if ((await Promise.race([x.ready.then(() => true, () => false), halted.then(() => true)])) && !x.ended) w = x;
-        else x.kill();
+        if (x && await waitFor(x.ready.then(() => true, () => false)) && !x.ended) w = x;
+        else x?.kill();
       }
-      if (!w && !why) throw new Error("the engine's process did not start");
-      if (w && why) (w as Worker).kill();
+      this.#notice();
+      if (!w && !why) throw new Error(MAC || Bun.which("bwrap", { PATH: "/usr/bin:/bin" }) ? "the engine's process did not start"
+        : "agent code needs bubblewrap, and /usr/bin/bwrap isn't there; install it with your system's package manager");
       if (w && !why) {
         const cpu0 = w.cpuMs(), box: Worker = w;
         const watch = (): void => {
           r.cpuMs = Math.max(r.cpuMs, box.cpuMs() - cpu0);
-          const mb = box.memoryMB();
+          const mb = box.memory();
           r.peakMB = Math.max(r.peakMB, mb.all);
           const wall = clock.wall;
           if (r.cpuMs >= l.cpuMs) return halt("cpu");
           if (wall >= l.wallMs) return halt("wall");
           if (mb.own - box.idleMB > l.heap / MB) return halt("heap");
+          if (mb.threads > MAX_THREADS) return halt("threads");
           // Several threads can use CPU time faster than the clock runs, so look again before the limit could be reached.
           timer = setTimeout(watch, Math.max(1, Math.min(10, l.wallMs - wall, (l.cpuMs - r.cpuMs) / 2)));
         };
         timer = setTimeout(watch, 2);
-        await Promise.race([halted, box.send(Kind.Job, JSON.stringify({ functions: [], helpers: null, skillHelpers: [], ...b, code: b.code.toWellFormed(), parseOnly, outputLimit: l.output, owned: this.#o.owned ?? false } satisfies Job))]);
-        while (!why) {
-          const f = await Promise.race([box.read(), halted]);
+        void box.proc.exited.then(() => { if (calling) { abort.abort(); wake?.(); } });
+        await waitFor(box.send(Kind.Job, JSON.stringify({ functions: [], helpers: null, skillHelpers: [], ...b, code: b.code.toWellFormed(), parseOnly, outputLimit: l.output, owned: this.#o.owned ?? false } satisfies Job)));
+        for (let frames = 1; !why; frames++) {
+          // Many small frames come in one piece: let the clocks and the prompt have their turn.
+          if (frames % 256 === 0) await Bun.sleep(0);
+          const f = await waitFor(box.read());
           if (!f) break;
           if (f.kind === Kind.Output) {
+            if (f.text === "") throw new Refused("empty output");
             printed += Buffer.byteLength(f.text);
             if (printed > l.output) halt("output");
-            else if (f.text) output.push(f.text);
+            else output.push(f.text);
           } else if (f.kind === Kind.Stage) stage = f.text === "helpers" ? "in the agent's helpers.js: " : "";
           else if (f.kind === Kind.Call) {
             const [method, ...args] = readCall(f.text);
-            const a = await Promise.race([answer(host, method, args, clock, abort.signal), halted]);
-            if (a !== null) await Promise.race([halted, box.send(Kind.Answer, a)]);
+            calling = true;
+            const a = box.ended ? null : await waitFor(answer(host, method, args, clock, abort.signal));
+            calling = false;
+            if (a !== null) await waitFor(box.send(Kind.Answer, a));
           } else if (f.kind === Kind.Done) {
             done = readDone(f.text);
             break;
@@ -381,7 +453,7 @@ export class Engine {
     if (w && this.#o.reuse && done && !why) this.#next = w;
     else {
       w?.kill();
-      if (this.#o.spare && !this.#closed) this.#next = new Worker(l, this.#o);
+      if (this.#o.spare && !this.#closed) this.#next = this.#worker();
     }
     r.ms = performance.now() - t0;
     return r;
@@ -398,6 +470,7 @@ function limit(r: Result, name: string, message: string): void {
 function name(r: Result, why: Stop, l: Limits): void {
   if (why === "cpu") limit(r, "sandbox.MaxCPUTime", `Maximum CPU time limit of ${l.cpuMs / 1000}s exceeded.`);
   else if (why === "heap") limit(r, "sandbox.MaxHeapMemory", `Maximum heap memory limit of ${l.heap} bytes exceeded.`);
+  else if (why === "threads") r.error = `the engine's process started more than ${MAX_THREADS} threads and was stopped`;
   else if (why === "output") limit(r, "sandbox.MaxOutputStreamSize", `Maximum output stream size of ${l.output} exceeded.`);
   else {
     r.status = "cancelled";
@@ -407,18 +480,15 @@ function name(r: Result, why: Stop, l: Limits): void {
 }
 
 function readCall(text: string): [string, ...(string | null)[]] {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { throw new Refused("a call that isn't JSON"); }
-  if (!Array.isArray(v) || v.length < 1 || v.length > 8 || typeof v[0] !== "string" || !v.every((x) => x === null || typeof x === "string")) throw new Refused("a call that isn't a list of texts");
+  const v = texts(text, 8);
+  if (!v || typeof v[0] !== "string") throw new Refused("a call that isn't a list of texts");
   return v as [string, ...(string | null)[]];
 }
 
 function readDone(text: string): Done {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { throw new Refused("a result that isn't JSON"); }
-  const o = v as Partial<Record<keyof Done, unknown>> | null;
-  if (typeof o !== "object" || o === null || typeof o.ok !== "boolean" || !(o.value === null || typeof o.value === "string") || typeof o.error !== "string" || !Number.isSafeInteger(o.line)) throw new Refused("a result of the wrong shape");
-  return { ok: o.ok, value: o.value?.slice(0, MAX_RESULT) ?? null, error: o.error.slice(0, 64 << 10), line: o.line as number };
+  const v = texts(text, 4), line = Number(v?.[3]);
+  if (v?.length !== 4 || v[0] !== "ok" && v[0] !== "error" || v[2] === null || !Number.isSafeInteger(line) || line < 0) throw new Refused("a result of the wrong shape");
+  return { ok: v[0] === "ok", value: v[1]?.slice(0, MAX_RESULT + 100) ?? null, error: v[2]!.slice(0, 64 << 10), line };
 }
 
 async function answer(host: Host, method: string, args: (string | null)[], clock: Clock, signal: AbortSignal): Promise<string> {

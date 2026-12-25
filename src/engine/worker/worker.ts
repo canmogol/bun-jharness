@@ -38,7 +38,6 @@ function receive(kind: Kind): string {
 const wellFormed = (s: string): string => (s.isWellFormed() ? s : s.toWellFormed().replaceAll("\ufffd", "?"));
 
 interface Realm {
-  names: string[];
   values: Record<string, unknown>;
   text: (v: unknown) => string | null;
   describe: (e: unknown) => [message: string, stack: string, line: number];
@@ -50,6 +49,7 @@ interface Box { context: vm.Context; realm: Realm; options: (filename: string) =
 /** What the realm calls out to: the host over the descriptors, or for a measurement a function in this same process. */
 let wall = {
   call: (text: string): string => {
+    if (Buffer.byteLength(text) > MAX_FRAME) return '{"error":"the arguments of this api call are too large"}';
     send(Kind.Call, text);
     return receive(Kind.Answer);
   },
@@ -57,10 +57,7 @@ let wall = {
   stage: (name: string): void => send(Kind.Stage, name),
 };
 
-/** The names bound in a context with nothing left out. */
-let NAMES: string[] = [];
-
-function fresh(without: ReadonlySet<string>): Box {
+function fresh(): Box {
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY as unknown as object);
   let realm: Realm | undefined;
   // Without this, import() rejects with an error of the worker's own realm, whose constructor leads to all of Bun.
@@ -68,11 +65,25 @@ function fresh(without: ReadonlySet<string>): Box {
   const make = vm.runInContext(realmText, context, options("jharness-realm.js")) as (...a: unknown[]) => Realm;
   const raw = (call: string): string => wall.call(wellFormed(call));
   realm = make(raw, print, shimText.trim(), fnText.trim());
-  const bind = realm.names.filter((k) => !without.has(k) && /^[A-Za-z_$][\w$]*$/.test(k));
-  const set = vm.runInContext(`let {${bind.join(",")}} = {}; (v) => { ({${bind.join(",")}} = v); }`, context, options("jharness-realm.js")) as (v: unknown) => void;
-  set(realm.values);
-  if (without.size === 0) NAMES = bind;
   return { context, realm, options };
+}
+
+/**
+ * Binds the built-ins that these sources only use: each time as NAME. or NAME( or NAME). One they may declare, replace or
+ * name in another way stays an ordinary global, slower but with every right a global has.
+ */
+function bind({ context, realm, options }: Box, sources: readonly string[]): void {
+  const uses = new Map<string, boolean>();
+  for (const s of sources) {
+    if (/\\u\{?0*[4-7][0-9a-f]/i.test(s)) return; // a name can be written with escapes
+    for (const m of s.matchAll(/(\bfunction\s*\*?\s*|\bclass\s+)?(?<![\w$])([A-Za-z_$][\w$]*)([ \t]*[.()])?/g)) {
+      const name = m[2]!;
+      if (name in realm.values) uses.set(name, m[1] === undefined && m[3] !== undefined && uses.get(name) !== false);
+    }
+  }
+  const names = [...uses].filter(([, plain]) => plain).map(([n]) => n);
+  if (names.length === 0) return;
+  (vm.runInContext(`let {${names.join()}} = {}; (v) => { ({${names.join()}} = v); }`, context, options("jharness-realm.js")) as (v: unknown) => void)(realm.values);
 }
 
 let room = 0;
@@ -85,42 +96,17 @@ function print(s: string): void {
 /** The next run's context, made while the worker waits. */
 let prepared: Box | null = null;
 
-/** Where a name can be declared: after a keyword, or in a list or a pattern. */
-const MAYBE_DECLARED = /(?:\b(?:let|const|var|class|function)\s*\*?\s*|[,{[:]\s*|\.\.\.\s*)([A-Za-z_$][\w$]*)/g;
-/**
- * A built-in name, bound in this context, that a source declares for itself, as `const Map = ...` does. Asked before
- * anything runs, as nothing may run twice, and in a context of its own, which keeps the declarations.
- */
-function taken(source: string, without: ReadonlySet<string>): string | null {
-  const names = new Set(NAMES.filter((n) => !without.has(n)));
-  if (!Array.from(source.matchAll(MAYBE_DECLARED), (m) => m[1]!).some((n) => names.has(n))) return null;
-  const { context, realm, options } = fresh(without);
-  // All declarations of a script are made before its first line runs.
-  try { vm.runInContext("throw null;" + source, context, options("probe.js")); }
-  catch (e) {
-    const name = /^SyntaxError: Can't create duplicate variable: '([^']+)'/.exec(realm.describe(e)[0])?.[1];
-    if (name !== undefined && names.has(name)) return name;
-  }
-  return null;
-}
-
 function run(job: Job): Done {
   if (job.owned) return owned(job.code);
   room = job.outputLimit;
   if (job.parseOnly) {
     try { new vm.Script(job.code, { filename: "agent.js" }); }
-    catch (e) { return failed(prepared ??= fresh(new Set()), e); }
+    catch (e) { return failed(prepared ??= fresh(), e); }
     return { ok: true, value: null, error: "", line: 0 };
   }
-  const sources = [job.helpers ?? "", ...job.skillHelpers.map((h) => h.code), job.code], without = new Set<string>();
-  let box = prepared ?? fresh(without);
+  const box = prepared ?? fresh();
   prepared = null;
-  for (let i = 0; i < sources.length; ) {
-    const name = taken(sources[i]!, without);
-    if (name === null) { i++; continue; }
-    without.add(name);
-    box = fresh(without);
-  }
+  bind(box, [job.code, job.helpers ?? "", ...job.skillHelpers.map((h) => h.code), ...job.functions.map((f) => f.code)]);
   const { context, realm, options } = box;
   const eval_ = (code: string, name: string): unknown => vm.runInContext(code, context, options(name));
   try {
@@ -142,13 +128,13 @@ function run(job: Job): Done {
     drainMicrotasks();
     const t = realm.text(v);
     drainMicrotasks();
-    return { ok: true, value: typeof t === "string" ? wellFormed(t.length > MAX_RESULT ? t.slice(0, MAX_RESULT) : t) : null, error: "", line: 0 };
+    return { ok: true, value: typeof t === "string" ? wellFormed(t.length > MAX_RESULT ? t.slice(0, MAX_RESULT) + "\n[cut: a result can have 4 MB]" : t) : null, error: "", line: 0 };
   } catch (e) { return failed(box, e); }
 }
 
 function failed({ realm }: Box, e: unknown): Done {
   const [message, stack, own] = realm.describe(e);
-  // A SyntaxError of the engine's own making, such as a name declared twice, carries the worker's line, not the script's.
+  // A name declared twice in the realm carries the worker's line, not the script's.
   const line = message.includes("Can't create duplicate variable") ? 1 : own || Number(/agent\.js:(\d+)/.exec(stack)?.[1] ?? 0);
   return { ok: false, value: null, error: wellFormed(message.slice(0, 64 << 10)), line };
 }
@@ -174,12 +160,13 @@ export function worker(options: string): never {
   // Made once before the lock, so that what the engine loads late is loaded, and code for the first run is warm.
   run({ code: "1", parseOnly: false, outputLimit: 0, functions: [], helpers: null, skillHelpers: [], owned: false });
   new Intl.DateTimeFormat("en-US").format(0);
-  prepared = fresh(new Set());
+  prepared = fresh();
   const locked = options.includes("nolock") ? "not locked" : lock(Number(/cpu=(\d+)/.exec(options)?.[1] ?? 0));
   send(Kind.Ready, locked);
   for (;;) {
     const job = JSON.parse(receive(Kind.Job)) as Job;
-    send(Kind.Done, JSON.stringify(run(job)));
-    prepared ??= fresh(new Set()); // only a worker that is kept gets here in time
+    const d = run(job);
+    send(Kind.Done, JSON.stringify([d.ok ? "ok" : "error", d.value, d.error, String(d.line)]));
+    prepared ??= fresh(); // only a worker that is kept gets here in time
   }
 }

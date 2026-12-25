@@ -1,4 +1,5 @@
 // One agent's engine: the limits of its sandbox profile, the events of each run, and what every block of the agent starts with.
+import type { HostType } from "../events/eventtypes.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
 import type { Fields } from "../events/json.ts";
 import { Engine, type Host, type Limits, type Options, type Result } from "./engine.ts";
@@ -64,7 +65,7 @@ export class AgentEngine {
     const cpu = this.profile.values["sandbox.MaxCPUTime"];
     return t.limit === "sandbox.MaxCPUTime" && cpu !== undefined ? t.error.replace(/Maximum CPU time limit of \S+/, `Maximum CPU time limit of ${cpu}`) : t.error;
   }
-  #publish(type: string, body: Fields): void { this.bus.publish(this.origin(), type, body); }
+  #publish(type: HostType, body: Fields): void { this.bus.publish(this.origin(), type, body); }
 
   /** Whether the code parses, without running it: null, or the message and line. */
   async check(code: string): Promise<{ error: string; line: number } | null> {

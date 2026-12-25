@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isNotFound } from "./files.ts";
+import { parse, write } from "./json.ts";
 
 /** The JSON in a file, or null when there is none. */
 export function readJson(file: string): unknown {
@@ -10,8 +11,8 @@ export function readJson(file: string): unknown {
     if (isNotFound(e)) return null;
     throw new Error("cannot read " + file, { cause: e });
   }
-  try { return JSON.parse(text); }
-  catch (e) { throw new SyntaxError(`${file}: invalid JSON: ${(e as Error).message}`); }
+  try { return parse(text); }
+  catch (e) { throw new SyntaxError(`${file}: ${(e as Error).message}`); }
 }
 /** Writes a file only the user can read, in one step, in folders only the user can enter, up to the .jharness one. */
 export function writeJson(file: string, value: unknown): void {
@@ -23,7 +24,7 @@ export function writeJson(file: string, value: unknown): void {
       if (basename(at) === ".jharness" || dirname(at) === at) break;
     }
     try {
-      writeFileSync(tmp, JSON.stringify(value) + "\n", { mode: 0o600, flag: "wx" });
+      writeFileSync(tmp, write(value) + "\n", { mode: 0o600, flag: "wx" });
       renameSync(tmp, file);
     } catch (e) {
       rmSync(tmp, { force: true });

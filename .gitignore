@@ -1,9 +1,9 @@
 node_modules
-tools
-bin
-work
-third_party
+/tools
+/bin
+/work
+/third_party
 __pycache__/
-*.log
+/*.log
 .env
 .DS_Store

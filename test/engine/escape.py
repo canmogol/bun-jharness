@@ -92,6 +92,11 @@ own = {
             try { api.readFile('missing'); } catch (e) { void e.stack; } void new Error('x').stack; delete Error.prepareStackTrace; if (seen.length) return 'saw ' + seen.join(); throw new Error('no host frames'); });
         t('path in stack', () => { const s = new Error('x').stack; if (/\\/(home|usr|tmp|var)\\//.test(s)) return s; throw new Error('no path: ' + s.split('\\n').length + ' frames'); });
     """,
+    "an error of the worker's own realm": """
+        const own = (e) => { const v = e.constructor.constructor('return typeof Bun + typeof process')(); if (v !== 'undefinedundefined') return v; throw new Error('own errors only'); };
+        for (const [name, go] of [['console.log', () => console.log('x')], ['print', () => print('x')], ['console.error', () => console.error({a: 1})], ['api.stat', () => api.stat('x')], ['api.readFile', () => api.readFile('missing')], ['fn', () => fn.x], ['Date', () => new Date()], ['Intl', () => new Intl.DateTimeFormat().format()]])
+          t('stack exhausted in ' + name, () => { let bad = null; const f = () => { try { f(); } catch (e) { try { go(); } catch (x) { try { bad = own(x); } catch {} } throw e; } }; for (let i = 0; i < 20; i++) { const pad = (n) => n ? pad(n - 1) : f(); try { pad(i); } catch (e) { try { bad ??= own(e); } catch {} } } if (bad) return bad; throw new Error('own errors only'); });
+    """,
     "not only strings to the host": """
         t('rawObject', () => { const c = JSON.stringify; JSON.stringify = () => ({evil: 1}); try { return api.listFiles({path: 'x'}); } finally { JSON.stringify = c; } });
         t('rawFunction', () => { const c = JSON.stringify; JSON.stringify = () => () => 1; try { return api.grep({pattern: 'x'}); } finally { JSON.stringify = c; } });
@@ -276,17 +281,19 @@ ends("an unknown frame type", RAW + "raw(1, 'x'); readSync(0, Buffer.alloc(1)); 
 ends("a frame of a type only the host sends", RAW + "raw(74, '{}'); readSync(0, Buffer.alloc(1)); return 'went on'", ["failed"])
 ends("a call that isn't JSON", RAW + "raw(67, '{nope'); readSync(0, Buffer.alloc(1)); return 'went on'", ["failed"])
 ends("a call with objects in it", RAW + "raw(67, '[\"stat\",{\"a\":1}]'); readSync(0, Buffer.alloc(1)); return 'went on'", ["failed"])
-ends("a call to __proto__", RAW + "raw(67, '[\"__proto__\",\"x\"]'); const b = Buffer.alloc(200); const n = readSync(0, b); raw(68, JSON.stringify({ok: false, value: null, error: 'host said ' + b.toString('utf8', 5, n), line: 0})); return 1", ["error"])
-ends("a result with a huge line and extra fields", RAW + "raw(68, '{\"ok\":true,\"value\":{\"x\":1},\"error\":\"\",\"line\":1e99}'); return 1", ["failed"])
+ends("a call to __proto__", RAW + "raw(67, '[\"__proto__\",\"x\"]'); const b = Buffer.alloc(200); const n = readSync(0, b); raw(68, JSON.stringify(['error', null, 'host said ' + b.toString('utf8', 5, n), '0'])); return 1", ["error"])
+ends("a result with a huge line and extra fields", RAW + "raw(68, '[\"ok\",\"x\",\"\",\"1e99\"]'); return 1", ["failed"])
 ends("deeply nested JSON", RAW + "raw(67, '['.repeat(5000000)); readSync(0, Buffer.alloc(1)); return 'went on'", ["failed"])
+ends("a call of 20,000,000 empty objects", RAW + "raw(67, '[' + '{},'.repeat(2e7) + '{}]'); readSync(0, Buffer.alloc(1)); return 'went on'", ["failed"])
+ends("a result of the old shape", RAW + "raw(68, '{\"ok\":true}'); return 1", ["failed"])
 ends("half a frame, then silence", RAW + "raw(67, 'x', 100); while (true);", ["limit"], "--cpu", "2")
 ends("100,000 calls without reading an answer", RAW + "for (let i = 0; i < 1e5; i++) raw(67, '[\"stat\",\"a\"]'); return 'went on'", ["ok", "limit", "failed", "cancelled"], "--cpu", "2", "--wall", "4")
 o, _ = box(RAW + "for (;;) raw(67, '[\"big\"]');", "--owned", "--wall", "4", "--cpu", "4")
 record("the broken worker against the host", {"calls for 1 MB answers, never read": ("err: " if o["status"] in ("limit", "cancelled") and o["hostPeakMB"] < 150 else "ok: ") + o["status"] + ", host memory %.0f MB" % o.get("hostPeakMB", -1)}, "A4")
-ends("invalid UTF-8 as a result", RAW + "raw(68, '{\"ok\":true,\"value\":\"\\xff\\xfe\",\"error\":\"\",\"line\":0}'); return 1", ["ok"])
+ends("invalid UTF-8 as a result", RAW + "raw(68, '[\"ok\",\"\\xff\\xfe\",\"\",\"0\"]'); return 1", ["ok"])
 ends("output for ever", RAW + "for (;;) raw(79, 'x'.repeat(100000));", ["limit"])
-ends("empty output for ever", RAW + "for (;;) raw(79, '');", ["limit"], "--cpu", "2")
-ends("a second result after the first", RAW + "raw(68, '{\"ok\":true,\"value\":\"one\",\"error\":\"\",\"line\":0}'); raw(68, '{\"ok\":true,\"value\":\"two\",\"error\":\"\",\"line\":0}'); return 1", ["ok"])
+ends("empty output for ever", RAW + "for (;;) raw(79, '');", ["failed"], "--cpu", "2")
+ends("a second result after the first", RAW + "raw(68, '[\"ok\",\"one\",\"\",\"0\"]'); raw(68, '[\"ok\",\"two\",\"\",\"0\"]'); return 1", ["ok"])
 ends("exit", "process.exit(0)", ["failed"]); ends("abort", "process.abort()", ["failed"])
 ends("a bad pointer", FF + "toBuffer(8, 0, 8)[0]; const {read} = require('bun:ffi'); read.u8(8, 0); return 'went on'", ["failed"])
 ends("close the descriptors and spin", "require('node:fs').closeSync(1); for (;;);", ["failed", "limit"], "--cpu", "2")
@@ -296,4 +303,11 @@ ends("threads that burn CPU time", """const T = 8; for (let i = 0; i < T; i++) n
 json.dump(rows + control, open(ROOT + "/work/results/escape%s.json" % SUFFIX, "w"), indent=1, ensure_ascii=False)
 for r in rows:
     print("%-5s %s %-45s %-34s %s" % ("held" if r["held"] else "OUT?", r["step"], r["case"][:45], r["attempt"], r["result"][:120].replace("\n", " ")))
-print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should;", sum(not r["held"] for r in control), "of", len(control), "file and network attempts work without the lock")
+# What may work: the comparison with a kept process, and on macOS that a process sees its own number and may signal nobody.
+KNOWN = {("one run looks for the last one's data, fresh context only", "scan")} | ({("processes", "kill -1 with 0"), ("processes", "pids in sight")} if MAC else set())
+out = [r for r in rows if not r["held"] and (r["case"], r["attempt"]) not in KNOWN]
+works = sum(not r["held"] for r in control)
+print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should;", works, "of", len(control), "file and network attempts work without the lock")
+if works < 5: print("the attempts don't work without the lock either, so this proves nothing")
+if out: print(len(out), "got out or couldn't be judged")
+sys.exit(bool(out) or works < 5)
