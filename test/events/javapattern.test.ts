@@ -10,7 +10,7 @@ const found = (p: string, s: string, ignoreCase = false): string => {
 describe("patterns of java.util.regex", () => {
   test("mean what they mean there", () => {
     for (const [p, s, says] of [["a|ab", "ab", "whole"], ["a$", "a\n", "part"], ["a\\z", "a\n", "none"], [".", "\u0085", "none"], ["(?s).", "\u2028", "whole"],
-      ["\\w+", "é", "none"], ["(?=.{2,3}$)[a-z]+", "abcd", "none"], ["(?=.{2,3}$)[a-z]+", "abc", "whole"],
+      ["\\w+", "é", "none"], ["(?=.{2,3}$)[a-z]+", "abcd", "part"], ["(?=.{2,3}$)[a-z]+", "abc", "whole"],
       ["(?!x)\\w{2,}", "xy", "none"], ["\\Qa.b\\E", "a.b", "whole"], ["[^a]", "\n", "whole"], ["a{0}", "", "whole"], ["(a|b){2,3}", "abab", "part"],
         ["\\bfoo\\b", "a foo.", "part"], ["😀?", "😀", "whole"], [".", "😀", "whole"]] as const) expect(found(p, s), `${p} on ${JSON.stringify(s)}`).toBe(says);
     expect([found("É", "é", true), found("k", "\u212a", true), found("ß", "SS", true)]).toEqual(["whole", "whole", "none"]);
