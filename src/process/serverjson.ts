@@ -38,7 +38,8 @@ export function asInt(v: Json, otherwise = 0): number {
   if (/^[+-]?[0-9]+$/.test(t)) return n >= INT_MIN && n <= INT_MAX ? n + 0 : otherwise;
   return /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?$/i.test(t) ? Math.trunc(Math.min(Math.max(n, INT_MIN), INT_MAX)) + 0 : otherwise;
 }
-export const asBool = (v: Json, otherwise = false): boolean => typeof v === "boolean" ? v : v instanceof Num ? decimal(v) !== 0
+/** A boolean, a whole number that isn't 0, or the text true or false. */
+export const asBool = (v: Json, otherwise = false): boolean => typeof v === "boolean" ? v : v instanceof Num ? v.integral ? decimal(v) !== 0 : otherwise
   : typeof v === "string" && ["true", "false"].includes(trim(v.slice(0, MAX_DIGITS))) ? trim(v) === "true" : otherwise;
 /** Whether it was written as a whole number that fits Java's int. */
 export const isInt = (v: Json): v is Num => v instanceof Num && v.integral && v.text.length < 12 && Number(v.text) >= INT_MIN && Number(v.text) <= INT_MAX;

@@ -226,7 +226,8 @@ export class LspServer {
     let gone = false;
     for (const f of files) {
       try { if (!gone) await this.#sending.run(async () => { await this.#give(c, f, await this.#textFor(f)); this.#keep(f); }); }
-      catch (e) { if (!(e instanceof LspException)) throw e; gone = true; }
+      // It ended, and the rest needn't be tried; or this one file can't be read.
+      catch (e) { gone = e instanceof LspException; }
       const left = this.#going.get(f)! - 1;
       if (left > 0) this.#going.set(f, left); else this.#going.delete(f);
     }

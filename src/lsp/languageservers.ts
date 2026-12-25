@@ -3,6 +3,7 @@
 // it, waits a short while for its diagnostics, and gives their text for the step's result. Servers run through ProcessRunner in the OS
 // sandbox, without network unless the user's settings allow it through the proxy, within memory and CPU-time limits, and stop when idle,
 // on /lsp off and at exit. A crashed server restarts once; a second crash turns it off for the session.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import type { LanguageServer, LanguageServerSettings } from "../config/languageserversettings.ts";
@@ -80,6 +81,11 @@ export class LanguageServers {
   readonly #told = new Set<string>();
   /** One start at a time. */
   readonly #starting = new Mutex();
+  /**
+   * Runs something as whoever made this, the session: a server outlives the step it was started in, so it isn't the step's agent whose
+   * proxy password it gets, nor Esc in that step that ends its start.
+   */
+  readonly #asSession = AsyncLocalStorage.snapshot();
   #on = true;
   #closed = false;
   #watching: ReturnType<typeof setTimeout> | undefined;
@@ -216,7 +222,7 @@ export class LanguageServers {
     });
     this.#running.set(keyOf(config.name, root), s);
     void s.sync(reopen); // only queued: it is starting
-    this.#starting.run(async () => {
+    this.#asSession(() => this.#starting.run(async () => {
       if (this.#closed) return; // Spec 202: the session closed before this start ran
       let live: Live;
       try {
@@ -225,7 +231,7 @@ export class LanguageServers {
       } catch (e) { return s.failed("it couldn't start: " + ((e as Error).message || (e as Error).name)); }
       const route = this.#o.runner.sandbox.route();
       await s.attach(live, config.network && route ? [route.password] : []);
-    }).catch(() => {}); // whoever hears of a failed start has failed; the server is off all the same
+    })).catch(() => {}); // whoever hears of a failed start has failed; the server is off all the same
     return s;
   }
   /** Starts the process: its program, arguments and environment with {cache} filled in, in the OS sandbox. */

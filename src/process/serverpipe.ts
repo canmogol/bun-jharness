@@ -129,15 +129,14 @@ export class Peer {
 
   /** Settles when the server's pipe has taken it; fails with a ConnError. */
   send(m: Fields, wanted: () => boolean = () => true): Promise<void> {
+    // Asked only now: what was on its way when the server's output ended still goes to it.
+    if (this.closed !== null) return Promise.reject(new ConnError(this.closed));
     return this.#sending.run(async () => {
       if (!wanted()) return;
       const parts = await inSlices(framed({ jsonrpc: "2.0", ...m }, this.#length));
       try {
         // Small parts go in one write, as most messages are one.
-        for (const b of parts.length < 4 ? [Buffer.concat(parts)] : parts) {
-          if (this.closed !== null) throw new ConnError(this.closed);
-          await this.#to.write(b);
-        }
+        for (const b of parts.length < 4 ? [Buffer.concat(parts)] : parts) await this.#to.write(b);
       } catch (e) { throw connError(e); }
     });
   }
@@ -145,8 +144,7 @@ export class Peer {
     const r = Promise.withResolvers<Answer>();
     r.promise.catch(() => {}); // for one that was dropped
     this.#waiting.set(id, r);
-    if (this.closed !== null) { this.#waiting.delete(id); r.reject(new ConnError(this.closed)); }
-    this.send({ id, method, params }, () => this.#waiting.get(id) === r).catch(r.reject);
+    this.send({ id, method, params }, () => this.#waiting.get(id) === r).catch((e: unknown) => { this.#waiting.delete(id); r.reject(e); });
     return { answer: r.promise, drop: () => { this.#waiting.delete(id); } };
   }
   /** Gives an answer to the request it is for, if there is one. */
