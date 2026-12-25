@@ -213,17 +213,19 @@ describe("the port's own", () => {
   test.if(LINUX)("a live process closed with output nobody read keeps nothing open", async () => {
     const pipes = (): string[] => readdirSync("/proc/self/fd").flatMap(fd => { try { return readlinkSync("/proc/self/fd/" + fd); } catch { return []; } }).filter(l => l.startsWith("pipe:"));
     const before = new Set(pipes());
+    // Bun reads through a copy of the descriptor, which it closes a moment later.
+    const gone = (what: string): Promise<void> => until("no pipe after " + what, () => pipes().every(p => before.has(p)), 1500);
     for (const body of ["head -c 300000 /dev/zero; sleep 9", "echo x; exit 3", "exec yes"]) {
       const l = await r.start(fixture(body), [], b.ws);
       await Bun.sleep(150);
       await l.close();
-      expect(pipes().filter(p => !before.has(p)), body).toEqual([]);
+      await gone(body);
       await new Response(l.stdout).arrayBuffer(); // it ends
     }
     const reader = await r.start(fixture("exec cat"), [], b.ws), pending = reader.stdout.getReader().read();
     await reader.close();
     expect((await pending).done).toBeTrue();
-    expect(pipes().filter(p => !before.has(p))).toEqual([]);
+    await gone("a pending read");
   });
 
   test("a kill spares a process that got the number of one that ended", async () => {

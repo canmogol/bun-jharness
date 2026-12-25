@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Subprocess } from "bun";
 import { EventBus } from "../../src/events/bus.ts";
@@ -132,23 +132,27 @@ cat .env`);
     for (const a of otherNames(ws)) expect(await runs(a, t, home), a).toBeFalse();
     for (const a of otherNames(t)) expect(await runs(ws, a, home), a).toBeFalse();
     for (const a of otherNames(home)) expect(await runs(ws, t, a), a).toBeFalse();
-    // A denied link that leads through one: what to hide can't be named either.
-    const s = await sandbox(sessionPolicy(ws, t, home));
-    link(ws + "/x.pem", "/.nofollow" + aws);
-    expect(() => s.wrap(["/usr/bin/true"], ws)).toThrow(OperationException);
+    // A denied link that leads through one: Bun resolves it to the plain path (Java doesn't, and refuses), which is then hidden.
+    for (const via of ["/.nofollow", "/.nofollow" + DATA, "/.resolve/1", DATA]) {
+      const secret = file(`${b.outside}/s-${via.replaceAll("/", "")}`, "SECRET-linked\n"), l = link(ws + "/x.pem", via + secret);
+      expect(await output(await sandbox(sessionPolicy(ws, t, home)), `cat x.pem ${secret} ${DATA}${secret} ${via}${secret} 2>/dev/null; echo x >> ${secret}; echo done`), via).not.toContain("SECRET");
+      expect(deniedInWorkspace(sessionPolicy(ws, t, home)).hide, via).toContain(secret);
+      unlinkSync(l);
+    }
   });
 
-  // A second path that JHarness doesn't know by name: Seatbelt is asked, and its rules don't match it.
+  // A second path that JHarness doesn't know by name: Bun resolves the one that macOS has, so the rules name the plain path. (Where
+  // Java leaves it as it is, Seatbelt is asked and nothing runs; `detect` still asks.)
   test("nothingRunsByAPathSeatbeltDoesntMatch", async () => {
-    const { ws, childTmp: t, home } = b, unknown = new SecondPath(dir(b.tmp, "other"), false);
+    const { ws, childTmp: t, home } = b, unknown = new SecondPath(dir(b.tmp, "other"), false), env = file(ws + "/.env", "SECRET-env\n"), aws = file(home + "/.aws/credentials", "SECRET-aws\n");
     try {
-      expect(RealPath.of(DATA + ws)).toBe(DATA + ws); // taken for a path of its own
+      expect(RealPath.of(DATA + ws)).toBe(ws);
       for (const [w, x, h] of [[DATA + ws, t, home], [ws, DATA + t, home], [ws, t, DATA + home]] as const) {
-        const s = await ChildSandbox.detect(sessionPolicy(w, x, h));
-        expect(s.available).toBeFalse();
-        expect(s.reason).toContain("use another path to it");
+        const s = await sandbox(sessionPolicy(w, x, h));
+        expect([s.policy.workspace, s.policy.tmp]).toEqual([ws, t]);
+        expect(await output(s, `for f in ${env} ${aws}; do cat $f ${DATA}$f /.nofollow$f; echo x >> $f; echo x >> ${DATA}$f; done 2>/dev/null; echo done`)).toBe("done\n");
       }
-      await sandbox(sessionPolicy(ws, t, home));
+      expect([env, aws].map(f => readFileSync(f, "utf8"))).toEqual(["SECRET-env\n", "SECRET-aws\n"]);
     } finally { unknown.close(); }
   });
 });
