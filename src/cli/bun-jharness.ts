@@ -51,12 +51,12 @@ async function run(args: string[]): Promise<number> {
   engine = new Engine(PROFILES.main);
   bus.publish("session.started", { workspace: pol.root, provider: "replay", model: "replay", trusted: false, offline: false });
   const api = new Api(bus, pol, o.mode), loop = new Loop(bus, engine, api, replay);
-  let signalled = false;
-  for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { signalled = true; loop.interrupt(); });
+  let signalled = 0;
+  for (const [s, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.on(s, () => { signalled ||= code; loop.interrupt(); });
   const r = await loop.turn(o.prompt!);
   engine.close();
   api.close();
-  const exitCode = signalled ? 130 : r.stop === "done" ? 0 : 1;
+  const exitCode = signalled ? signalled : r.stop === "done" ? 0 : 1;
   if (o.output === "text") {
     say(1, r.reply);
     if (r.error) say(2, r.error);

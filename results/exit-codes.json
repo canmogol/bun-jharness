@@ -1,0 +1,78 @@
+[
+ {
+  "case": "a finished turn",
+  "bun": 0,
+  "jharness": 0,
+  "same": true
+ },
+ {
+  "case": "a script that fails, then an answer",
+  "bun": 0,
+  "jharness": 0,
+  "same": true
+ },
+ {
+  "case": "the recording ends too early",
+  "bun": 1,
+  "jharness": 1,
+  "same": true
+ },
+ {
+  "case": "a model error",
+  "bun": 1,
+  "jharness": 1,
+  "same": true
+ },
+ {
+  "case": "an unknown flag",
+  "bun": 2,
+  "jharness": 2,
+  "same": true
+ },
+ {
+  "case": "an unknown mode",
+  "bun": 2,
+  "jharness": 2,
+  "same": true
+ },
+ {
+  "case": "an unknown output",
+  "bun": 2,
+  "jharness": 2,
+  "same": true
+ },
+ {
+  "case": "a workspace that doesn't exist",
+  "bun": 2,
+  "jharness": 2,
+  "same": true
+ },
+ {
+  "case": "bad settings.json",
+  "bun": 2,
+  "jharness": 2,
+  "same": true
+ },
+ {
+  "case": "SIGINT during a run",
+  "bun": 130,
+  "bunStopMs": 3,
+  "jharness": 130,
+  "jharnessStopMs": 22,
+  "same": true
+ },
+ {
+  "case": "SIGTERM during a run",
+  "bun": 143,
+  "bunStopMs": 5,
+  "jharness": 143,
+  "jharnessStopMs": 26,
+  "same": true
+ },
+ {
+  "case": "SIGKILL of the host",
+  "processes": 2,
+  "left after 0.5 s": 1,
+  "same": false
+ }
+]

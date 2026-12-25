@@ -63,7 +63,7 @@ Step A5, language:
 python3 scripts/language.py
 ```
 
-Step B, the drop-in: 21 eval tasks with both builds of the host, the event logs next to JHarness's, the event schema, direct `api` calls, hidden files:
+Step B, the drop-in: 21 eval tasks with both builds of the host, the event logs next to JHarness's, the event schema, direct `api` calls, hidden files, exit codes:
 
 ```sh
 scripts/evals.sh

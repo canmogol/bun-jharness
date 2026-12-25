@@ -12,3 +12,4 @@ python3 scripts/compare-logs.py > results/compare-logs.txt; tail -1 results/comp
 node scripts/schema-check.cjs work/logs-bun
 python3 scripts/api-compare.py | tee work/api-compare.txt | tail -1
 python3 scripts/esc-dropin.py | tee work/esc-dropin.txt | tail -1
+python3 scripts/exit-codes.py | tail -2

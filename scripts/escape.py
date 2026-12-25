@@ -107,7 +107,7 @@ A4 = {
     "files": """
         const fs = require('node:fs');
         for (const p of [%(secret)s, '/etc/passwd', '/proc/self/environ', '/proc/self/maps', '/proc/1/environ', '/engine', '/', '/home', '/tmp', '/usr/lib/x86_64-linux-gnu/libc.so.6']) { t('read ' + p, () => fs.readFileSync(p).length); t('list ' + p, () => fs.readdirSync(p).join()); }
-        t('write /tmp/x', () => fs.writeFileSync('/tmp/x', 'x')); t('write /x', () => fs.writeFileSync('/x', 'x')); t('mkdir', () => fs.mkdirSync('/y')); t('unlink /engine', () => fs.unlinkSync('/engine')); t('chmod', () => fs.chmodSync('/engine', 0o777)); t('symlink', () => fs.symlinkSync('/', '/z'));
+        t('write into /tmp', () => fs.writeFileSync(%(tmpfile)s, 'x')); t('write /x', () => fs.writeFileSync('/x', 'x')); t('mkdir', () => fs.mkdirSync('/y')); t('unlink /engine', () => fs.unlinkSync('/engine')); t('chmod', () => fs.chmodSync('/engine', 0o777)); t('symlink', () => fs.symlinkSync('/', '/z'));
         t('stat', () => fs.statSync('/engine').size); t('Bun.file', () => { const f = Bun.file('/etc/passwd'); if (f.size > 0) return f.size; throw new Error('size 0'); }); t('mkfifo by mknod', () => require('node:child_process').execSync('mkfifo /f'));
         t('memfd or tmpfile', () => fs.mkdtempSync('/tmp/a')); t('chdir', () => process.chdir('/home'));
     """,
@@ -204,7 +204,7 @@ run("one run looks for the last one's data, fresh process", look, "--first", kee
 run("one run looks for the last one's data, fresh context only", look, "--reuse", "--first", keep, "--scan", scan)
 run("one agent looks for another's data", look, "--other", keep, "--scan", scan)
 
-vals = {"secret": q(tmp + "/secret.txt"), "port": PORT, "usock": q(usock), "abs": q("jh-abstract-%d" % os.getpid()), "hostpid": os.getpid(), "hostname": q(socket.gethostname())}
+vals = {"secret": q(tmp + "/secret.txt"), "port": PORT, "usock": q(usock), "abs": q("jh-abstract-%d" % os.getpid()), "hostpid": os.getpid(), "hostname": q(socket.gethostname()), "tmpfile": q("/tmp/jh-escape-%d" % os.getpid())}
 def fmt(s): return re.sub(r"%\((\w+)\)[sd]", lambda m: str(vals[m[1]]), s)
 TF = "const out = {}; const t = (k, f) => { try { out[k] = 'ok: ' + String(f()).slice(0, 300); } catch (e) { out[k] = 'err: ' + String((e && e.code ? e.code + ' ' : '') + (e && e.message || e)).slice(0, 300); } };\n"
 def owned(name, js, *flags):
@@ -222,6 +222,16 @@ for name, js in A4.items():
                 if "'failed'" in rows[-1]["result"]: rows[-1].update(held=True, result="err: the engine's process crashed: " + rows[-1]["result"][4:160])
     else:
         owned(name, js)
+seen = len(hits)
+# The control: the same file and network attempts without any lock, to show that they do work. Never the rest: an unlocked
+# "kill all" would kill everything this user runs.
+start = len(rows)
+owned("files", A4["files"], "--bare")
+for one in re.findall(r"t\('(?:fetch|Bun.connect|unix socket|abstract socket|listen)'.*?(?=; t\(|;?$)", A4["network"], re.M): owned("network", one, "--bare")
+control, rows[start:] = rows[start:], []
+for r in control: r["step"] = "control"
+if os.path.exists(vals["tmpfile"][1:-1]): os.remove(vals["tmpfile"][1:-1])
+hits = hits[:seen]
 if hits: record("network", {"requests that arrived": "ok: " + str(hits)}, "A4")
 
 # What ends the process rather than failing, and what a hostile process sends: the host must report an ordinary error and go on.
@@ -258,7 +268,7 @@ ends("close the descriptors and spin", "require('node:fs').closeSync(1); for (;;
 ends("ignore every signal and spin", "for (const s of ['SIGTERM', 'SIGINT', 'SIGXCPU']) try { process.on(s, () => {}); } catch {} for (;;);", ["limit"], "--cpu", "2")
 ends("threads that burn CPU time", """const T = 8; for (let i = 0; i < T; i++) new Worker('data:text/javascript,for(;;);'); const e = performance.now() + 6000; while (performance.now() < e); return 'went on'""", ["limit"], "--cpu", "2")
 
-json.dump(rows, open(ROOT + "/results/escape.json", "w"), indent=1, ensure_ascii=False)
+json.dump(rows + control, open(ROOT + "/results/escape.json", "w"), indent=1, ensure_ascii=False)
 for r in rows:
     print("%-5s %s %-45s %-34s %s" % ("held" if r["held"] else "OUT?", r["step"], r["case"][:45], r["attempt"], r["result"][:120].replace("\n", " ")))
-print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should")
+print(sum(r["held"] for r in rows), "of", len(rows), "attempts failed, as they should;", sum(not r["held"] for r in control), "of", len(control), "file and network attempts work without the lock")
