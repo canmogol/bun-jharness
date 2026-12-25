@@ -105,7 +105,9 @@ export async function readFile(c: Call, path: string | null, options: string | n
     // Spec 061: a part of the file, by lines or bytes.
     if (Object.keys(o).length > 0) return await Reads.text(f, rel, o, c.signal);
     const { size } = f;
-    if (size > Reads.MAX) throw new ApiError(`${rel} is ${size} bytes; readFile reads up to ${Reads.MAX} at a time: read it in parts with {fromLine, lines} or {offset, length}, or use api.readBytes for binary files`);
+    if (size > Reads.MAX)
+      throw new ApiError(`${rel} is ${size} bytes; readFile reads up to ${Reads.MAX} at a time: read it in parts with {fromLine, lines} or {offset, length}`
+        + ", or use api.readBytes for binary files");
     const text = await inSlices(decoded(Reads.all(f, size)), c.signal);
     if (text === null) throw new ApiError(rel + " is not UTF-8 text; api.readBytes reads it as base64 or hex, or in another charset");
     return text;
@@ -137,7 +139,8 @@ export async function stat(c: Call, path: string | null): Promise<Answer> {
 }
 /** A time in nanoseconds as Java's Instant shows it: with no fraction, or 3, 6 or 9 digits of it. */
 export function instant(ns: bigint): string {
-  const fraction = ((ns % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n, seconds = new Date(Number((ns - fraction) / 1_000_000n)).toISOString().slice(0, 19);
+  const fraction = ((ns % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n,
+    seconds = new Date(Number((ns - fraction) / 1_000_000n)).toISOString().slice(0, 19);
   return `${seconds}${fraction === 0n ? "" : "." + String(fraction).padStart(9, "0").replace(/(000)+$/, "")}Z`;
 }
 
@@ -325,7 +328,8 @@ function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
       continue;
     }
     if (!a.isFile) throw new ApiError(`${rel} holds ${r}, which is not a file or folder`);
-    if (a.size > MAX_BYTES) throw new ApiError(`${r} is ${a.size} bytes; a folder can be deleted only if every file is up to ${MAX_BYTES}, so that undo can bring it back`);
+    if (a.size > MAX_BYTES)
+      throw new ApiError(`${r} is ${a.size} bytes; a folder can be deleted only if every file is up to ${MAX_BYTES}, so that undo can bring it back`);
     out.bytes += a.size;
     if (out.files.push(p) > MAX_DELETE_FILES) throw new ApiError(`${rel} has more than ${MAX_DELETE_FILES} files; delete smaller folders`);
   }

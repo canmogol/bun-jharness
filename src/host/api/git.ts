@@ -84,8 +84,8 @@ function credentialsNeeded(c: Call, h: { op: string; target: string; key?: strin
 }
 
 /**
- * Spec 114: opens a pull request. It asks as a git write, and what is posted is the very request the question was made from. Spec 135: the result has `exitCode`
- * 0 and an `output` line, as other git results do; a refusal throws. Spec 172: the remote's host picks the adapter.
+ * Spec 114: opens a pull request. It asks as a git write, and what is posted is the very request the question was made from. Spec 135: the result
+ * has `exitCode` 0 and an `output` line, as other git results do; a refusal throws. Spec 172: the remote's host picks the adapter.
  */
 async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
   let p: Git.PullRequest;
@@ -96,7 +96,8 @@ async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kin
       // Spec 134: the agent's message names the keys, the user's view the short form.
       const secret = suggestedSecret(u.target.split("/", 1)[0]!);
       credentialsNeeded(c, {
-        op: "pr", target: u.target, refused: false, notice: `opening a ${u.noun} on ${u.target} needs a ${u.product} token: add "git": {"credentials": {"${u.target}": "${secret}"}}`
+        op: "pr", target: u.target, refused: false,
+          notice: `opening a ${u.noun} on ${u.target} needs a ${u.product} token: add "git": {"credentials": {"${u.target}": "${secret}"}}`
           + ` to ~/.jharness/settings.json, put ${secret} in ~/.jharness/secrets (0600) or the environment, and restart JHarness`,
       });
     }
@@ -109,7 +110,8 @@ async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kin
     try { r = await c.outside(() => http.forges().open(to(c, git, a, p, git.token(repo)), p)); }
     catch (e) {
       if (isRefusal(e)) credentialsNeeded(c, {
-        op: "pr", target: `${repo.host}/${fullName(repo)}`, refused: true, notice: `${forge.product} refused the ${forge.noun} on ${fullName(repo)} (HTTP ${e.status})`
+        op: "pr", target: `${repo.host}/${fullName(repo)}`, refused: true,
+          notice: `${forge.product} refused the ${forge.noun} on ${fullName(repo)} (HTTP ${e.status})`
           + ` with ${source}: check it hasn't expired and has ${forge.permissions}; after changing it, restart JHarness`,
       });
       throw e;
@@ -138,8 +140,10 @@ async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind):
     try { r = await c.outside(() => p.op === "prList" ? http.forges().list(asked, p.max) : http.forges().view(asked, p.number)); }
     catch (e) {
       if (isRefusal(e)) credentialsNeeded(c, {
-        op: p.op, target: at_, refused: token !== null, notice: `${forge.product} refused reading ${forge.noun}s on ${fullName(repo)} (HTTP ${e.status}) with ${asked.source}`
-          + (token === null ? `: map a token for ${at_} in git.credentials` : ": check it hasn't expired and can read the repository") + "; after changing it, restart JHarness",
+        op: p.op, target: at_, refused: token !== null,
+          notice: `${forge.product} refused reading ${forge.noun}s on ${fullName(repo)} (HTTP ${e.status}) with ${asked.source}`
+          + (token === null ? `: map a token for ${at_} in git.credentials` : ": check it hasn't expired and can read the repository")
+            + "; after changing it, restart JHarness",
       });
       throw e;
     }

@@ -14,7 +14,8 @@ beforeEach(async () => { fx = await Fixture.create(); });
 afterEach(() => { fx.close(); cleanUp(); });
 const agent = (name: string, more: Partial<ApiServices> = {}) => {
   const api = hostApi({ ...fx.services(allowAll, more), origin: () => ({ agent: name, turn: 1 }) });
-  return async (method: string, ...args: string[]): Promise<{ value?: string; error?: string }> => JSON.parse(await api(method, args, new Clock(), new AbortController().signal));
+  return async (method: string, ...args: string[]): Promise<{ value?: string; error?: string }> =>
+    JSON.parse(await api(method, args, new Clock(), new AbortController().signal));
 };
 
 describe("agents side by side", () => {
@@ -52,7 +53,8 @@ describe("agents side by side", () => {
     expect(callers.sort()).toEqual(Array.from({ length: 40 }, (_, i) => "sub-" + i).sort());
     fx.events.length = 0;
     await Promise.all([api("x")("readFile", "src/App.java"), api("y")("readFile", "docs/a.md"), api("z")("stat", "nope")]);
-    expect(Object.fromEntries(fx.events.filter(e => e.type === "api.call").map(e => [e.agent, e.body["folders"]]))).toEqual({ x: ["src"], y: ["docs"], z: undefined });
+    expect(Object.fromEntries(fx.events.filter(e => e.type === "api.call").map(e => [e.agent, e.body["folders"]]))).toEqual({ x: ["src"], y: ["docs"],
+      z: undefined });
   });
 });
 
@@ -74,7 +76,8 @@ describe("the one thread", () => {
     return best;
   }
   test("5 MB hold it for no longer than a blink", async () => {
-    const api = agent("main", { checkpoints: fx.checkpoints() }), line = "a line with é in it, and some more\n", big = line.repeat(Math.ceil((5 << 20) / Buffer.byteLength(line)));
+    const api = agent("main", { checkpoints: fx.checkpoints() }), line = "a line with é in it, and some more\n",
+      big = line.repeat(Math.ceil((5 << 20) / Buffer.byteLength(line)));
     writeFileSync(fx.path("big.txt"), big);
     let n = 0;
     const times: Record<string, number> = {

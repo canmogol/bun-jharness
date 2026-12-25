@@ -153,7 +153,8 @@ export function optText(a: Fields, name: string): string | null {
 }
 
 /** The names that the original's messages give the system's errors. */
-const JAVA: Record<string, string> = { EACCES: "AccessDeniedException", EPERM: "AccessDeniedException", EEXIST: "FileAlreadyExistsException", ENOTDIR: "NotDirectoryException" };
+const JAVA: Record<string, string> = { EACCES: "AccessDeniedException", EPERM: "AccessDeniedException", EEXIST: "FileAlreadyExistsException",
+  ENOTDIR: "NotDirectoryException" };
 export function message(e: unknown): string {
   if (!(e instanceof Error)) return String(e);
   if (e instanceof EventError) return e.message;

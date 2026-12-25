@@ -1,6 +1,7 @@
-// api.code (spec 180, D-229): rename, organize imports, list code actions and apply one, through the language servers of spec 166. The server's WorkspaceEdit is
-// a plan. Every path in it must be one that api.editFile could write; then the whole edit is asked as one write, and applied through checkpoints and
-// file.changed, or not at all. An action's command is asked as a build, and each edit that the server sends while it runs is checked and asked again.
+// api.code (spec 180, D-229): rename, organize imports, list code actions and apply one, through the language servers of spec 166.
+// The server's WorkspaceEdit is a plan. Every path in it must be one that api.editFile could write; then the whole edit is asked as one write, and applied
+// through checkpoints and file.changed, or not at all. An action's command is asked as a build, and each edit that the server sends while it runs is checked
+// and asked again.
 import { utf8, type Fields } from "../../events/json.ts";
 import * as F from "../../events/files.ts";
 import * as P from "../../events/paths.ts";
@@ -33,7 +34,8 @@ export async function code(c: Call, request: string | null): Promise<Answer> {
   let edit: Edit;
   try {
     if (op === "actions") {
-      const t = target(c, a, false), line = position(a, "line"), column = position(a, "column"), endLine = position(a, "endLine"), endColumn = position(a, "endColumn"),
+      const t = target(c, a, false), line = position(a, "line"), column = position(a, "column"), endLine = position(a, "endLine"),
+        endColumn = position(a, "endColumn"),
         only = optText(a, "only");
       if (line === null) throw new ApiError("api.code needs line (from 1)");
       return await c.run("read", `list code actions for ${t.display}:${line}`, { path: t.display }, async () =>
@@ -76,8 +78,8 @@ const PACKAGES = ["node_modules", "bower_components", "site-packages", "dist-pac
 /** Folders that often hold a build's output, and sometimes sources: searched after the others. */
 const OUTPUTS = ["target", "build", "dist", "out"];
 /**
- * Spec 225: the workspace files that hold a name that a rename changes, by api.grep's search. Outside a git repository, or without rg, that search doesn't leave
- * out ignored folders, whose many files come before `src`: so the project's likely sources are searched first, on their own.
+ * Spec 225: the workspace files that hold a name that a rename changes, by api.grep's search. Outside a git repository, or without rg, that search
+ * doesn't leave out ignored folders, whose many files come before `src`: so the project's likely sources are searched first, on their own.
  */
 async function uses(c: Call, word: string): Promise<Uses> {
   const pattern = `(?:^|[^\\w$])${word.replaceAll("$", "\\$$")}(?:$|[^\\w$])`, { search } = c.s, others = new Set<string>(), breath = new Breath();
@@ -105,8 +107,10 @@ async function checkPlan(c: Call, plan: Plan): Promise<Checked[]> {
     await breath.take();
     const t = allowed(c, f);
     if (!t) throw new PathError(f.path + " goes through a link; api.code edits only plain workspace paths");
-    if (f.before !== null && Buffer.byteLength(f.before) > MAX_BYTES) throw new ApiError(`${t.display} is larger than ${MAX_BYTES} bytes, so that undo couldn't bring it back`);
-    if (f.after !== null && Buffer.byteLength(f.after) > MAX_WRITE_BYTES) throw new ApiError(`the edit makes ${t.display} larger than ${MAX_WRITE_BYTES} bytes`);
+    if (f.before !== null && Buffer.byteLength(f.before) > MAX_BYTES)
+      throw new ApiError(`${t.display} is larger than ${MAX_BYTES} bytes, so that undo couldn't bring it back`);
+    if (f.after !== null && Buffer.byteLength(f.after) > MAX_WRITE_BYTES)
+      throw new ApiError(`the edit makes ${t.display} larger than ${MAX_WRITE_BYTES} bytes`);
     rels.set(f.path, t.display);
   }
   return plan.changes.map(f => ({ ...f, rel: rels.get(f.path)!, movedFromRel: f.movedFrom && (rels.get(f.movedFrom) ?? f.movedFrom) }));
@@ -116,7 +120,8 @@ const sum = (all: readonly Checked[]): number => all.reduce((n, f) => n + f.edit
 const written = (all: readonly Checked[]): Checked[] => all.filter(f => f.after !== null);
 function short(all: readonly Checked[]): string {
   const shown = written(all), edits = sum(all);
-  return `${shown.length}${shown.length === 1 ? " file" : " files"}, ${edits}${edits === 1 ? " edit" : " edits"} (${shown.slice(0, 3).map(f => f.rel).join(", ")}${shown.length > 3 ? ", …" : ""})`;
+  const names = shown.slice(0, 3).map(f => f.rel).join(", ") + (shown.length > 3 ? ", …" : "");
+  return `${shown.length}${shown.length === 1 ? " file" : " files"}, ${edits}${edits === 1 ? " edit" : " edits"} (${names})`;
 }
 /**
  * The question's detail. One file's `path`, so that saved rules and accept-edits count as for editFile; else every path in `paths`. Each rename in `moves`, so
@@ -130,7 +135,8 @@ async function detail(c: Call, all: readonly Checked[]): Promise<Fields> {
     diff.push(await Diffs.unified(f.rel, before, f.after, c.signal));
   }
   return {
-    ...all.length === 1 ? { path: all[0]!.rel } : { paths: all.map(f => f.rel) }, ...moved.length > 0 && { moves: moved.map(f => ({ from: f.movedFromRel, to: f.rel })) },
+    ...all.length === 1 ? { path: all[0]!.rel } : { paths: all.map(f => f.rel) },
+    ...moved.length > 0 && { moves: moved.map(f => ({ from: f.movedFromRel, to: f.rel })) },
     diff: diff.join(""),
   };
 }
@@ -153,7 +159,8 @@ async function apply(c: Call, e: Edit): Promise<Answer> {
   if (all.length > 0) {
     result = {
       op, server, title,
-      files: written(all).map(f => ({ path: f.rel, edits: f.edits, ...isCreated(f) && { created: true }, ...f.movedFrom !== null && { movedFrom: f.movedFromRel } })),
+      files: written(all).map(f => ({ path: f.rel, edits: f.edits, ...isCreated(f) && { created: true },
+        ...f.movedFrom !== null && { movedFrom: f.movedFromRel } })),
       edits: sum(all), ...note,
     };
     const r = await c.run("write", `${title} by ${server}: ${short(all)}`, await detail(c, all), async () => {
@@ -162,7 +169,8 @@ async function apply(c: Call, e: Edit): Promise<Answer> {
     });
     if ("error" in r || e.commandName === null) return r;
   }
-  const r = await c.run("build", `run ${server}'s command ${e.commandName} (${e.commandTitle})`, { op: `lsp ${server} ${e.commandName}`, server, command: e.commandName }, async () =>
+  const r = await c.run("build", `run ${server}'s command ${e.commandName} (${e.commandTitle})`,
+    { op: `lsp ${server} ${e.commandName}`, server, command: e.commandName }, async () =>
     json({ ...result, command: await runCommand(c, e) }));
   return "error" in r && all.length > 0
     ? { error: `${r.error} (the action's edit of ${all.length} file${all.length === 1 ? "" : "s"} was applied before its command)` } : r;
@@ -229,10 +237,10 @@ function plainPath(root: string, file: string): boolean {
 }
 
 /**
- * Writes a checked plan, all or none. Right before writing, every file is checked again and must still hold the text that the plan was made from. Each is then
- * written or removed through checkpoints by plainfiles.ts, which follows no link and changes a file whole or not at all. A failure puts back every file that the
- * plan changed, a failure of its checkpoint's record the file itself too, and records what is left, so that /undo stays consistent. A file that it didn't
- * change is never touched again. Then the events, and the server gets the new text.
+ * Writes a checked plan, all or none. Right before writing, every file is checked again and must still hold the text that the plan was made from. Each is
+ * then written or removed through checkpoints by plainfiles.ts, which follows no link and changes a file whole or not at all. A failure puts back every
+ * file that the plan changed, a failure of its checkpoint's record the file itself too, and records what is left, so that /undo stays consistent. A file
+ * that it didn't change is never touched again. Then the events, and the server gets the new text.
  */
 async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<void> {
   for (const f of all) {

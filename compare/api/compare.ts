@@ -52,20 +52,23 @@ function wipe(p: string): void {
   if (fs.lstatSync(p).isDirectory()) fs.rmdirSync(p); else fs.unlinkSync(p);
 }
 const exec = (cwd: string, cmd: string[]): void => void Bun.spawnSync(cmd, { cwd, env: {
-  PATH: "/usr/bin:/bin", HOME: "/nonexistent", LC_ALL: "C.UTF-8", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  PATH: "/usr/bin:/bin", HOME: "/nonexistent", LC_ALL: "C.UTF-8", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } });
 function make(s: Step): void {
   const p = join(base, s.at ?? "");
   switch (s.do) {
     case "dir": fs.mkdirSync(p, { recursive: true }); break;
     // A pipe would be waited on for ever.
-    case "file": if (fs.statSync(p, { throwIfNoEntry: false })?.isFIFO()) return; fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p, s.size !== undefined ? Buffer.alloc(s.size) : Buffer.from(s.text!, s.latin1 ? "latin1" : "utf8")); break;
+    case "file": if (fs.statSync(p, { throwIfNoEntry: false })?.isFIFO()) return; fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p,
+      s.size !== undefined ? Buffer.alloc(s.size) : Buffer.from(s.text!, s.latin1 ? "latin1" : "utf8")); break;
     case "many": fs.mkdirSync(p, { recursive: true }); for (let i = 0; i < s.n!; i++) fs.writeFileSync(join(p, "f" + i), "x"); break;
     case "link": fs.symlinkSync(s.to!, p); break;
     case "hard": fs.linkSync(join(base, s.to!), p); break;
     case "fifo": exec(base, ["/usr/bin/mkfifo", p]); break;
     case "rm": wipe(p); break;
-    case "mv": fs.renameSync(p, join(base, s.to!)); break;
+    // As Java moves: no folder that may not be written.
+    case "mv": if (fs.lstatSync(p).isDirectory()) fs.accessSync(p, fs.constants.W_OK); fs.renameSync(p, join(base, s.to!)); break;
     case "chmod": fs.chmodSync(p, [...s.bits!].reduce((n, c, i) => c === "-" ? n : n | 1 << 8 - i, 0)); break;
     case "git": exec(ws, [GIT.path, ...s.args!]); break;
   }
@@ -102,14 +105,16 @@ async function answers(q: Session): Promise<string[]> {
   let box = boxes.get(home);
   if (!box) boxes.set(home, box = await ChildSandbox.detect(sessionPolicy(ws, join(base, "tmp"), home)));
   if (!box.available) throw new Error(box.reason ?? "no sandbox");
-  const runner = new ProcessRunner(bus, origin, 30_000, box), checkpoints = has("checkpoints") ? new Checkpoints(join(home, ".jharness/checkpoints/s"), ws, bus, origin) : null;
+  const runner = new ProcessRunner(bus, origin, 30_000, box), checkpoints = has("checkpoints")
+    ? new Checkpoints(join(home, ".jharness/checkpoints/s"), ws, bus, origin) : null;
   let builds: BuildOperations | null = null;
   if (has("builds")) {
     const tools = await Tools.load(home, ws, null);
     builds = new BuildOperations({ runner, workspace: w, timeouts: Timeouts.DEFAULTS, trusted: true, tools, onPath: findOnPath(tools, ws), home });
   }
   const lsp = q.servers === undefined ? null : new LanguageServers({
-    settings: settings((JSON.parse(q.servers) as { languageServers: Fields }).languageServers), runner, workspace: ws, home, trusted: true, bus, origin, readable: p => files.readsPlain(p),
+    settings: settings((JSON.parse(q.servers) as { languageServers: Fields }).languageServers), runner, workspace: ws, home, trusted: true, bus, origin,
+      readable: p => files.readsPlain(p),
   });
   bus.subscribe(e => { if (!/^(process|lsp)\./.test(e.type)) said.push(`! ${e.agent} ${e.turn} ${e.source} ${e.type} ${write(e.body)}`); });
   let asked = 0, hooked = 0;
@@ -132,12 +137,15 @@ async function answers(q: Session): Promise<string[]> {
     return `{"done":"${what}"}`;
   };
   const planning: Planning = {
-    todos: (agent, json) => `${agent} ${json}`, proposePlan: (agent, plan) => `${agent} ${plan.length}`, guide: () => "the guide", mode: () => '{"mode":"ask"}', commands: () => '["commands"]',
+    todos: (agent, json) => `${agent} ${json}`, proposePlan: (agent, plan) => `${agent} ${plan.length}`, guide: () => "the guide", mode: () => '{"mode":"ask"}',
+      commands: () => '["commands"]',
     commandChange: (json, remove) => changed("command" + remove, json), applyCommandChange: (_, remove, _g, a) => applied("command" + remove, a),
     mountRequest: json => changed("mount", json), applyMount: (_, a) => applied("mount", a), customAgents: () => '["agents"]',
-    agentChange: (json, remove, caller) => changed("agent" + remove + caller, json), applyAgentChange: (_, remove, caller, a) => applied("agent" + remove + caller, a),
+    agentChange: (json, remove, caller) => changed("agent" + remove + caller, json), applyAgentChange: (_, remove, caller, a) =>
+      applied("agent" + remove + caller, a),
     functions: () => '["functions"]', functionChange: (json, remove) => ({ ...changed("function" + remove, json), user: json?.includes("user") ?? false }),
-    applyFunctionChange: (_, remove, _g, a) => applied("function" + remove, a), skills: () => '["skills"]', skill: (agent, name, file) => `${agent} ${name} ${file}`,
+    applyFunctionChange: (_, remove, _g, a) => applied("function" + remove, a), skills: () => '["skills"]', skill: (agent, name, file) =>
+      `${agent} ${name} ${file}`,
     skillChange: json => changed("skill", json), applySkillChange: (_, a) => applied("skill", a),
   };
   const server = (s: Partial<Server>): Server => ({ name: "", kind: "stdio", client: null, tools: [], error: null, timeout: 5000, process: null, ...s });
@@ -146,15 +154,19 @@ async function answers(q: Session): Promise<string[]> {
     git: has("git") ? new GitOperations(runner, GIT, w, { timeoutMs: 30_000, forges: forges() }) : null, checkpoints, builds,
     http: has("http") ? new HttpOperations(bus, origin, HTTP, Timeouts.DEFAULTS) : null,
     subagents: has("subagents") ? {
-      spawn: async r => `spawned ${write(r)} as ${Caller.current()}`, models: () => '["models"]', agents: () => '["agents"]', stopAgent: async n => "stopped " + n,
+      spawn: async r => `spawned ${write(r)} as ${Caller.current()}`, models: () => '["models"]', agents: () => '["agents"]', stopAgent: async n => "stopped "
+        + n,
       message: async r => { throw new RangeError("no idle agent " + r["agent"]); },
     } : null,
     hooks: q.hooks ? {
-      preTool: async (agent, api, kind, summary, detail) => { said.push(`pre ${agent} ${api} ${kind} ${summary} ${write(detail)}`); return q.hooks![hooked++ % q.hooks!.length]!; },
-      postTool: async (agent, api, kind, summary, status, result, error) => { said.push(`post ${agent} ${api} ${kind} ${summary} ${status} ${result} ${error}`); },
+      preTool: async (agent, api, kind, summary, detail) =>
+        { said.push(`pre ${agent} ${api} ${kind} ${summary} ${write(detail)}`); return q.hooks![hooked++ % q.hooks!.length]!; },
+      postTool: async (agent, api, kind, summary, status, result, error) =>
+        { said.push(`post ${agent} ${api} ${kind} ${summary} ${status} ${result} ${error}`); },
     } : null,
     planning: has("planning") ? planning : null, code: lsp?.code ?? null,
-    mcp: has("mcp") ? McpServers.of(new Map([["fs", server({ name: "fs", tools: [new Map([["name", "read"], ["description", "Reads"]]), new Map([["name", "write"]])] })],
+    mcp: has("mcp") ? McpServers.of(new Map([["fs", server({ name: "fs", tools: [new Map([["name", "read"], ["description", "Reads"]]),
+      new Map([["name", "write"]])] })],
       ["gone", server({ name: "gone", kind: "http", error: "it is gone" })]]), bus, origin) : null,
   };
   const api = hostApi(s);
@@ -175,16 +187,21 @@ async function answers(q: Session): Promise<string[]> {
 // ---- Making them ----
 
 const chance = (one: number): boolean => g.below(one) === 0, some = <T>(n: number, f: () => T): T[] => Array.from({ length: n }, f);
-const TEXTS = ["", "x", "one\ntwo\nthree\n", "alpha beta alpha\n", "a a a", "é€😀 TODO\n", "no newline at the end", "class A {\n  // TODO\n}\n", "\r\nwindows\r\nTODO\r\n", "\u0001\u001b[2Kodd\n",
+const TEXTS = ["", "x", "one\ntwo\nthree\n", "alpha beta alpha\n", "a a a", "é€😀 TODO\n", "no newline at the end", "class A {\n  // TODO\n}\n",
+  "\r\nwindows\r\nTODO\r\n", "\u0001\u001b[2Kodd\n",
   "aaaa", "\ufeffbom\n", Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n")];
-const FILES = ["a.txt", "b.txt", "src/App.java", "src/deep/er/c.js", "é.txt", "sp ace.txt", ".env", "conf/prod.key", "node_modules/p/index.js", "node_modules/p/k.pem", "app/target/x.class", "vault/v.txt",
+const FILES = ["a.txt", "b.txt", "src/App.java", "src/deep/er/c.js", "é.txt", "sp ace.txt", ".env", "conf/prod.key", "node_modules/p/index.js",
+  "node_modules/p/k.pem", "app/target/x.class", "vault/v.txt",
   "sub/.jharness/x.json", ".jharness/settings.json", "README", ".hidden/h.txt", "docs/a.md", "docs/b.md", "a\nb.txt"];
 const FOLDERS = ["src", "docs", "node_modules", "app/target", "app", "conf", "sub", ".jharness", "empty/in/ner", "vault", ".git", "lnkdir", "many", "."];
-const ODD = ["", " ", "..", "../out.txt", "/etc/passwd", "x\0y", "no/such/file", "n".repeat(300), "a.txt/", "./a.txt", "src//App.java", "src/../a.txt", "a.txt/b", ".JHARNESS/x", "SRC/App.java", "~", "/",
-  "lnk", "lnkdir/a.md", "lnkout", "lnkout/o.txt", "broken", "pipe", "hard.txt", "big.bin", "latin.txt", "two.bin", "closed.txt", "new.txt", "new/deep/n.txt", "-x", "home", "node_modules/new.key"];
+const ODD = ["", " ", "..", "../out.txt", "/etc/passwd", "x\0y", "no/such/file", "n".repeat(300), "a.txt/", "./a.txt", "src//App.java", "src/../a.txt",
+  "a.txt/b", ".JHARNESS/x", "SRC/App.java", "~", "/",
+  "lnk", "lnkdir/a.md", "lnkout", "lnkout/o.txt", "broken", "pipe", "hard.txt", "big.bin", "latin.txt", "two.bin", "closed.txt", "new.txt", "new/deep/n.txt",
+    "-x", "home", "node_modules/new.key"];
 const path = (): string => {
   const p = chance(6) ? g.of(ODD) : chance(9) ? g.of(FOLDERS) : g.of(chance(3) ? FILES : [...FILES.slice(0, 6), "hard.txt"]);
-  return chance(15) ? join(ws, p) : chance(25) ? join(base, g.of(["mount", "mount/m.txt", "mount/k.pem", "outside/o.txt", "home/.jharness/secrets", "home/.netrc"])) : p;
+  return chance(15) ? join(ws, p) : chance(25) ? join(base, g.of(["mount", "mount/m.txt", "mount/k.pem", "outside/o.txt", "home/.jharness/secrets",
+    "home/.netrc"])) : p;
 };
 const maybe = (p: string): string | null => chance(60) ? null : p;
 const odd = (): unknown => g.of<unknown>([null, true, false, "", "x", "5", 0, -1, 1.5, 7, 6000, [], {}, ["a"], 2 ** 31, 1e300]);
@@ -198,42 +215,61 @@ function request(fields: Record<string, () => unknown>, needed: readonly string[
 }
 const lines = { fromLine: () => 1 + g.below(5), lines: () => 1 + g.below(5) }, bytes = { offset: () => g.below(12), length: () => 1 + g.below(12) };
 const max = (): unknown => g.of([1, 2, 5, 200, 5000, 5001, 0]);
-const GLOBS = ["*.txt", "*.java", "**/*.md", "src/**", "[", "*", "", "{a,b}.txt", "*.key"], PATTERNS = ["TODO", "a", "^line 1", "(", "one|two", "\\bclass\\b", "", "é", "x{2}"];
+const GLOBS = ["*.txt", "*.java", "**/*.md", "src/**", "[", "*", "", "{a,b}.txt", "*.key"],
+  PATTERNS = ["TODO", "a", "^line 1", "(", "one|two", "\\bclass\\b", "", "é", "x{2}"];
 const text = (): string => g.of(TEXTS);
 /** A part of a text that is likely in a file. Whole characters, as the engine sends no halves. */
-const part = (): string => { const t = [...text()], at = g.below(t.length + 1); return chance(3) ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)).join(""); };
+const part = (): string => { const t = [...text()], at = g.below(t.length + 1); return chance(3)
+  ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)).join(""); };
 type Make = () => (string | null)[];
 const CALLS: Record<string, Record<string, Make>> = {
   files: {
-    readFile: () => [maybe(path()), chance(2) ? null : request(chance(2) ? lines : bytes)], readBytes: () => [maybe(path()), chance(3) ? null : request({ ...bytes,
+    readFile: () => [maybe(path()), chance(2) ? null : request(chance(2) ? lines : bytes)], readBytes: () =>
+      [maybe(path()), chance(3) ? null : request({ ...bytes,
       encoding: () => g.of(["base64", "hex", "HEX", "UTF-8", "ISO-8859-1", "windows-1252", "UTF-16LE", "klingon", " "]) })],
-    writeFile: () => [maybe(path()), maybe(text())], editFile: () => [maybe(path()), maybe(part()), maybe(g.of([text(), part(), "$1$&", "ALPHA"]))], stat: () => [maybe(path())],
+    writeFile: () => [maybe(path()), maybe(text())], editFile: () => [maybe(path()), maybe(part()), maybe(g.of([text(), part(), "$1$&", "ALPHA"]))], stat: () =>
+      [maybe(path())],
     moveFile: () => [maybe(path()), maybe(path())], deleteFile: () => [maybe(path())], deleteFolder: () => [maybe(chance(3) ? path() : g.of(FOLDERS))],
     listFiles: () => [request({ path: () => chance(2) ? g.of(FOLDERS) : path(), glob: () => g.of(GLOBS), max })],
-    grep: () => [request({ pattern: () => g.of(PATTERNS), path, glob: () => g.of(GLOBS), max, ignoreCase: () => chance(2) }, ["pattern"])], readContext: () => [],
+    grep: () => [request({ pattern: () => g.of(PATTERNS), path, glob: () => g.of(GLOBS), max, ignoreCase: () => chance(2) }, ["pattern"])], readContext: () =>
+      [],
     emit: () => [request({ type: () => g.of(["agent.note", "custom.x", "api.call", "plugin.p.x", "note"]), text, id: () => "mine", turn: () => 9 }, ["type"])],
   },
   git: {
     git: () => [request({
-      op: () => g.of(["status", "status", "add", "add", "add", "commit", "commit", "restore", "restore", "restore", "diff", "log", "branch", "switch", "push", "show", "prList", "pr", "clone", "nope"]),
-      paths: () => some(1 + g.below(2), () => chance(3) ? "." : chance(3) ? g.of(FOLDERS) : chance(6) ? g.of([".jharness/settings.json", "sub/.jharness", ".jharness"]) : path()), staged: () => chance(2), message: () => g.of(["Fix", " ", "a\nb"]), branch: () => g.of(["main", "side", "a..b"]),
+      op: () => g.of(["status", "status", "add", "add", "add", "commit", "commit", "restore", "restore", "restore", "diff", "log", "branch", "switch", "push",
+        "show", "prList", "pr", "clone", "nope"]),
+      paths: () => some(1 + g.below(2), () => chance(3) ? "." : chance(3) ? g.of(FOLDERS) : chance(6)
+        ? g.of([".jharness/settings.json", "sub/.jharness", ".jharness"]) : path()), staged: () => chance(2), message: () => g.of(["Fix", " ", "a\nb"]),
+        branch: () => g.of(["main", "side", "a..b"]),
       create: () => chance(2), rev: () => g.of(["HEAD", "HEAD~1", "-x"]), oneline: () => true, stat: () => chance(2),
     }, ["op", "paths"].filter(() => !chance(4)).concat("op"))],
-    writeFile: () => [g.of(["a.txt", "docs/a.md", "src/App.java", "docs/n.md"]), text()], deleteFile: () => [g.of(["b.txt", "docs/b.md"])], readContext: () => [],
+    writeFile: () => [g.of(["a.txt", "docs/a.md", "src/App.java", "docs/n.md"]), text()], deleteFile: () => [g.of(["b.txt", "docs/b.md"])], readContext: () =>
+      [],
   },
   services: {
-    tool: () => [maybe(g.of(["py", "py", "py", "py", "maven", "nope", "", " "])), chance(6) ? g.of(["version", "say"]) : request({ op: () => g.of(["version", "say", "nope"]), word: () => g.of(["hi", "--x", "a b", "toolong"]),
-      background: () => chance(2), waitFor: () => g.of(["ready", ""]), folder: () => g.of(["src", ".", "docs", "../x", "vault"]), timeoutMs: () => g.of([1000, 0]) }, ["op"])],
-    processes: () => [], processOutput: () => [request({ id: () => g.of(["p1", " "]), from: () => g.below(9) }, ["id"])], stopProcess: () => [maybe(g.of(["p1", ""]))],
-    http: () => [request({ url: () => g.of(["https://example.com/a", "http://x.test:8080/?q#f", "file:///etc/passwd", "https://u:p@e.com/", "nope", "https://e.com"]), method: () => g.of(["GET", "get", "POST", "DELETE", "TRACE"]),
-      headers: () => g.of<unknown>([{}, { "X-A": "1" }, { Host: "evil" }, { "X A": "1" }]), body: () => g.of(["{}", ""]), timeoutMs: () => g.of([5, 0, 1e9]) }, ["url"])],
+    tool: () => [maybe(g.of(["py", "py", "py", "py", "maven", "nope", "", " "])), chance(6)
+      ? g.of(["version", "say"]) : request({ op: () => g.of(["version", "say", "nope"]), word: () => g.of(["hi", "--x", "a b", "toolong"]),
+      background: () => chance(2), waitFor: () => g.of(["ready", ""]), folder: () => g.of(["src", ".", "docs", "../x", "vault"]), timeoutMs: () =>
+        g.of([1000, 0]) }, ["op"])],
+    processes: () => [], processOutput: () => [request({ id: () => g.of(["p1", " "]), from: () => g.below(9) }, ["id"])], stopProcess: () =>
+      [maybe(g.of(["p1", ""]))],
+    http: () => [request({ url: () => g.of(["https://example.com/a", "http://x.test:8080/?q#f", "file:///etc/passwd", "https://u:p@e.com/", "nope",
+      "https://e.com"]), method: () => g.of(["GET", "get", "POST", "DELETE", "TRACE"]),
+      headers: () => g.of<unknown>([{}, { "X-A": "1" }, { Host: "evil" }, { "X A": "1" }]), body: () => g.of(["{}", ""]), timeoutMs: () => g.of([5, 0, 1e9]) },
+        ["url"])],
     fetch: () => [request({ url: () => g.of(["https://example.com/a", "ftp://x/"]), timeoutMs: () => 50 }, ["url"])],
-    spawnAgent: () => [request({ task: () => g.of(["do it", "  many \n lines\there ", "long ".repeat(30), " "]), agent: () => "tester", model: () => "small", background: () => true }, ["task"])],
-    models: () => [], agents: () => [], stopAgent: () => [maybe(g.of(["sub-1", " "]))], messageAgent: () => [request({ agent: () => g.of(["sub-1", ""]), message: () => g.of(["hi", "m ".repeat(60)]) }, ["agent"])],
-    mcp: () => [request({ server: () => g.of(["fs", "fs", "fs", "gone", "x"]), tool: () => g.of(["read", "write", "nope"]), input: () => g.of<unknown>([{}, { path: "a", deep: [1, { x: null }] }, { long: "y".repeat(100) }, [1]]),
+    spawnAgent: () => [request({ task: () => g.of(["do it", "  many \n lines\there ", "long ".repeat(30), " "]), agent: () => "tester", model: () => "small",
+      background: () => true }, ["task"])],
+    models: () => [], agents: () => [], stopAgent: () => [maybe(g.of(["sub-1", " "]))], messageAgent: () =>
+      [request({ agent: () => g.of(["sub-1", ""]), message: () => g.of(["hi", "m ".repeat(60)]) }, ["agent"])],
+    mcp: () => [request({ server: () => g.of(["fs", "fs", "fs", "gone", "x"]), tool: () => g.of(["read", "write", "nope"]), input: () =>
+      g.of<unknown>([{}, { path: "a", deep: [1, { x: null }] }, { long: "y".repeat(100) }, [1]]),
       timeoutMs: () => g.of([1, 600_000, 600_001, 0]), list: () => true }, ["server", "tool"])],
-    todos: () => [chance(3) ? null : g.of(["[]", '[{"text":"a"}]', "x"])], mode: () => [], commands: () => [], customAgents: () => [], functions: () => [], skills: () => [], tools: () => [],
-    proposePlan: () => [maybe(g.of(["plan", " ", "# Plan\n1. x"]))], help: () => [maybe(g.of(["git", "api.stat()", " stat ", "GitRequest", "jharness", "nope", "", "constructor"]))],
+    todos: () => [chance(3) ? null : g.of(["[]", '[{"text":"a"}]', "x"])], mode: () => [], commands: () => [], customAgents: () => [], functions: () => [],
+      skills: () => [], tools: () => [],
+    proposePlan: () => [maybe(g.of(["plan", " ", "# Plan\n1. x"]))], help: () =>
+      [maybe(g.of(["git", "api.stat()", " stat ", "GitRequest", "jharness", "nope", "", "constructor"]))],
     skill: () => [maybe(g.of(["notes", " notes ", " "])), chance(2) ? null : request({ file: () => "a.md" })],
     ...Object.fromEntries(["saveCommand", "deleteCommand", "requestMount", "saveAgent", "deleteAgent", "saveFunction", "deleteFunction", "saveSkill"].map(m =>
       [m, (): (string | null)[] => [g.of([null, "{}", "a bad one", '{"scope":"user"}', "fails", '{"name":"x"}'])]])),
@@ -241,26 +277,38 @@ const CALLS: Record<string, Record<string, Make>> = {
   },
   code: {
     code: () => !chance(4) ? [JSON.stringify(g.of([
-      { op: "rename", path: "a.fake", symbol: "foo", newName: "bar" }, { op: "rename", path: "Widget.fake", symbol: "Widget", newName: "Gadget" }, { op: "rename", path: "src/b.fake", line: 1, column: 1, newName: "bar" },
-      { op: "organizeImports", path: "src/b.fake" }, { op: "actions", path: "q.fake", line: 1 }, { op: "actions", path: "q.fake", line: 1 }, ...[1, 2, 3, 3, 4, 5, 6].map(n => ({ op: "apply", id: "a" + n }))]))] : [request({ op: () => g.of(["rename", "rename", "rename", "organizeImports", "nope"]), path: () => g.of(["a.fake", "a.fake", "src/b.fake", "a.txt", "../x.fake", ".env", "no.fake", "mount/m.fake"]), symbol: () => g.of(["foo", "nope"]),
-      newName: () => g.of(["bar", "foo", "", "ba$r"]), line: () => 1 + g.below(3), column: () => 1 + g.below(7), only: () => "quickfix", id: () => "a1", endLine: () => 2 }, chance(3) ? ["op", "path", "newName", "line", "column"] : ["op", "path", "newName", "symbol"])],
-    writeFile: () => [g.of(["a.fake", "src/b.fake", "new.fake"]), g.of(["def foo\nfoo()\n", "foo()\n", "import b\nimport a\n\ndef foo\n", "bar\n"])], moveFile: () => ["src/b.fake", "src/c.fake"],
+      { op: "rename", path: "a.fake", symbol: "foo", newName: "bar" }, { op: "rename", path: "Widget.fake", symbol: "Widget", newName: "Gadget" },
+        { op: "rename", path: "src/b.fake", line: 1, column: 1, newName: "bar" },
+      { op: "organizeImports", path: "src/b.fake" }, { op: "actions", path: "q.fake", line: 1 }, { op: "actions", path: "q.fake", line: 1 },
+        ...[1, 2, 3, 3, 4, 5, 6].map(n => ({ op: "apply", id: "a" + n }))]))] : [request({ op: () =>
+        g.of(["rename", "rename", "rename", "organizeImports", "nope"]), path: () =>
+        g.of(["a.fake", "a.fake", "src/b.fake", "a.txt", "../x.fake", ".env", "no.fake", "mount/m.fake"]), symbol: () => g.of(["foo", "nope"]),
+      newName: () => g.of(["bar", "foo", "", "ba$r"]), line: () => 1 + g.below(3), column: () => 1 + g.below(7), only: () => "quickfix", id: () => "a1",
+        endLine: () => 2 }, chance(3) ? ["op", "path", "newName", "line", "column"] : ["op", "path", "newName", "symbol"])],
+    writeFile: () => [g.of(["a.fake", "src/b.fake", "new.fake"]), g.of(["def foo\nfoo()\n", "foo()\n", "import b\nimport a\n\ndef foo\n", "bar\n"])],
+      moveFile: () => ["src/b.fake", "src/c.fake"],
   },
 };
 /** What someone else does to the workspace while a question waits. */
 const swap = (): Step[] => {
   const p = g.of(["a.txt", "b.txt", "src", "docs", "docs/a.md", "node_modules/p", "app/target", "src/deep", "a.fake", "src/b.fake"]), at = "ws/" + p;
-  return g.of<() => Step[]>([() => [{ do: "file", at, text: "someone else's alpha\n" }], () => [{ do: "rm", at }], () => [{ do: "mv", at, to: `ws/moved-${g.below(1000)}` }, { do: "link", at, to: join(base, "outside") }],
-    () => [{ do: "rm", at }, { do: "fifo", at }], () => [{ do: "rm", at }, { do: "link", at, to: "conf" }], () => [{ do: "file", at: "ws/new.txt", text: "new\n" }], () => [{ do: "chmod", at, bits: "r-xr-xr-x" }],
+  return g.of<() => Step[]>([() => [{ do: "file", at, text: "someone else's alpha\n" }], () => [{ do: "rm", at }], () =>
+    [{ do: "mv", at, to: `ws/moved-${g.below(1000)}` }, { do: "link", at, to: join(base, "outside") }],
+    () => [{ do: "rm", at }, { do: "fifo", at }], () => [{ do: "rm", at }, { do: "link", at, to: "conf" }], () =>
+      [{ do: "file", at: "ws/new.txt", text: "new\n" }], () => [{ do: "chmod", at, bits: "r-xr-xr-x" }],
     () => [{ do: "rm", at }, { do: "dir", at }], () => [{ do: "file", at: "ws/docs/late.txt", text: "late\n" }]])();
 };
 function world(kind: string): Step[] {
   const out: Step[] = FILES.filter(() => !chance(5)).map(f => ({ do: "file", at: "ws/" + f, text: text() }));
-  const extra: Step[] = [{ do: "dir", at: "ws/empty/in/ner" }, { do: "link", at: "ws/lnk", to: "a.txt" }, { do: "link", at: "ws/lnkdir", to: "docs" }, { do: "link", at: "ws/lnkout", to: join(base, "outside") },
-    { do: "link", at: "ws/broken", to: "nowhere" }, { do: "fifo", at: "ws/pipe" }, { do: "hard", at: "ws/hard.txt", to: "outside/o.txt" }, { do: "file", at: "ws/latin.txt", text: "caf\u00e9 TODO", latin1: true },
-    { do: "file", at: "ws/two.bin", size: (1 << 20) + 1 }, { do: "file", at: "ws/closed.txt", text: "c" }, { do: "chmod", at: "ws/closed.txt", bits: "---------" }, { do: "link", at: "ws/src/in", to: "../docs" },
+  const extra: Step[] = [{ do: "dir", at: "ws/empty/in/ner" }, { do: "link", at: "ws/lnk", to: "a.txt" }, { do: "link", at: "ws/lnkdir", to: "docs" },
+    { do: "link", at: "ws/lnkout", to: join(base, "outside") },
+    { do: "link", at: "ws/broken", to: "nowhere" }, { do: "fifo", at: "ws/pipe" }, { do: "hard", at: "ws/hard.txt", to: "outside/o.txt" },
+      { do: "file", at: "ws/latin.txt", text: "caf\u00e9 TODO", latin1: true },
+    { do: "file", at: "ws/two.bin", size: (1 << 20) + 1 }, { do: "file", at: "ws/closed.txt", text: "c" },
+      { do: "chmod", at: "ws/closed.txt", bits: "---------" }, { do: "link", at: "ws/src/in", to: "../docs" },
     { do: "chmod", at: "ws/a.txt", bits: g.of(["rwxr-xr-x", "rw-------", "r--r--r--"]) }];
-  out.push({ do: "file", at: "outside/o.txt", text: "outside TODO\n" }, { do: "file", at: "mount/m.txt", text: "mounted TODO\n" }, { do: "file", at: "mount/k.pem", text: "PEM\n" },
+  out.push({ do: "file", at: "outside/o.txt", text: "outside TODO\n" }, { do: "file", at: "mount/m.txt", text: "mounted TODO\n" },
+    { do: "file", at: "mount/k.pem", text: "PEM\n" },
     { do: "file", at: "home/.jharness/secrets", text: "MARKER\n" }, { do: "file", at: "home/.netrc", text: "MARKER\n" }, ...extra.filter(() => chance(3)));
   if (chance(40)) out.push({ do: "file", at: "ws/big.bin", size: (10 << 20) + 1 });
   if (chance(40)) out.push({ do: "many", at: "ws/many", n: g.of([999, 1000, 1001]) });
@@ -272,30 +320,42 @@ function world(kind: string): Step[] {
     if (!chance(6)) out.push(git("add", "-A", ...chance(2) ? ["-f"] : []), git("commit", "-q", "-m", "base"));
     if (chance(2)) out.push(git("branch", "side"));
     if (chance(3)) out.push(git("remote", "add", "origin", g.of(["https://github.com/acme/menu.git", "git@github.com:a/b.git"])));
-    for (const f of FILES.filter(() => chance(4))) out.push(chance(4) ? { do: "rm", at: "ws/" + f } : { do: "file", at: "ws/" + f, text: text() + "changed\n" });
+    for (const f of FILES.filter(() => chance(4))) out.push(chance(4) ? { do: "rm", at: "ws/" + f } : { do: "file", at: "ws/" + f,
+      text: text() + "changed\n" });
     if (chance(3)) out.push(git("add", "-A", "-f"));
   }
-  if (kind === "services") out.push({ do: "file", at: "home/.jharness/tools/py.json", text: JSON.stringify({ description: "Python", executable: "python3", proxy: "none", folder: {},
-    operations: { version: { args: ["--version"] }, say: { args: ["-c", "{word}"] } }, fields: { word: { type: "string", pattern: "[a-z -]{1,6}", required: true, description: "A word" } } }) });
-  if (kind === "code") out.push({ do: "file", at: "ws/Widget.fake", text: "def Widget\n" }, { do: "chmod", at: "ws/Widget.fake", bits: "rwx------" }, { do: "file", at: "ws/q.fake", text: "an ERROR here\n" }, { do: "file", at: "ws/a.fake", text: "def foo\nfoo()\n" }, { do: "file", at: "ws/src/b.fake", text: g.of(["foo()\n", "import z\nimport y\n\nfoo foo\n"]) },
+  if (kind === "services") out.push({ do: "file", at: "home/.jharness/tools/py.json",
+    text: JSON.stringify({ description: "Python", executable: "python3", proxy: "none", folder: {},
+    operations: { version: { args: ["--version"] }, say: { args: ["-c", "{word}"] } },
+      fields: { word: { type: "string", pattern: "[a-z -]{1,6}", required: true, description: "A word" } } }) });
+  if (kind === "code") out.push({ do: "file", at: "ws/Widget.fake", text: "def Widget\n" }, { do: "chmod", at: "ws/Widget.fake", bits: "rwx------" },
+    { do: "file", at: "ws/q.fake", text: "an ERROR here\n" }, { do: "file", at: "ws/a.fake", text: "def foo\nfoo()\n" },
+    { do: "file", at: "ws/src/b.fake", text: g.of(["foo()\n", "import z\nimport y\n\nfoo foo\n"]) },
     { do: "file", at: "ws/fake_lsp_server.py", text: SERVER }, { do: "file", at: "ws/extra.json", text: JSON.stringify(extras()) });
   return out;
 }
 const SERVER = fs.readFileSync(join(import.meta.dir, "../../test/lsp/fake_lsp_server.py"), "utf8");
-const extras = (): unknown[] => chance(2) ? [] : [{ kind: "create", uri: g.of([`{root}made-${g.below(9)}.fake`, "{root}new/made.fake", "{root}.env", "file:///etc/x", "{root}docs/made.fake"]) }];
+const extras = (): unknown[] => chance(2) ? [] : [{ kind: "create", uri: g.of([`{root}made-${g.below(9)}.fake`, "{root}new/made.fake", "{root}.env",
+  "file:///etc/x", "{root}docs/made.fake"]) }];
 
 const questions: Session[] = [], own: string[][] = [];
 async function sessions(kind: string, n: number): Promise<void> {
   if (only !== "" && only !== kind) return;
   const calls = CALLS[kind]!, names = Object.keys(calls);
   for (let i = 0; i < Math.ceil(n * k); i++) {
-    const has = ["checkpoints", "git", "builds", "http", "subagents", "planning", "mcp"].filter(h => h === "git" ? kind === "git" || kind === "services" && chance(8) : h === "checkpoints" ? !chance(4) : kind === "services" && !chance(8));
-    const args = ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), ...chance(4) ? ["--rename-files"] : [], ...chance(3) ? ["--two-edits"] : [], ...chance(6) ? ["--empty-rename"] : []];
+    const has = ["checkpoints", "git", "builds", "http", "subagents", "planning", "mcp"].filter(h => h === "git" ? kind === "git" || kind === "services"
+      && chance(8) : h === "checkpoints" ? !chance(4) : kind === "services" && !chance(8));
+    const args = ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), ...chance(4) ? ["--rename-files"] : [], ...chance(3)
+      ? ["--two-edits"] : [], ...chance(6) ? ["--empty-rename"] : []];
     const q: Session = {
-      kind, base, agent: g.of(["main", "main", "main", "sub-1", "plugin-p"]), home: kind === "files" && chance(6) ? "ws/home" : "home", make: world(kind), mounts: chance(2) ? ["mount"] : [], deny: chance(2) ? ["vault/"] : [],
-      gate: some(1 + g.below(5), () => ({ allow: !chance(5), ...chance(4) && { by: g.of(["terminal", "browser"]) }, ...chance(kind === "git" ? 1e9 : 5) && { then: swap() } })),
-      ...chance(4) && { hooks: some(1 + g.below(4), () => chance(5) ? "guard: not that" : null) }, ...chance(8) && { precheck: true }, has, ...chance(4) && { walks: true },
-      ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args, files: ["*.fake"], settle: "100ms", wait: "2s" } } }) },
+      kind, base, agent: g.of(["main", "main", "main", "sub-1", "plugin-p"]), home: kind === "files" && chance(6) ? "ws/home" : "home", make: world(kind),
+        mounts: chance(2) ? ["mount"] : [], deny: chance(2) ? ["vault/"] : [],
+      gate: some(1 + g.below(5), () => ({ allow: !chance(5), ...chance(4) && { by: g.of(["terminal", "browser"]) },
+        ...chance(kind === "git" ? 1e9 : 5) && { then: swap() } })),
+      ...chance(4) && { hooks: some(1 + g.below(4), () => chance(5) ? "guard: not that" : null) }, ...chance(8) && { precheck: true }, has, ...chance(4)
+        && { walks: true },
+      ...kind === "code" && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", args, files: ["*.fake"], settle: "100ms",
+        wait: "2s" } } }) },
       calls: some(kind === "code" ? 6 : 8, () => { const name = g.of(names); return [name, ...calls[name]!()]; }),
     };
     questions.push(q);

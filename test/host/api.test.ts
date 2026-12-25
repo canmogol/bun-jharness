@@ -17,7 +17,8 @@ afterEach(() => { fx.close(); cleanUp(); });
 const parsed = async (js: string, ...more: [Asked?]): Promise<any> => JSON.parse(await fx.ok(js, ...more));
 
 describe("ApiContractTest", () => {
-  const arity = (all: Iterable<RegExpMatchArray>): Record<string, number> => Object.fromEntries([...all].map(m => [m[1]!, m[2]!.trim() === "" ? 0 : m[2]!.split(",").length]));
+  const arity = (all: Iterable<RegExpMatchArray>): Record<string, number> =>
+    Object.fromEntries([...all].map(m => [m[1]!, m[2]!.trim() === "" ? 0 : m[2]!.split(",").length]));
   test("declarationShimAndHostAgree", () => {
     const host = Object.fromEntries([...METHODS].map(([name, f]) => [name, f.length - 1]));
     expect(METHODS.size).toBe(44);
@@ -63,16 +64,20 @@ describe("ApiTest", () => {
     expect([r.status, r.line]).toEqual(["error", 2]);
     expect(r.error).toContain("needs approval");
     expect(exists(fx.path("a.txt"))).toBe(false);
-    for (const js of ["api.editFile('src/App.java', '41', '42')", "api.git({op: 'commit', message: 'x'})"]) expect(await fx.fails(js, defaultGate)).toContain("needs approval");
+    for (const js of ["api.editFile('src/App.java', '41', '42')", "api.git({op: 'commit', message: 'x'})"]) expect(await fx.fails(js,
+      defaultGate)).toContain("needs approval");
     await fx.ok("api.git({op: 'diff'})", defaultGate);
     expect(fx.of("api.call").some(e => e["status"] === "denied")).toBe(true);
-    expect(await fx.ok("try { api.writeFile('a', 'b'); 'no' } catch (e) { e.message.split(',')[0] }", defaultGate)).toBe("permission denied: writeFile needs approval");
+    expect(await fx.ok("try { api.writeFile('a', 'b'); 'no' } catch (e) { e.message.split(',')[0] }",
+      defaultGate)).toBe("permission denied: writeFile needs approval");
   });
   test("pathsOutsideTheWorkspaceAreRejected", async () => {
     file(join(fx.tmp, "secret.txt"), "s");
     symlinkSync(fx.tmp, fx.path("link"));
-    for (const r of await fx.each(["api.readFile('../secret.txt')", `api.readFile('${fx.tmp}/secret.txt')`, "api.readFile('link/secret.txt')", "api.writeFile('../x.txt', 'x')",
-      "api.writeFile('link/x.txt', 'x')", "api.listFiles({path: '..'})", "api.grep({pattern: 's', path: 'link'})", "api.git({op: 'add', paths: ['../secret.txt']})"]))
+    for (const r of await fx.each(["api.readFile('../secret.txt')", `api.readFile('${fx.tmp}/secret.txt')`, "api.readFile('link/secret.txt')",
+      "api.writeFile('../x.txt', 'x')",
+      "api.writeFile('link/x.txt', 'x')", "api.listFiles({path: '..'})", "api.grep({pattern: 's', path: 'link'})",
+        "api.git({op: 'add', paths: ['../secret.txt']})"]))
       expect(r.error, r.js).toContain("outside the workspace");
     expect(exists(join(fx.tmp, "x.txt"))).toBe(false);
   });
@@ -111,8 +116,10 @@ describe("ApiTest", () => {
     // The question names the branch that is sent, so there must be one.
     sh(fx.root, "add", "src");
     sh(fx.root, "commit", "-q", "-m", "first");
-    for (const js of ["{op: 'push', ref: 'main'}", "{op: 'clone', url: 'https://example.com/a/lib.git'}", "{op: 'fetch'}"]) expect(await fx.fails(`api.git(${js})`, no)).toContain("denied");
-    expect(no.summaries).toEqual(["git push origin main → https://example.com/a/b.git", "git clone https://example.com/a/lib.git into lib", "git fetch origin → https://example.com/a/b.git"]);
+    for (const js of ["{op: 'push', ref: 'main'}", "{op: 'clone', url: 'https://example.com/a/lib.git'}",
+      "{op: 'fetch'}"]) expect(await fx.fails(`api.git(${js})`, no)).toContain("denied");
+    expect(no.summaries).toEqual(["git push origin main → https://example.com/a/b.git", "git clone https://example.com/a/lib.git into lib",
+      "git fetch origin → https://example.com/a/b.git"]);
     expect(no.kinds).toEqual(["git-write", "git-write", "git-read"]);
     no.ops.length = 0;
     sh(fx.root, "remote", "set-url", "origin", "git@github.com:a/b.git");
@@ -218,8 +225,10 @@ describe("ReadsApiTest", () => {
     put(".env", "SECRET=1\n");
     put("a.txt", "a\n");
     const says: [string, string][] = [["api.readBytes('.env')", "deny list"], ["api.readFile('.env', {fromLine: 1})", "deny list"],
-      [`api.readBytes('${fx.tmp}/outside.bin')`, "outside the workspace"], ["api.readBytes('src')", "is a folder"], ["api.readFile('a.txt', {fromLine: 1, offset: 0})", "not both"],
-      ["api.readFile('a.txt', {encoding: 'hex'})", "doesn't take \"encoding\""], ["api.readBytes('a.txt', {length: 2000000})", '"length" must be a whole number from 1 to 1048576'],
+      [`api.readBytes('${fx.tmp}/outside.bin')`, "outside the workspace"], ["api.readBytes('src')", "is a folder"],
+        ["api.readFile('a.txt', {fromLine: 1, offset: 0})", "not both"],
+      ["api.readFile('a.txt', {encoding: 'hex'})", "doesn't take \"encoding\""],
+        ["api.readBytes('a.txt', {length: 2000000})", '"length" must be a whole number from 1 to 1048576'],
       ["api.readFile('a.txt', {fromLine: 0})", '"fromLine" must be a whole number from 1'], ["api.readBytes('a.txt', {offset: -1})", '"offset"']];
     for (const [i, r] of (await fx.each(says.map(([js]) => js))).entries()) expect(r.error, r.js).toContain(says[i]![1]);
     expect(await fx.ok("api.readFile('a.txt')")).toBe("a\n");

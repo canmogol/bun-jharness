@@ -40,14 +40,16 @@ describe("FileCallsTest", () => {
     expect(asked[0]).toMatchObject({ kind: "write", summary: "move a.txt to docs/b.txt (6 bytes)", detail: { path: "docs/b.txt", from: "a.txt", bytes: 6 } });
     const bad = [["docs/b.txt", "c.txt"], ["docs", "d"], ["nope.txt", "x.txt"], ["c.txt", "c.txt"], ["c.txt", ".jharness/x.txt"], ["c.txt", "../out.txt"]];
     expect((await fx.each(bad.map(([f, t]) => `api.moveFile('${f}', '${t}')`), api())).map(r => r.error)).toEqual([
-      "c.txt already exists; delete it first or pick another name", "docs is a folder; moveFile moves one file", "no such file: nope.txt", "from and to are the same file",
+      "c.txt already exists; delete it first or pick another name", "docs is a folder; moveFile moves one file", "no such file: nope.txt",
+        "from and to are the same file",
       ".jharness/x.txt is JHarness project configuration, which the agent can't change", "../out.txt is outside the workspace"]);
     await fx.ok("api.moveFile({from: 'c.txt', to: 'e.txt'})", api());
     expect(there("e.txt")).toBe(true);
     expect(asked.length).toBe(2);
     expect((await cp.restore(0, false)).done).toBe(true);
     expect(["a.txt", "c.txt", "docs/b.txt", "e.txt"].map(there)).toEqual([true, true, false, false]);
-    expect(fx.of("file.changed").slice(0, 2)).toEqual([{ path: "docs/b.txt", diff: expect.stringContaining("+hello") }, { path: "a.txt", diff: "", deleted: true, movedTo: "docs/b.txt" }]);
+    expect(fx.of("file.changed").slice(0, 2)).toEqual([{ path: "docs/b.txt", diff: expect.stringContaining("+hello") },
+      { path: "a.txt", diff: "", deleted: true, movedTo: "docs/b.txt" }]);
   });
   /** AC-09: accept-edits allows a move; an "always" for a move saves no rule, so the next move still asks. */
   test("movesAndSavedRules", async () => {
@@ -63,7 +65,8 @@ describe("FileCallsTest", () => {
   test("requestObjects", async () => {
     const s = api("accept-edits");
     expect(await fx.ok(`api.writeFile({path: 'a.txt', content: 'one\\ntwo\\n'}); api.editFile({path: 'a.txt', oldText: 'two', newText: 'TWO'});
-      [api.readFile({path: 'a.txt', fromLine: 2, lines: 1}), JSON.parse(api.readBytes({path: 'a.txt', encoding: 'hex', length: 2})).content].join(' ')`, s)).toBe("TWO\n 6f6e");
+      [api.readFile({path: 'a.txt', fromLine: 2, lines: 1}), JSON.parse(api.readBytes({path: 'a.txt', encoding: 'hex', length: 2})).content].join(
+        ' ')`, s)).toBe("TWO\n 6f6e");
     expect(await fx.ok("api.deleteFile({path: 'a.txt'}); JSON.parse(api.stat({path: 'a.txt'})).exists", s)).toBe("false");
     expect(await fx.fails("api.writeFile({path: 'b.txt', content: 'x', mode: 'append'})", s)).toContain('unknown field "mode"; expected path, content');
     expect(there("b.txt")).toBe(false);
@@ -72,11 +75,16 @@ describe("FileCallsTest", () => {
   test("nothingAfterARequestObjectIsDropped", async () => {
     const s = api("accept-edits");
     expect(await fx.ok(`api.writeFile('a.txt', 'one\\ntwo\\n');
-      [JSON.parse(api.readBytes({path: 'a.txt'}, {encoding: 'hex', length: 2})).content, api.readFile({path: 'a.txt'}, {fromLine: 2, lines: 1})].join(' ')`, s)).toBe("6f6e two\n");
-    const bad = await fx.each(["api.readBytes({path: 'a.txt', length: 1}, {length: 2})", "api.readBytes({path: 'a.txt'}, {path: 'b.txt'})", "api.readFile({path: 'a.txt'}, 'fromLine')",
-      "api.writeFile({path: 'a.txt', content: 'x'}, 'y')", "api.editFile({path: 'a.txt', oldText: 'one', newText: 'ONE'}, 'two')", "api.moveFile({from: 'a.txt', to: 'c.txt'}, 'd.txt')"], s);
-    for (const [i, says] of ['readBytes: "length" is given twice', 'readBytes: "path" is given twice', "readFile: the second argument must be an options object",
-      "writeFile takes its request object alone", "editFile takes its request object alone", "moveFile takes its request object alone"].entries()) expect(bad[i]!.error).toContain(says);
+      [JSON.parse(api.readBytes({path: 'a.txt'}, {encoding: 'hex', length: 2})).content,
+        api.readFile({path: 'a.txt'}, {fromLine: 2, lines: 1})].join(' ')`, s)).toBe("6f6e two\n");
+    const bad = await fx.each(["api.readBytes({path: 'a.txt', length: 1}, {length: 2})", "api.readBytes({path: 'a.txt'}, {path: 'b.txt'})",
+      "api.readFile({path: 'a.txt'}, 'fromLine')",
+      "api.writeFile({path: 'a.txt', content: 'x'}, 'y')", "api.editFile({path: 'a.txt', oldText: 'one', newText: 'ONE'}, 'two')",
+        "api.moveFile({from: 'a.txt', to: 'c.txt'}, 'd.txt')"], s);
+    for (const [i, says] of ['readBytes: "length" is given twice', 'readBytes: "path" is given twice',
+      "readFile: the second argument must be an options object",
+      "writeFile takes its request object alone", "editFile takes its request object alone",
+        "moveFile takes its request object alone"].entries()) expect(bad[i]!.error).toContain(says);
     expect([text(fx.path("a.txt")), there("c.txt")]).toEqual(["one\ntwo\n", false]);
   });
 });
@@ -91,7 +99,8 @@ describe("DeleteTest", () => {
   });
   /** AC-01, AC-02, AC-04: both deletes, their results and events, the diff, and undo. */
   test("deletesAreSavedAndUndone", async () => {
-    expect(await fx.ok("[api.deleteFile('a.txt'), api.deleteFolder('build')].join()", api("auto"))).toBe('{"path":"a.txt","bytes":6},{"path":"build","files":2,"bytes":8}');
+    expect(await fx.ok("[api.deleteFile('a.txt'), api.deleteFolder('build')].join()",
+      api("auto"))).toBe('{"path":"a.txt","bytes":6},{"path":"build","files":2,"bytes":8}');
     // A folder always asks, but in auto mode.
     expect([there("a.txt"), there("build")]).toEqual([false, false]);
     expect(fx.of("file.changed")).toEqual([{ path: "a.txt", diff: expect.stringContaining("-alpha"), deleted: true }]);
@@ -113,22 +122,30 @@ describe("DeleteTest", () => {
     writeFileSync(fx.path("big/blob.bin"), Buffer.alloc((10 << 20) + 1));
     fx.write("sub/.git/HEAD", "ref\n");
     Bun.spawnSync(["mkfifo", join(dir(fx.root, "pipes"), "p")]);
-    const says: [string, string][] = [["deleteFolder('.')", "the workspace itself"], ["deleteFolder('')", "path is empty"], [`deleteFolder('${fx.tmp}')`, "outside the workspace"],
-      ["deleteFile('../x')", "outside the workspace"], ["deleteFolder('.git')", "deny list"], ["deleteFile('.git/config')", "deny list"], ["deleteFolder('.jharness')", "project configuration"],
+    const says: [string, string][] = [["deleteFolder('.')", "the workspace itself"], ["deleteFolder('')", "path is empty"],
+      [`deleteFolder('${fx.tmp}')`, "outside the workspace"],
+      ["deleteFile('../x')", "outside the workspace"], ["deleteFolder('.git')", "deny list"], ["deleteFile('.git/config')", "deny list"],
+        ["deleteFolder('.jharness')", "project configuration"],
       ["deleteFile('.env')", "deny list"], ["deleteFolder('conf')", "conf holds conf/.env, which is off limits; the folder can't be deleted"],
-      ["deleteFolder('linked')", "linked holds the link linked/out; delete it with api.deleteFile first"], ["deleteFolder('many')", "many has more than 1000 files; delete smaller folders"],
-      ["deleteFolder('big')", "big/blob.bin is 10485761 bytes; a folder can be deleted only if"], ["deleteFile('big/blob.bin')", "deleteFile deletes up to 10485760"],
-      ["deleteFolder('sub')", "sub holds sub/.git, which is off limits"], ["deleteFolder('sub/.git')", "deny list"], ["deleteFile('build')", "build is a folder; use api.deleteFolder"],
-      ["deleteFolder('a.txt')", "a.txt is not a folder; use api.deleteFile"], ["deleteFile('nope.txt')", "no such file: nope.txt"], ["deleteFolder('nope')", "no such folder: nope"],
+      ["deleteFolder('linked')", "linked holds the link linked/out; delete it with api.deleteFile first"],
+        ["deleteFolder('many')", "many has more than 1000 files; delete smaller folders"],
+      ["deleteFolder('big')", "big/blob.bin is 10485761 bytes; a folder can be deleted only if"],
+        ["deleteFile('big/blob.bin')", "deleteFile deletes up to 10485760"],
+      ["deleteFolder('sub')", "sub holds sub/.git, which is off limits"], ["deleteFolder('sub/.git')", "deny list"],
+        ["deleteFile('build')", "build is a folder; use api.deleteFolder"],
+      ["deleteFolder('a.txt')", "a.txt is not a folder; use api.deleteFile"], ["deleteFile('nope.txt')", "no such file: nope.txt"],
+        ["deleteFolder('nope')", "no such folder: nope"],
       ["deleteFolder('pipes')", "pipes holds pipes/p, which is not a file or folder"]];
     for (const [i, r] of (await fx.each(says.map(([c]) => "api." + c), api())).entries()) expect(r.error, r.js).toContain(says[i]![1]);
     expect(asked).toEqual([]);
-    for (const p of [".env", ".git/config", ".jharness", "conf/.env", "linked/out", "many/f0", "big/blob.bin", "sub/.git/HEAD", "build/out.txt", "a.txt"]) expect(there(p), p).toBe(true);
+    for (const p of [".env", ".git/config", ".jharness", "conf/.env", "linked/out", "many/f0", "big/blob.bin", "sub/.git/HEAD", "build/out.txt",
+      "a.txt"]) expect(there(p), p).toBe(true);
     expect(isThere(fx.home)).toBe(true);
   });
   /** AC-01, AC-02: deleteFile follows the write rules; deleteFolder asks even in accept-edits; "always" saves a delete rule. */
   test("approvals", async () => {
-    await fx.ok("api.deleteFile('a.txt'); api.deleteFolder('build/classes'); api.writeFile('build/classes/B.class', 'b'); api.deleteFolder('build/classes')", api("accept-edits", "always"));
+    await fx.ok("api.deleteFile('a.txt'); api.deleteFolder('build/classes'); api.writeFile('build/classes/B.class', 'b'); api.deleteFolder('build/classes')",
+      api("accept-edits", "always"));
     expect(asked.map(o => [o.kind, o.summary])).toEqual([["delete", "delete folder build/classes/ and its 1 file (4 bytes): build/classes/App.class"]]);
     const rules = readFileSync(ProjectRules.fileFor(fx.home, fx.root), "utf8");
     expect(rules).toContain('"kind":"delete"');
@@ -181,7 +198,8 @@ describe("FileChaosTest", () => {
 
 describe("texts and times", () => {
   test("a text is found in time that agent code can't make long", async () => {
-    const naive = (t: string, p: string): { first: number; count: number } => { let count = 0; for (let i = t.indexOf(p); i >= 0; i = t.indexOf(p, i + 1)) count++; return { first: t.indexOf(p), count }; };
+    const naive = (t: string, p: string): { first: number; count: number } =>
+      { let count = 0; for (let i = t.indexOf(p); i >= 0; i = t.indexOf(p, i + 1)) count++; return { first: t.indexOf(p), count }; };
     const g = new Gen(7), some = (n: number): string => Array.from({ length: n }, () => "ab"[g.below(2)]).join("");
     for (let i = 0; i < 300; i++) {
       const part = some(1 + g.below(12)), t = some(g.below(60)) + part.repeat(g.below(3)) + some(g.below(20)), pad = "ab".repeat(1 << 19);
@@ -199,6 +217,7 @@ describe("texts and times", () => {
   }, 20_000);
   test("a time has as many digits as Java's Instant shows", () => {
     for (const [ns, want] of [[0n, "1970-01-01T00:00:00Z"], [1_500_000_000n, "1970-01-01T00:00:01.500Z"], [1_000_001_000n, "1970-01-01T00:00:01.000001Z"],
-      [1_000_000_010n, "1970-01-01T00:00:01.000000010Z"], [-1n, "1969-12-31T23:59:59.999999999Z"], [100_000_000n, "1970-01-01T00:00:00.100Z"]] as const) expect(instant(ns)).toBe(want);
+      [1_000_000_010n, "1970-01-01T00:00:01.000000010Z"], [-1n, "1969-12-31T23:59:59.999999999Z"],
+        [100_000_000n, "1970-01-01T00:00:00.100Z"]] as const) expect(instant(ns)).toBe(want);
   });
 });

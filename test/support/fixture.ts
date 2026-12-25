@@ -43,15 +43,18 @@ export class Fixture {
   /** The turn that calls are made in. */
   turn = 1;
   readonly #engines: AgentEngine[] = [];
-  private constructor(readonly tmp: string, readonly ws: Workspace, readonly home: string, readonly files: FilePolicy, readonly bus: EventBus, readonly runner: ProcessRunner,
+  private constructor(readonly tmp: string, readonly ws: Workspace, readonly home: string, readonly files: FilePolicy, readonly bus: EventBus,
+    readonly runner: ProcessRunner,
     readonly git: GitOperations, readonly search: Search) { bus.subscribe(e => { this.events.push(e); }); }
 
   static async create({ home, policy = {}, git = {} }: FixtureOptions = {}): Promise<Fixture> {
-    const tmp = temp(), root = repository(join(tmp, "ws")), ws = new Workspace(root), at = dir(home?.(ws.root) ?? join(tmp, "home")), bus = new EventBus("s-api");
+    const tmp = temp(), root = repository(join(tmp, "ws")), ws = new Workspace(root), at = dir(home?.(ws.root) ?? join(tmp, "home")),
+      bus = new EventBus("s-api");
     file(join(root, "src/App.java"), "class App {\n  // TODO fix the bug\n  int answer() { return 41; }\n}\n");
     // As every session does first, so that no process can make it with settings of its own.
     dir(at, ".jharness");
-    const files = new FilePolicy(ws, { ...policy, home: at }), box: ChildSandbox = await sandbox(policyOf({ ws: root, childTmp: dir(tmp, "child-tmp"), home: at }));
+    const files = new FilePolicy(ws, { ...policy, home: at }), box: ChildSandbox = await sandbox(policyOf({ ws: root, childTmp: dir(tmp, "child-tmp"),
+      home: at }));
     let f: Fixture | null = null;
     const runner = new ProcessRunner(bus, () => f!.origin(), 30_000, box);
     return f = new Fixture(tmp, ws, at, files, bus, runner, new GitOperations(runner, GIT, ws, { timeoutMs: 30_000, forges: forges(), ...git }),

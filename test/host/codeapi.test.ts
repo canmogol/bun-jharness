@@ -27,7 +27,8 @@ class Kit {
     const fx = await Fixture.create(), script = fx.path("fake_lsp_server.py"), extra = fx.write("extra.json", "[]");
     copyFileSync(join(import.meta.dir, "../lsp/fake_lsp_server.py"), script);
     const lsp = new LanguageServers({
-      settings: settings({ fake: { command: "python3", args: ["-I", script, "--extra", extra, ...args], files: ["*.fake"], settle: "200ms", wait: "10s", ...entry } }),
+      settings: settings({ fake: { command: "python3", args: ["-I", script, "--extra", extra, ...args], files: ["*.fake"], settle: "200ms", wait: "10s",
+        ...entry } }),
       runner: fx.runner, workspace: fx.root, home: fx.home, trusted: true, bus: fx.bus, origin: fx.origin, readable: p => fx.files.readsPlain(p),
     });
     const kit = new Kit(fx, lsp, fx.checkpoints(), extra, walks);
@@ -78,7 +79,8 @@ describe("HostApiCodeTest", () => {
     const k = await Kit.start();
     k.write("src/a.fake", "def foo\nfoo()\n");
     k.write("src/b.fake", "foo()\n");
-    expect(await k.ok(k.rename("src/a.fake", 5))).toEqual({ op: "rename", server: "fake", title: "rename foo to bar", files: [{ path: "src/a.fake", edits: 2 }, { path: "src/b.fake", edits: 1 }], edits: 3 });
+    expect(await k.ok(k.rename("src/a.fake", 5))).toEqual({ op: "rename", server: "fake", title: "rename foo to bar",
+      files: [{ path: "src/a.fake", edits: 2 }, { path: "src/b.fake", edits: 1 }], edits: 3 });
     expect([k.read("src/a.fake"), k.read("src/b.fake")]).toEqual(["def bar\nbar()\n", "bar()\n"]);
     const [q] = k.asked.ops;
     expect(k.asked.kinds).toEqual(["write"]);
@@ -86,7 +88,8 @@ describe("HostApiCodeTest", () => {
     // An edit of several files saves no rule for one path.
     expect(q!.detail).toEqual({ paths: ["src/a.fake", "src/b.fake"], diff: expect.stringContaining("+def bar") });
     expect(k.of("file.changed").map(e => e["path"])).toEqual(["src/a.fake", "src/b.fake"]);
-    expect(k.of("code.applied")).toEqual([{ op: "rename", server: "fake", title: "rename foo to bar", files: 2, edits: 3, paths: ["src/a.fake", "src/b.fake"] }]);
+    expect(k.of("code.applied")).toEqual([{ op: "rename", server: "fake", title: "rename foo to bar", files: 2, edits: 3,
+      paths: ["src/a.fake", "src/b.fake"] }]);
     expect(k.of("api.call")).toEqual([{ api: "code", status: "ok", summary: q!.summary, folders: ["src"] }]);
     // The server got the new text: a second rename of the new name works and isn't stale.
     await k.ok(k.bySymbol("src/a.fake", "bar", "baz"));
@@ -100,7 +103,8 @@ describe("HostApiCodeTest", () => {
     const k = await Kit.start(), at = { line: 0, character: 0 }, outside = join(k.fx.tmp, "evil.fake");
     k.write("a.fake", "foo\n");
     k.write(".env", "SECRET=1\n");
-    const edits = (target: string): void => writeFileSync(k.extra, JSON.stringify([{ textDocument: { uri: "{root}" + target, version: null }, edits: [{ range: { start: at, end: at }, newText: "x" }] }]));
+    const edits = (target: string): void => writeFileSync(k.extra, JSON.stringify([{ textDocument: { uri: "{root}" + target, version: null },
+      edits: [{ range: { start: at, end: at }, newText: "x" }] }]));
     for (const target of [".env", ".git/config", ".jharness/settings.json"]) {
       if (target !== ".env") k.write(target, "{}\n");
       edits(target);
@@ -136,7 +140,8 @@ describe("HostApiCodeTest", () => {
     const k = await Kit.start();
     k.write("q.fake", "an ERROR here\n");
     await k.edited("q.fake");
-    const list = await k.ok({ op: "actions", path: "q.fake", line: 1 }), id = (title: string): string => list.actions.find((a: { title: string }) => a.title === title).id;
+    const list = await k.ok({ op: "actions", path: "q.fake", line: 1 }), id = (title: string): string =>
+      list.actions.find((a: { title: string }) => a.title === title).id;
     expect(list.diagnostics[0]).toBe("1:4: error: found ERROR …");
     expect((await k.ok({ op: "apply", id: id("Replace ERROR with FIXED") })).files[0].path).toBe("q.fake");
     expect(k.read("q.fake")).toBe("an FIXED here\n");
@@ -244,7 +249,10 @@ describe("HostApiCodeTest", () => {
     expect(k.read("q.fake")).toBe("an FIXED here\n");
     expect(k.of("code.command")).toMatchObject([{ outcome: "ok" }]);
   });
-  /** A rename that renames its file is one question with the rename in `moves`; the old name goes, the new one comes, a created file too, and /undo brings back both. */
+  /**
+   * A rename that renames its file is one question with the rename in `moves`; the old name goes, the new one comes, a created file too, and /undo brings back
+   * both.
+   */
   test("aFileRenameAndACreateAreAppliedAndUndone", async () => {
     const k = await Kit.start({ args: ["--rename-files"] }), w = k.write("Widget.fake", "def Widget\n");
     chmod(w, 0o700);
@@ -254,11 +262,13 @@ describe("HostApiCodeTest", () => {
     expect(r.files).toContainEqual({ path: "Gadget.fake", edits: 1, movedFrom: "Widget.fake" });
     expect(r.files).toContainEqual({ path: "made.fake", edits: 0, created: true });
     const q = k.asked.ops.find(o => o.kind === "write")!;
-    expect(q.detail).toMatchObject({ moves: [{ from: "Widget.fake", to: "Gadget.fake" }], diff: expect.stringContaining("renamed Widget.fake to Gadget.fake") });
+    expect(q.detail).toMatchObject({ moves: [{ from: "Widget.fake", to: "Gadget.fake" }],
+      diff: expect.stringContaining("renamed Widget.fake to Gadget.fake") });
     expect(k.of("file.changed").find(e => e["deleted"])).toEqual({ path: "Widget.fake", diff: "", deleted: true, movedTo: "Gadget.fake" });
     const undo = await k.checkpoints.restore(0, false);
     expect(undo.done, message(undo)).toBe(true);
-    expect([k.read("Widget.fake"), mode(w), existsSync(k.fx.path("Gadget.fake")), existsSync(k.fx.path("made.fake"))]).toEqual(["def Widget\n", "700", false, false]);
+    expect([k.read("Widget.fake"), mode(w), existsSync(k.fx.path("Gadget.fake")), existsSync(k.fx.path("made.fake"))]).toEqual(["def Widget\n", "700", false,
+      false]);
   });
   /** AC-01, AC-06: organize imports with nothing to change asks nothing; a few more bad requests fail before the gate. */
   test("nothingToChangeAndMoreBadRequests", async () => {
@@ -288,8 +298,10 @@ describe("HostApiCodeTest", () => {
   test("badRequestsFail", async () => {
     const k = await Kit.start(), rename = { op: "rename", path: "a.txt", line: 1, column: 1, newName: "y" };
     k.write("a.txt", "x\n");
-    for (const [r, says] of [[{ op: "format" }, "needs op"], [{ ...rename, x: 1 }, 'does not take "x"'], [{ ...rename, line: 0 }, "from 1"], [rename, "no language server checks a.txt"],
-      [{ ...rename, path: "../x.fake" }, "outside"], [{ op: "organizeImports", path: ".env" }, "deny list"], [{ op: "apply", id: "a99" }, "no code action a99"]] as const)
+    for (const [r, says] of [[{ op: "format" }, "needs op"], [{ ...rename, x: 1 }, 'does not take "x"'], [{ ...rename, line: 0 }, "from 1"],
+      [rename, "no language server checks a.txt"],
+      [{ ...rename, path: "../x.fake" }, "outside"], [{ op: "organizeImports", path: ".env" }, "deny list"],
+        [{ op: "apply", id: "a99" }, "no code action a99"]] as const)
       expect(await k.fails(r)).toContain(says);
     expect(k.asked.ops).toEqual([]);
     expect(await k.fx.fails("api.code({op: 'organizeImports', path: 'a.txt'})")).toContain("isn't available here");
@@ -324,7 +336,8 @@ describe("HostApiCodeTest", () => {
     const k = await Kit.start({ args: ["--empty-rename"] });
     k.write("a.fake", "def foo\n");
     k.write("q/b.fake", "foo()\n");
-    expect(await k.ok(k.bySymbol("a.fake", "foo", "bar"))).toMatchObject({ files: [], edits: 0, message: "nothing to change", note: expect.stringContaining("the word foo is in: q/b.fake. Check") });
+    expect(await k.ok(k.bySymbol("a.fake", "foo", "bar"))).toMatchObject({ files: [], edits: 0, message: "nothing to change",
+      note: expect.stringContaining("the word foo is in: q/b.fake. Check") });
     expect(k.of("code.applied")).toMatchObject([{ files: 0, unchanged: 1 }]);
   });
   /** Without rg nothing leaves out ignored folders, and installed packages must not take the project's places, however many matches they have. */
@@ -346,7 +359,8 @@ describe("HostApiCodeTest", () => {
   });
   /** Without rg too, a rename says when files of the server's weren't searched for the old name. */
   test("aRenameSaysWhichFilesWerentSearched", async () => {
-    const k = await Kit.start({ entry: { rootMarkers: ["fake.root"] }, walks: true }), big = "foo()\n" + "x".repeat(10 << 20), closed = dir(k.fx.root, "q/closed");
+    const k = await Kit.start({ entry: { rootMarkers: ["fake.root"] }, walks: true }), big = "foo()\n" + "x".repeat(10 << 20),
+      closed = dir(k.fx.root, "q/closed");
     k.write("p/fake.root", "");
     k.write("p/a.fake", "def foo\n");
     writeFileSync(k.fx.path("q/latin.fake"), Buffer.from("foo() \u00e9\n", "latin1"));

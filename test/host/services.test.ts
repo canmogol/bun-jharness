@@ -50,7 +50,8 @@ async function ticker(): Promise<Tool> {
   const { ProcessRunner } = await import("../../src/process/runner.ts");
   const ops = new BuildOperations({
     runner: new ProcessRunner(fx.bus, fx.origin, 30_000, net.sandbox), workspace: fx.ws, timeouts: Timeouts.DEFAULTS, trusted: true, home: fx.home,
-    tools: definitions(defined({ description: "A ticker for tests", executable: "python3", proxy: "env", fields: { port: { type: "integer", min: 1024, max: 65535, default: port } },
+    tools: definitions(defined({ description: "A ticker for tests", executable: "python3", proxy: "env",
+      fields: { port: { type: "integer", min: 1024, max: 65535, default: port } },
       operations: { version: { args: ["--version"] }, serve: run("serve", fx.tmp), fail: run("fail"), listen: { ...run("listen", String(port)), serves: port },
         choose: { ...run("listen", "{port}"), serves: "port" } } }, "ticker")),
     onPath: found({ ticker: PYTHON }),
@@ -70,42 +71,54 @@ describe("DenyAllSweepTest", () => {
   /** Every call's arguments; a method can have several, one for each way to its gate. */
   const CALLS: Record<string, (string | null)[][]> = {
     readContext: [[]], readFile: [["src/App.java", null]], readBytes: [["src/App.java", null]], writeFile: [["new.txt", "x"], ["src/App.java", "overwritten"]],
-    editFile: [["src/App.java", "41", "42"]], help: [["readFile"]], stat: [["src/App.java"]], moveFile: [["src/App.java", "src/B.java"]], deleteFile: [["src/App.java"]],
+    editFile: [["src/App.java", "41", "42"]], help: [["readFile"]], stat: [["src/App.java"]], moveFile: [["src/App.java", "src/B.java"]],
+      deleteFile: [["src/App.java"]],
     deleteFolder: [["src"]], listFiles: [["{}"]], grep: [['{"pattern":"TODO"}']],
-    git: [['{"op":"status"}'], ['{"op":"add","paths":["src/App.java"]}'], ['{"op":"commit","message":"m"}'], ['{"op":"pr","title":"T","base":"main","head":"work"}'], ['{"op":"prList"}']],
-    tool: [["ticker", '{"op":"version"}'], ["ticker", '{"op":"version","background":true}']], processes: [[]], processOutput: [['{"id":"p1"}']], stopProcess: [["p1"]], tools: [[]],
+    git: [['{"op":"status"}'], ['{"op":"add","paths":["src/App.java"]}'], ['{"op":"commit","message":"m"}'],
+      ['{"op":"pr","title":"T","base":"main","head":"work"}'], ['{"op":"prList"}']],
+    tool: [["ticker", '{"op":"version"}'], ["ticker", '{"op":"version","background":true}']], processes: [[]], processOutput: [['{"id":"p1"}']],
+      stopProcess: [["p1"]], tools: [[]],
     http: [['{"url":"https://example.com/"}'], ['{"method":"POST","url":"https://example.com/","body":"x"}']], fetch: [['{"url":"https://example.com/"}']],
     spawnAgent: [['{"task":"do it"}'], ['{"task":"do it","background":true}']], models: [[]], agents: [[]], stopAgent: [["sub-1"]],
     messageAgent: [['{"agent":"sub-1","message":"hi"}']], mcp: [['{"list":true}'], ['{"server":"fs","tool":"read","input":{}}']],
-    code: [['{"op":"actions","path":"src/App.java","line":1}']], todos: [[null], ['[{"text":"a","status":"pending"}]']], mode: [[]], commands: [[]], saveCommand: [["{}"]],
+    code: [['{"op":"actions","path":"src/App.java","line":1}']], todos: [[null], ['[{"text":"a","status":"pending"}]']], mode: [[]], commands: [[]],
+      saveCommand: [["{}"]],
     deleteCommand: [["{}"]], requestMount: [["{}"]], customAgents: [[]], saveAgent: [["{}"]], deleteAgent: [["{}"]], functions: [[]], saveFunction: [["{}"]],
     deleteFunction: [["{}"]], skills: [[]], skill: [["notes", null], ["notes", '{"file":"a.md"}']], saveSkill: [["{}"]], proposePlan: [["the plan"]],
     emit: [['{"type":"note","text":"x"}']],
   };
   test("everyExportedMethodIsRefusedByADenyAllGateAndRunsNothing", async () => {
-    const ran: string[] = [], record = (what: string) => async (): Promise<string> => { ran.push(what); return '"ran"'; }, change = async (): Promise<Fields> => ({ summary: "change it", user: true });
+    const ran: string[] = [], record = (what: string) => async (): Promise<string> => { ran.push(what); return '"ran"'; }, change = async (): Promise<Fields> =>
+      ({ summary: "change it", user: true });
     const planning: Planning = {
       todos: record("todos"), proposePlan: record("proposePlan"), guide: () => null, mode: () => { ran.push("mode"); return ""; }, commands: record("commands"),
-      commandChange: change, applyCommandChange: record("applyCommandChange"), mountRequest: change, applyMount: record("applyMount"), customAgents: record("customAgents"),
-      agentChange: change, applyAgentChange: record("applyAgentChange"), functions: record("functions"), functionChange: change, applyFunctionChange: record("applyFunctionChange"),
+      commandChange: change, applyCommandChange: record("applyCommandChange"), mountRequest: change, applyMount: record("applyMount"),
+        customAgents: record("customAgents"),
+      agentChange: change, applyAgentChange: record("applyAgentChange"), functions: record("functions"), functionChange: change,
+        applyFunctionChange: record("applyFunctionChange"),
       skills: record("skills"), skill: record("skill"), skillChange: change, applySkillChange: record("applySkillChange"),
     };
-    const subagents: Subagents = { spawn: record("spawn"), models: record("models"), agents: record("agents"), stopAgent: record("stopAgent"), message: record("message") };
+    const subagents: Subagents = { spawn: record("spawn"), models: record("models"), agents: record("agents"), stopAgent: record("stopAgent"),
+      message: record("message") };
     // Language servers that never start, since every call is refused before a server is asked.
-    const lsp = new LanguageServers({ settings: settings({}), runner: fx.runner, workspace: fx.root, home: fx.home, trusted: true, bus: fx.bus, origin: fx.origin, readable: () => true });
+    const lsp = new LanguageServers({ settings: settings({}), runner: fx.runner, workspace: fx.root, home: fx.home, trusted: true, bus: fx.bus,
+      origin: fx.origin, readable: () => true });
     sh(fx.root, "remote", "add", "origin", "https://github.com/acme/menu.git");
-    const { GitOperations } = await import("../../src/process/gitoperations.ts"), { GIT } = await import("../support/git.ts"), { forges } = await import("../../src/net/forges.ts");
+    const { GitOperations } = await import("../../src/process/gitoperations.ts"), { GIT } = await import("../support/git.ts"),
+      { forges } = await import("../../src/net/forges.ts");
     const no = new Asked(), api = hostApi(fx.services(no, {
       builds: (await ticker()).ops, http: http(), subagents, planning, mcp: mcpOf(), code: lsp.code,
       git: new GitOperations(fx.runner, GIT, fx.ws, { timeoutMs: 30_000, forges: forges(), tokens: { "github.com": "tok-made-up-1" } }),
     }));
     expect(Object.keys(CALLS).sort()).toEqual([...METHODS.keys()].sort());
-    const snapshot = (): string[] => (readdirSync(fx.root, { recursive: true, withFileTypes: true })).filter(e => e.isFile()).map(e => join(e.parentPath, e.name))
+    const snapshot = (): string[] => (readdirSync(fx.root, { recursive: true, withFileTypes: true })).filter(e => e.isFile()).map(e =>
+      join(e.parentPath, e.name))
       .filter(p => !p.includes("/.git/")).sort().map(p => `${p}=${text(p)}`);
     const before = snapshot();
     for (const [name, all] of Object.entries(CALLS)) for (const args of all) {
       no.ops.length = 0;
-      const from = fx.events.length, r = JSON.parse(await api(name, args, new Clock(), new AbortController().signal)) as { error?: string }, after = fx.events.slice(from), where = `${name} ${args}`;
+      const from = fx.events.length, r = JSON.parse(await api(name, args, new Clock(), new AbortController().signal)) as { error?: string },
+        after = fx.events.slice(from), where = `${name} ${args}`;
       expect(no.ops.map(o => o.api), where).toEqual([name]);
       expect(r.error, where).toBe("permission denied: test");
       expect(after.filter(e => e.type === "file.changed" || e.type === "api.call" && e.body["status"] === "ok"), where).toEqual([]);
@@ -116,7 +129,8 @@ describe("DenyAllSweepTest", () => {
     await lsp.close();
   });
   test("a name that is no method, and too few arguments, are errors", async () => {
-    const call = async (name: string, ...args: (string | null)[]): Promise<Fields> => JSON.parse(await hostApi(fx.services())(name, args, new Clock(), new AbortController().signal));
+    const call = async (name: string, ...args: (string | null)[]): Promise<Fields> =>
+      JSON.parse(await hostApi(fx.services())(name, args, new Clock(), new AbortController().signal));
     for (const name of ["constructor", "__proto__", "toString", "waitAgent", ""]) expect(await call(name)).toEqual({ error: "there is no such api method" });
     expect(await call("readFile")).toEqual({ error: "path is empty" });
     expect(await call("writeFile", "a.txt")).toEqual({ error: "content is missing" });
@@ -176,7 +190,8 @@ describe("ToolApiTest", () => {
   test("toolRunsAndRefusesBadCalls", async () => {
     const { ops: builds } = await ticker(), s = fx.services(undefined, { builds });
     const r = await fx.ok(`const out = [];
-      for (const f of [() => api.tool('ticker', 'version'), () => api.tool('ticker', {op: 'version'}), () => api.tool('', {op: 'x'}), () => api.tool('nope', {op: 'x'}), () => api.maven]) {
+      for (const f of [() => api.tool('ticker', 'version'), () => api.tool('ticker', {op: 'version'}), () => api.tool('', {op: 'x'}), () =>
+        api.tool('nope', {op: 'x'}), () => api.maven]) {
         try { const v = f(); out.push(v === undefined ? 'undefined' : JSON.parse(v).exitCode); } catch (e) { out.push(e.message); }
       }
       out.join('\\n')`, s);
@@ -187,7 +202,8 @@ describe("ToolApiTest", () => {
   });
   test("a definition that changes while the question waits runs nothing", async () => {
     const { ops: builds } = await ticker(), asked = new Asked(() => {
-      builds.useTools(definitions(defined({ description: "Another", executable: "python3", proxy: "env", operations: { version: { args: ["-c", "print(1)"] } } }, "ticker", "user", "other")));
+      builds.useTools(definitions(defined({ description: "Another", executable: "python3", proxy: "env",
+        operations: { version: { args: ["-c", "print(1)"] } } }, "ticker", "user", "other")));
       return true;
     });
     expect(await fx.fails("api.tool('ticker', 'version')", fx.services(asked, { builds }))).toContain("changed while its question waited; nothing was run");
@@ -204,10 +220,12 @@ describe("BackgroundProcessApiTest", () => {
     expect(await fx.ok("const p = JSON.parse(api.tool('ticker', {op: 'serve', background: true, waitFor: 'ready', timeoutMs: 60000})); [p.id, p.status, p.matched, p.output.trim()].join(' ')", s))
       .toStartWith("p1 running true starting\nready");
     expect(await fx.ok(`const l = JSON.parse(api.processes()), o = JSON.parse(api.processOutput({id: 'p1', from: 0}));
-      [l.length, l[0].op, o.output.includes('ready'), o.next === o.outputChars, JSON.parse(api.stopProcess('p1')).status].join(' ')`, s)).toBe("1 serve true true stopped");
+      [l.length, l[0].op, o.output.includes('ready'), o.next === o.outputChars,
+        JSON.parse(api.stopProcess('p1')).status].join(' ')`, s)).toBe("1 serve true true stopped");
     const bad = await fx.each(["api.tool('ticker', {op: 'serve', waitFor: 'x'})", "api.processOutput({id: 'p1', lines: 3})", "api.processOutput('p9')",
       "api.tool('ticker', {op: 'serve', background: 'yes'})"], s);
-    expect(bad.map(r => r.error)).toEqual(['"waitFor" goes with background: true', 'unknown field "lines"; expected id, from', "no background process p9 (known: p1)",
+    expect(bad.map(r => r.error)).toEqual(['"waitFor" goes with background: true', 'unknown field "lines"; expected id, from',
+      "no background process p9 (known: p1)",
       '"background" must be true or false']);
     await fx.ok("api.tool('ticker', {op: 'fail', background: true})", s);
     await until("p2 to end", () => ended.length > 0);
@@ -216,7 +234,8 @@ describe("BackgroundProcessApiTest", () => {
   });
   /** Spec 103, AC-10: Esc stops a process that the block is waiting on, with its children, and the log says it was stopped before it says the run ended. */
   test("escStopsTheProcessTheBlockWaitsOn", async () => {
-    const { ops: builds } = await ticker(), e = fx.engine(), run = fx.run("api.tool('ticker', {op: 'serve', timeoutMs: 60000})", fx.services(undefined, { builds }));
+    const { ops: builds } = await ticker(), e = fx.engine(), run = fx.run("api.tool('ticker', {op: 'serve', timeoutMs: 60000})",
+      fx.services(undefined, { builds }));
     await until("the process to start", () => fx.types().includes("process.started"));
     const t0 = performance.now();
     e.cancel();
@@ -264,25 +283,30 @@ describe("BackgroundProcessApiTest", () => {
 
 describe("McpSessionTest", () => {
   const server = () => stdio((m, { say }) => {
-    if (m["method"] === "tools/call") say(mcpAnswer(m, { content: [{ type: "text", text: JSON.stringify((m["params"] as Fields)["arguments"]) }], isError: false }));
+    if (m["method"] === "tools/call") say(mcpAnswer(m, { content: [{ type: "text", text: JSON.stringify((m["params"] as Fields)["arguments"]) }],
+      isError: false }));
   });
   test("listAndCallToolsUnderTheGate", async () => {
     const { client, sent } = server(), all = new Asked(() => true), s = fx.services(all, { mcp: mcpOf({ client }) });
     expect(JSON.parse(await fx.ok("api.mcp({list: true})", s))).toEqual([{ server: "fs", transport: "stdio", available: true, tools: [{ name: "read" }] }]);
     expect(JSON.parse(await fx.ok("api.mcp({server: 'fs', tool: 'read', input: {path: 'a.txt', n: 1}})", s)).content[0].text).toBe('{"path":"a.txt","n":1}');
     expect(all.kinds).toEqual(["read", "mcp"]);
-    expect(all.ops[1]).toMatchObject({ summary: 'mcp fs/read {"path":"a.txt","n":1}', detail: { server: "fs", tool: "read", op: "fs/read", input: { path: "a.txt", n: 1 } } });
+    expect(all.ops[1]).toMatchObject({ summary: 'mcp fs/read {"path":"a.txt","n":1}',
+      detail: { server: "fs", tool: "read", op: "fs/read", input: { path: "a.txt", n: 1 } } });
     expect(sent.length).toBe(1);
-    const bad = await fx.each(["api.mcp({})", "api.mcp({server: 'fs', tool: 'nope'})", "api.mcp({server: 'x', list: true})", "api.mcp({tool: 'read'})", "api.mcp({server: 'fs', tool: 'read', input: [1]})",
+    const bad = await fx.each(["api.mcp({})", "api.mcp({server: 'fs', tool: 'nope'})", "api.mcp({server: 'x', list: true})", "api.mcp({tool: 'read'})",
+      "api.mcp({server: 'fs', tool: 'read', input: [1]})",
       "api.mcp({server: 'fs', tool: 'read', timeoutMs: 0})", "api.mcp({server: 'fs', tool: 'read', extra: 1})", "api.mcp({server: 5, tool: 'read'})"], s);
-    expect(bad.map(r => r.error)).toEqual(['api.mcp needs a "tool", or {list: true} to see the tools', 'fs has no tool "nope" (tools: read)', 'no MCP server "x" (servers: fs)',
+    expect(bad.map(r => r.error)).toEqual(['api.mcp needs a "tool", or {list: true} to see the tools', 'fs has no tool "nope" (tools: read)',
+      'no MCP server "x" (servers: fs)',
       'api.mcp needs a "server"', '"input" must be an object of the tool\'s arguments', '"timeoutMs" must be a whole number from 1 to 600000',
       'api.mcp does not take "extra" (takes: input, list, server, timeoutMs, tool)', '"server" must be a string']);
     expect(all.ops.length).toBe(2);
   });
   test("aDeniedCallNeverReachesTheServer", async () => {
     const { client, sent } = server();
-    expect(await fx.fails("api.mcp({server: 'fs', tool: 'read'})", fx.services(new Asked(), { mcp: mcpOf({ client }) }))).toBe("Error: permission denied: test");
+    expect(await fx.fails("api.mcp({server: 'fs', tool: 'read'})", fx.services(new Asked(), { mcp: mcpOf({ client }) }))).toBe(
+      "Error: permission denied: test");
     expect(sent).toEqual([]);
   });
 });
@@ -299,7 +323,8 @@ describe("GitPullReadsSessionTest", () => {
     return { forge, services: gate => fx.services(gate, { http: h }) };
   };
   const LISTED = JSON.stringify([{ number: 5, title: "Add the menu", html_url: "https://github.com/acme/menu/pull/5", state: "open", draft: false,
-    head: { ref: "work", sha: "6dcb09b5b57875f334f61aebed695e2e4193db5e" }, base: { ref: "main" }, user: { login: "octo" }, updated_at: "2026-12-18T10:00:00Z" }]);
+    head: { ref: "work", sha: "6dcb09b5b57875f334f61aebed695e2e4193db5e" }, base: { ref: "main" }, user: { login: "octo" },
+      updated_at: "2026-12-18T10:00:00Z" }]);
   test("readsDontAskAndTheTokenStaysOutOfTheLog", async () => {
     const { forge, services } = await setUp();
     forge.status = 404;
@@ -317,7 +342,8 @@ describe("GitPullReadsSessionTest", () => {
     const v = await fx.ok(CODE, services(engine("ask", "deny")));
     expect(v).toContain("GitHub refused reading the pull requests on acme/menu (HTTP 401): Bad credentials: Bearer ***");
     expect(JSON.stringify([v, fx.events])).not.toContain(TOKEN);
-    expect(fx.of("git.credentials_needed")[0]).toEqual({ op: "prList", refused: true, target: "github.com/acme/menu", notice: "GitHub refused reading pull requests on acme/menu (HTTP 401)"
+    expect(fx.of("git.credentials_needed")[0]).toEqual({ op: "prList", refused: true, target: "github.com/acme/menu",
+      notice: "GitHub refused reading pull requests on acme/menu (HTTP 401)"
       + ' with the token in GH_200 (git.credentials key "github.com/acme"): check it hasn\'t expired and can read the repository; after changing it, restart JHarness' });
   });
   /** Plan mode allows the reads, as they change nothing. */
@@ -326,7 +352,8 @@ describe("GitPullReadsSessionTest", () => {
     forge.status = 200;
     forge.answer = LISTED;
     expect(JSON.parse(await fx.ok("api.git({op: 'prList'})", services(engine("plan", "deny")))).output).toContain("#5 work → main: Add the menu");
-    expect(fx.events.find(e => e.type === "git.pr_listed")).toMatchObject({ source: "host", body: { provider: "github", host: "github.com", repository: "acme/menu", count: 1, truncated: false } });
+    expect(fx.events.find(e => e.type === "git.pr_listed")).toMatchObject({ source: "host",
+      body: { provider: "github", host: "github.com", repository: "acme/menu", count: 1, truncated: false } });
     expect(JSON.stringify(fx.events)).not.toContain(TOKEN);
   });
   test("offlineModeRefusesBoth", async () => {
@@ -340,22 +367,29 @@ describe("GitPullReadsSessionTest", () => {
     forge.answer = JSON.stringify({ number: 7, html_url: "https://github.com/acme/menu/pull/7", draft: false });
     // The remote leads elsewhere by the time of the yes: the request still goes where the question said.
     const all = new Asked(() => { sh(fx.root, "remote", "set-url", "origin", "https://github.com/acme/other.git"); return true; });
-    expect(JSON.parse(await fx.ok("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})", services(all)))).toMatchObject({ number: 7, repository: "acme/menu" });
+    expect(JSON.parse(await fx.ok("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})", services(all)))).toMatchObject({ number: 7,
+      repository: "acme/menu" });
     expect(all.summaries).toEqual(["GitHub pull request on acme/menu: work → main: T"]);
     expect(forge.routed.length).toBe(1);
-    expect(fx.of("github.pr_created")).toEqual([{ repository: "acme/menu", number: 7, url: "https://github.com/acme/menu/pull/7", base: "main", head: "work" }]);
+    expect(fx.of("github.pr_created")).toEqual([{ repository: "acme/menu", number: 7, url: "https://github.com/acme/menu/pull/7", base: "main",
+      head: "work" }]);
   });
 });
 /** Spec 134, 172: a pull request without a token for its repository says how the user sets one up, before anyone is asked. */
-describe.each([["GitTokensTest", "aPullRequestWithoutItsTokenSaysHow", "https://github.com/acme/menu.stream.git", "GitHub", "pull request", "github.com/acme/menu.stream", "GITHUB_TOKEN"],
-  ["GitHostsSessionTest", "aBitbucketPullRequestWithoutItsTokenSaysHow", "https://bitbucket.org/acme/menu.git", "Bitbucket Cloud", "pull request", "bitbucket.org/acme/menu", "BITBUCKET_TOKEN"],
-  ["GitHostsSessionTest", "aMergeRequestWithoutItsTokenSaysHow", "https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu", "GITLAB_TOKEN"]])(
+describe.each([["GitTokensTest", "aPullRequestWithoutItsTokenSaysHow", "https://github.com/acme/menu.stream.git", "GitHub", "pull request",
+  "github.com/acme/menu.stream", "GITHUB_TOKEN"],
+  ["GitHostsSessionTest", "aBitbucketPullRequestWithoutItsTokenSaysHow", "https://bitbucket.org/acme/menu.git", "Bitbucket Cloud", "pull request",
+    "bitbucket.org/acme/menu", "BITBUCKET_TOKEN"],
+  ["GitHostsSessionTest", "aMergeRequestWithoutItsTokenSaysHow", "https://gitlab.com/acme/menu.git", "GitLab", "merge request", "gitlab.com/acme/menu",
+    "GITLAB_TOKEN"]])(
   "%s", (_, name, url, product, noun, target, secret) => test(name, async () => {
     fx.close();
     fx = await Fixture.create({ git: { tokens: { "github.com/acme/other": "tok-acme-other-secret" } } });
     sh(fx.root, "remote", "add", "origin", url);
-    const asked = new Asked(() => true), error = await fx.fails("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})", fx.services(asked, { http: http() }));
-    for (const part of [`needs a ${product} token, and none is mapped for ${target}`, secret, "~/.jharness/secrets (mode 0600)", "restart JHarness"]) expect(error).toContain(part);
+    const asked = new Asked(() => true), error = await fx.fails("api.git({op: 'pr', title: 'T', base: 'main', head: 'work'})",
+      fx.services(asked, { http: http() }));
+    for (const part of [`needs a ${product} token, and none is mapped for ${target}`, secret, "~/.jharness/secrets (mode 0600)",
+      "restart JHarness"]) expect(error).toContain(part);
     const [needed] = fx.of("git.credentials_needed");
     expect(needed).toMatchObject({ op: "pr", refused: false, target });
     expect(needed!["notice"]).toStartWith(`opening a ${noun} on ${target} needs a ${product} token: add`);
@@ -377,15 +411,19 @@ describe("one call", () => {
     await fx.fails("api.readFile('nope')", fx.services(allowAll, { hooks: hooks() }));
     expect(await fx.fails("api.deleteFile('src/App.java')", fx.services(no, { hooks: hooks("careful: no") }))).toBe("Error: blocked by hook careful: no");
     expect(no.ops.length).toBe(1);
-    expect(seen.map(s => s.slice(0, 60))).toEqual(['pre main stat read stat nope {"path":"nope"}', 'post stat read stat nope ok {"path":"nope","exists":false,"t',
-      'pre main deleteFile write delete src/App.java (66 bytes) {"p', "post deleteFile write delete src/App.java (66 bytes) denied ", 'pre main readFile read read nope {"path":"nope"}',
-      "post readFile read read nope error null no such file: nope", 'pre main deleteFile write delete src/App.java (66 bytes) {"p', "post deleteFile write delete src/App.java (66 bytes) blocked"]);
+    expect(seen.map(s => s.slice(0, 60))).toEqual(['pre main stat read stat nope {"path":"nope"}',
+      'post stat read stat nope ok {"path":"nope","exists":false,"t',
+      'pre main deleteFile write delete src/App.java (66 bytes) {"p', "post deleteFile write delete src/App.java (66 bytes) denied ",
+        'pre main readFile read read nope {"path":"nope"}',
+      "post readFile read read nope error null no such file: nope", 'pre main deleteFile write delete src/App.java (66 bytes) {"p',
+        "post deleteFile write delete src/App.java (66 bytes) blocked"]);
     expect(fx.of("api.call").at(-1)).toEqual({ api: "deleteFile", status: "blocked", summary: "delete src/App.java (66 bytes)", error: "careful: no" });
   });
   test("the clock stands still for hooks and questions, not for the work", async () => {
     fx.engine({ wallClock: "1s" });
     const slow = async (): Promise<null> => { await Bun.sleep(600); return null; };
-    const s = fx.services(new Asked(async () => { await Bun.sleep(600); return true; }), { hooks: hooks(null, { preTool: slow, postTool: async () => { await slow(); } }) });
+    const s = fx.services(new Asked(async () => { await Bun.sleep(600); return true; }),
+      { hooks: hooks(null, { preTool: slow, postTool: async () => { await slow(); } }) });
     expect((await fx.run("api.stat('a'); 'done'", s)).value).toBe("done");
     const planning = { mode: () => "" } as unknown as Planning;
     planning.commands = async () => { await Bun.sleep(3000); return "[]"; };
@@ -398,7 +436,8 @@ describe("one call", () => {
     expect(fx.events.find(e => e.type === "api.call")).toMatchObject({ agent: "sub-7", turn: 3 });
   });
   test("nothing happens after Esc in a question, though the answer is yes", async () => {
-    const yes = Promise.withResolvers<boolean>(), e = fx.engine(), asked = new Asked(() => yes.promise), run = fx.run("api.writeFile('a.txt', 'x')", fx.services(asked, { checkpoints: fx.checkpoints() }));
+    const yes = Promise.withResolvers<boolean>(), e = fx.engine(), asked = new Asked(() => yes.promise),
+      run = fx.run("api.writeFile('a.txt', 'x')", fx.services(asked, { checkpoints: fx.checkpoints() }));
     await until("the question", () => asked.ops.length > 0);
     const t0 = performance.now();
     e.cancel();
@@ -430,7 +469,8 @@ describe("one call", () => {
   });
   test("a result that is too large is an error", async () => {
     const planning = { commands: () => "x".repeat((16 << 20) + 1) } as unknown as Planning;
-    expect(await fx.fails("api.commands()", fx.services(allowAll, { planning }))).toBe("Error: the result has 16777217 characters; a call returns up to 16777216");
+    expect(await fx.fails("api.commands()",
+      fx.services(allowAll, { planning }))).toBe("Error: the result has 16777217 characters; a call returns up to 16777216");
   });
   test("a long text of the agent's is cut in events", async () => {
     await fx.fails("api.readFile('x'.repeat(5000000))");
@@ -440,8 +480,10 @@ describe("one call", () => {
   test("the refusals that need no question come before submitted code is loaded", async () => {
     let checked = 0;
     const change = async (): Promise<Fields> => { checked++; return { summary: "save it", path: "p", user: false }; };
-    const planning = { commandChange: change, functionChange: change, agentChange: change, skillChange: change, applyFunctionChange: async () => "{}" } as unknown as Planning;
-    const gate = { ...allowAll, precheck: () => ({ allowed: false, reason: "plugin x can't use it", by: null }) }, calls = ["saveCommand", "deleteCommand", "saveFunction", "deleteFunction",
+    const planning = { commandChange: change, functionChange: change, agentChange: change, skillChange: change, applyFunctionChange: async () =>
+      "{}" } as unknown as Planning;
+    const gate = { ...allowAll, precheck: () => ({ allowed: false, reason: "plugin x can't use it", by: null }) },
+      calls = ["saveCommand", "deleteCommand", "saveFunction", "deleteFunction",
       "saveAgent", "deleteAgent", "saveSkill"].map(m => `api.${m}({})`);
     for (const r of await fx.each(calls, fx.services(gate, { planning }))) expect(r.error).toBe("permission denied: plugin x can't use it");
     expect(checked).toBe(0);

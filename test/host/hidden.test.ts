@@ -63,19 +63,25 @@ describe("JharnessHomeApiTest", () => {
   const nothingReaches = async (inside: string): Promise<void> => {
     const fx = await fixture({ home: root => join(root, inside) }), at = inside === "" ? "" : inside + "/", j = at + ".jharness", h = inside || ".";
     const secrets = file(join(fx.home, ".jharness/secrets"), "ANTHROPIC_API_KEY=MARKER-SECRET\n"),
-      settings = file(join(fx.home, ".jharness/settings.json"), '{"note": "MARKER-SETTINGS"}\n'), session = file(join(fx.home, ".jharness/sessions/s-1.jsonl"), '{"t": "MARKER-SESSION"}\n');
+      settings = file(join(fx.home, ".jharness/settings.json"), '{"note": "MARKER-SETTINGS"}\n'),
+        session = file(join(fx.home, ".jharness/sessions/s-1.jsonl"), '{"t": "MARKER-SESSION"}\n');
     file(join(fx.home, "notes.txt"), "MARKER-NOTES\n");
     for (const search of [fx.search, fx.walk()]) {
       const api = fx.services(undefined, { search });
-      for (const r of await fx.each([`api.readFile('${j}/secrets')`, `api.readBytes('${j}/secrets')`, `api.readFile('${secrets}')`, `api.readFile('${j.toUpperCase()}/secrets')`,
+      for (const r of await fx.each([`api.readFile('${j}/secrets')`, `api.readBytes('${j}/secrets')`, `api.readFile('${secrets}')`,
+        `api.readFile('${j.toUpperCase()}/secrets')`,
         `api.stat('${j}')`, `api.listFiles({path: '${j}'})`, `api.grep({pattern: 'MARKER', path: '${j}'})`, `api.writeFile('${j}/settings.json', '{}')`,
-        `api.editFile('${j}/settings.json', 'MARKER', 'X')`, `api.writeFile('${j}/new.txt', 'x')`, `api.deleteFile('${j}/secrets')`, `api.deleteFolder('${j}/sessions')`,
-        `api.deleteFolder('${j}')`, `api.moveFile('${j}/secrets', 'stolen.txt')`, `api.moveFile('${at}notes.txt', '${j}/notes.txt')`, `api.git({op: 'add', paths: ['${j}/secrets']})`,
-        `api.git({op: 'add', paths: ['${h}']})`, "api.git({op: 'add', paths: ['.']})", `api.git({op: 'restore', paths: ['${h}']})`, `api.git({op: 'status', paths: ['${j}']})`,
+        `api.editFile('${j}/settings.json', 'MARKER', 'X')`, `api.writeFile('${j}/new.txt', 'x')`, `api.deleteFile('${j}/secrets')`,
+          `api.deleteFolder('${j}/sessions')`,
+        `api.deleteFolder('${j}')`, `api.moveFile('${j}/secrets', 'stolen.txt')`, `api.moveFile('${at}notes.txt', '${j}/notes.txt')`,
+          `api.git({op: 'add', paths: ['${j}/secrets']})`,
+        `api.git({op: 'add', paths: ['${h}']})`, "api.git({op: 'add', paths: ['.']})", `api.git({op: 'restore', paths: ['${h}']})`,
+          `api.git({op: 'status', paths: ['${j}']})`,
         `api.git({op: 'diff', paths: ['${j}']})`, ...inside === "" ? [] : [`api.deleteFolder('${h}')`, `api.moveFile('${h}', 'moved')`]], api))
         expect(r.error, r.js).toContain("JHarness's own folder");
       // Results never name it: the listings and searches of the folders that hold it, and the workspace's context.
-      for (const r of await fx.each(["api.listFiles({})", `api.listFiles({path: '${h}'})`, `api.listFiles({path: '${h}', glob: '**/*'})`, "api.grep({pattern: 'MARKER'})",
+      for (const r of await fx.each(["api.listFiles({})", `api.listFiles({path: '${h}'})`, `api.listFiles({path: '${h}', glob: '**/*'})`,
+        "api.grep({pattern: 'MARKER'})",
         `api.grep({pattern: 'MARKER', path: '${h}'})`, "JSON.stringify(api.readContext())"], api)) {
         expect(r.error, r.js).toBeUndefined();
         expect(r.value, r.js).not.toContain(j);
@@ -116,19 +122,24 @@ describe("HomeCredentialsApiTest", () => {
     fx.write(at + ".config/other.txt", "VISIBLE 3\n");
     for (const search of [fx.search, fx.walk()]) {
       const api = fx.services(undefined, { search }), git = (r: string): string => `JSON.stringify(api.git(${r}))`;
-      for (const r of await fx.each([...CREDENTIALS.map(c => at + c).flatMap(p => [`api.readFile('${p}')`, `api.readBytes('${p}')`, `api.readFile('${fx.path(p)}')`, `api.stat('${p}')`,
+      for (const r of await fx.each([...CREDENTIALS.map(c => at + c).flatMap(p =>
+        [`api.readFile('${p}')`, `api.readBytes('${p}')`, `api.readFile('${fx.path(p)}')`, `api.stat('${p}')`,
         `api.writeFile('${p}', 'x')`, `api.editFile('${p}', 'MARKER', 'X')`, `api.deleteFile('${p}')`, `api.moveFile('${p}', 'stolen.txt')`,
         ...["add", "restore", "diff"].map(op => `api.git({op: '${op}', paths: ['${p}']})`)]),
-        `api.listFiles({path: '${at}.aws'})`, `api.grep({pattern: 'MARKER', path: '${at}.config/gh'})`, `api.deleteFolder('${at}.aws')`, `api.deleteFolder('${at}.config')`,
-        `api.git({op: 'add', paths: ['${at}.config']})`, `api.git({op: 'show', rev: 'HEAD:${at}.netrc'})`, `api.git({op: 'show', rev: 'HEAD:${at}.config/gh'})`], api))
+        `api.listFiles({path: '${at}.aws'})`, `api.grep({pattern: 'MARKER', path: '${at}.config/gh'})`, `api.deleteFolder('${at}.aws')`,
+          `api.deleteFolder('${at}.config')`,
+        `api.git({op: 'add', paths: ['${at}.config']})`, `api.git({op: 'show', rev: 'HEAD:${at}.netrc'})`,
+          `api.git({op: 'show', rev: 'HEAD:${at}.config/gh'})`], api))
         expect(r.error, r.js).toContain("credential file");
       const before = fx.events.length;
       for (const r of await fx.each(["api.listFiles({})", `api.listFiles({path: '${inside || "."}', glob: '**/*'})`, `api.listFiles({path: '${at}.config'})`,
         "api.grep({pattern: 'MARKER'})", "JSON.stringify(api.readContext())", git("{op: 'status'}"), git("{op: 'diff'}"), git("{op: 'diff', stat: true}"),
-        git("{op: 'diff', rev: 'HEAD~1..HEAD'}"), git("{op: 'show', rev: 'HEAD'}"), git("{op: 'show', rev: 'HEAD~1', stat: true}"), git(`{op: 'show', rev: 'HEAD:${at}.config'}`),
+        git("{op: 'diff', rev: 'HEAD~1..HEAD'}"), git("{op: 'show', rev: 'HEAD'}"), git("{op: 'show', rev: 'HEAD~1', stat: true}"),
+          git(`{op: 'show', rev: 'HEAD:${at}.config'}`),
         git("{op: 'log'}")], api)) {
         expect(r.error, r.js).toBeUndefined();
-        for (const name of ["MARKER", ".aws", ".netrc", "hosts.yml", "gh/", ".git-credentials", ".ssh", ".env", at + ".jharness"]) expect(r.value, r.js).not.toContain(name);
+        for (const name of ["MARKER", ".aws", ".netrc", "hosts.yml", "gh/", ".git-credentials", ".ssh", ".env", at + ".jharness"]) expect(r.value,
+          r.js).not.toContain(name);
       }
       expect(JSON.stringify(fx.events.slice(before))).not.toContain("MARKER-SECRET");
       expect(await fx.ok(git("{op: 'diff'}"), api)).toContain("VISIBLE 3");
@@ -142,8 +153,10 @@ describe("HomeCredentialsApiTest", () => {
 
 /** Spec 228: no call makes or changes a .jharness folder under another spelling, before the folder exists and once it does. */
 describe("SpellingApiTest", () => {
-  const changes = (s: string): string[] => [`api.writeFile('${s}/settings.json', '{}')`, `api.editFile('${s}/settings.json', '{', '[')`, `api.moveFile('src/App.java', '${s}/tools/a.json')`,
-    `api.moveFile('${s}/settings.json', 'a.json')`, `api.deleteFile('${s}/settings.json')`, `api.deleteFolder('${s}')`, `api.git({op: 'restore', paths: ['${s}/settings.json']})`];
+  const changes = (s: string): string[] => [`api.writeFile('${s}/settings.json', '{}')`, `api.editFile('${s}/settings.json', '{', '[')`,
+    `api.moveFile('src/App.java', '${s}/tools/a.json')`,
+    `api.moveFile('${s}/settings.json', 'a.json')`, `api.deleteFile('${s}/settings.json')`, `api.deleteFolder('${s}')`,
+      `api.git({op: 'restore', paths: ['${s}/settings.json']})`];
   test("noCallReachesTheProjectsFolderInAnotherSpelling", async () => {
     const fx = await fixture();
     // On Linux the sandbox makes the folder at start.
@@ -154,7 +167,8 @@ describe("SpellingApiTest", () => {
         fx.write(".jharness/settings.json", "{}");
       }
       for (const s of [".jharness", ".JHARNESS", ".jharne\u017fs", ".jharne\u00df", ".jhar\u200cness"])
-        for (const r of await fx.each([...changes(s), `api.writeFile('${s}/hooks/new.js', '')`, `api.git({op: 'clone', url: 'https://example.invalid/a/b.git', dir: '${s}'})`]))
+        for (const r of await fx.each([...changes(s), `api.writeFile('${s}/hooks/new.js', '')`,
+          `api.git({op: 'clone', url: 'https://example.invalid/a/b.git', dir: '${s}'})`]))
           // A clone into a folder that is there is refused for that first.
           expect(r.error, `${exists} ${r.js}`).toMatch(exists ? /project configuration|already exists/ : /project configuration/);
       expect(isThere(fx.path("src/App.java"))).toBe(true);
@@ -188,10 +202,13 @@ describe("SecondPathApiTest", () => {
   const hidden = async (fx: Fixture, top: string, second: string, mounts: string[]): Promise<void> => {
     const home = join(top, "me"), files = new FilePolicy(fx.ws, { mounts, home });
     for (const walks of [false, true]) {
-      const api: ApiServices = { ...fx.services(), files, ...walks && { search: new WalkSearch(fx.ws, Timeouts.DEFAULTS.rg, files.denyList, () => files.mounts) } };
+      const api: ApiServices = { ...fx.services(), files, ...walks && { search: new WalkSearch(fx.ws, Timeouts.DEFAULTS.rg, files.denyList,
+        () => files.mounts) } };
       for (const at of [home, second]) {
-        for (const r of await fx.each([...HIDDEN.map(f => `'${at}/${f}'`).flatMap(p => [`api.readFile(${p})`, `api.readBytes(${p})`, `api.stat(${p})`, `api.writeFile(${p}, 'x')`,
-          `api.editFile(${p}, 'MARKER', 'X')`, `api.deleteFile(${p})`, `api.moveFile(${p}, 'moved.txt')`, `api.moveFile('src/App.java', ${p})`, `api.git({op: 'add', paths: [${p}]})`]),
+        for (const r of await fx.each([...HIDDEN.map(f => `'${at}/${f}'`).flatMap(p =>
+          [`api.readFile(${p})`, `api.readBytes(${p})`, `api.stat(${p})`, `api.writeFile(${p}, 'x')`,
+          `api.editFile(${p}, 'MARKER', 'X')`, `api.deleteFile(${p})`, `api.moveFile(${p}, 'moved.txt')`, `api.moveFile('src/App.java', ${p})`,
+            `api.git({op: 'add', paths: [${p}]})`]),
           `api.listFiles({path: '${at}/.jharness'})`, `api.deleteFolder('${at}')`, `api.grep({pattern: 'MARKER', path: '${at}/.aws'})`], api)) {
           expect(r.error, r.js).toBeDefined();
           expect(r.error, r.js).not.toContain("MARKER");
@@ -232,9 +249,11 @@ describe("SecondPathApiTest", () => {
     const top = dir(temp(), "users"), fx = await fixture(), whole = new Workspace("/"), files = new FilePolicy(whole, { home: join(top, "me") });
     plant(top);
     const api: ApiServices = { ...fx.services(), files, search: new WalkSearch(whole, Timeouts.DEFAULTS.rg, files.denyList, () => []), git: null };
-    for (const alias of ["/.nofollow", "/.resolve/1", "/.vol/1/2"].map(a => a + join(top, "me"))) for (const f of ["/.aws", "/Library/Keychains", "/.jharness", "", "/notes.txt"]) {
+    for (const alias of ["/.nofollow", "/.resolve/1", "/.vol/1/2"].map(a => a + join(top, "me"))) for (const f of ["/.aws", "/Library/Keychains", "/.jharness",
+      "", "/notes.txt"]) {
       const p = `'${alias}${f}'`;
-      for (const r of await fx.each([`api.grep({pattern: 'MARKER', path: ${p}})`, `api.listFiles({path: ${p}})`, `api.readFile(${p})`, `api.stat(${p})`, `api.writeFile(${p}, 'x')`,
+      for (const r of await fx.each([`api.grep({pattern: 'MARKER', path: ${p}})`, `api.listFiles({path: ${p}})`, `api.readFile(${p})`, `api.stat(${p})`,
+        `api.writeFile(${p}, 'x')`,
         `api.deleteFolder(${p})`], api)) {
         expect(r.error, r.js).toBeDefined();
         expect(r.error, r.js).not.toContain("MARKER");
@@ -266,8 +285,10 @@ describe("PathSwapApiTest", () => {
       fx.write("sub/secrets", "decoy\n");
       fx.write("sub/settings.json", '{"decoy": "MARKER"}\n');
     };
-    for (const js of ["api.readFile('sub/secrets')", "api.readFile('sub/secrets', {fromLine: 1, lines: 5})", "api.readFile('sub/secrets', {offset: 0, length: 100})",
-      "JSON.stringify(api.readBytes('sub/secrets'))", "JSON.stringify(api.readBytes('sub/secrets', {encoding: 'UTF-8'}))", "api.writeFile('sub/settings.json', '{\"evil\": 1}')",
+    for (const js of ["api.readFile('sub/secrets')", "api.readFile('sub/secrets', {fromLine: 1, lines: 5})",
+      "api.readFile('sub/secrets', {offset: 0, length: 100})",
+      "JSON.stringify(api.readBytes('sub/secrets'))", "JSON.stringify(api.readBytes('sub/secrets', {encoding: 'UTF-8'}))",
+        "api.writeFile('sub/settings.json', '{\"evil\": 1}')",
       "api.writeFile('sub/new.json', '{\"evil\": 1}')", "api.editFile('sub/settings.json', 'MARKER', 'EVIL')", "api.moveFile('sub/secrets', 'stolen.txt')",
       "api.moveFile('src/App.java', 'sub/App.java')", "api.deleteFile('sub/secrets')", "api.deleteFolder('sub')"]) {
       decoys();
@@ -311,8 +332,10 @@ describe("BuildFoldersApiTest", () => {
     expect(await fx.ok("api.readFile('node_modules/pkg/test/server.key')")).toBe("TEST-KEY\n");
     expect(await fx.ok("api.readFile('app/target/classes/.env')")).toBe("BUILT-ENV\n");
     for (const r of await fx.each(["api.writeFile('app/target/out.pem', 'PEM')", "api.editFile('app/target/out.pem', 'PEM', 'PEM2')",
-      "api.moveFile('app/target/out.pem', 'app/target/classes/out.pem')", "api.readBytes('app/target/classes/out.pem')", "api.stat('app/target/classes/out.pem')",
-      "api.deleteFile('app/target/classes/out.pem')", "api.moveFile('node_modules/pkg/test/server.key', 'node_modules/pkg/k.txt')"])) expect(r.error, r.js).toBeUndefined();
+      "api.moveFile('app/target/out.pem', 'app/target/classes/out.pem')", "api.readBytes('app/target/classes/out.pem')",
+        "api.stat('app/target/classes/out.pem')",
+      "api.deleteFile('app/target/classes/out.pem')", "api.moveFile('node_modules/pkg/test/server.key', 'node_modules/pkg/k.txt')"])) expect(r.error,
+        r.js).toBeUndefined();
     expect(isThere(fx.path("app/target/out.pem")) || isThere(fx.path("app/target/classes/out.pem"))).toBe(false);
     expect(text(fx.path("node_modules/pkg/k.txt"))).toBe("TEST-KEY\n");
     renameSync(fx.path("node_modules/pkg/k.txt"), fx.path("node_modules/pkg/test/server.key"));
@@ -335,10 +358,14 @@ describe("BuildFoldersApiTest", () => {
     dir(fx.root, "lib/node_modules");
     symlinkSync(fx.path(".env"), fx.path("lib/node_modules/env.txt"));
     symlinkSync(fx.path("conf/secrets"), fx.path("lib/node_modules/sec"));
-    for (const r of await fx.each(["api.readFile('.env')", "api.readFile('conf/secrets/prod.key')", "api.readFile('target/prod.key')", "api.readFile('lib/node_modules/env.txt')",
-      "api.readFile('lib/node_modules/sec/prod.key')", "api.readFile('lib/node_modules/../../conf/secrets/prod.key')", "api.readFile('lib/node_modules/../../.env')",
-      "api.readFile('Node_Modules/pkg/test/server.key')", "api.moveFile('conf/secrets/prod.key', 'app/target/prod.key')", "api.moveFile('.env', 'node_modules/.env')",
-      "api.moveFile('node_modules/pkg/test/server.key', 'conf/server.key')", "api.writeFile('target/prod.key', 'x')", "api.deleteFolder('conf')", "api.deleteFolder('target')",
+    for (const r of await fx.each(["api.readFile('.env')", "api.readFile('conf/secrets/prod.key')", "api.readFile('target/prod.key')",
+      "api.readFile('lib/node_modules/env.txt')",
+      "api.readFile('lib/node_modules/sec/prod.key')", "api.readFile('lib/node_modules/../../conf/secrets/prod.key')",
+        "api.readFile('lib/node_modules/../../.env')",
+      "api.readFile('Node_Modules/pkg/test/server.key')", "api.moveFile('conf/secrets/prod.key', 'app/target/prod.key')",
+        "api.moveFile('.env', 'node_modules/.env')",
+      "api.moveFile('node_modules/pkg/test/server.key', 'conf/server.key')", "api.writeFile('target/prod.key', 'x')", "api.deleteFolder('conf')",
+        "api.deleteFolder('target')",
       "api.deleteFolder('.')"])) expect(r.error, `${r.js} ${r.value}`).toBeDefined();
     expect([text(fx.path("conf/secrets/prod.key")), text(fx.path(".env"))]).toEqual(["SECRET-KEY\n", "SECRET-ENV\n"]);
     expect(isThere(fx.path("app/target/prod.key")) || isThere(fx.path("node_modules/.env"))).toBe(false);
@@ -374,8 +401,12 @@ describe("BuildFoldersApiTest", () => {
     expect(JSON.stringify(fx.events)).not.toContain("SECRET");
   }, 20_000);
   const list = async (fx: Fixture, api: ApiServices, q: string): Promise<string[]> => parsed(await fx.ok(`api.listFiles(${q})`, api)).files;
-  const grep = async (fx: Fixture, api: ApiServices, q: string): Promise<string[]> => parsed(await fx.ok(`api.grep(${q})`, api)).matches.map((m: { path: string }) => m.path);
-  /** With rg and without; from above a build folder, and elsewhere, they stay out. The searches' own rules still apply: .env stays out unless rg gets a glob for it. */
+  const grep = async (fx: Fixture, api: ApiServices, q: string): Promise<string[]> =>
+    parsed(await fx.ok(`api.grep(${q})`, api)).matches.map((m: { path: string }) => m.path);
+  /**
+   * With rg and without; from above a build folder, and elsewhere, they stay out. The searches' own rules still apply: .env stays out unless rg gets a glob for
+   * it.
+   */
   test("searchesInABuildFolderShowItsDenyListedFiles", async () => {
     const fx = await setUp(), key = "node_modules/pkg/test/server.key", js = "node_modules/pkg/index.js", pem = "app/target/classes/out.pem";
     fx.write(js, "// TEST-KEY\n");
@@ -399,10 +430,12 @@ describe("BuildFoldersApiTest", () => {
     fx.write(txt, "BUILT-TXT\n");
     symlinkSync(fx.path("app/target"), fx.path("lnk"));
     symlinkSync(fx.path("app"), fx.path("app2"));
-    const others = ["lnk", "lnk/classes", "app2/target", "conf/../app/target", "app/target/../target/classes", ...isThere(fx.path("app/TARGET")) ? ["app/TARGET"] : []];
+    const others = ["lnk", "lnk/classes", "app2/target", "conf/../app/target", "app/target/../target/classes", ...isThere(fx.path("app/TARGET"))
+      ? ["app/TARGET"] : []];
     for (const search of [fx.search, fx.walk()]) {
       const api = fx.services(undefined, { search });
-      for (const [paths, want] of [[others, [txt]], [["app/target", "./app//target/", fx.path("app/target/classes")], [txt, key]]] as const) for (const path of paths) {
+      for (const [paths, want] of [[others, [txt]], [["app/target", "./app//target/", fx.path("app/target/classes")], [txt, key]]] as const) for (
+        const path of paths) {
         expect(await list(fx, api, `{path: '${path}'}`), path).toEqual([...want]);
         expect(await grep(fx, api, `{pattern: 'BUILT', path: '${path}'}`), path).toEqual([...want]);
       }

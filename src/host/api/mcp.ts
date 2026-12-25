@@ -29,6 +29,7 @@ export async function mcp(c: Call, request: string | null): Promise<Answer> {
 function timeoutOf(a: Fields): number | null {
   const t = a["timeoutMs"];
   if (t === undefined) return null;
-  if (!Number.isInteger(t) || (t as number) < 1 || (t as number) > MAX_TIMEOUT) throw new ApiError(`"timeoutMs" must be a whole number from 1 to ${MAX_TIMEOUT}`);
+  if (!Number.isInteger(t) || (t as number) < 1 || (t as number) > MAX_TIMEOUT)
+    throw new ApiError(`"timeoutMs" must be a whole number from 1 to ${MAX_TIMEOUT}`);
   return t as number;
 }

@@ -33,8 +33,10 @@ describe("GitFileSafetyTest", () => {
     expect(no.summaries.length, js).toBe(1);
     return no.summaries[0]!;
   };
-  const host = (...args: string[]): string => sh(fx.root, ...args), write = (p: string, s: string): string => fx.write(p, s), read = (p: string): string => text(fx.path(p));
-  const lines = (s: string): string[] => s.split("\n").filter(l => l !== "").sort(), staged = (): string[] => lines(host("diff", "--cached", "--name-only", "--no-renames"));
+  const host = (...args: string[]): string => sh(fx.root, ...args), write = (p: string, s: string): string => fx.write(p, s), read = (p: string): string =>
+    text(fx.path(p));
+  const lines = (s: string): string[] => s.split("\n").filter(l => l !== "").sort(), staged = (): string[] =>
+    lines(host("diff", "--cached", "--name-only", "--no-renames"));
   const chmod = (p: string, bits: number): void => chmodSync(fx.path(p), bits), bits = (p: string): string => mode(fx.path(p));
   const commitAll = (): void => { host("add", "-A", "-f"); host("commit", "-q", "--no-verify", "-m", "base"); };
   const undo = (): Promise<Restore> => cp.restore(fx.turn - 1, false);

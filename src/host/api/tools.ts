@@ -41,7 +41,10 @@ async function question(builds: BuildOperations, tool: string, a: Fields, backgr
   if (!background) return { summary, detail, hash };
   // Spec 093: an operation that serves a port says where the user can open it.
   const serving = await builds.serving(tool, a);
-  return { summary: `${summary}, in the background${serving === null ? "" : ", " + serving}`, detail: { ...detail, background, ...serving !== null && { serving } }, hash };
+  return {
+    summary: `${summary}, in the background${serving === null ? "" : ", " + serving}`,
+    detail: { ...detail, background, ...serving !== null && { serving } }, hash,
+  };
 }
 
 /** The defined tools, their operations and fields, and whether each can run here. */
@@ -58,7 +61,8 @@ export async function processOutput(c: Call, request: string | null): Promise<An
   for (const f of Object.keys(a)) if (f !== "id" && f !== "from") throw new ApiError(`unknown field "${f}"; expected id, from`);
   const id = optText(a, "id"), from = a["from"] ?? null;
   if (id === null || P.isBlank(id)) throw new ApiError('processOutput needs a process id, such as api.processOutput({id: "p1"})');
-  if (from !== null && (!Number.isInteger(from) || (from as number) < 0)) throw new ApiError('"from" must be a whole number of characters, such as the last result\'s next');
+  if (from !== null && (!Number.isInteger(from) || (from as number) < 0))
+    throw new ApiError('"from" must be a whole number of characters, such as the last result\'s next');
   return c.run("read", "read the output of " + id, { id }, () => builds.processOutput(id, from as number | null));
 }
 /** Stops a background process and what it started. */
