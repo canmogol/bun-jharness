@@ -165,7 +165,15 @@ export class DenyList {
     const path = P.of(relative), name = P.fileName(path);
     if (name === null) return false;
     const forms = this.#forms(path);
-    return any(this.#byName, this.#forms(name)) || any(this.#byPath, forms) || any(this.#named, forms);
+    return this.#deniedOnWindows(relative) || any(this.#byName, this.#forms(name)) || any(this.#byPath, forms) || any(this.#named, forms);
+  }
+
+  /**
+   * Whether the name is denied with its '\\' read as '/'. An archive made on Windows and unpacked here can leave a file named
+   * secrets\\prod.key, which a rule for secrets/** has to cover. Only a deny list reads more into a name than it says.
+   */
+  #deniedOnWindows(relative: string): boolean {
+    return this.#reading === "denied" && relative.includes("\\") && this.denied(relative.replaceAll("\\", "/"));
   }
 
   /** @param relative path relative to the workspace or mount root, '/'-separated */
@@ -173,6 +181,7 @@ export class DenyList {
     if (relative === "" || relative === ".") return false;
     // Not a path any file system holds: denied rather than matched.
     if (relative.includes("\0") || !relative.isWellFormed()) return true;
+    if (this.#deniedOnWindows(relative)) return true;
     const p = P.of(relative), forms = this.#forms(p);
     // An absolute path has no folders from the workspace's top, so only its whole form counts.
     return any(this.#byPath, forms) || any(P.isAbsolute(p) ? this.#named : this.#namedWithContents, forms)
