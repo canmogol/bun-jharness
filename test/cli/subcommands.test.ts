@@ -13,7 +13,6 @@ import { instant } from "../../src/events/clock.ts";
 import { parseExact, write, type Fields } from "../../src/events/json.ts";
 import { pathFor, read } from "../../src/events/sessionlog.ts";
 import { project, type Entry } from "../../src/events/sessionlogs.ts";
-import { userHomeForTests } from "../../src/process/hostpaths.ts";
 import { defaultText, DEFAULTS, projectHashes, userFolder } from "../../src/process/tooldefinitions.ts";
 import { isProxied } from "../../src/net/httpclient.ts";
 import { folderOf, LAYA } from "../../src/net/modelstore.ts";
@@ -543,10 +542,10 @@ describe("SessionLogGoldenTest", () => {
 });
 
 test("a subcommand looks in the user's own home only without --home", async () => {
-  const c = new Sub();
-  try {
-    userHomeForTests(dir(c.tmp, "mine"));
-    expect(await c.bare(["tools", "check"])).toBe(0);
-    expect(lstatSync(join(c.tmp, "mine/.jharness/tools")).isDirectory()).toBe(true);
-      } finally { userHomeForTests(null); }
+  const c = new Sub(), other = dir(c.tmp, "other");
+  // `bare` puts a home of the test's in the place of the user's own.
+  expect(await c.bare(["tools", "check"])).toBe(0);
+  expect(lstatSync(join(c.home, ".jharness/tools")).isDirectory()).toBe(true);
+  for (const args of [["tools", "check", "--home", other], ["--home", other, "tools", "check"]]) expect(await c.bare(args)).toBe(0);
+  expect(readdirSync(join(other, ".jharness"))).toEqual(["tools"]);
 });

@@ -146,7 +146,7 @@ describe("MainTest", () => {
     expect(await c.bare(["--help"], { color: false })).toBe(0);
     expect(c.out).not.toContain("\x1b");
     for (const env of [{ NO_COLOR: "1" }, {}]) {
-      const p = Bun.spawnSync([PROGRAM, "--help"], { env: { ...env, TERM: "xterm" } });
+      const p = Bun.spawnSync([PROGRAM, "--home", c.home, "--help"], { env: { ...env, TERM: "xterm" } });
       expect(p.stdout.toString()).toContain("--debug");
       expect(p.stdout.toString()).not.toContain("\x1b");
     }
