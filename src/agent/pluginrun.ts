@@ -19,9 +19,10 @@ import { runJs } from "../host/hostapi.ts";
 import { HttpOperations } from "../net/httpoperations.ts";
 import { asText } from "../net/jsonfields.ts";
 import type { Operation } from "../security/operation.ts";
-import { Unattended, type Prompter, type Reply, type Waiter } from "../security/permissions.ts";
+import { Caller, Unattended, type Prompter, type Reply, type Waiter } from "../security/permissions.ts";
 import { pluginAgent, pluginGate, type Budget } from "./gates.ts";
 import { HeldQuestions, NO_ONE } from "./heldquestions.ts";
+import { hookNow } from "./hookrunner.ts";
 import { cut } from "./javatext.ts";
 import type { Plugin } from "./pluginlibrary.ts";
 import { clean, parse, type Action, type Display, type PluginResult } from "./pluginresult.ts";
@@ -115,8 +116,8 @@ export class LivePlugin implements Budget {
     // A3: plugins get no language servers, and only the user's pick reaches an agent.
     this.#services = { ...base, gate: pluginGate(base.gate, name, tools, this.#planMode, this, this.#waiter), origin: turns.origin, subagents: null, code: null,
       http: new HttpOperations(s.bus, turns.origin, settings.http, settings.timeouts) };
-    // The runs' own sandbox events go nowhere: a plugin may run twice a second.
-    this.#engine = s.engine(agent, turns, "plugin", new EventBus(s.bus.session));
+    // The runs' own sandbox events go nowhere: a plugin may run twice a second. No process waits for its next run, which may be long in coming.
+    this.#engine = s.engine(agent, turns, "plugin", { bus: new EventBus(s.bus.session), spare: false });
   }
   get #settings(): SessionParts["settings"]["plugins"] { return this.s.settings.plugins; }
   get #name(): string { return this.plugin.name; }
@@ -224,8 +225,8 @@ export class LivePlugin implements Budget {
     const durationMs = Math.floor(SYSTEM.now() - from), ran = (outcome: "ok" | "error"): void =>
       this.#publish("plugins.ran", { plugin: this.#name, entry, events, calls: this.#callsThisRun, durationMs, outcome });
     this.#count.runs++;
-    if (r.status !== "ok" || run.cut) {
-      ran(r.status === "ok" ? "ok" : "error");
+    if (r.status !== "ok") {
+      ran("error");
       if (!run.cut) this.#fail(entry, r.limit === null ? "error" : "limit", r.error ?? r.status + (r.limit === null ? "" : ` (${r.limit})`));
       return;
     }
@@ -304,20 +305,24 @@ export class LivePlugin implements Budget {
   // ---- Its questions, held as a background subagent's are (D-072)
 
   get questions(): Pick<HeldQuestions, "waiting" | "answer" | "answerWith" | "refusal"> { return this.#questions; }
-  readonly #waiter: Waiter = async (_, op, real) => {
-    this.#count.asked++;
-    const { interactive, settings: { agent } } = this.s, holds = interactive && agent.backgroundQuestions === "wait";
-    const r = holds ? await this.#questions.hold(op, real, this.o.questionWait?.() ?? agent.backgroundQuestionWait) : NO_ONE;
-    if (r.answer !== "once" && r.answer !== "always") this.#refusedQuestions++;
+  /** A hook's question about one of its calls waits here too, but isn't the plugin's: a no to it doesn't count. */
+  async #ask(op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply> {
+    const { interactive, settings: { agent } } = this.s, own = hookNow.getStore() === undefined;
+    if (own) this.#count.asked++;
+    const r = interactive && agent.backgroundQuestions === "wait"
+      ? await this.#questions.hold(op, real, this.o.questionWait?.() ?? agent.backgroundQuestionWait, settled) : NO_ONE;
+    if (own && r.answer !== "once" && r.answer !== "always") this.#refusedQuestions++;
     return r;
-  };
+  }
+  readonly #waiter: Waiter = (_, op, real) => this.#ask(op, real);
   /**
    * A question that the egress proxy asks for its connection. As its other questions: none once it is off, in plan mode or silenced; else held, yes or no only,
    * and a refusal counts.
    */
-  async networkQuestion(op: Operation, real: Prompter): Promise<Reply> {
+  async networkQuestion(op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply> {
     if (!this.#on || this.#planMode() || this.silenced()) return { answer: "deny" };
-    const r = await this.#waiter(this.agent, { ...op, detail: { ...op.detail, yesNoOnly: true } }, real);
+    const asked = { ...op, detail: { ...op.detail, yesNoOnly: true } };
+    const r = await Unattended.run(this.agent, () => Caller.as(this.agent, () => this.#ask(asked, real, settled)), this.#waiter);
     return r.answer === "always" ? { ...r, answer: "once" } : r;
   }
 

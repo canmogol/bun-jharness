@@ -35,5 +35,7 @@ export async function openSubs({ subs: replies, ask = new Asking(), made, models
 export const quiet = (s: OpenedSubs): Promise<void> => until("background subagents to finish", () => s.agents.running().length === 0);
 export const status = (s: OpenedSubs, i = 0): string => s.agents.list()[i]!.status;
 export const waits = (s: OpenedSubs, i = 0): Promise<void> => until("a held question", () => s.agents.list()[i]?.status === "waiting");
+/** The id of the question that an agent holds. */
+export const held = (s: Pick<Opened, "session">, agent: string): string => s.session.heldQuestions().get(agent)!.id;
 /** A block that starts a subagent in the background. */
 export const background = (task = "work"): string => "```js\napi.spawnAgent({task: '" + task + "', background: true}); 'started'\n```";

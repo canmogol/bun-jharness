@@ -14,6 +14,7 @@ import { cleanUp, dir, file } from "../support/help.ts";
 import { SimClock } from "../support/simclock.ts";
 import { until } from "../support/until.ts";
 import { longest, put } from "./help.ts";
+import { held } from "./subs.ts";
 import { Asking, js, open, type Opened, type Setup } from "./opened.ts";
 
 afterEach(cleanUp);
@@ -319,8 +320,9 @@ describe("PluginSecurityTest", () => {
     await until("the plugin's question to be held", () => s.session.held().includes("plugin-writer"));
     expect(yesNoOnly(s.session.heldQuestions().get("plugin-writer")!), "no always").toBeTrue();
     expect(info(s, "writer").waiting).toBe("writeFile: write a.txt (3 bytes)");
-    expect(s.session.answerWith("plugin-writer", "always")).toBeNull();
-    expect(s.session.answerWith("plugin-writer", "deny")).toBe("Already answered in the browser: yes.");
+    const id = held(s, "plugin-writer");
+    expect(s.session.answerWith("plugin-writer", id, "always")).toBeNull();
+    expect(s.session.answerWith("plugin-writer", id, "deny")).toBe("Already answered in the browser: yes.");
     await s.idle();
     expect(text(s)).toBe("yes");
     expect(s.of("permission.rule_added"), "an answer to a plugin saves no rule").toEqual([]);
@@ -430,7 +432,7 @@ describe("what a plugin can't do to the session", () => {
     s.session.plugins!.toggle("writer", true, "terminal");
     await s.turn("again");
     await until("its next question", () => s.session.held().length === 1);
-    expect(s.session.answerWith("plugin-writer", "once")).toBeNull();
+    expect(s.session.answerWith("plugin-writer", held(s, "plugin-writer"), "once")).toBeNull();
     await until("the one after", () => text(s) === "1" && s.session.held().length === 1);
   });
 
@@ -466,7 +468,7 @@ describe("what a plugin can't do to the session", () => {
       plug: { reader: caller('["readFile"]', "api.readFile('a.txt')") } });
     expect(s.ask.ops).toEqual([]);
     expect(s.events.filter(e => e.type === "subagent.waiting").map(e => [e.agent, e.body["summary"]])).toEqual([["plugin-reader",
-      "write noted.txt (1 bytes)"]]);
+      "write noted.txt (1 bytes) (asked by hook note)"]]);
   });
 
   test("a reload ends a run under way and what it asked", async () => {
