@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { Fields } from "../../src/events/json.ts";
 import { basic, kind, toJson, type CredentialHint, type GitOperations } from "../../src/process/gitoperations.ts";
+import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { boxOf, commitFile, GIT, gitIn, holds, identity, noTimeFor, ok, outOfTimeAt, refusal, repository, sh, stub, type Setup } from "../support/git.ts";
 import { GitServer, HOST, TOKEN } from "../support/gitserver.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
-import { failure } from "../support/sandbox.ts";
+import { failure, processesWith } from "../support/sandbox.ts";
+import { until } from "../support/until.ts";
 
 setDefaultTimeout(180_000);
 let srv: GitServer, ws: string;
@@ -291,6 +293,28 @@ describe("GitNetworkTest", () => {
     expect(existsSync(ws + "/c"), "git removed what it had made").toBeFalse();
     expect(c.output).toContain("Time ran out");
     expect(c.output).toContain("c isn't there: nothing was cloned.");
+  });
+
+  // Later git has several processes of its own, one of them in the middle of the pack that never ends.
+  test("a clone that waits for the rest of the pack leaves nothing when it is stopped, by its time or by Esc", async () => {
+    const reached = ws + "/reached", ended = Promise.withResolvers<void>();
+    srv.beforeAnswer = () => {
+      if (!srv.requests.at(-1)!.includes("/git-upload-pack ")) return;
+      file(reached);
+      return ended.promise;
+    };
+    const CLONE = { op: "clone", url: srv.url(), dir: "c" }, late = await srv.ops(ws, { waiting: outOfTimeAt(reached, a => a.includes("clone")) });
+    expect((await late.run(CLONE)).output).toContain("c isn't there: nothing was cloned.");
+    expect(await processesWith(srv.hostKey)).toEqual([]);
+    rmSync(reached);
+    const stop = new AbortController(), g = await srv.ops(ws), thrown = Cancel.by(stop.signal, () => failure(() => g.run(CLONE)));
+    await until("the clone", () => existsSync(reached));
+    expect((await processesWith(srv.hostKey)).length, "or this asks nothing").toBeGreaterThan(1);
+    stop.abort();
+    expect(await thrown).toBeInstanceOf(Interrupted);
+    ended.resolve();
+    expect(existsSync(ws + "/c")).toBeFalse();
+    expect(await processesWith(srv.hostKey)).toEqual([]);
   });
 
   /** Runs the call with a git that does `instead` for this command, until it has made the file REACHED. */
