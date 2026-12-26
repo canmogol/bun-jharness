@@ -920,7 +920,7 @@ describe("ProjectLinksTest", () => {
     const tools = await Tools.describeProject(home, root);
     expect(tools).toHaveLength(2);
     for (const t of tools) expect(t.error).toContain("not a link");
-    expect(Tools.projectHashes(home, root).size, "one that can't load needs no confirming").toBe(0);
+    expect((await Tools.projectHashes(home, root)).size, "one that can't load needs no confirming").toBe(0);
     expect(await projectHooks(home, root)).toEqual(["h.js"]);
     expect(await projectSkills(home, root)).toEqual([]);
     await using s = await inPlace(home, root, true, user());
@@ -929,7 +929,7 @@ describe("ProjectLinksTest", () => {
   test("noListNamesWhatALinkedFolderHolds", async () => {
     const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws");
     fill(join(root, ".jharness"), "theirs", true);
-    const counts = async (): Promise<number[]> => [(await projectHooks(home, root)).length, (await projectSkills(home, root)).length, Tools.projectHashes(home, root).size,
+    const counts = async (): Promise<number[]> => [(await projectHooks(home, root)).length, (await projectSkills(home, root)).length, (await Tools.projectHashes(home, root)).size,
       (await Tools.describeProject(home, root)).length];
     expect(await counts()).toEqual([1, 1, 1, 1]);
     renameSync(join(root, ".jharness"), join(root, "cfg"));

@@ -1,14 +1,15 @@
 // jharness -p: options, what goes to stdout and stderr, exit codes, and what a signal or a crash leaves.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
-import { Ending, FINISH } from "../../src/cli/ending.ts";
+import { CLOSE, Ending, FINISH } from "../../src/cli/ending.ts";
 import { help, parse } from "../../src/cli/options.ts";
 import { Kept, Lines, output } from "../../src/cli/output.ts";
+import { dollars } from "../../src/cli/usage.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -351,6 +352,28 @@ describe("MainTest", () => {
     expect(await c.run("--replay", r, "--output", "json", "-p", "read it")).toBe(0);
     expect(c.result).toMatchObject({ reply: "Started it." });
   });
+  test("options and values that the original takes for each other", () => {
+    for (const v of ["-V", "-h", "--offline", "-p", "-pq", "--model=x"]) expect(parse(["-p" + v]), v).toMatchObject({ error: `Expected parameter for option '--print' but found '${v}'` });
+    for (const v of ["-x", "-", "--nope", "V"]) expect(parse(["-p" + v]), v).toMatchObject({ run: { prompt: v } });
+    for (const a of ["--print=-V", "-p=-V"]) expect(parse([a]), a).toMatchObject({ error: "Expected parameter for option '--print' but found '-V'" });
+    expect(parse(["--resume=-V"]), "a value may be left out, so this is --resume and -V").toEqual({ show: "version" });
+    expect(parse(["--fork=-p", "x"])).toMatchObject({ run: { fork: "last", prompt: "x" } });
+    expect(parse(["--resume=-x", "-p", "x"])).toMatchObject({ run: { resume: "-x" } });
+    expect(parse(["--offline=", "--debug=", "-p", "x"])).toMatchObject({ run: { offline: true, debug: true, prompt: "x" } });
+    expect(parse(["--help="])).toEqual({ show: "help" });
+  });
+  test("what a command prints can't reach the terminal's controls", async () => {
+    const c = new Cli();
+    file(join(c.home, ".jharness/commands/say.js"), "function run() { return {print: 'a\\x1b]0;pwned\\x07\\u202eb'}; }");
+    expect(await c.run("--replay", c.replay("never"), "-p", "/c-say")).toBe(0);
+    expect(c.out).toContain("a\\e]0;pwned\\x07\\u202eb");
+    expect(c.out).not.toMatch(/[\x1b\x07\u202e]/);
+  });
+  test("a failed automatic turn is said in words too", async () => {
+    const c = new Cli(), r = c.replay(js("api.spawnAgent({task: 'read', background: true}); 1"), "Read it.", "Started it.");
+    expect(await c.run("--replay", r, "-p", "go")).toBe(1);
+    expect(c.err).toContain("jharness: Replay recording has no more replies (3 used). Check the server, or run again with --model NAME.");
+  });
   test("a prompt may look like a subcommand, an option of others, or a file", () => {
     for (const p of ["tools", "-x", "@README.md", "", "--nothing"]) expect(parse(["-p", p])).toMatchObject({ run: { prompt: p } });
     expect(parse(["-pfix it"])).toMatchObject({ run: { prompt: "fix it" } });
@@ -408,6 +431,10 @@ describe("MaxCostTest", () => {
     expect(code).toBe(1);
     expect(c.result).toMatchObject({ stopReason: "max_cost", usage: { requests: 2 } });
   });
+  test("amounts are rounded half up, on the digits that are shown", () => {
+    for (const [n, says] of [[0.00015, "$0.0002"], [0.00005, "$0.0001"], [0.00004999, "$0.0000"], [1.00005, "$1.0001"], [0.09, "$0.0900"], [0, "$0.0000"], [9.99995, "$10.0000"], [1e-9, "$0.0000"], [1e22, "$10000000000000000000000.0000"],
+      [123.45675, "$123.4568"], [2.00025, "$2.0003"], [100000, "$100000.0000"]] as const) expect(dollars(n), String(n)).toBe(says);
+  });
   test("subagentsCountAndStopToo", async () => {
     // The subagent's replies take the run past the limit; then main sends nothing more either.
     const [c, code] = await capped("0.08", [step(js('api.spawnAgent({task: "loop"})')), ...Array.from({ length: 6 }, () => step(js('"sub step"')))]);
@@ -461,8 +488,8 @@ describe("MainEndingTest", () => {
     #p!: Bun.Subprocess<"ignore", "pipe", "pipe">;
     said = "";
     #reading!: Promise<void>;
-    start(prompt = "loop", before: readonly string[] = []): this {
-      this.#p = Bun.spawn([...before, PROGRAM, "--home", this.c.home, "--cwd", this.c.ws, "--replay", this.c.replay(SPIN, "Done."), "--output", "stream-json", "-p", prompt],
+    start(prompt = "loop", before: readonly string[] = [], format = "stream-json", replies = [SPIN, "Done."]): this {
+      this.#p = Bun.spawn([...before, PROGRAM, "--home", this.c.home, "--cwd", this.c.ws, "--replay", this.c.replay(...replies), "--output", format, "-p", prompt],
         { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env["PATH"]!, ...Object.fromEntries(["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TMPDIR"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) } });
       const read = async (s: ReadableStream<Uint8Array>): Promise<void> => { const d = new TextDecoder(); for await (const b of s) this.said += d.decode(b, { stream: true }); };
       this.#reading = Promise.all([read(this.#p.stdout), read(this.#p.stderr)]).then(() => {});
@@ -506,6 +533,62 @@ describe("MainEndingTest", () => {
       await until("the engine's end", () => !engines.some(stillRuns));
     }
   }, 60_000);
+  /** The program with a stdout that nobody reads, though it stays open: it takes 64 KB and no more. */
+  test("a signal ends a run whose reader stalls", async () => {
+    const BIG = "word ".repeat(100_000) + "\n";
+    await Promise.all(([["SIGTERM", 143], ["SIGHUP", 129], ["SIGINT", 130]] as const).flatMap(([name, code]) => [SPIN, ""].flatMap(rest => ["text", "json"].map(async format => {
+      const c = new Cli(), pipe = join(c.tmp, "pipe"), what = `${name} ${format} ${rest === "" ? "after" : "in"} the turn`;
+      Bun.spawnSync(["mkfifo", pipe]);
+      const fd = openSync(pipe, "r+"), p = Bun.spawn([PROGRAM, "--home", c.home, "--cwd", c.ws, "--replay", c.replay(BIG + rest, "Done."), "--output", format, "-p", "x"],
+        { stdio: ["ignore", fd, "ignore"], env: { PATH: process.env["PATH"]! } });
+      try {
+        const type = rest === "" ? "turn.completed" : "loop.code";
+        await until(what, () => existsSync(join(c.home, ".jharness/sessions")) && c.logged(type).length > 0);
+        await Bun.sleep(1500);
+        expect(p.exitCode, what + ": it waits for its reader").toBeNull();
+        const t0 = performance.now();
+        process.kill(p.pid, name);
+        await until("the end: " + what, () => p.exitCode !== null, FINISH + CLOSE + 4000);
+        expect(p.exitCode, what).toBe(code);
+        expect(performance.now() - t0).toBeLessThan(FINISH + CLOSE + 4000);
+      } finally { p.kill("SIGKILL"); await p.exited; closeSync(fd); }
+    }))));
+  }, 60_000);
+  test("a signal while the commands load is no internal error", async () => {
+    for (const [name, code, format] of [["SIGTERM", 143, "text"], ["SIGINT", 130, "json"], ["SIGINT", 130, "text"]] as const) {
+      const r0 = new Running();
+      file(join(r0.c.home, ".jharness/commands/x.js"), "// x\nwhile (true) {}\nfunction run() {}\n");
+      await using r = r0.start("/c-x", [], format);
+      // The first run looks at the workspace, and the second loads the file.
+      await until("the load", () => existsSync(join(r.c.home, ".jharness/sessions")) && r.c.logged("sandbox.run_started").length > 1);
+      r.signal(name);
+      expect(await r.code(SOON), r.said).toBe(code);
+      expect(existsSync(Crash.dir(r.c.home)), "no crash report").toBeFalse();
+      expect(r.said).not.toContain("internal error");
+      if (format === "text") expect(r.said).toContain("jharness: stopped: interrupted");
+      else expect(JSON.parse(r.said.trim()) as Fields).toMatchObject({ type: "result", stopReason: "interrupted", exitCode: code });
+    }
+  }, 30_000);
+  test("a signal while the session closes gives its exit code", async () => {
+    let goes = (): void => {};
+    using server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async q => {
+      if (q.method === "DELETE") { goes(); await new Promise(() => {}); }
+      if (q.method !== "POST") return new Response(null, { status: 405 });
+      const m = await q.json() as { id?: number; method: string }, headers = { "mcp-session-id": "one" };
+      if (m.id === undefined) return new Response(null, { status: 202, headers });
+      return Response.json({ jsonrpc: "2.0", id: m.id, result: m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } : { tools: [] } }, { headers });
+    } });
+    for (const [name, code] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
+      const r0 = new Running();
+      r0.c.settings({ mcp: { servers: { slow: { url: `http://127.0.0.1:${server.port}/mcp` } } } });
+      const asked = new Promise<void>(f => { goes = f; });
+      await using r = r0.start("x", [], "text", ["Hi."]);
+      await asked;
+      r.signal(name);
+      expect(await r.code(), r.said).toBe(code);
+      expect(r.said).toContain("Hi.");
+    }
+  }, 40_000);
   test("aSignalBreaksASlowOpeningOff", async () => {
     using silent = Bun.listen({ port: 0, hostname: "127.0.0.1", socket: { data() {} } });
     for (const [name, code, process] of [["SIGHUP", 129, true], ["SIGTERM", 143, true], ["SIGINT", 130, true], ["SIGTERM", 143, false]] as const) {

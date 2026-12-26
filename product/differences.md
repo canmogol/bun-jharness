@@ -191,7 +191,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Hooks of several agents at the same moment | One after the other in one isolate | Each call in a process of its own, so at once | Each run of agent code has its own process (D-301) |
 | Reloading extensions while agents work | Waits for the main agent's turn | Waits for that and for the blocks that all agents run now, and new blocks wait for the reload. A block whose question is held doesn't count; one that waits for a connection's question does, until its call's time limit. The reload says for whom it waits | No block sees half of the old and half of the new, and neither blocks that overlap nor an unanswered question put it off |
 | A command's file that asks for the commands while they load | Waits for itself | An error that says so | It would never end |
-| A saved session's state that names another workspace | Opened when found by its id | Refused | Its conversation is about other files |
 | Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
 | Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
 | The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |
@@ -234,3 +233,11 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Terminal UI: `/extensions reload` while agents work | "… when this turn ends" | Names the agents it waits for too | It waits for them |
 | Terminal UI: a crash report's line while the screen is up | Written over it | A line above the prompt | One screen, one writer |
 | `--replay` with `--home` | The model keys come from the user's own `~/.jharness/secrets` | From the home that was given | A test must not find real keys |
+| A turn that background replies started, and that fails in a `-p` run | The raw error | The words that the prompt's own turn has, such as what to check | The user can do something with those |
+| Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
+| Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
+| Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
+| A session that is open in another jharness | Opened again, by `--resume` too: both number their turns, copies and saved states alike, so `/undo` in one can write the other's text and say "restored" | Refused: "session … is open in another jharness", and `--fork` goes on from a copy. 0.0.4 doesn't know the lock, so it can still open a session that this program has. Without locks in the file system there is a notice | Data loss |
+| A session that is resumed | From the state that was read when it was looked for | From the state when it is this program's | Another program may have ended a turn in between |
+| A saved copy for `/undo` whose number is taken | Replaces the one that is there | Takes the next number | The same |
+| A project's `network.rules` of more than 128 KB, about 6,000 lines | Read, however long it takes | Refused with "is larger than 128 KB". The user's own file has no limit | Each start and reload reads it in one go, on the one thread |

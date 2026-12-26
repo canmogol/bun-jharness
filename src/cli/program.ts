@@ -15,6 +15,7 @@ import { projectHooks } from "../agent/hookrunner.ts";
 import { projectPlugins } from "../agent/pluginlibrary.ts";
 import { projectSkills } from "../agent/skilllibrary.ts";
 import { main as ofMain, type Event } from "../events/bus.ts";
+import { Interrupted } from "../events/cancel.ts";
 import * as Environment from "../events/environment.ts";
 import * as F from "../events/files.ts";
 import type { HostType } from "../events/eventtypes.ts";
@@ -105,20 +106,26 @@ class Main {
     /** A promise nobody waited for, or an event's handler: a report and a line, and the session goes on. */
     const beside = (e: unknown): void => this.#beside(e, "main");
     if (ending) for (const event of ["uncaughtException", "unhandledRejection"]) process.on(event, beside);
+    // A signal says the exit code, whenever it comes: also while the session closes, or while a slow reader takes the rest. That reader is waited for here, as
+    // an ending waits only so long.
+    try {
+      const code = await this.#outcome(workspace, prompt, format, ending);
+      if (ending) await Promise.all([this.p.out.flushed(), this.p.err.flushed()]);
+      return ending?.code || code;
+    } finally { ending?.finished(); }
+  }
+  async #outcome(workspace: string, prompt: string | undefined, format: Format, ending: Ending | null): Promise<number> {
+    const { say } = this;
     try { return prompt === undefined ? await this.#interactive(workspace, ending) : await this.#headless(workspace, prompt, format, ending); }
     catch (e) {
-      // A signal, which says the exit code.
-      if (e instanceof Ended) return ending?.code || 1;
+      if (e instanceof Ended || e instanceof Interrupted && ending?.code) return 1;
       if (!isTheirs(e)) return this.#crashed(e);
       // Spec 123 (F-07): wrapped at words once the UI ran.
-      say(wrapText(Safe.text(e.message), this.#columns - "jharness: ".length));
+      say(wrapText("jharness: " + Safe.text(e.message), this.#columns).slice("jharness: ".length));
       if (this.o.debug && !(e instanceof ConfigError)) this.p.err.write(Safe.text(Crash.trace(e)));
       if (format !== "text") this.p.out.write(jsonLine(startFailed(e.message)));
-      return ending?.code || 2;
-    } finally {
-      ending?.finished();
-      this.#session = null;
-    }
+      return 2;
+    } finally { this.#session = null; }
   }
 
   async #headless(workspace: string, prompt: string, format: Format, ending: Ending | null): Promise<number> {
@@ -129,7 +136,7 @@ class Main {
     // Spec 214 (D-252): a limit needs every request priced.
     if (o.maxCost !== undefined && price === null) fail('--max-cost needs a "price" in the model profile, to count what the run costs');
     // New or changed project tools are left out until the user confirms them in the UI (D-066).
-    const hashes = trusted ? projectHashes(home, workspace) : new Map<string, string>(), changed = changedTools(hashes, store.confirmedTools(workspace));
+    const hashes = trusted ? await projectHashes(home, workspace) : new Map<string, string>(), changed = changedTools(hashes, store.confirmedTools(workspace));
     if (changed.length > 0) say(`the project's tools ${Safe.text(changed.join(", "))} are new or changed since you confirmed them; they are left out (start ` +
       "jharness in this folder to review them)");
     // Ctrl+C too: there is no key handling here.
@@ -166,7 +173,7 @@ class Main {
     };
     if (ending) { ending.on("HUP", "TERM"); process.on("SIGINT", interrupted); }
     try {
-      const saved = store.trusted(workspace), hashes = projectHashes(home, workspace), confirmed = store.confirmedTools(workspace);
+      const saved = store.trusted(workspace), hashes = await projectHashes(home, workspace), confirmed = store.confirmedTools(workspace);
       let trusted = saved ?? false, projectTools = true;
       if (saved === null) {
         // What can't be listed is only named, by its kind.

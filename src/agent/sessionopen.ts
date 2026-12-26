@@ -58,7 +58,7 @@ import { instructionsEvent, Session } from "./session.ts";
 import { forges, gitTokens, mcpSecrets, reviewerKey, startProxy, tellShortSecrets } from "./sessionnetwork.ts";
 import type { PluginsFactory, SubagentsFactory } from "./sessionparts.ts";
 import { reviewing as makeReviewing } from "./sessionreviewer.ts";
-import { save, type Resume } from "./sessionstate.ts";
+import { readState, save, type Resume } from "./sessionstate.ts";
 import * as SessionTemp from "./sessiontemp.ts";
 import { SkillLibrary } from "./skilllibrary.ts";
 import { SkillStore } from "./skillstore.ts";
@@ -120,7 +120,8 @@ export async function openSession(o: SessionOptions): Promise<Session> {
 
 async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.check();
-  const { home, settings, trusted = false, agent = null, resume = null, prompter = null, clock = SYSTEM, interactive = false } = o,
+  let { resume = null } = o;
+  const { home, settings, trusted = false, agent = null, prompter = null, clock = SYSTEM, interactive = false } = o,
     engineOptions = o.engine ?? {};
   const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny } } = settings;
   const secrets = loadSecrets(home, o.env ?? Environment.get), lookup: Lookup = n => secrets.get(n), tokens = gitTokens(settings, secrets);
@@ -141,6 +142,9 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     notice = (text: string): void => publish("session.log_notice", { notice: text });
   // Spec 163: a log that can't write says so on the screen. Not at once, as it says it from inside a publish.
   log.onNotice(n => setImmediate(notice, n));
+  if (!log.locked) notice("This session can't be locked, as the file system of ~/.jharness has no locks: don't open it in two programs at a time.");
+  // The program that had the session may have saved another turn since it was looked for.
+  if (resume !== null && !resume.fork) resume = { fork: false, state: await readState(home, workspace, id) ?? resume.state };
   // Spec 206 (D-235): its file is made only when a profile that logs bodies sends a request.
   const bodies = BodyLog.open(home, workspace, id);
   opening.keep(() => bodies.close());
@@ -198,7 +202,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const toolUpdates = Tools.updates(home);
   Tools.seed(home);
   const serverWrites = Tools.serverWrites(settings.mcp, settings.languageServers),
-    projectTools = !trusted ? null : o.projectTools === undefined ? Tools.projectHashes(home, workspace) : o.projectTools;
+    projectTools = !trusted ? null : o.projectTools === undefined ? await opening.during(Tools.projectHashes(home, workspace)) : o.projectTools;
   const tools = await Tools.load(home, workspace, projectTools, serverWrites);
   publish("tools.loaded", { tools: [...tools.tools.values()].map(({ name, source }) => ({ name, source })),
     ...tools.errors.size > 0 && { errors: Object.fromEntries(tools.errors) }, projectTools: projectTools !== null });
@@ -303,7 +307,9 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     publish("tools.updates", { missing, differ, updated });
   }
   const forkedFrom = resume === null ? null : resume.fork ? resume.state.session : resume.state.forkedFrom;
-  loop.stateSink = now => save({ ...now, session: id, workspace, profile: s.profile, model: loop.provider.model, forkedFrom, updated: instant(Date.now()) },
+  // Once its log is closed the session may be another program's.
+  loop.stateSink = async now => log.closed ? undefined : save({ ...now, session: id, workspace, profile: s.profile, model: loop.provider.model, forkedFrom,
+    updated: instant(Date.now()) },
     home, workspace);
   // A fork has a state of its own from the start, so that it can be resumed before its first turn ends.
   if (resume?.fork) await loop.saveState();

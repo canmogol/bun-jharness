@@ -2,6 +2,7 @@
 import { basename } from "node:path";
 import { isLocal, type ReviewerSettings } from "../config/reviewersettings.ts";
 import type { Settings } from "../config/settings.ts";
+import { rounded } from "../config/units.ts";
 import { read as readUri } from "../config/uri.ts";
 import type { BodyLog } from "../events/bodylog.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
@@ -56,7 +57,7 @@ export function reviewing({ home, workspace }: Pick<Places, "home" | "workspace"
   return { reviewer, helper, missing };
 }
 
-const share = (n: number): string => n.toFixed(2);
+const share = (n: number): string => rounded(n, 2);
 /** Such as asks below 0.60 (0.15 for build, write), denies below 0.02 (spec 076): the kinds' own values, those with the same one together. */
 export function thresholds(r: ReviewerSettings): string {
   const byValue = [...Map.groupBy([...r.askBelowByKind].sort(([a], [b]) => a < b ? -1 : 1), ([, v]) => v)].sort(([a], [b]) => a - b);

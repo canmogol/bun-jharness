@@ -1,4 +1,5 @@
 // Token use and cost (spec 049), added up from model.completed events.
+import { rounded } from "../config/units.ts";
 import { double, Num, type Fields } from "../events/json.ts";
 import { grouped } from "../agent/javatext.ts";
 import { asCount, asText } from "../net/jsonfields.ts";
@@ -30,10 +31,12 @@ export class Tally {
 }
 /** Dollars to six places, as they go into JSON. */
 export const millionths = (dollars: number): number => Math.round(dollars * 1e6) / 1e6;
-
-export const dollars = (d: number): string => "$" + (d < 1 ? d.toFixed(4) : d.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+/** Dollars to four places. */
+export const dollars = (n: number): string => "$" + rounded(n, 4);
+/** For people: $0.0123, $4.56, $1,234.50. */
+export const cost = (d: number): string => d < 1 ? dollars(d) : "$" + rounded(d, 2).replace(/\B(?=(\d{3})+\.)/g, ",");
 /** $0.0123 or $4.56; - without a price; with a + when some requests had none. */
-const costText = (t: Tally): string => t.requests > t.unpriced ? dollars(t.cost) + (t.unpriced > 0 ? "+" : "") : "-";
+const costText = (t: Tally): string => t.requests > t.unpriced ? cost(t.cost) + (t.unpriced > 0 ? "+" : "") : "-";
 
 /** A session's use, in all and by agent in the order they first asked a model. */
 export class Usage {

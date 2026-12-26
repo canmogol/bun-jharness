@@ -57,7 +57,8 @@ export function parse(args: readonly string[]): Command {
   try { return parsing(args); }
   catch (e) { if (e instanceof Wrong) return { error: e.message, suggestions: e.suggestions }; throw e; }
 }
-function parsing(args: readonly string[]): Command {
+function parsing(given: readonly string[]): Command {
+  const args = [...given];
   const got = new Map<string, string | number | true>(), unmatched: { at: number; arg: string }[] = [];
   const put = (o: Option, v: string | number | true): void => {
     if (got.has(o.key)) throw new Wrong(`option '${shown(o)}'${o.param ? ` (${o.param})` : ""} should be specified only once`);
@@ -74,14 +75,21 @@ function parsing(args: readonly string[]): Command {
   let rest: { sub: string; args: readonly string[] } | null = null;
   for (let i = 0; i < args.length && rest === null; i++) {
     const arg = args[i]!;
-    if (arg === "--") { for (let j = i + 1; j < args.length; j++) unmatched.push({ at: j, arg: args[j]! }); break; }
+    if (arg === "--") { for (let j = i + 1; j < args.length; j++) unmatched.push({ at: j - (args.length - given.length), arg: args[j]! }); break; }
     /** One option, with the text attached to it if any; takes the next argument as its value when it needs one. */
     const take = (o: Option, attached: string | null): void => {
       if (o.param === undefined) {
+        // Nothing after the "=" is a yes.
+        if (attached === "") attached = null;
         if (attached !== null && !/^(true|false)$/i.test(attached)) throw new Wrong(`Invalid value for option '${shown(o)}': '${attached}' is not a boolean`);
         return put(o, attached === null || attached.toLowerCase() === "true" ? true : "false");
       }
-      if (attached !== null) return put(o, value(o, attached));
+      if (attached !== null) {
+        // Its value is left out then, and the option it looks like comes next: --resume=-V.
+        if (isOption(attached) && o.optional !== undefined) { args.splice(i + 1, 0, attached); return put(o, o.optional); }
+        if (isOption(attached)) throw new Wrong(`Expected parameter for option '${shown(o)}' but found '${attached}'`);
+        return put(o, value(o, attached));
+      }
       const next = args[i + 1];
       if (o.optional !== undefined) return put(o, next === undefined || next === "--" || isOption(next) ? o.optional : args[++i]!);
       if (next === undefined) throw new Wrong(`Missing required parameter for option '${shown(o)}' (${o.param})`);
@@ -95,20 +103,20 @@ function parsing(args: readonly string[]): Command {
       // Short options together, such as -Vp PROMPT; what follows -p is its prompt.
       for (let j = 1; j < arg.length; j++) {
         const o = BY_NAME.get("-" + arg[j]);
-        if (o === undefined) { unmatched.push({ at: i, arg: "-" + arg.slice(j) }); break; }
+        if (o === undefined) { unmatched.push({ at: i - (args.length - given.length), arg: "-" + arg.slice(j) }); break; }
         if (o.param === undefined) { put(o, true); continue; }
         const own = arg.slice(j + 1);
         take(o, own === "" ? null : own.replace(/^=/, ""));
         break;
       }
     } else if (SUBCOMMANDS.includes(arg)) rest = { sub: arg, args: args.slice(i + 1) };
-    else unmatched.push({ at: i, arg });
+    else unmatched.push({ at: i - (args.length - given.length), arg });
   }
   if (got.get("help") === true) return { show: "help" };
   if (got.get("version") === true) return { show: "version" };
   if (unmatched.length > 0) throw unknown(unmatched);
-  const { help: _h, version: _v, offline, logModelBodies, noPlugins, debug, ...given } = Object.fromEntries(got), on = (v: unknown): boolean => v === true;
-  const options = { ...given, offline: on(offline), logModelBodies: on(logModelBodies), noPlugins: on(noPlugins), debug: on(debug) } as Options;
+  const { help: _h, version: _v, offline, logModelBodies, noPlugins, debug, ...others } = Object.fromEntries(got), on = (v: unknown): boolean => v === true;
+  const options = { ...others, offline: on(offline), logModelBodies: on(logModelBodies), noPlugins: on(noPlugins), debug: on(debug) } as Options;
   return rest === null ? { run: options } : { ...rest, options };
 }
 /** Arguments that nothing takes: an option that isn't one of ours, with those that start like it, or a word, with the subcommands most like it. */

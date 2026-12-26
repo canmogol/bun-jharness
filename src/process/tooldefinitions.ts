@@ -143,13 +143,14 @@ function toolsIn(dir: string): string[] {
   catch { return []; }
 }
 /** What one reading of a tool file gave: the definition or the error text, and the hash of the very bytes it came from. */
-interface FileRead { readonly is: ToolDefinition | string; readonly hash: string }
+interface FileRead { readonly is: ToolDefinition | string; readonly hash: string; /** Whether it is a link, which never loads. */ readonly link: boolean }
 /** Each tool file in a folder, by tool name. */
 async function read(dir: string, source: Source, shown: string): Promise<Map<string, FileRead>> {
   const out = new Map<string, FileRead>();
   for (const name of toolsIn(dir)) {
     const file = P.resolve(dir, name + ".json"), display = `${shown}${name}.json`;
     let hash = "unreadable";
+    const link = F.isLink(file);
     try {
       const b = bytesOf(file);
       hash = typeof b === "string" ? b : sha256(b);
@@ -157,8 +158,8 @@ async function read(dir: string, source: Source, shown: string): Promise<Map<str
       if (b === "too large") throw new DefinitionError(display + ": is larger than 64 KB");
       // Spec 179 (D-215): owned by the user or root, and neither it nor its folder writable by others.
       if (source === "user") try { UserFiles.check([dir, file]); } catch (e) { throw new DefinitionError(`${display}: ${(e as Error).message}`); }
-      out.set(name, { is: await inSlices(parsing(name, b.toString(), source, display, hash)), hash });
-    } catch (e) { out.set(name, { is: e instanceof DefinitionError ? e.message : `${display}: cannot read: ${reason(e, file)}`, hash }); }
+      out.set(name, { is: await inSlices(parsing(name, b.toString(), source, display, hash)), hash, link });
+    } catch (e) { out.set(name, { is: e instanceof DefinitionError ? e.message : `${display}: cannot read: ${reason(e, file)}`, hash, link }); }
   }
   return out;
 }
@@ -174,15 +175,21 @@ export const describeProject = async (home: string, workspace: string): Promise<
   described(workspace, await readUser(home), await readProject(home, workspace));
 function described(workspace: string, users: ReadonlyMap<string, FileRead>, project: ReadonlyMap<string, FileRead>): ProjectTool[] {
   // The hash is that of what is shown: the file may be another one by now.
-  return Array.from(project, ([name, { is: d, hash }]) => {
-    const u = users.get(name)?.is, replaces = typeof u === "object" && !u.disabled && !linked(workspace, name);
+  return Array.from(project, ([name, { is: d, hash, link }]) => {
+    const u = users.get(name)?.is, replaces = typeof u === "object" && !u.disabled && !link;
     return typeof d === "string" ? { name, executable: null, operations: [], replaces, disabled: false, error: d, hash }
       : { name, executable: d.disabled ? null : d.executable, operations: [...d.operations.keys()], replaces, disabled: d.disabled, error: null, hash };
   });
 }
 /** Each project tool file's SHA-256, by tool name: what the user confirms (D-066). A link never loads, so it isn't one. */
-export const projectHashes = (home: string, workspace: string): Map<string, string> => new Map(!loads(home, workspace) ? []
-  : toolsIn(projectFolder(workspace)).filter(n => !linked(workspace, n)).map(n => [n, hashOf(P.resolve(projectFolder(workspace), n + ".json"))]));
+export const projectHashes = (home: string, workspace: string): Promise<Map<string, string>> => inSlices((function* () {
+  const out = new Map<string, string>();
+  if (loads(home, workspace)) for (const n of toolsIn(projectFolder(workspace))) {
+    yield;
+    if (!linked(workspace, n)) out.set(n, hashOf(P.resolve(projectFolder(workspace), n + ".json")));
+  }
+  return out;
+})());
 /** The project tools that are new or changed since `confirmed`. */
 export const changed = (current: ReadonlyMap<string, string>, confirmed: ReadonlyMap<string, string>): string[] =>
   [...current].filter(([n, h]) => confirmed.get(n) !== h).map(([n]) => n);
@@ -202,10 +209,10 @@ export async function load(home: string, workspace: string, confirmed: ReadonlyM
   refuseReadsInWritable(tools, errors, home, workspace, others);
   if (confirmed === null) return { tools, errors, project: [] };
   const own = await readProject(home, workspace), project = described(workspace, users, own);
-  for (const [n, { is, hash }] of own) {
+  for (const [n, { is, hash, link }] of own) {
     const d = typeof is === "string" || confirmed.get(n) === hash ? is
       : `.jharness/tools/${n}.json: isn't the file that was confirmed, so it isn't used; start JHarness again to be asked`;
-    if (linked(workspace, n) && (tools.has(n) || errors.has(n))) continue; // it doesn't load (D-263), so the user's own stays
+    if (link && (tools.has(n) || errors.has(n))) continue; // it doesn't load (D-263), so the user's own stays
     errors.delete(n);
     tools.delete(n);
     if (typeof d === "string") errors.set(n, d); else if (!d.disabled) tools.set(n, d);

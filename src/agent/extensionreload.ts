@@ -91,7 +91,7 @@ const writes = (s: Session): Writes[] => [...s.serverWrites, ...s.builds.running
 async function toolChanges(s: Session): Promise<{ next: ToolDefinitions | null; changes: ExtensionChange[] }> {
   let confirmed: ReadonlyMap<string, string> | null = null;
   if (s.projectTools !== null) {
-    const now = Tools.projectHashes(s.home, s.workspace), later = TrustStore.load(s.home).confirmedTools(s.workspace);
+    const now = await Tools.projectHashes(s.home, s.workspace), later = TrustStore.load(s.home).confirmedTools(s.workspace);
     const wrong = [...now].filter(([n, hash]) => s.projectTools!.get(n) !== hash && later.get(n) !== hash);
     if (wrong.length > 0) return { next: null, changes: wrong.map(([n]) => change("tools", n, "project", "unconfirmed")) };
     confirmed = now;

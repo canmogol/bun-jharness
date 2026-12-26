@@ -21,7 +21,7 @@ import { outcome, todo, type Checkpoints, type Restore } from "../host/checkpoin
 import { runJs } from "../host/hostapi.ts";
 import { assistant, chat, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
   type OnDelta } from "../llm/modelprovider.ts";
-import { Cancel } from "../process/cancel.ts";
+import { Cancel, Interrupted } from "../process/cancel.ts";
 import { Caller } from "../security/permissions.ts";
 import { all, type Checks, type StepFeedback } from "./checks.ts";
 import { event as folderEvent, type FolderInstructions } from "./folderinstructions.ts";
@@ -628,12 +628,15 @@ export class AgentLoop {
     const notes = this.stepNotes();
     this.#conversation.push(user(notes === "" ? text : `${text}\n\n${notes}`));
   }
-  #execute(code: string): Promise<RunResult> {
-    return this.around(async () => {
-      // A stop before the block started reached no engine.
-      if (this.#interrupted) return { status: "cancelled", value: null, error: "interrupted", line: 0, limit: null, output: "", durationMs: 0 };
-      return runJs(this.engine, code, this.services);
-    });
+  async #execute(code: string): Promise<RunResult> {
+    // A stop before the block started reached no engine.
+    const stopped: RunResult = { status: "cancelled", value: null, error: "interrupted", line: 0, limit: null, output: "", durationMs: 0 };
+    try { return await this.around(async () => this.#interrupted ? stopped : runJs(this.engine, code, this.services)); }
+    catch (e) {
+      // It waited for a reload, and the stop ended that wait.
+      if (e instanceof Interrupted && this.#interrupted) return stopped;
+      throw e;
+    }
   }
   /** Spec 164: one check's code, run as a block of the agent's own would be. */
   readonly #check = (code: string): Promise<RunResult> => this.#execute(code);

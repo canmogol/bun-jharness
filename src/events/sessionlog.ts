@@ -1,10 +1,12 @@
 // The session log: every event but the live stream chunks as one JSON line in
 // HOME/.jharness/sessions/PROJECT-FOLDER/SESSION-ID.jsonl (D-038, D-070). Folders are 0700 and the file 0600.
-import { chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, truncateSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, truncateSync,
+  writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { toLine, type Event } from "./bus.ts";
 import { isDirectory, reason } from "./files.ts";
 import { parse, utf8 } from "./json.ts";
+import { lock } from "./libc.ts";
 import * as P from "./paths.ts";
 import * as RealPath from "./realpath.ts";
 import { bytes } from "./safefs.ts";
@@ -78,25 +80,44 @@ export class SessionLog {
   #closed = false;
   #notices: (notice: string) => void = () => {};
 
+  /** For tests, as another file system. */
+  static lock = lock;
+  /** Whether no other program can open the session now; false where the file system has no locks. */
+  locked = true;
+
   /** A log over a file that is there. */
   constructor(path: string, out: Sink, good = statSync(path).size) {
     this.path = path;
     this.#out = out;
     this.#good = good;
   }
+  /**
+   * Opens the log of a session and with it the session, for one program at a time: two would share its turn numbers, checkpoints and saved state. The open file
+   * is the lock, so nothing is left behind that a dead program could still seem to hold. An Error says that another one has it.
+   */
   static open(home: string, workspace: string, session: string): SessionLog {
     const file = pathFor(home, workspace, session);
     createPrivateDirs(home, dirname(file));
     if (!existsSync(file)) closeSync(openSync(file, "wx", 0o600));
-    chmodSync(file, 0o600);
-    const good = cutTornTail(file);
-    return new SessionLog(file, sink(openSync(file, "a")), good);
+    const fd = openSync(file, "a");
+    try {
+      const got = SessionLog.lock(fd);
+      if (got === "taken") throw new Error(`session ${session} is open in another jharness; close it there, or go on from a copy of it with --fork ${session}`);
+      chmodSync(file, 0o600);
+      const log = new SessionLog(file, sink(fd), cutTornTail(file));
+      log.locked = got === "ours";
+      return log;
+    } catch (e) { closeSync(fd); throw e; }
   }
 
-  /** Spec 163: where the log says that it can't write (a full disk, say) and when it writes again. Called inside the bus, so it must not publish there itself. */
+  /**
+   * Spec 163: where the log says that it can't write (a full disk, say) and when it writes again. Called inside the bus, so it must not publish there itself.
+   */
   onNotice(notices: (notice: string) => void): void { this.#notices = notices; }
   /** Events that could not be written. */
   get lost(): number { return this.#lost; }
+  /** From here on another program may have the session. */
+  get closed(): boolean { return this.#closed; }
 
   /**
    * The bus's subscriber: writes the event as one line and forces it to the disk. Spec 163: a write that fails is cut back off
