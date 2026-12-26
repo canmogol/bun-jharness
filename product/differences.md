@@ -41,6 +41,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `timeouts` above 285,000 years (2^53 ms) | Exact | Rounded by up to a second | They are numbers of milliseconds |
 | Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |
 | Project files: another user's name in a message | Always the name | The number, where `/etc/passwd` doesn't have it (macOS, LDAP) | Asking the system would mean starting a program |
+| Git: a refusal because a link in git's own folder leads elsewhere, or because `.git` leads to another repository | There is none | It names the place only when the agent may see it | Security: whoever made the link chose where it leads |
 | A glob with an emoji in a range, such as `[😀-😂]` | Refused as an invalid range | Works | Java reads it as two halves |
 | Tool files: a `pattern` with a back-reference, a possessive repeat (`a++`), an atomic group, looking back, a class in a class or `&&`, `\R \X \N \G \b{g}`, the flags m, d, x, c and U, a `\p{...}` Java alone has, or more than 2,000 steps when written out | Works | The tool isn't loaded, and the message names the part | Patterns come from projects nobody has vouched for and the host has one thread, so they are matched in linear time by code of our own; none of the shipped files uses these |
 | Tool files: a counted group that may be empty, such as `(a?){2,3}b` | `java.util.regex` misses some matches | Matches | A mistake of Java's; the pattern means the same otherwise |
