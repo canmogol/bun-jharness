@@ -301,6 +301,13 @@ describe("GitOutOfTimeTest", () => {
     expect(m.output).toEndWith(`The commit was made: ${short("HEAD")}.\n`);
   });
 
+  test("a branch without a commit that HEAD moved to meanwhile isn't taken for an answer", async () => {
+    file(ws + "/a.txt", "mine\n");
+    here("add", "a.txt");
+    says(await run(await standIn(COMMITS, `REAL symbolic-ref HEAD refs/heads/none; ${NEVER}`), COMMIT),
+      ["HEAD moved to a branch without a commit meanwhile, so whether this call's was made isn't known: look at"], ["No commit was made", "that commit"]);
+  });
+
   test("theFirstCommitIsToldFromNone", async () => {
     here("switch", "-q", "--orphan", "first");
     file(ws + "/n.txt", "n\n");

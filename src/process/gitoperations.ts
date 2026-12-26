@@ -220,7 +220,9 @@ export class GitOperations {
    */
   async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null): Promise<ProcessResult> {
     const t0 = performance.now(), op = Request.op(req), g = this.#runs();
-    const closing = new GitClosing(op, this.timeout(req), { head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder), commit: hash => g.made(hash) });
+    const closing = new GitClosing(op, this.timeout(req), {
+      head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder), commit: hash => g.made(hash),
+    });
     let r: ProcessResult;
     try { r = await this.#run(req, hidden, undo, agreed, closing); }
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }

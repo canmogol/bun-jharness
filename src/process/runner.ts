@@ -49,7 +49,14 @@ export async function within(what: Promise<unknown>, ms: number): Promise<boolea
 
 // ---- One child ----
 
-interface Start { readonly cwd: string; readonly env: Env; readonly pipeStdin?: boolean; readonly merge: boolean; readonly descriptors?: readonly number[]; readonly ownGroup?: boolean }
+interface Start {
+  readonly cwd: string;
+  readonly env: Env;
+  readonly pipeStdin?: boolean;
+  readonly merge: boolean;
+  readonly descriptors?: readonly number[];
+  readonly ownGroup?: boolean;
+}
 
 export class Child {
   readonly #p: Subprocess;
@@ -79,8 +86,8 @@ export class Child {
     try {
       const input = pipeStdin ? made(false) : "ignore", out = made(true), err = merge ? out : made(true);
       Kin.starting();
-      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors],
-        detached: ownGroup });
+      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv],
+        { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors], detached: ownGroup });
     } catch (e) {
       ours.forEach(fd => closeSync(fd));
       throw e;
@@ -144,8 +151,8 @@ export async function askThenKill(
   const seen = new Map<string, { readonly pid: number; readonly ended: PromiseWithResolvers<void> }>();
   let start: string | null = null;
   /**
-   * What it started that runs now, from one look; null without a list. Also what lies below one whose parent is gone, and with nothing around it all of its group: what
-   * starts right before its parent ends is init's child when it is first seen.
+   * What it started that runs now, from one look; null without a list. Also what lies below one whose parent is gone, and with nothing around it all of its
+   * group: what starts right before its parent ends is init's child when it is first seen.
    */
   const all = (): Listed[] | null => {
     const { alive } = c, now = orNull(() => look().filter(p => !over(p.state)));

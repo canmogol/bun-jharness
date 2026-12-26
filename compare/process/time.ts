@@ -57,11 +57,14 @@ for (let i = 0; i < 20_000 * k; i++) {
   };
   // HEAD's commit is always known once it is on no branch.
   const before = q.does.findLast(d => d[0] === "commitsOn")?.[1] as Head | null | undefined;
+  // A HEAD that is without a commit all of a sudden: 0.0.5 says that no commit was made, and here nothing is claimed.
+  if (op === "commit" && before?.commit != null && q.head?.commit === null) q.head = null;
   const c = new GitClosing(op, q.ms, { head: async () => q.head, lock: async () => q.lock, clone: async () => q.clone,
     // Here whose commit it is was read from git; 0.0.5 takes any for its own.
     commit: async () => ({ parents: before?.commit == null ? [] : [before.commit], message: "m" }) });
   c.clones(q.folder[0]!, q.folder[1]!);
-  for (const [name, ...args] of q.does) (c as unknown as Record<string, (...a: unknown[]) => void>)[name as string]!(...args, ...name === "commitsOn" ? ["m"] : []);
+  for (const [name, ...args] of q.does) (c as unknown as Record<string, (...a: unknown[]) => void>)[name as string]!(
+    ...args, ...name === "commitsOn" ? ["m"] : []);
   const r = { exitCode: q.exit, full: q.said, timedOut: q.late };
   ask(q, [await c.lines(r), c.inDoubt(r), killed(r), await c.committed(), c.ms], "lines");
 }

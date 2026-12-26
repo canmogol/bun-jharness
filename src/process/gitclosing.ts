@@ -193,8 +193,9 @@ export class GitClosing {
         if (await this.committed()) return `The commit was made: ${brief((await this.head())!.commit!)}.`;
         const now = await this.head();
         if (this.#before !== null && now !== null) return now.commit === this.#before.commit ? "No commit was made."
-          : `HEAD moved${now.commit === null ? "" : " to " + brief(now.commit)} meanwhile, and that commit isn't known to be this call's:`
-            + " look at api.git({op: \"log\"}) before you commit again.";
+          : (now.commit === null ? "HEAD moved to a branch without a commit meanwhile, so whether this call's was made isn't known:"
+            : `HEAD moved to ${brief(now.commit)} meanwhile, and that commit isn't known to be this call's:`)
+              + " look at api.git({op: \"log\"}) before you commit again.";
         return "Whether the commit was made couldn't be read: look at api.git({op: \"log\"}) before you commit again.";
       }
       case "add": case "restore":

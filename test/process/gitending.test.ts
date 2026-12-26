@@ -181,7 +181,8 @@ describe("the end of a git", () => {
     const said: string[] = [];
     Kin.guardWith(() => ({ started: pid => { said.push("+" + pid); }, ended: pid => { said.push("-" + pid); } }));
     try {
-      const p = bare("trap '' TERM; (trap 'exit 0' USR1; : > sub; while :; do sleep 0.05; done) & echo $! > child; while [ ! -e sub ]; do sleep 0.01; done; : > reached; while :; do sleep 0.1; done");
+      const p = bare("trap '' TERM; (trap 'exit 0' USR1; : > sub; while :; do sleep 0.05; done) & echo $! > child;"
+        + " while [ ! -e sub ]; do sleep 0.01; done; : > reached; while :; do sleep 0.1; done");
       await until("the program", () => there("reached"));
       const child = readFileSync(at("child"), "utf8").trim(), ends = askThenKill(p, 0);
       await until("the look", () => said.includes("+" + child));
