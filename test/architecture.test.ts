@@ -18,7 +18,7 @@ const code = (f: string): string => readFileSync(SRC + f, "utf8").replace(/\/\*[
 
 const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
   { name: "process start", pattern: /\bBun\s*\.\s*(spawn|spawnSync|\$)|node:child_process|\bimport\s*\{[^}]*(?<![\w$])(spawn|spawnSync|\$)(?![\w$])[^}]*\}\s*from\s*"bun"/,
-    allowed: ["engine/engine.ts", "process/runner.ts", "process/bridge.ts"] },
+    allowed: ["engine/engine.ts", "process/runner.ts", "process/bridge.ts", "process/guard.ts"] },
   { name: "HTTP client", pattern: /(?<![.\w])fetch\s*\(|node:https?\b|new\s+WebSocket\b/, allowed: ["net/httpclient.ts"] },
   { name: "socket", pattern: /\bBun\s*\.\s*(connect|listen|serve|udpSocket)\b|node:(net|tls|dgram|dns)\b/,
     allowed: ["net/egressproxy.ts", "net/httpclient.ts", "process/bridge.ts", "process/portforward.ts", "web/viewer.ts"] },

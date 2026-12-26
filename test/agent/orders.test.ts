@@ -96,7 +96,7 @@ async function play(seed: number): Promise<void> {
   await until(`${tag}: no process is left`, () => left().length === 0, 5000);
   await Bun.sleep(80);
   expect(wrong, `${tag}: ${did.join(" ")}`).toEqual([]);
-  expect([s.events.length, asking], `${tag}: no event or question after the close`).toEqual([events, 0]);
+  expect([s.events.slice(events).map(e => `${e.agent} ${e.type} ${write(e.body).slice(0, 200)}`), asking], `${tag}: no event or question after the close`).toEqual([[], 0]);
   // The server may hear of one a little after it was sent, but each was announced before the close.
   expect(requests, `${tag}: no request after the close`).toBeLessThanOrEqual(sent);
   validLog(session.logPath);

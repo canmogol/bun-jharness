@@ -590,7 +590,7 @@ describe("MainEndingTest", () => {
       const r0 = new Running();
       r0.c.settings({ mcp: { servers: { slow: process ? { command: "sleep", args: ["600"] } : { url: `http://127.0.0.1:${silent.port}/mcp` } } } });
       await using r = r0.start();
-      if (process) await until("the server's start", () => descendants(r.pid).length >= (MAC ? 1 : 2)); else await Bun.sleep(1500);
+      if (process) await until("the server's start", () => descendants(r.pid).length >= (MAC ? 2 : 3)); else await Bun.sleep(1500);
       await until("its temp folder", () => r.temp !== "");
       const children = descendants(r.pid), { temp } = r;
       expect(existsSync(temp)).toBeTrue();

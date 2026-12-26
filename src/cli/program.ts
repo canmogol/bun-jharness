@@ -21,6 +21,7 @@ import * as Environment from "../events/environment.ts";
 import * as F from "../events/files.ts";
 import { ignored } from "../events/libc.ts";
 import type { HostType } from "../events/eventtypes.ts";
+import { lastEnded } from "../events/kin.ts";
 import { JsonError, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
@@ -73,6 +74,8 @@ export async function main(args: readonly string[]): Promise<never> {
   const read = Promise.all([p.out.flushed(), p.err.flushed()]);
   // After a signal nobody may read any more, such as a terminal that was stopped.
   if (code > 128) await within(SYSTEM, LAST_MS, read); else await read;
+  // Those that were just stopped are gone in a moment, and then there is nothing left to guard.
+  await within(SYSTEM, 100, lastEnded());
   process.exit(code);
 }
 const colors = (): boolean => (process.stdout.isTTY ?? false) && !Environment.get("NO_COLOR") && Environment.get("TERM") !== "dumb";

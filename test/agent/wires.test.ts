@@ -87,6 +87,16 @@ describe("the end of a session, and what it cuts off", () => {
     expect(said).toBe("the session is closed");
     await until("no process", () => descendants(process.pid).filter(p => !before.has(p.pid) && stillRuns(p)).length === 0, 1000);
   });
+  test("commands that load as the session closes say so before the log goes, and none load after", async () => {
+    const s = await open({ before: p => { for (const n of ["a", "b", "c"]) file(jh(p.home, `commands/${n}.js`), "function run() { return {print: 'x'}; }"); } });
+    // The second waits for the first, so it would begin after the close.
+    const loads = [s.session.commands(), s.session.commands()].map(l => l.then(() => "loaded", (e: Error) => e.message));
+    await s.close();
+    const events = s.events.length;
+    expect((await Promise.all(loads)).at(-1)).toBe("the session is closed");
+    await Bun.sleep(300);
+    expect(s.events.slice(events).map(e => e.type)).toEqual([]);
+  });
   test("a reload that a stopped call asked for still runs", async () => {
     await using s = await open();
     const block = Promise.withResolvers<void>(), stop = new AbortController();
