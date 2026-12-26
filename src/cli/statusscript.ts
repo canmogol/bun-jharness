@@ -2,14 +2,15 @@
 // api, and the engine's events go nowhere, so that a refresh adds nothing to the session's log and starts no other refresh.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import type { ProfileName } from "../config/sandboxsettings.ts";
-import { AgentEngine, type EngineProfile } from "../engine/agentengine.ts";
+import type { SandboxSettings } from "../config/sandboxsettings.ts";
+import type { AgentEngine } from "../engine/agentengine.ts";
 import type { Options } from "../engine/engine.ts";
 import { EventBus, main } from "../events/bus.ts";
 import { SYSTEM, within } from "../events/clock.ts";
 import * as F from "../events/files.ts";
 import { parse, write, type Fields } from "../events/json.ts";
 import { readText } from "../events/readtext.ts";
+import { agentEngine } from "../host/hostapi.ts";
 import { asText, at } from "../net/jsonfields.ts";
 import { check } from "../security/userfiles.ts";
 import { escape } from "./terminalsafe.ts";
@@ -27,11 +28,11 @@ export class StatusScript {
   off = false;
   #warm = false;
   readonly #engine: AgentEngine;
-  private constructor(readonly source: string, profile: EngineProfile, options: Options) {
-    this.#engine = new AgentEngine("statusline", profile, new EventBus("statusline"), () => main(0), options);
+  private constructor(readonly source: string, sandbox: SandboxSettings, options: Options) {
+    this.#engine = agentEngine("statusline", sandbox.subagent, new EventBus("statusline"), () => main(0), options);
   }
   /** The script, or null when there is no file; an error says why it can't be used. */
-  static load(home: string, sandbox: Readonly<Record<ProfileName, EngineProfile>>, options: Options = {}): StatusScript | null {
+  static load(home: string, sandbox: SandboxSettings, options: Options = {}): StatusScript | null {
     const f = file(home);
     if (!F.isThere(f)) return null;
     const s = lstatSync(f);
@@ -39,7 +40,7 @@ export class StatusScript {
     if (s.size > MAX_FILE_BYTES) throw new Error("is larger than 64 KB");
     // Spec 179 (D-215): it is the user's or root's, and others can write neither it nor ~/.jharness.
     check([join(home, ".jharness"), f]);
-    return new StatusScript(readText(f, { limit: MAX_FILE_BYTES }), sandbox.subagent, options);
+    return new StatusScript(readText(f, { limit: MAX_FILE_BYTES }), sandbox, options);
   }
   async run(snapshot: Fields): Promise<Outcome> {
     if (this.off) return { reason: "timeout", error: "turned off after a timeout" };

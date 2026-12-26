@@ -1,6 +1,7 @@
 // What other parts add to the terminal UI: dictation (Ctrl+G) and the browser view (/view). Each is given to the Tui when it is made; without it the UI does
 // without, and says so where a command would need it.
 import type { Session } from "../agent/session.ts";
+import type { Fields } from "../events/json.ts";
 import type { KeyMap } from "./keys.ts";
 import type { Tui } from "./tui.ts";
 
@@ -32,6 +33,8 @@ export interface Viewer {
 export interface Extras {
   readonly dictationKey?: (setting: string, keys: KeyMap) => DictationKey;
   readonly dictation?: (tui: Tui, session: Session) => Dictation | null;
+  /** A line of `jharness log` for /agents NAME, safe and colored as told; without it, that of /events all. */
+  readonly logLine?: (event: Fields, color: boolean) => string;
   /** Starts the viewer; `control` is false on a dumb terminal, where the page only watches. An error with the code EADDRINUSE says that web.port is taken. */
   readonly viewer?: (tui: Tui, session: Session, control: boolean) => Promise<Viewer>;
 }

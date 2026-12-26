@@ -102,6 +102,10 @@ export interface Tty extends Terminal {
   onResize(f: () => void): void;
   /** Ends when what was written has gone out, after `ms` at most. */
   flushed(ms: number): Promise<boolean>;
+  /** Called when the user stops the program (Ctrl-Z, or a signal); `stop` then does it. */
+  onStop(f: () => Promise<void>): void;
+  /** What Ctrl-Z does where it is read as a key: it stops all that the shell started with this program. */
+  askStop(): void;
   /** Gives the terminal to the shell and stops the program, until it is brought back. */
   stop(): Promise<void>;
   /** Gives the terminal back for good. */
@@ -187,6 +191,12 @@ export async function open(): Promise<Tty> {
     if (!dumb) outbox.last((mode ? "\x1b[?2027l" : "") + COOKED);
     take(false);
   };
+  let stopping = false, asked: () => Promise<void> = async () => {};
+  const onStop = (): void => {
+    if (stopping) return;
+    stopping = true;
+    void asked().finally(() => { stopping = false; });
+  };
   // Whatever ends the program, the shell gets its terminal back.
   process.on("exit", back);
   const tty = {
@@ -199,15 +209,19 @@ export async function open(): Promise<Tty> {
       return () => { if (!given && --readers === 0) take(false); given = true; };
     },
     onResize(f: () => void) { if (live) process.on("SIGWINCH", f); },
+    onStop(f: () => Promise<void>) { asked = f; if (live) process.on("SIGTSTP", onStop); },
+    askStop() { if (live) process.kill(0, "SIGTSTP"); },
     flushed: (ms: number) => outbox.flushed(ms),
     async stop() {
       write((mode ? "\x1b[?2027l" : "") + COOKED);
       await outbox.flushed(500);
       const was = raw;
       take(false);
-      // The system's own stop: it does nothing where no shell could bring the program back.
+      // The system's own stop, which does nothing where no shell could bring the program back.
+      process.off("SIGTSTP", onStop);
       process.kill(process.pid, "SIGTSTP");
       await new Promise(r => { setTimeout(r, 20); });
+      process.on("SIGTSTP", onStop);
       take(was);
       if (mode) write("\x1b[?2027h");
     },
@@ -217,6 +231,7 @@ export async function open(): Promise<Tty> {
       back();
       closed = true;
       process.off("exit", back);
+      process.off("SIGTSTP", onStop);
       if (out > 2) try { closeSync(out); } catch { /* nothing is lost */ }
     },
   };

@@ -112,6 +112,14 @@ export class Display {
     this.leave();
     this.#drawn = this.#drawn.map(() => "");
   }
+  /** Begins anew on a screen that others wrote on meanwhile. */
+  restart(): void {
+    this.leave();
+    this.#rows = this.screen.rows;
+    this.#columns = this.screen.columns;
+    this.#scrolls = this.#rows - 1;
+    this.#status = this.#drawn = [];
+  }
   /** Gives the whole screen back to the user, the rows cleared. */
   close(): void {
     if (this.#status.length > 0 || this.#drawn.length > 0) this.status([]);
