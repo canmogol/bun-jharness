@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/canmogol/bun-jharness/master/scripts/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/canmogol/bun-jharness/master/scripts/install.sh | sh -s -- --require-attestation
 #
-# JHARNESS_VERSION      a version such as 0.1.0 (default: the latest release)
+# JHARNESS_VERSION      a version such as 0.1.0 or 0.1.0-preview.1 (default: the latest release, never a preview)
 # JHARNESS_INSTALL_DIR  where the programs go (default: ~/.local/bin; no sudo needed)
 # JHARNESS_DOC_DIR      where the license and third-party notices go (default: share/doc/jharness beside the
 #                       install folder, so ~/.local/share/doc/jharness)
@@ -67,7 +67,14 @@ else
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+# What isn't in place yet goes too, however this ends.
+clean() {
+  rm -rf "$tmp"
+  rm -f "$dir/.jharness.$$.new" "$dir/.jharness-engine.$$.new" "$dir/.jharness-model-helper.$$.new"
+}
+trap clean EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 file="jharness-$target.tar.gz"
 fetch() {
   curl -fsSL --proto "$proto" --retry 3 "$base/$1" -o "$tmp/$1" || die "couldn't download $base/$1"
@@ -89,7 +96,9 @@ fi
 # SHA256SUMS comes from the same release, so it only proves the download is whole. The attestation proves this
 # repository's release workflow built the archive (spec 178, D-214). gh exits 4 when it isn't logged in.
 workflow="$repo/.github/workflows/release.yml"
-by_hand="gh attestation verify $file --repo $repo --signer-workflow $workflow"
+# It is run by hand on master, before there is a tag.
+ref=refs/heads/master
+by_hand="gh attestation verify $file --repo $repo --signer-workflow $workflow --source-ref $ref"
 not_checked() {
   [ "$attestation" = require ] && die "$1, so the build attestation can't be checked; nothing was installed"
   echo "The build attestation wasn't checked ($1); SHA256SUMS matched. To check it: $by_hand"
@@ -99,8 +108,7 @@ if ! command -v "$gh" >/dev/null 2>&1; then
 elif ! "$gh" attestation verify --help >/dev/null 2>&1; then
   not_checked "this gh has no attestation command; gh 2.49 or later has"
 else
-  set -- "$tmp/$file" --repo "$repo" --signer-workflow "$workflow"
-  [ "$version" = latest ] || set -- "$@" --source-ref "refs/tags/v${version#v}"
+  set -- "$tmp/$file" --repo "$repo" --signer-workflow "$workflow" --source-ref "$ref"
   status=0
   "$gh" attestation verify "$@" > "$tmp/attestation" 2>&1 || status=$?
   if [ "$status" = 0 ]; then
@@ -114,19 +122,28 @@ else
 fi
 
 tar -C "$tmp" -xzf "$tmp/$file"
+# The attestation is as good for an older release of ours: what was asked for is compared with what the archive says it is.
+if [ "$version" != latest ]; then
+  holds=$(awk -F'"' '$2 == "name" { mine = $4 == "jharness" } $2 == "version" && mine { print $4; exit }' "$tmp/jharness-$target/sbom.cdx.json" 2>/dev/null || true)
+  [ "$holds" = "${version#v}" ] || die "$file holds version ${holds:-unknown}, not ${version#v}; nothing was installed"
+fi
+# mv would put a program into a folder of its name.
+for p in jharness-engine jharness jharness-model-helper; do
+  [ ! -d "$dir/$p" ] || die "$dir/$p is a folder; nothing was installed"
+done
 mkdir -p "$dir"
 # jharness looks for its engine next to itself. Both are there before either takes its place, so that they always fit.
 for p in jharness-engine jharness; do
   [ -f "$tmp/jharness-$target/$p" ] || die "$file has no $p; nothing was installed"
-  cp "$tmp/jharness-$target/$p" "$dir/.$p.new"
-  chmod 755 "$dir/.$p.new"
+  cp "$tmp/jharness-$target/$p" "$dir/.$p.$$.new"
+  chmod 755 "$dir/.$p.$$.new"
 done
-for p in jharness-engine jharness; do mv -f "$dir/.$p.new" "$dir/$p"; done
+for p in jharness-engine jharness; do mv -f "$dir/.$p.$$.new" "$dir/$p"; done
 # The local reviewer's model process (spec 075) goes next to jharness, which looks for it there.
 if [ -f "$tmp/jharness-$target/jharness-model-helper" ]; then
-  cp "$tmp/jharness-$target/jharness-model-helper" "$dir/.jharness-model-helper.new"
-  chmod 755 "$dir/.jharness-model-helper.new"
-  mv -f "$dir/.jharness-model-helper.new" "$dir/jharness-model-helper"
+  cp "$tmp/jharness-$target/jharness-model-helper" "$dir/.jharness-model-helper.$$.new"
+  chmod 755 "$dir/.jharness-model-helper.$$.new"
+  mv -f "$dir/.jharness-model-helper.$$.new" "$dir/jharness-model-helper"
 fi
 
 # Spec 199: the license and the third-party notices go with the binaries; the libraries' licenses ask for them.

@@ -194,6 +194,6 @@ describe("SessionLogChaosTest", () => {
 describe("VersionTest", () => {
   test("theVersionIsTheRootPoms", () => {
     expect(VERSION).toBe(pkg.version);
-    expect(VERSION).toMatch(/^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT)?$/);
+    expect(VERSION).toMatch(/^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT|-preview\.[1-9][0-9]*)?$/);
   });
 });

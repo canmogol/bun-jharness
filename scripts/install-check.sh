@@ -22,6 +22,23 @@ for t in linux-amd64 linux-aarch64 macos-aarch64; do
   chmod 755 "$work/pkg/jharness-$t/jharness" "$work/pkg/jharness-$t/jharness-engine"
   # Spec 199: the notices the archives carry next to the binary.
   echo MIT > "$work/pkg/jharness-$t/LICENSE"
+  cat > "$work/pkg/jharness-$t/sbom.cdx.json" <<'EOF'
+{
+  "version": 1,
+  "metadata": {
+    "component": {
+      "name": "jharness",
+      "version": "9.9.9"
+    }
+  },
+  "components": [
+    {
+      "name": "bun",
+      "version": "1.5.0"
+    }
+  ]
+}
+EOF
   echo notices > "$work/pkg/jharness-$t/THIRD-PARTY-NOTICES.md"
   mkdir -p "$work/pkg/jharness-$t/third-party-licenses"
   echo text > "$work/pkg/jharness-$t/third-party-licenses/MIT.txt"
@@ -68,7 +85,7 @@ echo "$out" | grep -q "Checked the build attestation: canmogol/bun-jharness's re
   || fail "no line saying the attestation was checked: $out"
 echo "$args" | grep -q -- "--repo canmogol/bun-jharness --signer-workflow canmogol/bun-jharness/.github/workflows/release.yml" \
   || fail "gh wasn't asked for this repository's release workflow: $args"
-case "$args" in *--source-ref*) fail "a latest install named a tag: $args" ;; esac
+echo "$args" | grep -q -- "--source-ref refs/heads/master" || fail "gh wasn't asked for a build from master: $args"
 
 # Spec 199: the notices go to share/doc/jharness beside the install folder, or to JHARNESS_DOC_DIR.
 for f in LICENSE THIRD-PARTY-NOTICES.md third-party-licenses/MIT.txt; do
@@ -113,10 +130,44 @@ install pass "$work/gh" --require-attestation
 installed || fail "--require-attestation with a passing attestation didn't install: $err"
 
 # Function calls don't take VAR=value prefixes portably, so these set and unset the variable.
-export JHARNESS_VERSION=0.4.2
+for v in 9.9.9 v9.9.9; do
+  export JHARNESS_VERSION=$v
+  install pass "$work/gh"
+  unset JHARNESS_VERSION
+  installed || fail "version $v didn't install: $err"
+done
+# An older release, attested as well, in the place of the one that was asked for.
+for v in 0.4.2 1.5.0 9.9.9-preview.1; do
+  export JHARNESS_VERSION=$v
+  install pass "$work/gh"
+  unset JHARNESS_VERSION
+  refused || fail "an archive of 9.9.9 was installed for $v"
+  echo "$err" | grep -q "holds version 9.9.9, not $v; nothing was installed" || fail "no message about the version: $err"
+done
+
+# A folder in a program's place: mv would put the program into it.
+for p in jharness jharness-engine jharness-model-helper; do
+  mkdir -p "$work/bin$((n + 1))/$p"
+  install pass "$work/gh"
+  [ "$status" != 0 ] || fail "a folder named $p didn't stop the install"
+  echo "$err" | grep -q "$bin/$p is a folder; nothing was installed" || fail "no message about the folder $p: $err"
+  [ -z "$(find "$bin" -type f)" ] || fail "something was installed beside the folder $p"
+done
+
+# A copy that fails, as on a full disk, leaves none of the files that weren't in place yet.
+mkdir "$work/path"
+cat > "$work/path/cp" <<'EOF'
+#!/bin/sh
+case "$2" in */.jharness.*.new) echo half > "$2"; echo "cp: no space left" >&2; exit 1 ;; esac
+PATH=$REAL_PATH exec cp "$@"
+EOF
+chmod 755 "$work/path/cp"
+export REAL_PATH="$PATH"
+PATH="$work/path:$PATH"
 install pass "$work/gh"
-unset JHARNESS_VERSION
-echo "$args" | grep -q -- "--source-ref refs/tags/v0.4.2" || fail "a versioned install didn't name its tag: $args"
+PATH=$REAL_PATH
+refused || fail "a failed copy was installed"
+[ -z "$(ls -A "$bin")" ] || fail "a failed copy left $(ls -A "$bin")"
 
 install fail "$work/gh"
 refused || fail "a failing attestation was installed"
@@ -134,7 +185,7 @@ refused || fail "--require-attestation installed with gh logged out"
 
 install pass "$work/no-such-gh"
 installed || fail "no gh didn't install: $err"
-echo "$out" | grep -q "wasn't checked (gh isn't installed); SHA256SUMS matched. To check it: gh attestation verify jharness-.*.tar.gz --repo canmogol/bun-jharness --signer-workflow canmogol/bun-jharness/.github/workflows/release.yml" \
+echo "$out" | grep -q "wasn't checked (gh isn't installed); SHA256SUMS matched. To check it: gh attestation verify jharness-.*.tar.gz --repo canmogol/bun-jharness --signer-workflow canmogol/bun-jharness/.github/workflows/release.yml --source-ref refs/heads/master" \
   || fail "no line on checking by hand: $out"
 
 export JHARNESS_ATTESTATION=require
@@ -170,6 +221,7 @@ for t in linux-amd64 linux-aarch64 macos-aarch64; do tar -C "$work/pkg" -czf "$d
 (cd "$dist" && if command -v sha256sum >/dev/null 2>&1; then sha256sum jharness-*.tar.gz; else shasum -a 256 jharness-*.tar.gz; fi) > "$dist/SHA256SUMS"
 install pass "$work/gh"
 refused || fail "an archive without the engine was installed"
+echo "$err" | grep -q "has no jharness-engine; nothing was installed" || fail "no message about the engine: $err"
 
 if [ "$fails" -gt 0 ]; then
   echo "install-check: $fails failed" >&2

@@ -15,6 +15,16 @@ const ran = (cmd: string[], cwd = ROOT): { code: number; out: string } => { cons
 
 test("the installer takes only what is whole, attested as asked, and has both programs",
   () => { expect(ran(["sh", "scripts/install-check.sh"])).toEqual({ code: 0, out: "install-check: pass\n" }); }, 60_000);
+test("the installer asks nothing of an address without TLS", async () => {
+  let asked = 0;
+  using server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return new Response("x"); } });
+  const tmp = temp(), p = Bun.spawn(["sh", "scripts/install.sh"], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...env, HOME: tmp,
+    JHARNESS_DOWNLOAD_BASE: `http://127.0.0.1:${server.port}`, JHARNESS_INSTALL_DIR: join(tmp, "bin"), JHARNESS_GH: "/nonexistent/gh" } });
+  expect(await new Response(p.stderr).text()).toContain("couldn't download http://127.0.0.1:");
+  expect(await p.exited).toBe(1);
+  expect(asked).toBe(0);
+  expect(existsSync(join(tmp, "bin"))).toBe(false);
+});
 test("the version is set and read in package.json, and a tag must match it and have notes", () => {
   const at = temp(), sh = (script: string, ...args: string[]): { code: number; out: string } => ran(["sh", join(at, "scripts", script), ...args], at);
   for (const f of ["package.json", "scripts/release-version.sh", "scripts/set-version.sh"]) file(join(at, f), text(f));
@@ -27,6 +37,13 @@ test("the version is set and read in package.json, and a tag must match it and h
   expect(sh("release-version.sh", "v9.1.0").out).toContain("the release notes, is missing");
   file(join(at, "docs/releases/v9.1.0.md"), "Notes.");
   expect(sh("release-version.sh", "v9.1.0")).toEqual({ code: 0, out: "9.1.0\n" });
+  expect(sh("set-version.sh", "9.2.0-preview.1").code).toBe(0);
+  file(join(at, "docs/releases/v9.2.0-preview.1.md"), "Notes.");
+  expect(sh("release-version.sh", "v9.2.0-preview.1")).toEqual({ code: 0, out: "9.2.0-preview.1\n" });
+  for (const bad of ["9.2.0-preview", "9.2.0-preview.0", "9.2.0-beta.1", "9.2.0-preview.1.x"]) expect(sh("set-version.sh", bad).code, bad).toBe(2);
+  expect(sh("set-version.sh", "9.3.0-SNAPSHOT").code).toBe(0);
+  file(join(at, "docs/releases/v9.3.0-SNAPSHOT.md"), "Notes.");
+  expect(sh("release-version.sh", "v9.3.0-SNAPSHOT").out, "what lies between releases isn't one").toContain("isn't vX.Y.Z");
 });
 test("the bill of materials names the pinned Bun and nothing else, as there is nothing else", () => {
   expect(pkg).not.toHaveProperty("dependencies");
@@ -100,6 +117,37 @@ describe("WorkflowSafetyTest", () => {
     expect(r.exitCode).not.toBe(0);
     expect(r.stdout.toString()).toContain("has the wrong checksum");
     expect(existsSync(join(at, "unpacked"))).toBe(false);
+  });
+  test("the workflow that the installer asks for is there, starts by hand only, and ends in a draft", () => {
+    const named = /^workflow="\$repo\/(\.github\/workflows\/[\w-]+\.yml)"$/m.exec(text("scripts/install.sh"))![1]!, y = Bun.YAML.parse(text(named)) as {
+      on: Record<string, unknown>; permissions: object; jobs: Record<string, { needs?: string; permissions: Record<string, string>;
+        strategy?: { matrix: { include: { target: string }[] } }; steps: { run?: string; uses?: string }[] }> }, all = text(named);
+    expect(Object.keys(y.on), "no push, tag, schedule or call of another workflow").toEqual(["workflow_dispatch"]);
+    expect(y.permissions).toEqual({});
+    expect(Object.fromEntries(Object.entries(y.jobs).map(([n, j]) => [n, j.permissions]))).toEqual({ check: { contents: "read" }, build: { contents: "read" },
+      attest: { contents: "read", "id-token": "write", attestations: "write" }, draft: { contents: "write" } });
+    expect(Object.entries(y.jobs).map(([n, j]) => [n, j.needs])).toEqual([["check", undefined], ["build", "check"], ["attest", "build"], ["draft", "attest"]]);
+    // Each system that the installer knows is built, checked and packed.
+    const targets = [...text("scripts/install.sh").matchAll(/\btarget=([\w-]+) ;;/g)].map(m => m[1]!), build = y.jobs["build"]!;
+    expect(build.strategy!.matrix.include.map(m => m.target)).toEqual(targets);
+    const runs = build.steps.map(t => t.run ?? "").join("\n");
+    for (const s of ["bun test ./test", "scripts/eval.py --replay", "scripts/smoke.sh bin/here", "scripts/release-check.sh bin/here",
+      "scripts/package.sh bin/here"])
+      expect(runs).toContain(s);
+    expect(y.jobs["check"]!.steps.at(-1)!.run).toContain('[ "$GITHUB_REF" = refs/heads/master ]');
+    expect(y.jobs["check"]!.steps.at(-1)!.run).toContain('scripts/release-version.sh "v$VERSION"');
+    expect(text("scripts/install.sh"), "what it is run on is what the installer asks for").toContain("\nref=refs/heads/master\n");
+    const publish = [...all.matchAll(/\bgh release .*/g)].map(m => m[0]);
+    expect(publish).toHaveLength(1);
+    expect(publish[0]).toStartWith("gh release create ");
+    expect(publish[0]).toContain(" --draft ");
+    // Only the runners' own tools fetch anything else, and setup.sh checks what it gets.
+    expect(all).not.toMatch(/\b(curl|wget|npm|npx|pip)\s+(-|install|i\b|http)/);
+    for (const f of files.filter(f => f !== named.slice(".github/".length))) expect(read(f),
+      f + " starts no release").not.toMatch(/release\.yml|gh (release|workflow)/);
+  });
+  test("a checkout leaves no token behind", () => {
+    for (const f of files) for (const [step] of read(f).matchAll(/uses: actions\/checkout@.*\n.*/g)) expect(step, f).toContain("persist-credentials: false");
   });
   test("noWorkflowUsesASecret", () => { for (const f of files) expect(read(f), f).not.toMatch(/\bsecrets\s*[.[]/); });
 });

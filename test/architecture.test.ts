@@ -28,7 +28,8 @@ const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
     allowed: ["process/tooldefinition.ts"] },
   { name: "TLS checks", pattern: /rejectUnauthorized|NODE_TLS_REJECT_UNAUTHORIZED|checkServerIdentity/, allowed: [] },
   { name: "environment", pattern: /\bprocess\s*\.\s*env\b|\bBun\s*\.\s*env\b/, allowed: ["events/environment.ts"] },
-  { name: "native calls", pattern: /bun:ffi/, allowed: ["engine/mac.ts", "engine/worker/lock.ts", "events/libc.ts", "cli/alsa.ts", "cli/macrecorder.ts"] },
+  { name: "native calls", pattern: /bun:ffi/, allowed: ["engine/mac.ts", "engine/worker/lock.ts", "events/libc.ts", "cli/alsa.ts", "cli/macrecorder.ts",
+    "cli/recording.ts"] },
   { name: "libc process start", pattern: /\b(posix_spawnp?|v?fork|fexecve|popen|execv[ep]*|execl[ep]*|system|execveat)\s*:\s*\{\s*args/, allowed: [] },
   { name: "home by $HOME", pattern: /\bhomedir\s*\(/, allowed: [] },
 ];
