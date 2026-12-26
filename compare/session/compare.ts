@@ -6,12 +6,16 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { run as Run } from "../../src/cli/program.ts";
 import type { Fields } from "../../src/events/json.ts";
+import { forgetReported } from "../../src/llm/contextprobe.ts";
 import { projectHashes } from "../../src/process/tooldefinitions.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { Gen } from "../../test/support/gen.ts";
 
 const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), root = join(import.meta.dir, "../..");
 const tree = join(fs.realpathSync(out), "tree");
+/** With --replay the original reads the keys of the user who runs it, whatever --home says; without this a run could reach a real model with a real key. */
+const OWN_HOME = "-Duser.home=" + join(fs.realpathSync(out), "java-home");
+fs.mkdirSync(join(out, "java-home"), { recursive: true });
 
 // ---- Mistakes put into this side on purpose, to show that the comparison finds them
 
@@ -191,12 +195,13 @@ function acts(): Session[] {
 
 interface Ran { code: number; out: string; err: string }
 type Side = (args: readonly string[]) => Promise<Ran>;
-const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Runner"],
+const java = Bun.spawn(["java", OWN_HOME, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Runner"],
   { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, "java.err")), env: process.env as Record<string, string> });
 const lines = (async function* () { let kept = ""; const d = new TextDecoder(); for await (const c of java.stdout) { kept += d.decode(c, { stream: true }); const all = kept.split("\n"); kept = all.pop()!; yield* all; } })();
 const original: Side = async args => { java.stdin.write(JSON.stringify(args) + "\n"); await java.stdin.flush(); const { value, done } = await lines.next(); if (done) throw new Error("the original ended; see java.err"); return JSON.parse(value) as Ran; };
 const port: Side = async args => {
   let o = "", e = "";
+  forgetReported();
   const code = await run(args, { out: { write: t => { o += t; }, flushed: async () => {} }, err: { write: t => { e += t; }, flushed: async () => {} }, color: false,
     session: { engine: { program: join(root, "bin/here/jharness-engine"), cgroup: "none" } } });
   return { code, out: o, err: e };
@@ -225,7 +230,7 @@ const spawned = (program: readonly string[]) => async (args: readonly string[], 
   onAsked = () => {};
   return { code, out: o, err: e };
 };
-const originalProgram = spawned(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Main"]);
+const originalProgram = spawned(["java", OWN_HOME, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Main"]);
 const portProgram = spawned([join(root, "bin/here/jharness")]);
 const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: join(tree, "ws"), env: { PATH: process.env["PATH"]!, GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } }); };
 /** The sessions of the made-up run being played, in the order they were made. */
@@ -238,6 +243,15 @@ const same = (s: string): string => s.replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-
 /** Whether the user confirmed the project's tools: by what the session is, so that both sides have the same. */
 const maybeConfirmed = (s: Session): boolean => s.steps.length % 2 === 0;
 const inTree = (d: string): string[] => fs.existsSync(d) ? (fs.readdirSync(d, { recursive: true }) as string[]).sort() : [];
+/** A body log with neighbouring answers in the order of their requests: the questions for a model's context go out at once, and their answers come as they come. */
+function inOrder(log: string): string {
+  const body = (l: string): number => l.startsWith('{"kind":"response"') ? Number(/"id":"<body (\d+)>"/.exec(l)?.[1] ?? 0) : 0, all = log.split("\n");
+  for (let i = 0, j = 0; i < all.length; i = Math.max(j, i + 1)) {
+    for (j = i; j < all.length && body(all[j]!) > 0; j++);
+    all.splice(i, j - i, ...all.slice(i, j).sort((x, y) => body(x) - body(y)));
+  }
+  return all.join("\n");
+}
 interface Result { steps: Ran[]; requests: string[]; files: Record<string, string> }
 async function play(s: Session, sides: readonly Side[]): Promise<Result> {
   fs.rmSync(tree, { recursive: true, force: true });
@@ -263,7 +277,8 @@ async function play(s: Session, sides: readonly Side[]): Promise<Result> {
   for (const p of inTree(tree)) {
     const f = join(tree, p), st = fs.lstatSync(f);
     if (p.startsWith("ws/.git/")) continue;
-    files[same(p)] = `${(st.mode & 0o777).toString(8)} ${st.isFile() ? same(fs.readFileSync(f, "utf8")) : "folder"}`;
+    const text = st.isFile() ? same(fs.readFileSync(f, "utf8")) : "folder";
+    files[same(p)] = `${(st.mode & 0o777).toString(8)} ${p.endsWith(".bodies.jsonl") ? inOrder(text) : text}`;
   }
   return { steps, requests: asked.map(a => same(a.path + " " + JSON.stringify(a.body))), files };
 }
