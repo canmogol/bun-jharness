@@ -37,7 +37,7 @@ class GitUndo implements Git.Undo {
       await turn();
       all.push(this.c.s.files.write(n));
     }
-    this.#letGo = await lock(all.map(t => t.path));
+    this.#letGo = await lock(all.map(t => t.path), this.c.signal);
     for (const t of all) {
       this.c.live();
       if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.push(t.path);
@@ -72,7 +72,7 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
-  return c.run(kind, asked.text, a, async () => {
+  const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
     if (kind === "git-write") await checkpoints?.touchedGit(c.turn, op === "switch" && asBool(a["update"]) ? "switch with update" : op);
     let r: ProcessResult;
@@ -83,6 +83,14 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     const hint = r.exitCode !== 0 && Git.network(a) ? await c.outside(() => git.credentialHint(a, r)) : null;
     if (hint) credentialsNeeded(c, hint);
     return Git.toJson(r, hint?.message ?? null);
+  };
+  return c.run(kind, asked.text, a, async () => {
+    if (kind !== "git-write") return ran();
+    // One git at a time may write, from the check that it does what its question said to its end: else what another agent adds in between is committed too.
+    // It is asked for before the files' own locks, which a restore takes, and whoever has one of those never waits for this one.
+    const letGo = await c.outside(() => lock(["git " + c.root], c.signal));
+    try { return await ran(); }
+    finally { letGo(); }
   });
 }
 

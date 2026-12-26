@@ -12,6 +12,7 @@ import type { Fields } from "../events/json.ts";
 import { pipe } from "../events/libc.ts";
 import * as P from "../events/paths.ts";
 import { Cancel, Interrupted } from "./cancel.ts";
+import { stillChecked } from "./checked.ts";
 import type { ChildSandbox, Launch } from "./childsandbox.ts";
 import type { Executable } from "./executables.ts";
 import { hides } from "./hiding.ts";
@@ -442,6 +443,9 @@ export class ProcessRunner {
       this.beforeStart();
       if (this.#ended) throw new Error("the session is ending");
       if (Cancel.cancelled()) throw interrupted(run.exe.name);
+      // Again, as the sandbox took a while, and every process in the workspace goes on meanwhile. No wait from here to the start.
+      if (run.grants.checked) stillChecked(run.grants.checked);
+      run.exe.verify();
       const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
       this.#running.add(c);
       void c.ended.then(() => this.#running.delete(c));

@@ -1,10 +1,13 @@
 // A run that ends while its call is under way: nothing goes on in its name, no file is half changed, and /undo has what was done and nothing else.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readdirSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices, Subagents } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FOLDERS } from "../../src/host/api/files.ts";
+import { Cancel } from "../../src/events/cancel.ts";
+import { Folder } from "../../src/events/safefs.ts";
 import type { Checkpoints } from "../../src/host/checkpoints.ts";
+import { lock } from "../../src/host/filelocks.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import type { Planning } from "../../src/host/planning.ts";
 import { PlanState } from "../../src/agent/planstate.ts";
@@ -125,6 +128,95 @@ describe("Esc between the steps of a change", () => {
     await call(fx.services(undefined, { planning, hooks }), stop, "commands");
     expect(seen).toEqual([]);
   });
+});
+
+describe("a file that another agent is changing", () => {
+  const on = new AbortController().signal;
+  test("is waited for by every change of it", async () => {
+    const CALLS = [["a.txt", "writeFile", "a.txt", "new"], ["a.txt", "editFile", "a.txt", "old", "new"], ["a.txt", "deleteFile", "a.txt"], ["a.txt", "moveFile",
+      "a.txt", "b.txt"],
+      ["b.txt", "moveFile", "a.txt", "b.txt"], ["d/x.txt", "deleteFolder", "d"]] as const;
+    for (const [held, method, ...args] of CALLS) {
+      fx.write("a.txt", "old");
+      fx.write("d/x.txt", "x");
+      if (read("b.txt") !== null) rmSync(fx.path("b.txt"));
+      const letGo = await lock([fx.path(held)], on), state = (): unknown => [read("a.txt"), read("b.txt"), read("d/x.txt")], before = state(),
+        from = fx.events.length;
+      let ended = false;
+      const r = call(fx.services(undefined, { checkpoints: fx.checkpoints() }), new AbortController(), method, ...args).then(a => { ended = true; return a; });
+      while (!fx.events.slice(from).some(e => e.type === "permission.decided")) await Bun.sleep(1);
+      await Bun.sleep(60);
+      expect([ended, state()], `${method}, ${held} held`).toEqual([false, before]);
+      letGo();
+      expect((await r).error, method).toBeUndefined();
+      expect(state(), method).not.toEqual(before);
+    }
+  });
+  test("isn't waited for once the run is over, by Esc or by the wall clock", async () => {
+    fx.write("a.txt", "old");
+    const letGo = await lock([fx.path("a.txt")], on), stop = new AbortController(), s = fx.services();
+    setTimeout(() => stop.abort(), 50);
+    expect((await call(s, stop, "writeFile", "a.txt", "new")).error).toBe("interrupted");
+    fx.engine({ wallClock: "1s" });
+    const from = performance.now(), r = await fx.run("api.writeFile('a.txt', 'new')");
+    expect(r.error).toContain("wall-clock");
+    expect(performance.now() - from).toBeLessThan(5000);
+    letGo();
+    await Bun.sleep(20);
+    expect(read("a.txt")).toBe("old");
+    expect((await call(s, new AbortController(), "writeFile", "a.txt", "new")).error).toBeUndefined();
+  });
+});
+
+describe("a file swapped right after it was written", () => {
+  for (const [how, now, says] of [["another file", "another program's",
+    "the text written couldn't be put there again (something else has the name now, left as it is)"],
+    ["a link", "agent", "the text written was put there again"]] as const) test(`keeps its old text for /undo: ${how}`, async () => {
+    fx.write("k.txt", "PRECIOUS");
+    const rename = Folder.prototype.rename;
+    let once = true;
+    Folder.prototype.rename = function (a: string, b: string): void {
+      rename.call(this, a, b);
+      if (!once || b !== "k.txt") return;
+      once = false;
+      renameSync(fx.path("k.txt"), fx.path("moved"));
+      if (how === "a link") symlinkSync("/etc/hostname", fx.path("k.txt"));
+      else fx.write("k.txt", now);
+    };
+    try {
+      const { error } = await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "writeFile", "k.txt", "agent");
+      expect(error).toContain("k.txt was changed by someone else while it was written");
+      expect(error).toContain(says);
+      expect(error).not.toMatch(/old text|nothing was written/);
+    } finally { Folder.prototype.rename = rename; }
+    expect(read("k.txt")).toBe(now);
+    expect((await cp.restore(0, true)).restored).toEqual(["k.txt"]);
+    expect(read("k.txt")).toBe("PRECIOUS");
+  });
+});
+
+test("a text over 10 MB is refused before anyone is asked", async () => {
+  const no = new Asked(), max = 10 << 20;
+  for (const s of ["x".repeat(max + 1), "é".repeat(max / 2) + "x"])
+    expect((await call(fx.services(no), new AbortController(), "writeFile", "a.txt", s)).error).toBe(`content is ${max + 1} bytes; the limit is ${max}`);
+  expect(no.ops).toEqual([]);
+  expect((await call(fx.services(), new AbortController(), "writeFile", "a.txt", "x".repeat(max))).error).toBeUndefined();
+});
+
+test("a change of the setup whose second check outlasts the run isn't made", async () => {
+  const done: string[] = [], asked = { scope: "user", path: "/x" };
+  for (const over of [false, true]) for (const kind of ["commands", "agents", "functions", "skillStore", "mounts"] as const) {
+    const stop = new AbortController(), p = new PlanState(fx.bus, null, null, false), check = async (): Promise<object> => { if (over) stop.abort();
+      return { scope: "user" }; };
+    p.stores[kind] = { check: kind === "mounts" ? () => "/x" : check, list: async () => { await check(); return []; }, defaultScope: () => "user",
+      apply: async () => { done.push(kind); return "{}"; }, add: async () => { done.push(kind); return { scope: "user", said: "" }; } } as never;
+    const go = { commands: () => p.applyCommandChange("{}", false, null as never, asked), agents: () => p.applyAgentChange("{}", false, "main", asked),
+      functions: () => p.applyFunctionChange("{}", false, null as never, asked), skillStore: () => p.applySkillChange("{}", asked),
+      mounts: () => p.applyMount('{"path":"/x","reason":"r"}', asked) }[kind], r = Cancel.by(stop.signal, go);
+    if (over) await expect(r, kind).rejects.toThrow("interrupted");
+    else await r;
+  }
+  expect(done).toEqual(["commands", "agents", "functions", "skillStore", "mounts"]);
 });
 
 describe("an answer that comes too late", () => {
