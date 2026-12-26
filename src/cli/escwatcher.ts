@@ -80,7 +80,11 @@ export class EscWatcher {
     if (this.#kept !== "") this.typed(this.#kept);
   }
   #keep(k: number): void { if (keep(k) && this.#kept.length < KEEP_MAX) this.#kept += String.fromCodePoint(k); }
-  async #drain(esc: boolean): Promise<void> { this.#kept = (this.#kept + await drain(this.#input, this.#clock, esc ? this.esc : undefined)).slice(0, KEEP_MAX); }
+  async #drain(esc: boolean): Promise<void> {
+    // The interrupt that ended the watch may have come between two reads; it isn't one of the drain's.
+    this.#input.settle();
+    this.#kept = (this.#kept + await drain(this.#input, this.#clock, esc ? this.esc : undefined)).slice(0, KEEP_MAX);
+  }
 
   /** Lets go of the input, once it has what was typed already. */
   async pause(): Promise<void> {
