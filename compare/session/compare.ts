@@ -13,6 +13,8 @@ import { Gen } from "../../test/support/gen.ts";
 
 const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), root = join(import.meta.dir, "../..");
 const tree = join(fs.realpathSync(out), "tree");
+/** With --replay the original reads the keys of the user who runs it, whatever --home says; without this a run could reach a real model with a real key. */
+const OWN_HOME = "-Duser.home=" + join(tree, "home");
 
 // ---- Mistakes put into this side on purpose, to show that the comparison finds them
 
@@ -192,7 +194,7 @@ function acts(): Session[] {
 
 interface Ran { code: number; out: string; err: string }
 type Side = (args: readonly string[]) => Promise<Ran>;
-const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Runner"],
+const java = Bun.spawn(["java", OWN_HOME, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Runner"],
   { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, "java.err")), env: process.env as Record<string, string> });
 const lines = (async function* () { let kept = ""; const d = new TextDecoder(); for await (const c of java.stdout) { kept += d.decode(c, { stream: true }); const all = kept.split("\n"); kept = all.pop()!; yield* all; } })();
 const original: Side = async args => { java.stdin.write(JSON.stringify(args) + "\n"); await java.stdin.flush(); const { value, done } = await lines.next(); if (done) throw new Error("the original ended; see java.err"); return JSON.parse(value) as Ran; };
@@ -227,7 +229,7 @@ const spawned = (program: readonly string[]) => async (args: readonly string[], 
   onAsked = () => {};
   return { code, out: o, err: e };
 };
-const originalProgram = spawned(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Main"]);
+const originalProgram = spawned(["java", OWN_HOME, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Main"]);
 const portProgram = spawned([join(root, "bin/here/jharness")]);
 const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: join(tree, "ws"), env: { PATH: process.env["PATH"]!, GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } }); };
 /** The sessions of the made-up run being played, in the order they were made. */
