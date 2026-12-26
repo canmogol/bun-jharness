@@ -250,6 +250,8 @@ async function answer(q: Question, at: string): Promise<string[]> {
       if (performance.now() > end) throw new Error("it doesn't settle");
     }
   };
+  /** The question of each agent that the user saw last. */
+  const shown = new Map<string, string>();
   const step = async ([kind, named, b]: readonly any[]): Promise<unknown> => {
     const a = named === HELD ? s.held()[0] ?? "sub-1" : named;
     switch (kind) {
@@ -272,8 +274,8 @@ async function answer(q: Question, at: string): Promise<string[]> {
       case "close": return agents.closeByUser(a, "/close");
       case "closeIdle": return list(agents.closeIdleByUser("/close idle"));
       case "answer": return s.answer(a);
-      case "web": return s.answerWith(a, b.toLowerCase());
-      case "refusal": return s.answerRefusal(a);
+      case "web": return s.answerWith(a, shown.get(a) ?? "", b.toLowerCase());
+      case "refusal": return s.answerRefusal(a, shown.get(a) ?? "");
       case "start": return agents.startForUser(a, b);
       case "reply": return agents.reply(a);
       case "mode": return s.switchMode(a, "user");
@@ -287,6 +289,7 @@ async function answer(q: Question, at: string): Promise<string[]> {
     }
   };
   const look = (): void => {
+    for (const [agent, { id }] of s.heldQuestions()) shown.set(agent, id);
     said.push("agents " + write(agents.list().map(a => ({ name: a.name, agent: a.customAgent, model: a.model, id: a.modelId, bg: a.background, status: a.status,
       steps: a.steps, open: a.open, mode: a.mode,
       current: a.current, reply: a.replyLine }))));

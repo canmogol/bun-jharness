@@ -1,5 +1,5 @@
 // What subagents and plugins get of the session, and what the session needs of them. Their runners are made through the two factories in the session's options.
-import type { AgentEngine } from "../engine/agentengine.ts";
+import type { AgentEngine, RunResult } from "../engine/agentengine.ts";
 import type { Settings } from "../config/settings.ts";
 import type { Secrets } from "../config/secrets.ts";
 import type { ProfileName } from "../config/sandboxsettings.ts";
@@ -19,6 +19,7 @@ import type { PlanState } from "./planstate.ts";
 import type { SkillLibrary } from "./skilllibrary.ts";
 import type { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
+import type { Held } from "./heldquestions.ts";
 
 /** The session as its subagents and plugins see it. */
 export interface SessionParts extends Places {
@@ -48,31 +49,31 @@ export interface SessionParts extends Places {
   readonly pluginServices: ApiServices;
 
   /** An engine with a sandbox profile's limits; the caller closes it. Its runs' events go to `bus`, the session's unless one is given. */
-  engine(agent: string, turns: TurnCounter, profile: ProfileName, bus?: EventBus): AgentEngine;
+  engine(agent: string, turns: TurnCounter, profile: ProfileName, o?: { readonly bus?: EventBus; readonly spare?: boolean }): AgentEngine;
   /** A client of its own for a model profile, whose events carry that agent's name; the caller closes it. */
   provider(profile: string, turns: TurnCounter): ModelProvider;
   /** The system prompt for an agent on a model profile, as it is now, up to what only a subagent is told. */
   prompt(profile: string | null, agent: AgentDefinition | null): Promise<string>;
-  /** For each agent's `loop.around`: has the saved functions read before each block, and keeps blocks and reloads apart. */
-  readonly around: AgentLoop["around"];
+  /** For each agent's `loop.around`: has the saved functions read before each block, and keeps blocks and reloads apart. `who` is the agent, "main" unless given. */
+  around(block: () => Promise<RunResult>, who?: string): Promise<RunResult>;
 }
 
 /** Agents whose questions may be held until the user has time for them: background subagents and plugins. */
 export interface Holding {
   /** Whether it is one of them. */
   owns(agent: string): boolean;
-  /** A question that the egress proxy asks for this agent's connection. */
-  networkQuestion(agent: string, op: Operation, real: Prompter): Promise<Reply>;
+  /** A question that the egress proxy asks for this agent's connection; `settled` says whether another answer has allowed it by now. */
+  networkQuestion(agent: string, op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply>;
   /** Each held question in full, by agent, oldest first (spec 099). */
-  heldQuestions(): Map<string, Operation>;
+  heldQuestions(): Map<string, Held>;
   /** The agents that hold one, those whose question is being asked now too (spec 054). */
   held(): string[];
   /** /answer NAME: asks its held question now, and ends once it was answered; false when it holds none. */
   answer(agent: string): Promise<boolean>;
-  /** The browser's answer: null when it was taken, else why not (spec 120). */
-  answerWith(agent: string, a: Answer): string | null;
-  /** Why the browser's answer can't be taken now, or null. */
-  refusal(agent: string): string | null;
+  /** The browser's answer to the question `id` of heldQuestions: null when it was taken, else why not (spec 120). */
+  answerWith(agent: string, id: string, a: Answer): string | null;
+  /** Why the browser's answer to that question can't be taken now, or null. */
+  refusal(agent: string, id: string): string | null;
 }
 
 /** One subagent for /agents (specs 027, 131, 140). */

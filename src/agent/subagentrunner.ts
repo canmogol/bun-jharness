@@ -28,9 +28,10 @@ import { around, Caller, modeOf, stricter, Unattended, type Answer, type Mode, t
 import { resolve, type AgentDefinition } from "./agentdefinition.ts";
 import { AgentLoop, capped } from "./agentloop.ts";
 import { both, planGate, toolsGate } from "./gates.ts";
-import { HeldQuestions, NO_ONE } from "./heldquestions.ts";
+import { HeldQuestions, NO_ONE, type Held } from "./heldquestions.ts";
 import { cut } from "./javatext.ts";
 import type { SessionParts, SessionSubagents, SubagentInfo, SubagentsFactory } from "./sessionparts.ts";
+import { Turnstile } from "./turnstile.ts";
 import { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
 
@@ -206,7 +207,7 @@ export class SubagentRunner implements SessionSubagents {
       if (!(MODES as readonly unknown[]).includes(asksMode)) fails('"mode" is plan, ask, accept-edits or auto');
       mode = stricter(modeOf(asksMode as string), mode);
     }
-    const questions: HeldQuestions = new HeldQuestions(name, (type, body) => s.bus.publish(turns.origin(), type, body), () => this.#attended === name,
+    const questions: HeldQuestions = new HeldQuestions(name, (type, body) => s.bus.publish(turns.origin(), type, body), () => !background || this.#attended === name,
       () => run.stopped || run.live === null);
     const { provider, own } = this.#provider(profile, turns), modelId = provider.model, engine = s.engine(name, turns, "subagent");
     const services: ApiServices = { ...s.services, gate: this.#gate(s.services.gate, name, def, mode, background), origin: turns.origin, subagents: null,
@@ -264,7 +265,7 @@ export class SubagentRunner implements SessionSubagents {
     const { s } = this, { loop: parent, settings: { agent } } = s, name = o.turns.agent, l = new AgentLoop({ ...o, resultChars: parent.resultChars });
     l.autoCompact = agent.autoCompact;
     l.compactAt = agent.compactAt;
-    l.around = s.around;
+    l.around = block => s.around(block, name);
     // Spec 091: the user's changes to its todo list reach it with its next result, or its next turn.
     l.notes = l.stepNotes = () => s.plans.drainAgentNotes(name);
     l.stopHook = parent.stopHook;
@@ -289,14 +290,18 @@ export class SubagentRunner implements SessionSubagents {
       .catch(() => {});
     return write({ agent: run.name, status: "running" });
   }
-  /** One turn, which ends with the call that it is made in. Never rejects. */
-  async #take({ loop }: Live, prompt: string, onDelta?: OnDelta): Promise<TurnResult> {
+  /** One turn, which ends with the call that it is made in. Never rejects. Between turns no process waits for its next block. */
+  async #take({ loop, engine }: Live, prompt: string, onDelta?: OnDelta): Promise<TurnResult> {
     const signal = Cancel.current(), stop = (): void => loop.cancel();
     signal?.addEventListener("abort", stop);
     if (signal?.aborted) stop();
+    engine.wake();
     try { return await loop.turn(prompt, onDelta ? { onDelta } : {}); }
     catch (e) { return { reply: "", stopReason: "error", steps: 0, error: (e as Error).message }; }
-    finally { signal?.removeEventListener("abort", stop); }
+    finally {
+      signal?.removeEventListener("abort", stop);
+      engine.rest();
+    }
   }
   #finish(run: Run, { reply: said, stopReason, steps, error }: TurnResult): string {
     const status = run.stopped ? "stopped" : stopReason, durationMs = Math.floor(SYSTEM.now() - run.startedAt), reply = capped(said, this.s.loop.resultChars);
@@ -362,24 +367,27 @@ export class SubagentRunner implements SessionSubagents {
 
   // ---- Its questions
 
-  readonly #waiter: Waiter = (agent, op, real) => {
-    if (agent === this.#attended) return real(op);
-    return this.#holds ? this.#find(agent).questions.hold(op, real, this.o.questionWait?.() ?? this.s.settings.agent.backgroundQuestionWait)
-      : Promise.resolve(NO_ONE);
-  };
+  /** A block that waits for the user keeps no reload waiting. */
+  #ask(run: Run, op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply> {
+    if (run.background && !this.#holds && run.name !== this.#attended) return Promise.resolve(NO_ONE);
+    return Turnstile.aside(() => run.questions.hold(op, real, this.o.questionWait?.() ?? this.s.settings.agent.backgroundQuestionWait, settled));
+  }
+  readonly #waiter: Waiter = (agent, op, real) => this.#ask(this.#find(agent), op, real);
   attend(name: string | null): void {
     this.#attended = name;
     if (name !== null) this.#runs.get(name)?.questions.askNow();
   }
   owns(agent: string): boolean { return this.#runs.has(agent); }
-  /** A background one's waits as its other questions do; a foreground one's is asked at once. */
-  networkQuestion(agent: string, op: Operation, real: Prompter): Promise<Reply> { return this.#runs.get(agent)?.background ? this.#waiter(agent, op, real)
-    : real(op); }
-  heldQuestions(): Map<string, Operation> { return new Map([...this.#runs.values()].flatMap(r => r.questions.waiting ? [[r.name, r.questions.waiting]] : [])); }
+  /** A background one's waits as its other questions do; a foreground one's is asked as soon as those before it are answered. */
+  async networkQuestion(agent: string, op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply> {
+    const run = this.#find(agent), ask = (): Promise<Reply> => Caller.as(agent, () => this.#ask(run, op, real, settled));
+    return run.background ? Unattended.run(agent, ask, this.#waiter) : ask();
+  }
+  heldQuestions(): Map<string, Held> { return new Map([...this.#runs.values()].flatMap(r => r.questions.waiting ? [[r.name, r.questions.waiting]] : [])); }
   held(): string[] { return [...this.heldQuestions().keys()]; }
   async answer(agent: string): Promise<boolean> { return this.#find(agent).questions.answer(); }
-  answerWith(agent: string, a: Answer): string | null { return this.#find(agent).questions.answerWith(a); }
-  refusal(agent: string): string | null { return this.#find(agent).questions.refusal(); }
+  answerWith(agent: string, id: string, a: Answer): string | null { return this.#find(agent).questions.answerWith(id, a); }
+  refusal(agent: string, id: string): string | null { return this.#find(agent).questions.refusal(id); }
 
   // ---- What the main agent gets
 

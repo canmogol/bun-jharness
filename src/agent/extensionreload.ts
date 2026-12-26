@@ -123,16 +123,17 @@ function instructionChanges(s: Session, next: Texts): ExtensionChange[] {
 
 // ---- Reloading
 
-/** What a reload did at once, and whether the rest waits for the main turn to end. The rest ends with an extensions.reloaded event. */
-export interface Reload { readonly now: readonly ExtensionChange[]; readonly waits: boolean }
+/** What a reload did at once, and the agents that the rest waits for: main until its turn ends, others until their block does. The rest ends with an
+ *  extensions.reloaded event. */
+export interface Reload { readonly now: readonly ExtensionChange[]; readonly waitsFor: readonly string[] }
 /** /extensions reload. */
 export async function reloadExtensions(s: Session, by: string): Promise<Reload> {
   const now = [...await s.plugins?.reload(by) ?? [], ...await hookChanges(s)];
-  const waits = s.reloadWhenIdle(async () => {
+  const waitsFor = s.reloadWhenIdle(async () => {
     try { await reloadRest(s, by); }
     catch (e) { s.publish("extensions.reloaded", { by, prompt: false, error: (e as Error).message, changes: [] }); }
   });
-  return { now, waits };
+  return { now, waitsFor };
 }
 /** Puts checked tools in use, in one step with the check against what the children that run now may write. */
 function useTools(s: Session, next: ToolDefinitions, done: ExtensionChange[]): void {

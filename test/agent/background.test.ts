@@ -10,7 +10,7 @@ import { cleanUp, file } from "../support/help.ts";
 import { until } from "../support/until.ts";
 import { put, refusal } from "./help.ts";
 import { js, logged, tries } from "./opened.ts";
-import { background, openSubs, quiet, status, waits, type OpenedSubs, type WithSubs } from "./subs.ts";
+import { background, held, openSubs, quiet, status, waits, type OpenedSubs, type WithSubs } from "./subs.ts";
 
 afterEach(cleanUp);
 const SPIN = [js("while (true) {}"), "never"], write = (what: string): string => js(`api.writeFile('a.txt', '${what}')`);
@@ -270,14 +270,14 @@ describe("what waits and what ends", () => {
   /** AnswerOnceTest has the terminal's side of it. */
   test("the browser's answer counts once", async () => {
     await using s = await started([write("x"), write("y"), "Wrote it."], { interactive: true });
-    expect(s.session.answerRefusal("sub-1") ?? "sub-1 isn't waiting for an answer.").toBe("sub-1 isn't waiting for an answer.");
     await waits(s);
-    expect(s.session.answerRefusal("sub-1")).toBeNull();
-    expect(s.session.answerWith("sub-1", "once")).toBeNull();
-    expect(s.session.answerWith("sub-1", "deny"), "the second answer").toBe("Already answered in the browser: yes.");
+    const id = held(s, "sub-1");
+    expect(s.session.answerRefusal("sub-1", id)).toBeNull();
+    expect(s.session.answerWith("sub-1", id, "once")).toBeNull();
+    expect(s.session.answerWith("sub-1", id, "deny"), "the second answer").toBe("Already answered in the browser: yes.");
     await until("the next question", () => s.of("subagent.waiting").length === 2);
     expect(text(s)).toBe("x");
-    expect(s.session.answerWith("sub-1", "deny")).toBeNull();
+    expect(s.session.answerWith("sub-1", held(s, "sub-1"), "deny")).toBeNull();
     await quiet(s);
     expect(text(s)).toBe("x");
     expect(s.ask.ops, "never asked in the terminal").toEqual([]);
@@ -289,14 +289,14 @@ describe("what waits and what ends", () => {
     await using s = await started([write("x"), "Wrote it."], { interactive: true,
       prompter: async op => { ops.push(op.api); await answer.promise; return { answer: "once", by: "terminal" }; } });
     await waits(s);
-    const answered = s.session.answer("sub-1");
-    expect(s.session.answerWith("sub-1", "deny")).toBe("sub-1's question is being asked in the terminal; answer it there.");
+    const id = held(s, "sub-1"), answered = s.session.answer("sub-1");
+    expect(s.session.answerWith("sub-1", id, "deny")).toBe("sub-1's question is being asked in the terminal; answer it there.");
     await until("the question", () => ops.length === 1);
-    expect(s.session.answerWith("sub-1", "deny")).toBe("sub-1's question is being asked in the terminal; answer it there.");
+    expect(s.session.answerWith("sub-1", id, "deny")).toBe("sub-1's question is being asked in the terminal; answer it there.");
     expect(status(s), "it waits no more").toBe("running");
     answer.resolve();
     expect(await answered).toBeTrue();
-    expect(s.session.answerWith("sub-1", "deny")).toBe("Already answered in the terminal.");
+    expect(s.session.answerWith("sub-1", id, "deny")).toBe("Already answered in the terminal.");
     await quiet(s);
     expect(text(s)).toBe("x");
   });
@@ -322,9 +322,9 @@ describe("what waits and what ends", () => {
       put(p.home, "hooks/note.js", "function preTool(call) { if (call.agent === 'sub-1') api.writeFile('noted.txt', call.api); return null; }");
     } });
     await waits(s);
-    expect(s.session.heldQuestions().get("sub-1")!.summary).toBe("write noted.txt (8 bytes)");
+    expect(s.session.heldQuestions().get("sub-1")!.summary).toBe("write noted.txt (8 bytes) (asked by hook note)");
     expect(s.ask.ops).toEqual([]);
-    s.session.answerWith("sub-1", "once");
+    s.session.answerWith("sub-1", held(s, "sub-1"), "once");
     await quiet(s);
     expect(readFileSync(join(s.root, "noted.txt"), "utf8")).toBe("readFile");
   });

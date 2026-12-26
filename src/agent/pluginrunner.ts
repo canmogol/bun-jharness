@@ -12,6 +12,7 @@ import { Mutex } from "../events/mutex.ts";
 import type { Operation } from "../security/operation.ts";
 import type { Answer, Prompter, Reply } from "../security/permissions.ts";
 import { cut as shortened, sorted } from "./javatext.ts";
+import type { Held } from "./heldquestions.ts";
 import type { ExtensionChange } from "./extensionchange.ts";
 import type { Loaded } from "./extensionfiles.ts";
 import { load, path, projectNames, sameFiles, wants, type Plugin } from "./pluginlibrary.ts";
@@ -178,22 +179,22 @@ export class PluginRunner implements SessionPlugins {
 
   #owner(agent: string): LivePlugin | undefined { return agent.startsWith(AGENT) ? this.#live.get(agent.slice(AGENT.length)) : undefined; }
   owns(agent: string): boolean { return this.#owner(agent) !== undefined; }
-  networkQuestion(agent: string, op: Operation, real: Prompter): Promise<Reply> {
-    return this.#owner(agent)?.networkQuestion(op, real) ?? Promise.resolve({ answer: "deny" });
+  networkQuestion(agent: string, op: Operation, real: Prompter, settled?: () => boolean): Promise<Reply> {
+    return this.#owner(agent)?.networkQuestion(op, real, settled) ?? Promise.resolve({ answer: "deny" });
   }
-  heldQuestions(): Map<string, Operation> {
+  heldQuestions(): Map<string, Held> {
     return new Map([...this.#live.values()].flatMap(p => p.questions.waiting ? [[p.agent, p.questions.waiting]] : []));
   }
   held(): string[] { return [...this.heldQuestions().keys()]; }
   async answer(agent: string): Promise<boolean> { return await this.#owner(agent)?.questions.answer() ?? false; }
   /** "Always" is taken as yes: no rule is saved (P-13). */
-  answerWith(agent: string, a: Answer): string | null {
+  answerWith(agent: string, id: string, a: Answer): string | null {
     const p = this.#owner(agent);
-    return p ? p.questions.answerWith(a === "always" ? "once" : a) : this.refusal(agent);
+    return p ? p.questions.answerWith(id, a === "always" ? "once" : a) : this.refusal(agent, id);
   }
-  refusal(agent: string): string | null {
+  refusal(agent: string, id: string): string | null {
     const p = this.#owner(agent);
-    return p ? p.questions.refusal() : agent + " isn't waiting for an answer.";
+    return p ? p.questions.refusal(id) : agent + " isn't waiting for an answer.";
   }
 
   // ---- The user's side

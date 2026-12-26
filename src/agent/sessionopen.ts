@@ -48,7 +48,7 @@ import { CommandStore } from "./commandstore.ts";
 import { FolderInstructions } from "./folderinstructions.ts";
 import { FunctionLibrary } from "./functionlibrary.ts";
 import { FunctionStore } from "./functionstore.ts";
-import { toolsGate } from "./gates.ts";
+import { pluginAgent, toolsGate } from "./gates.ts";
 import { HookRunner } from "./hookrunner.ts";
 import { MountStore } from "./mountstore.ts";
 import { Opening } from "./opening.ts";
@@ -315,9 +315,11 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     opening.keep(() => s.plugins?.close());
   }
   // The proxy's questions for a plugin's or a subagent's connection go where that one's other questions go.
-  proxy.askAs((caller, op) => {
+  proxy.askAs(async (caller, op, settled) => {
     const holder = [s.plugins, s.subagents].find(h => h?.owns(caller)), real = prompter ?? noPrompter;
-    return holder ? holder.networkQuestion(caller, op, real) : real(op);
+    if (holder) return holder.networkQuestion(caller, op, real, settled);
+    // What a plugin left behind when it was removed; its question isn't main's.
+    return caller.startsWith(pluginAgent("")) ? { answer: "deny" } : real(op);
   });
   s.mounts = new MountStore(at, files, bus, origin, note => plans.addNote(note));
   Object.assign(plans.stores, {

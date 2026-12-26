@@ -431,7 +431,7 @@ describe("FolderInstructionsSessionTest", () => {
 
 const what = (cs: readonly ExtensionChange[]): string[] => cs.map(c => `${c.kind}:${c.name}:${c.what}`);
 const reloads = (s: Opened): { changes: ExtensionChange[]; prompt: boolean }[] => s.of("extensions.reloaded") as never;
-const reload = async (s: Session): Promise<void> => { expect((await reloadExtensions(s, "terminal")).waits).toBeFalse(); await s.reloaded(); };
+const reload = async (s: Session): Promise<void> => { expect((await reloadExtensions(s, "terminal")).waitsFor).toEqual([]); await s.reloaded(); };
 describe("ExtensionReloadTest", () => {
   test("aCommandAddedByHandWorksWithoutAReload", async () => {
     await using s = await asking(new Asking(), [], { trusted: false });
@@ -448,7 +448,7 @@ describe("ExtensionReloadTest", () => {
     expect(what(changes)).toEqual(["hooks:guard:start-only"]);
     expect(pending(changes[0]!)).toBe("Hook guard (user) changed since start; hooks load only at start, so restart jharness to use it.");
     const r = await reloadExtensions(s.session, "terminal");
-    expect(r.waits).toBeFalse();
+    expect(r.waitsFor).toEqual([]);
     expect(what(r.now)).toEqual(["hooks:guard:start-only"]);
     await s.session.reloaded();
     expect((await extensions(s.session, "hooks")).rows, "still not loaded").toEqual([]);
@@ -523,7 +523,7 @@ describe("ExtensionReloadTest", () => {
     const added = ["instructions:AGENTS.md:added"];
     expect(what(await extensionChanges(s.session, "instructions"))).toEqual(added);
     const turn = s.turn("work");
-    expect((await reloadExtensions(s.session, "terminal")).waits, "a main turn runs").toBeTrue();
+    expect((await reloadExtensions(s.session, "terminal")).waitsFor, "a main turn runs").toEqual(["main"]);
     await s.session.reloaded();
     expect(what(await extensionChanges(s.session, "instructions")), "not yet").toEqual(added);
     await turn;

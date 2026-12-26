@@ -10,7 +10,12 @@ import { Mutex } from "../events/mutex.ts";
 import { Cancel } from "../process/cancel.ts";
 import type { Operation } from "../security/operation.ts";
 import type { Answer, Prompter, Reply } from "../security/permissions.ts";
+import { hookNow } from "./hookrunner.ts";
 
+/** A question that waits. An answer names it by its id, so that a yes that comes late never counts for the next one. */
+export interface Held extends Operation { readonly id: string }
+/** Counted for all agents: a plugin that was loaded again must not give an old id once more. */
+let ids = 0;
 type Ending = { readonly outcome: "asked" | "stopped" | "timeout" } | { readonly outcome: "answered"; readonly answer: Answer };
 export const NO_ONE: Reply = { answer: "unattended" };
 const word = (a: Answer): string => a === "once" ? "yes" : a === "always" ? "always" : "no";
@@ -18,11 +23,11 @@ const word = (a: Answer): string => a === "once" ? "yes" : a === "always" ? "alw
 export class HeldQuestions {
   /** One question at a time: a call's own, and those of the connections that its processes make. */
   readonly #one = new Mutex();
-  #waiting: { readonly op: Operation; readonly end: (e: Ending) => void } | null = null;
+  #waiting: { readonly op: Held; readonly end: (e: Ending) => void } | null = null;
   /** From when the user is to be asked in the terminal until the answer. */
   #asking: PromiseWithResolvers<void> | null = null;
   /** How the last one ended, for an answer that comes late. */
-  #last: Ending | null = null;
+  #last: Ending & { readonly id: string } | null = null;
 
   /**
    * @param publish in the agent's name
@@ -33,12 +38,21 @@ export class HeldQuestions {
     private readonly over: () => boolean) {}
 
   /** The question that waits now, or null. */
-  get waiting(): Operation | null { return this.#waiting?.op ?? null; }
+  get waiting(): Held | null { return this.#waiting?.op ?? null; }
 
-  /** Holds a question for at most `ms`, those before it included. It ends with the call it is made in. */
-  hold(op: Operation, real: Prompter, ms: number): Promise<Reply> {
-    const until = SYSTEM.now() + ms, signal = Cancel.current();
+  /**
+   * Holds a question for at most `ms`, those before it included. It ends with the call it is made in. A hook's question about the agent's call says whose it is.
+   * @param settled whether a yes to another question has answered this one, asked when its turn comes
+   */
+  hold(asked: Operation, real: Prompter, ms: number, settled?: () => boolean): Promise<Reply> {
+    const until = SYSTEM.now() + ms, signal = Cancel.current(), hook = hookNow.getStore();
+    const op = hook === undefined ? asked : { ...asked, summary: `${asked.summary} (asked by hook ${hook})` };
     return this.#one.run(async () => {
+      if (settled) {
+        // Who asked takes the answer before this one a moment after it was given.
+        await new Promise<void>(r => { setImmediate(r); });
+        if (!this.over() && settled()) return { answer: "once" };
+      }
       if (!this.attended() || signal?.aborted || this.over()) {
         const e = await this.#wait(op, until, signal);
         this.publish("subagent.wait_ended", { outcome: e.outcome });
@@ -50,7 +64,7 @@ export class HeldQuestions {
   }
   async #wait(op: Operation, until: number, signal: AbortSignal | undefined): Promise<Ending> {
     const ended = Promise.withResolvers<Ending>(), stop = (): void => this.stop();
-    this.#waiting = { op, end: ended.resolve };
+    this.#waiting = { op: { ...op, id: String(++ids) }, end: ended.resolve };
     this.#last = null;
     this.publish("subagent.waiting", { api: op.api, summary: op.summary });
     const cancel = SYSTEM.after(Math.max(0, until - SYSTEM.now()), () => { this.#end({ outcome: "timeout" }); });
@@ -80,7 +94,7 @@ export class HeldQuestions {
     const w = this.#waiting;
     if (w === null) return false;
     this.#waiting = null;
-    this.#last = e;
+    this.#last = { ...e, id: w.op.id };
     if (e.outcome === "asked") this.#asking = Promise.withResolvers<void>();
     w.end(e);
     return true;
@@ -96,15 +110,20 @@ export class HeldQuestions {
     await this.#asking?.promise;
     return true;
   }
-  /** The browser's answer (spec 099); null when it was taken, else why not. */
-  answerWith(answer: Answer): string | null { return this.#end({ outcome: "answered", answer }) ? null : this.refusal(); }
-  /** Why the browser's answer can't be taken now (spec 120), or null when it can. */
-  refusal(): string | null {
-    if (this.#waiting) return null;
-    if (this.#asking) return `${this.agent}'s question is being asked in the terminal; answer it there.`;
-    switch (this.#last?.outcome) {
+  /** The browser's answer (spec 099) to the question `id`; null when it was taken, else why not. */
+  answerWith(id: string, answer: Answer): string | null {
+    const no = this.refusal(id);
+    if (no === null) this.#end({ outcome: "answered", answer });
+    return no;
+  }
+  /** Why the browser's answer to the question `id` can't be taken now (spec 120), or null when it can. */
+  refusal(id: string): string | null {
+    if (this.#waiting?.op.id === id) return null;
+    if (!this.#waiting && !this.#last) return this.agent + " isn't waiting for an answer.";
+    if (this.#last?.id !== id) return `That question of ${this.agent} is over${this.#waiting ? "; it asks another one now" : ""}.`;
+    switch (this.#last.outcome) {
       case "answered": return `Already answered in the browser: ${word(this.#last.answer)}.`;
-      case "asked": return "Already answered in the terminal.";
+      case "asked": return this.#asking ? `${this.agent}'s question is being asked in the terminal; answer it there.` : "Already answered in the terminal.";
       default: return this.agent + " isn't waiting for an answer.";
     }
   }

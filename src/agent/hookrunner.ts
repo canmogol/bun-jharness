@@ -4,6 +4,7 @@
 //
 // Agents run at the same time and so do their hooks. What is kept between two calls (an agent's calls for its stop hook, the messages for its step) is changed
 // in one go, by the agent's name; everything else lives in one call.
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as ProjectFolder from "../config/projectfolder.ts";
 import type { AgentEngine } from "../engine/agentengine.ts";
 import type { EventBus } from "../events/bus.ts";
@@ -38,6 +39,8 @@ export interface Hook {
   readonly code: string;
   readonly functions: readonly HookFunction[];
 }
+/** The hook whose code makes the call under way, by its name: a question it asks says so. */
+export const hookNow = new AsyncLocalStorage<string>();
 /** What messages and events call it. */
 const id = (h: Hook): string => h.source === "project" ? h.name + " (project)" : h.name;
 /** An engine with the subagent limits for an agent named hook-NAME. */
@@ -112,7 +115,7 @@ export class HookRunner implements Hooks, StopHook {
     const engine = this.make(turns.agent, turns), stop = (): void => engine.cancel();
     this.#running.add(engine);
     signal?.addEventListener("abort", stop);
-    try { return await runJs(engine, js, { files, gate, bus, origin: turns.origin, search, git, checkpoints, builds, http }); }
+    try { return await hookNow.run(name, () => runJs(engine, js, { files, gate, bus, origin: turns.origin, search, git, checkpoints, builds, http })); }
     finally {
       signal?.removeEventListener("abort", stop);
       this.#running.delete(engine);
