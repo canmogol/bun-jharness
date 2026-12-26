@@ -458,13 +458,16 @@ async function moves(n: number): Promise<void> {
     const CALL = [() => ["writeFile", name(), `agent ${g.below(1000)}\n`], () => ["editFile", name(), "agent", "later"], ...some(4, () => () => ["moveFile", name(), name()]),
       () => ["deleteFile", name()],
       ...code ? [() => ["writeFile", "Widget.fake", "def Widget\n"], rename("Widget", "Gadget"), rename("Widget", "Gadget"), rename("Gadget", "Widget")] : []];
+    // Often just a file of the agent's that someone else adds to, and then its rename.
+    const short = code && chance(2), first = file("Widget.fake", "def Widget Gadget\ntheirs\n");
     await ask({ kind: "moves", base, agent: "main", home: "home", mounts: [], deny: [], has: ["checkpoints"],
       make: [{ do: "dir", at: "ws/.jharness" }, { do: "dir", at: "ws/m" }, { do: "dir", at: "ws/n" }, ...NAMES.filter(() => !chance(3)).map(f => file(f, "agent first\n")),
         ...code ? [file("fake_lsp_server.py", SERVER), file("extra.json", JSON.stringify(chance(2) ? [] : [{ kind: "create", uri: "{root}new/x.fake" }]))] : []],
       ...code && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", files: ["*.fake"], settle: "100ms", wait: "2s",
         args: ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), "--rename-files"] } } }) },
-      gate: some(1 + g.below(9), () => ({ allow: true, ...chance(3) && { then: [...["", "m", "n"].map(d => bits(d, true)), ...chance(3) ? [] : [theirs()]] } })),
-      onSaved: Object.fromEntries(failing.map(p => [p, wrong(p)])), calls: some(10, () => g.of(CALL)() as (string | null)[]) });
+      gate: short ? [{ allow: true }, { allow: true, then: [first] }, { allow: true }] : some(1 + g.below(9), () => ({ allow: true, ...chance(3) && { then: [...["", "m", "n"].map(d => bits(d, true)), ...chance(3) ? [] : [theirs()]] } })),
+      onSaved: Object.fromEntries(failing.map(p => [p, wrong(p)])), calls: short ? [["writeFile", "Widget.fake", "def Widget\n"], ["writeFile", "c.txt", "x"],
+        rename("Widget", "Gadget")()] : some(10, () => g.of(CALL)() as (string | null)[]) });
   }
 }
 await moves(800);
