@@ -274,6 +274,7 @@ describe("TuiBrowserControlTest", () => {
       expect(q["diff"]).toContain("+from jack");
       expect(await answer("z")).toEqual(no(400, "Answer y, a or n."));
       expect(await answer("y", "12345"), "another question's id").toEqual(no(409, "That question of sub-1 is over; it asks another one now."));
+      expect((await answer("z", "12345")).status, "whatever the answer is").toBe(409);
       expect((await b.act("agent.answer", { name: "sub-1", choice: "y" })).status, "without the id of what was shown").toBe(400);
       expect(await answer("y")).toEqual(ok("Answered sub-1."));
       expect(await answer("y"), "spec 120: a late answer is told who answered and how").toEqual(no(409, "Already answered in the browser: yes."));
@@ -441,6 +442,11 @@ describe("what the control link refuses", () => {
       async (b, u, s) => {
       const c = new BrowserControl(u.tui, s), stopped = AbortSignal.abort(new Error("stopped"));
       expect(await Cancel.by(stopped, () => c.act("command", { name: "hi" }))).toBe("hi");
+      let signal: unknown = "never asked";
+      const { clear } = s;
+      s.clear = () => { signal = Cancel.current(); return clear.call(s); };
+      expect(await Cancel.by(stopped, () => c.act("clear", {}))).toBe("The conversation is already empty.");
+      expect(signal).toBeUndefined();
       await Cancel.by(stopped, () => c.send("go"));
       await b.until("the turn", s => !s.busy && s.turns.length === 1);
       c.close();

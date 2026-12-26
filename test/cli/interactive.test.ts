@@ -209,7 +209,11 @@ describe("ViewTest", () => {
       if (lines.length > 0 && lines.length < n) o.session.publish("session.log_notice", { notice: String(told++) });
     }, 1);
     last = performance.now();
-    await follow(o.session, l => { lines.push(l); });
+    await follow(o.session, l => {
+      lines.push(l);
+      // Some also come while those that waited are handed over.
+      if (told > 0 && told < 20 && l.includes("session.log_notice")) o.session.publish("session.log_notice", { notice: String(told++) });
+    });
     clearInterval(tick);
     o.session.publish("session.log_notice", { notice: "after" });
     expect(longest).toBeLessThan(60);

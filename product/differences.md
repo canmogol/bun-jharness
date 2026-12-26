@@ -266,6 +266,11 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Dictation from the browser: a page that goes away | Its recording is dropped at the next request | After 30 seconds by itself | No audio stays in memory |
 | Dictation from the browser: a second `stop` while the first one runs | Gives the same text, and logs it twice | Refused: the recording is stopping | One end for each recording |
 | Dictation: what whisper-cli writes | All of its text file, also through a link | Up to 256 KB of a plain file, without control characters | It runs in the sandbox, and may have written anything |
+| Dictation: where it records | In the program itself, a thread waits for the sound system | In a process of its own (`jharness __record`), which gets no key of the environment and ends with JHarness; one that a sound system holds is ended by the kernel after 15 s at most | There is one thread, and a stuck sound server held it, with Esc and signals |
+| Dictation: a microphone that takes long to open | `recording` from the start, for as long as it takes | After a second `opening the microphone · 3s · Esc cancels`; Esc gives it up, and so does JHarness after 10 seconds | The user would speak to nobody |
+| Browser: Stop while a command's file is still read | "No turn is running." | Stops the command | The file's own code may hang too |
+| `install.sh`: what is checked | The attestation's tag, when a version is named | That `release.yml` built it on `master`, and that the archive says it is the version that was named | Releases are built before there is a tag |
+| `install.sh`: a folder in a program's place, or a copy that fails | The program goes into the folder; `.new` files stay | Installs nothing; nothing stays | A half install looks like a whole one |
 | Dictation: ALSA's own messages | On stderr, across the screen | Left out; the reason is in the notice | They garble the prompt |
 | Release archives | `jharness`, `jharness-model-helper` | `jharness-engine` too, and `sbom.cdx.json`; `install.sh` puts both programs in place or none | D-301; the bill of materials was inside the binary |
 | Browser: an answer to a question that a stop ended while the terminal asked it | "Already answered in the terminal: no." | "That question was stopped." | Nobody answered it |
