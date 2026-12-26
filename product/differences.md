@@ -213,6 +213,9 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
 | Terminal UI: a key's sequence that nothing is bound to, such as F5 or Ctrl+Up | Its letters are typed as text, `[15~` | Nothing happens | Nobody means them |
 | Terminal UI: arrow keys in the sequence of the terminal's other mode | Only the one of the mode that was asked for; else `[B` is typed | Both | Some terminals ignore the mode |
+| Terminal UI: `!!`, `!$`, `!TEXT`, `^A^B` and the like in what is sent, and before Tab | Replaced from the history, as in a shell | Sent as typed | A prompt is text: "!!" in it means "!!" |
+| Terminal UI: a backslash in what is sent | Dropped: `\d+` goes as `d+` | Sent as typed. `/mount` and `/unmount` still read `\ ` as a space, as Tab writes it | Patterns and Windows paths reached the model wrong |
+| Terminal UI: Tab on `@` and a name with a space | `@my\ file.txt`, of which only `@my` is looked up | `@"my file.txt"`, which is attached | The form that a mention takes |
 | Terminal UI: Ctrl-Z at the prompt | Does nothing | Stops the program as in a shell; `fg` brings the prompt back with what was typed | A shell's job control |
 | Terminal UI: JLine's vi mode, its editor, `find`, character info and its other widgets that no key of JHarness's help names | There, some bound | Left out | Not JHarness's |
 | Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |

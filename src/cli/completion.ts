@@ -11,6 +11,9 @@ import { ALIASES, COMMANDS } from "./helptext.ts";
 import { folders } from "./mountchoices.ts";
 import type { Candidate, Words } from "./words.ts";
 
+/** Commands that take a path, in which Tab writes a backslash before a space. */
+export const SHELL_LIKE = ["/mount", "/unmount"];
+export const unescaped = (arg: string): string => arg.replace(/\\([^])/g, "$1");
 export const MODES = ["ask", "accept-edits", "plan", "auto"], TODO_ACTIONS = ["add", "done", "remove"];
 /** What only the terminal knows. */
 export interface Here {
@@ -24,7 +27,8 @@ export interface Here {
 export async function complete({ word, words, index }: Words, here: Here): Promise<Candidate[]> {
   const { session: s } = here, plain = (all: readonly string[], complete = true): Candidate[] => all.map((value,
     place) => ({ value, complete, ...complete && { place } }));
-  if (word.startsWith("@")) return s === null ? [] : (await s.completeMention(word)).map(value => ({ value, complete: !value.endsWith("/") }));
+  if (word.startsWith("@")) return s === null ? [] : (await s.completeMention(word)).map(value => ({ value,
+    complete: !value.endsWith("/"), typed: /\s/.test(value) && !value.includes('"') && !value.endsWith("/") ? `@"${value.slice(1)}"` : value }));
   if (index > 0) {
     const cmd = ALIASES.get(words[0]!) ?? words[0]!;
     // Folders are left open, so that Tab goes on into the one chosen.

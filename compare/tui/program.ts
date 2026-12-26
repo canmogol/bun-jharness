@@ -43,7 +43,8 @@ const COMMANDS = [
   "/mount", "/mount relative", "/unmount", "/rewind", "/rewind 0", "/rewind 77", "/hook-from-rule", "/hook-from-rule 9", "/compact", "/c-greet Bob",
   "/c-count a b", "/c-none", "/s-nope", "/a-nope", "/a-tester", "/unknown", "/", "/exten x",
 ];
-const LINES = ["fix it", "hello there", "Explain @a.txt please", "two words", "read @gone.txt", "日本 text", "a \\ backslash", "what about\ta tab"];
+// None with a backslash or a `!`: the original drops the one and expands the other.
+const LINES = ["fix it", "hello there", "Explain @a.txt please", "two words", "read @gone.txt", "日本 text", "what about\ta tab"];
 /** What is typed and taken away again, or completed: the prompt at rest. */
 const EDITS = ["\x1bOA", "\x1bOA\x1bOA", "\x1bOB", "abc\x1bOD\x1bODX", "some words here\x17", "one\x1b\rtwo\x1b\rthree", "/mo\t", "/events \t", "/events \t\t",
   "@a\t", "/", "/\t", "\x1b[Z", "\x12fix", "text\x01begin ", "/ext\t \t", "x".repeat(130),
@@ -51,17 +52,40 @@ const EDITS = ["\x1bOA", "\x1bOA\x1bOA", "\x1bOB", "abc\x1bOD\x1bODX", "some wor
   "long line of words that goes on and on until the narrow window has to wrap it, and then some more words"];
 
 /** Where nothing listens. No case may name a real server: the original takes its secrets from the user's own home whatever --home says, and would use them. */
-const NOWHERE = "http://127.0.0.1:1";
-function harmless(c: Case): void {
-  for (const m of Object.values((c.settings["models"] ?? {}) as Record<string, Record<string, unknown>>))
-    if (!String(m["baseUrl"]).startsWith(NOWHERE) || m["apiKeyEnv"] !== "JHC_NO_SUCH_KEY") throw new Error("a case may only name models that nothing serves");
+const NOWHERE = "http://127.0.0.1:1", NO_KEY = "JHC_NO_SUCH_KEY";
+/**
+ * Why a case may not run, or null. Asked of every case before anything starts, and again by each run of each side. Only what is known here passes: a model is
+ * one that nothing serves, with a key that doesn't exist, and no text names an address but 127.0.0.1's.
+ */
+export function refusal(c: Case): string | null {
+  const only = (what: string, o: unknown, known: readonly string[]): string | null => {
+    const more = Object.keys((o ?? {}) as object).find(k => !known.includes(k));
+    return more === undefined ? null : `${what} "${more}" isn't one that a case may set`;
+  };
+  const elsewhere = (v: unknown): string | null => {
+    if (typeof v === "object" && v !== null) { for (const x of Object.values(v)) { const no = elsewhere(x); if (no !== null) return no; } return null; }
+    if (typeof v !== "string") return null;
+    for (const [url] of v.matchAll(/[a-z][\w+.-]*:\/\/[^\s'"`)]*/gi)) {
+      let u: URL | null;
+      try { u = new URL(url); } catch { u = null; }
+      if (u === null || !/^https?:$/.test(u.protocol) || u.hostname !== "127.0.0.1" || u.username !== "") return `it names the address ${url}`;
+    }
+    const remote = /[\w.-]+@[\w-]+\.[\w.-]+:/.exec(v);
+    return remote ? `it names the address ${remote[0]}` : null;
+  };
+  const { models } = c.settings;
+  for (const [name, m] of Object.entries((models ?? {}) as Record<string, Record<string, unknown>>))
+    if (!new RegExp(`^${NOWHERE}(/|$)`).test(String(m["baseUrl"])) || m["apiKeyEnv"] !== NO_KEY) return `the model ${name} isn't one that nothing serves`;
+  return only("setting", c.settings, ["ui", "agent", "models", "permissions"]) ?? only("variable", c.env, ["COLORTERM", "NO_COLOR"])
+    ?? only("argument", Object.fromEntries(c.args.map(a => [a, 1])), ["--no-plugins"]) ?? elsewhere(c);
 }
+const checked = (c: Case): void => { const no = refusal(c); if (no !== null) throw new Error("this case may not run: " + no); };
 export function made(g: Gen): Case {
   const cols = g.of([40, 50, 60, 79, 80, 82, 100, 120, 200]), rows = g.of([12, 16, 24, 30, 45]),
     env: Record<string, string> = g.below(3) > 0 ? { COLORTERM: "truecolor" } : g.below(4) === 0 ? { NO_COLOR: "1" } : {};
   const ui: Record<string, unknown> = {}, settings: Record<string, unknown> = { ui, agent: { autoTurns: 0 }, models: {
-    claude: { provider: "anthropic", baseUrl: NOWHERE, apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "claude-sonnet-5-5" },
-    local: { provider: "openai-compatible", baseUrl: NOWHERE + "/v1", apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "q" } } };
+    claude: { provider: "anthropic", baseUrl: NOWHERE, apiKeyEnv: NO_KEY, retries: 0, model: "claude-sonnet-5-5" },
+    local: { provider: "openai-compatible", baseUrl: NOWHERE + "/v1", apiKeyEnv: NO_KEY, retries: 0, model: "q" } } };
   if (g.below(3) === 0) ui["theme"] = g.of(["dracula", "github-light", "nope", "solarized-dark"]);
   if (g.below(4) === 0) ui["thinking"] = "show";
   if (g.below(4) === 0) ui["events"] = g.of(["none", "details", "all"]);
@@ -139,6 +163,9 @@ function painted(ansi: string): string {
   return out;
 }
 export interface Side { readonly name: "o" | "p"; readonly program: string }
+/** A case that would reach a real server, had it run (PLANT=address). */
+export const abroad = (c: Case): Case => ({ ...c, settings: { ...c.settings, models: { claude: { provider: "anthropic", model: "claude-sonnet-5-5" } } },
+  steps: [{ type: "/model claude" }, { keys: "\r" }] });
 export class Runs {
   constructor(private readonly socket: string) {}
   async start(): Promise<void> { await tmux(this.socket, "new-session", "-d", "-s", "base", "-x", "80", "-y", "24", "sleep 100000");
@@ -151,7 +178,7 @@ export class Runs {
     for (const f of this.#folders) rmSync(f, { recursive: true, force: true });
   }
   async run(c: Case, id: string, side: Side, wait: (n: number) => Promise<void> = async () => {}): Promise<Rest[]> {
-    harmless(c);
+    checked(c);
     const at = `/tmp/jhc-${id}-${side.name}`, home = join(at, "home"), ws = join(at, "ws"),
       put = (f: string, text: string, mode = 0o600): void => { mkdirSync(dirname(join(at, f)), { recursive: true });
       writeFileSync(join(at, f), text, { mode }); };

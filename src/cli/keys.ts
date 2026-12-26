@@ -1,5 +1,6 @@
 // What is typed: the keys that wait to be read, and the tree that turns their sequences into the editor's widgets.
 import { SYSTEM, type HostClock } from "../events/clock.ts";
+import { Breath, CHUNK } from "../events/slices.ts";
 
 /** No more keys will come; none came in time; the read was ended (`interrupt`). */
 export const EOF = -1, EXPIRED = -2, INTERRUPTED = -3;
@@ -68,10 +69,18 @@ export class KeyInput {
    * of it would be read as keys, by a question perhaps; `interrupted` then says so. One whose end doesn't come within `gap` is over.
    */
   async pasted(gap: number | null = null): Promise<{ text: string; interrupted: boolean }> {
-    const ks = this.#keys, mark = Array.from(PASTE_END, c => c.codePointAt(0)!);
+    const ks = this.#keys, breath = new Breath(), mark = Array.from(PASTE_END, c => c.codePointAt(0)!);
     for (let from = 0, interrupted = false; ;) {
       for (let i = ks.indexOf(mark[0]!, from); i >= 0; i = ks.indexOf(mark[0]!, i + 1))
-        if (mark.every((c, j) => ks[i + j] === c)) return { text: text(ks.splice(0, i + mark.length).slice(0, i)), interrupted };
+        if (mark.every((c, j) => ks[i + j] === c)) {
+          // The piece that just came took its time already.
+          await breath.take();
+          const got = ks.slice(0, i), rest = ks.slice(i + mark.length);
+          // Taking a million keys out of the front of the list would hold the thread.
+          ks.length = 0;
+          for (const k of rest) ks.push(k);
+          return { text: await inPieces(got, breath), interrupted };
+        }
       from = Math.max(0, ks.length - mark.length + 1);
       const why = await this.#more(interrupted ? PASTE_GAP_MS : gap);
       if (why === INTERRUPTED) interrupted = true;
@@ -89,6 +98,15 @@ export class KeyInput {
   }
   /** Everything that waits. */
   takeAll(): string { return text(this.#keys.splice(0)); }
+}
+/** Their text, others having their turn meanwhile: a paste can be long. */
+async function inPieces(codePoints: readonly number[], breath: Breath): Promise<string> {
+  let s = "";
+  for (let i = 0; i < codePoints.length; i += CHUNK) {
+    s += text(codePoints.slice(i, i + CHUNK));
+    await breath.take();
+  }
+  return s;
 }
 function text(codePoints: readonly number[]): string {
   let s = "";

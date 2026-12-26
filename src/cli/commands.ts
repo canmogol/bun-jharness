@@ -25,7 +25,7 @@ import { BUILT_IN_DENY, line as ruleLine, type RulesFile } from "../net/networkr
 import * as RulesEditor from "../net/ruleseditor.ts";
 import { url } from "../process/buildoperations.ts";
 import * as Style from "./commandstyle.ts";
-import { EXTENSIONS_IN_ORDER, MODES, openLabel, subagentFor, TODO_ACTIONS } from "./completion.ts";
+import { EXTENSIONS_IN_ORDER, MODES, openLabel, SHELL_LIKE, subagentFor, TODO_ACTIONS, unescaped } from "./completion.ts";
 import { eventLine, trouble } from "./eventprinter.ts";
 import { ALIASES } from "./helptext.ts";
 import { eachEvent } from "./logevents.ts";
@@ -104,7 +104,8 @@ export class Commands {
 
   /** Runs a command; false to quit. */
   async run(s: Session, typed: string): Promise<boolean> {
-    const { tui } = this, [given, arg] = split(typed), cmd = ALIASES.get(given) ?? given, all = s.subagents?.list() ?? [];
+    const { tui } = this, [given, rest] = split(typed), cmd = ALIASES.get(given) ?? given, arg = SHELL_LIKE.includes(cmd) ? unescaped(rest) : rest,
+      all = s.subagents?.list() ?? [];
     // A foreground subagent works inside the main agent's turn, so watching it doesn't wait for that (spec 141).
     const now = running(s), watches = cmd === "/follow" && foregroundRunning(s, arg === "" ? now.length === 1 ? now[0]! : "" : subagentFor(all, arg,
       () => {}) ?? "");
@@ -378,8 +379,7 @@ export class Commands {
       else this.#table(["Mount", "Saved in"], all.map(m => [m.path, SAVED_IN[m.scope]]));
       return;
     }
-    // Tab writes a space in a folder's name with a backslash.
-    let path = arg.replaceAll("\\ ", " "), scope: Scope = mounts.defaultScope();
+    let path = arg, scope: Scope = mounts.defaultScope();
     if (path.endsWith(" --user")) { scope = "user"; path = strip(path.slice(0, -" --user".length)); }
     else if (path.endsWith(" --session")) { scope = "session"; path = strip(path.slice(0, -" --session".length)); }
     try {

@@ -14,7 +14,7 @@ import { THEMES } from "../../src/config/uisettings.ts";
 import { js, logged, type Setup } from "../agent/opened.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
-import { plain, times, Ui } from "./ui.ts";
+import { plain, times, Ui, type Key } from "./ui.ts";
 
 afterEach(cleanUp);
 const spinUntil = (what: string): string => `for (let i = 0; i < 400 && !(${what}); i++) { const t = Date.now(); while (Date.now() - t < 50) {} }`;
@@ -477,5 +477,34 @@ describe("TuiTest", () => {
     out.write("more");
     out.last("the end");
     expect(out.pending).toBe(0);
+  });
+});
+
+describe("what is sent", () => {
+  const TEXTS = ["match \\d+ and C:\\new\\table", "!! means the last line, !$ its word", "!1 !-1 !? !#", "^a^b", "it\\'s \"quoted\\\"",
+    "a line that ends with \\", "x \\! y \\\\ z"];
+  test("is what was typed or pasted, letter for letter: no history expansion, no backslash lost", async () => {
+    const u: Ui = new Ui({ keys: TEXTS.flatMap((t, i): Key[] => [i % 2 === 0 ? t : `\x1b[200~${t}\x1b[201~`, "\r", () => settled()]).concat("/exit\r") }),
+      settled = u.settled();
+    await u.run({ replies: TEXTS.map(() => "Ok.") });
+    expect(prompts(u)).toEqual(TEXTS);
+    expect(u.tui.reader.history.lines.slice(0, TEXTS.length), "and so the history has it").toEqual(TEXTS);
+  });
+  test("a backslash at the end of a line, before a new one, stays", async () => {
+    const u: Ui = new Ui({ keys: ["one \\\x1b\rtwo\r", () => settled(), "/exit\r"] }), settled = u.settled();
+    await u.run({ replies: ["Ok."] });
+    expect(prompts(u)).toEqual(["one \\\ntwo"]);
+  });
+  test("lines that 0.0.4 wrote into the history come back as it wrote them", async () => {
+    const history = file(join(temp(), "history"), "1700000000000:a \\\\\\\\d+ b\n1700000000001:two\\nlines \\\\ and !!\n");
+    const u: Ui = new Ui({ history, keys: ["\x1b[A\r", () => settled(), "\x1b[A\x1b[A\x1b[A\r", () => settled(), "/exit\r"] }), settled = u.settled();
+    await u.run({ replies: ["Ok.", "Ok."] });
+    expect(prompts(u)).toEqual(["two\nlines \\ and !!", "a \\\\d+ b"]);
+  });
+  test("Tab writes a mention of a name with a space in the quotes that attach it", async () => {
+    const u: Ui = new Ui({ keys: ["@my\t\r", () => settled(), "/exit\r"] }), settled = u.settled();
+    await u.run({ replies: ["Ok."], before: ({ root }) => file(join(root, "my file.txt"), "inside") });
+    expect(u.plain).toContain("▸ attached my file.txt (6 characters)");
+    expect(prompts(u)).toEqual(['@"my file.txt"']);
   });
 });

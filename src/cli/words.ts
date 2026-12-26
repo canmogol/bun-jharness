@@ -66,6 +66,8 @@ export interface Candidate {
   readonly description?: string | null;
   /** A space goes after it, as nothing more belongs to the word. */
   readonly complete: boolean;
+  /** What Tab writes, when that isn't the value as a shell reads it: a prompt is sent as it is typed. */
+  readonly typed?: string;
   /** Its place in the list, before the order of the names. */
   readonly place?: number;
 }

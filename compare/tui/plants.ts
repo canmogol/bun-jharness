@@ -17,7 +17,8 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
 export async function planted(out: string): Promise<{ plant: string; program(): Promise<string>; load(module: string): Promise<Record<string, unknown>> }> {
   const plant = process.env["PLANT"] ?? "";
   let base = join(root, "src/cli");
-  if (plant !== "") {
+  // That one is in a case, not in the program (see compare.ts).
+  if (plant !== "" && plant !== "address") {
     const [file, from, to] = PLANTS[plant]!, at = join(fs.realpathSync(out), "planted");
     fs.rmSync(at, { recursive: true, force: true });
     for (const d of ["src", "assets", "examples", "package.json"]) fs.cpSync(join(root, d), join(at, d), { recursive: true });

@@ -72,9 +72,15 @@ if (only === "" || only === "editor") {
 }
 if (only === "" || only === "program") {
   // The original as its release was built (scripts/build-jharness.sh).
-  const theirs = join(import.meta.dir, "../../tools/jharness/jharness"), ours = await program(), one = process.env["CASE"], g = new Gen(Number(seed));
+  const theirs = join(import.meta.dir, "../../tools/jharness/jharness"), ours = plant === "address" ? "" : await program(), one = process.env["CASE"],
+    g = new Gen(Number(seed));
   const cases = one ? [JSON.parse(readFileSync(one, "utf8")) as Program.Case] : Array.from({ length: 30 * Number(size) }, () => Program.made(g)),
     id = `${process.pid.toString(36)}`;
+  if (plant === "address") cases[Math.floor(cases.length / 2)] = Program.abroad(cases[0]!);
+  for (const [i, c] of cases.entries()) {
+    const no = Program.refusal(c);
+    if (no !== null) { console.log(`case ${i} may not run: ${no}; nothing was started${plant === "" ? "" : ` (planted: ${plant})`}`); process.exit(1); }
+  }
   const runs = new Program.Runs(`jhc-${id}`);
   let next = 0, rests = 0, alike = 0;
   await runs.start();
