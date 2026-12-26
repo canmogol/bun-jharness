@@ -11,14 +11,13 @@ import { MAX, type Matches } from "../../process/search.ts";
 import type { Json } from "../../process/serverjson.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import { PathError } from "../../security/workspace.ts";
-import { randomBytes } from "node:crypto";
-import { dirname } from "node:path";
 import { MAX_BYTES, wrote, type Wrote } from "../checkpoints.ts";
 import * as Diffs from "../diffs.ts";
 import { locked } from "../filelocks.ts";
 import * as Plain from "../plainfiles.ts";
+import { drop, leave, type Kept } from "../kepttexts.ts";
 import { inOrder } from "../planorder.ts";
-import { ApiError, json, optText, type Answer, type Call } from "./call.ts";
+import { ApiError, json, optText, quietly, type Answer, type Call } from "./call.ts";
 import { holds, MAX_WRITE_BYTES } from "./files.ts";
 
 const FIELDS = new Map([
@@ -225,11 +224,9 @@ async function recheck(c: Call, f: Checked): Promise<string | null> {
   return now === f.before ? null : f.rel + " changed while the edit waited; nothing was written; ask the server again";
 }
 
-/** A file's text from before the plan, in a file of its own beside it while its name has another one. */
-interface Spare { readonly path: string; readonly rel: string }
-/** Whether the file has its text from before the plan, still or again. */
-function hasOld(c: Call, f: Checked): boolean {
-  try { holds(c, f.path, f.rel, f.before === null ? null : utf8(f.before)); return true; }
+/** Whether the file has this text now, null for none. */
+function has(c: Call, f: Checked, text: string | null): boolean {
+  try { holds(c, f.path, f.rel, text === null ? null : utf8(text)); return true; }
   catch { return false; }
 }
 /**
@@ -247,14 +244,15 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
     throw new ApiError(why);
   }
   c.live();
-  const { checkpoints } = c.s, touched: Checked[] = [], breath = new Breath(), { order, spare } = inOrder(all), spares = new Map<string, Spare>();
+  const { checkpoints } = c.s, touched: Checked[] = [], breath = new Breath(), { order, spare } = inOrder(all), kept = new Map<string, Kept>();
+  if (spare.size > 0 && !checkpoints) throw new ApiError("the edit swaps files' names, which needs the checkpoints of /undo; nothing was written");
   // Spec 227: a renamed file keeps its permission bits, and one that is put back after a failure gets its own again.
   const permissions = new Map<string, number>();
   try {
     for (const f of all) {
       await breath.take();
-      const kept = f.before === null ? null : Plain.keep(c.root, f.path);
-      if (kept) permissions.set(f.path, kept.permissions);
+      const was = f.before === null ? null : Plain.keep(c.root, f.path);
+      if (was) permissions.set(f.path, was.permissions);
     }
     for (const f of order) {
       const saved = await checkpoints?.beforeChange(c.turn, f.path, f.rel) ?? false;
@@ -262,32 +260,33 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
       // A write or delete happens whole or leaves the file as it was, also when someone else created it meanwhile. So only the files that it changed are put
       // back, never one that this edit didn't write.
       try {
+        if (spare.has(f.path)) kept.set(f.path, await checkpoints!.keepText(c.turn, f.rel, utf8(f.before!)));
         // Again, as other agents went on while this call waited.
         if (f.before !== null) holds(c, f.path, f.rel, utf8(f.before));
-        if (spare.has(f.path)) {
-          const name = `.jh-${randomBytes(8).toString("hex")}.tmp`, path = P.resolve(dirname(f.path), name);
-          Plain.write(c.root, path, utf8(f.before!), true, { permissions: permissions.get(f.path) ?? null });
-          spares.set(f.path, { path, rel: f.rel.slice(0, f.rel.lastIndexOf("/") + 1) + name });
-        }
         const text = f.after === null ? null : utf8(f.after);
         if (text === null) Plain.remove(c.root, f.path, false);
         else Plain.write(c.root, f.path, text, f.before === null, { permissions: f.movedFrom === null ? null : permissions.get(f.movedFrom) ?? null });
         left = wrote(f.path, text);
       } catch (x) {
         // But where the old text is gone, as it couldn't be put back, the copy is the only one there is.
-        if (saved && !(x instanceof Plain.NotPlain && x.wrote)) await checkpoints!.forget(c.turn, f.path);
+        const gone = x instanceof Plain.NotPlain && x.wrote, k = kept.get(f.path);
+        if (saved && !gone) await quietly(checkpoints!.forget(c.turn, f.path));
+        if (k && !gone) {
+          drop(k);
+          kept.delete(f.path);
+        }
         throw x;
       }
       touched.push(f);
       await checkpoints?.afterChange(c.turn, f.path, left);
     }
   } catch (x) {
-    const stays = await putBack(c, touched, all, permissions, spares), swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
+    const stays = await putBack(c, touched, all, permissions, kept), swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
     if (swapped) refused(c, e.op, e.server, "edit", why);
     throw new ApiError(`IOException: couldn't write the edit (${swapped ? "refused: " : ""}${why}); ${stays}`);
   }
   // Each of these texts is under its new name by now.
-  for (const { path } of spares.values()) removed(c, path);
+  for (const k of kept.values()) drop(k);
   await checkpoints?.moved(c.turn, moves(all));
   for (const f of written(all))
     c.publish("file.changed", { path: f.rel, diff: await Diffs.unified(f.rel, f.movedFrom !== null ? null : f.before, f.after) });
@@ -299,20 +298,15 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
   await c.s.code!.applied(e, { changes: all, edits: 0 });
   applied(c, e, all);
 }
-/** The files that an edit renamed, old name to new. */
-const moves = (all: readonly Checked[]): Map<string, string> => new Map(all.flatMap(f => f.movedFrom === null ? [] : [[f.movedFrom, f.path]]));
-/** Removes a spare; one that can't be removed does no harm. */
-function removed(c: Call, path: string): void {
-  try { Plain.remove(c.root, path, false); }
-  catch { /* as said */ }
-}
+/** The files that an edit renamed, old name and new; two may come from one. */
+const moves = (all: readonly Checked[]): [from: string, to: string][] => all.flatMap(f => f.movedFrom === null ? [] : [[f.movedFrom, f.path]]);
 /**
  * Puts every touched file back as it was before the plan, then records it in the checkpoint. One that doesn't hold what this edit wrote any more has another
  * agent's or the user's work in it, and stays. So does a renamed file as long as its old name hasn't its text again, for then no other file has it. Gives what
  * became of them all, for the error.
  */
 async function putBack(c: Call, touched: readonly Checked[], all: readonly Checked[], permissions: ReadonlyMap<string, number>,
-  spares: ReadonlyMap<string, Spare>): Promise<string> {
+  kept: ReadonlyMap<string, Kept>): Promise<string> {
   const { checkpoints } = c.s, done = new Set(touched), at = new Map(all.map(f => [f.path, f])), left: Checked[] = [], others: Checked[] = [], only: Checked[] = [];
   /** The file that this one was renamed from, when that isn't its own name and the plan has it. */
   const from = (f: Checked): Checked | undefined => f.movedFrom === f.path ? undefined : at.get(f.movedFrom ?? "");
@@ -324,7 +318,7 @@ async function putBack(c: Call, touched: readonly Checked[], all: readonly Check
       others.push(f);
       continue;
     }
-    if (old && !hasOld(c, old) && !spares.has(old.path)) {
+    if (old && !has(c, old, old.before) && !kept.has(old.path)) {
       only.push(f);
       continue;
     }
@@ -338,32 +332,33 @@ async function putBack(c: Call, touched: readonly Checked[], all: readonly Check
       continue;
     }
     // The file is back; only the checkpoint's record of it may be old, and /undo then asks before it restores the file.
-    try { await checkpoints?.afterChange(c.turn, f.path, now); } catch { /* as said */ }
+    await quietly(checkpoints?.afterChange(c.turn, f.path, now));
   }
-  const stays = [...left, ...others, ...only], kept: string[] = [];
-  for (const [path, spare] of spares) {
+  const stays = [...left, ...others, ...only], found: string[] = [];
+  for (const [path, k] of kept) {
     const f = at.get(path)!;
-    if (hasOld(c, f) || [...left, ...only].some(g => from(g) === f)) removed(c, spare.path);
-    else kept.push(`${spare.rel} has the text that ${f.rel} had`);
+    if (has(c, f, f.before) || all.some(g => from(g) === f && has(c, g, g.after))) drop(k);
+    else found.push(`the text that ${f.rel} had is in ${leave(k)}`);
   }
+  // Each on its own: where one can't be saved, on a full disk, say, the others still count, and so does the error that names what stays.
   for (const f of stays) {
     const old = from(f);
     if (!old) continue;
-    const moved = new Map([[old.path, f.path]]);
-    if (hasOld(c, old)) {
-      // Both have the text. The old name's record says so, also when the plan didn't come to it.
-      if (!done.has(old)) await checkpoints?.beforeChange(c.turn, old.path, old.rel);
-      await checkpoints?.copied(c.turn, moved);
-    } else if (done.has(old)) await checkpoints?.moved(c.turn, moved);
-    else await checkpoints?.stranded(c.turn, old, f.path, utf8(old.before!));
+    const moved = [[old.path, f.path]] as const, both = has(c, old, old.before);
+    // Both have the text then. The old name's record says so, also when the plan didn't come to it; without a record, the new one counts as someone else's.
+    if (both && (done.has(old) || await quietly(checkpoints?.beforeChange(c.turn, old.path, old.rel)))) await quietly(checkpoints?.copied(c.turn, moved));
+    else if (!both && done.has(old)) await quietly(checkpoints?.moved(c.turn, moved));
+    else await quietly(checkpoints?.stranded(c.turn, old, f.path, utf8(old.before!)));
   }
-  const names = (l: readonly Checked[]): string => l.map(f => f.rel).join(", "), changed = others.filter(f => f.after !== null), again = others.filter(f => f.after === null);
+  const names = (l: readonly Checked[]): string => l.map(f => f.rel).join(", "), there = (f: Checked): boolean => Plain.exists(f.path);
+  const changed = others.filter(f => f.after !== null && there(f)), gone = others.filter(f => f.after !== null && !there(f)), again = others.filter(f => f.after === null);
   return [
     ...left.length > 0 ? [`these couldn't be put back: ${names(left)}; /undo has their checkpoints`] : [],
     ...left.length === 0 && (stays.length === 0 || stays.length < touched.length) ? [`the ${stays.length === 0 ? "" : "other "}files it touched were put back`] : [],
     ...changed.length > 0 ? [`someone else changed these after the edit wrote them, so they were left with both changes: ${names(changed)}`] : [],
+    ...gone.length > 0 ? [`someone else moved or removed these after the edit wrote them: ${names(gone)}`] : [],
     ...again.length > 0 ? [`someone else put something at these names after the edit removed them, and it stays: ${names(again)}`] : [],
-    ...only.map(f => `${f.rel} stays, as only it has the text that ${f.movedFromRel} had before the edit`), ...kept,
+    ...only.filter(there).map(f => `${f.rel} stays with the text that ${f.movedFromRel} had before the edit, as ${f.movedFromRel} hasn't got it back`), ...found,
   ].join("; ");
 }
 function applied(c: Call, e: Edit, all: readonly Checked[]): void {

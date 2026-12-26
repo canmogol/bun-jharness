@@ -1,7 +1,7 @@
 // Opens a session (spec 228): each step waits only as long as the opening goes on, and what is made is kept in the Opening, which takes it down again when a
 // step fails or the user breaks it off. What a setting names and isn't there (a secret, a git host's kind) stops it before anything runs.
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ModelProfile } from "../config/modelprofiles.ts";
 import { readablePaths } from "../config/processsettings.ts";
 import { linkNotice } from "../config/projectfolder.ts";
@@ -19,6 +19,7 @@ import type { Fields } from "../events/json.ts";
 import { pathFor, SessionLog } from "../events/sessionlog.ts";
 import type { ApiServices } from "../host/apiservices.ts";
 import * as Checkpoints from "../host/checkpoints.ts";
+import * as KeptTexts from "../host/kepttexts.ts";
 import { agentEngine, runJs } from "../host/hostapi.ts";
 import type { ModelProvider } from "../llm/modelprovider.ts";
 import { create } from "../llm/modelproviders.ts";
@@ -233,6 +234,9 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   // Spec 057: other sessions' files for /undo go after files.checkpointDays.
   const pruned = await opening.during(Checkpoints.prune(home, workspace, id, days, Date.now(), opening.signal));
   if (pruned.sessions > 0) publish("checkpoints.pruned", { ...pruned, days });
+
+  for (const { rel, path } of await opening.during(KeptTexts.left(dirname(Checkpoints.rootFor(home, workspace, id)), id, workspace)))
+    notice(`JHarness ended while an edit gave files each other's names. If the text that ${rel} had then isn't under another name, it is in ${path}`);
 
   // ---- Servers, functions and skills
   const mcp = await opening.during(McpServers.start(settings.mcp, { runner, workspace, home, secrets: lookup }, bus, origin), late => late.close());

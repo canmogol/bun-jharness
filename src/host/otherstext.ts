@@ -14,17 +14,22 @@ export interface Change {
   readonly bits: boolean;
   /** The text is known to be someone else's though the states don't say so, as when both files were too large. */
   readonly others: boolean;
-  /** When the file has the only copy of a text that someone else changed or removed elsewhere while it was moved here: the name of the file it came from. */
-  readonly only: string | null;
+  /** When the file has the only copy of a text that someone else changed or removed elsewhere while it was moved here: the file it came from. */
+  readonly only: Source | null;
   /** The state the agent left; null when the change failed and recorded nothing. */
   left: string | null;
   /** Whether the file's text was moved away, to where an Arrival says once the whole edit was done. */
   moved: boolean;
 }
-/** The end of a move, or of several made at once: the changes that took the files away, with the new names. */
-interface Arrival { readonly arrived: ReadonlyMap<Change, string> }
+/** The end of a move, or of several made at once: the changes that took the files away, each with its new name, or with several that may have the text. */
+interface Arrival { readonly arrived: ReadonlyMap<Change, readonly string[]> }
 /** Files whose text is under a second name too, the old name to the new. */
-interface Copies { readonly copies: ReadonlyMap<string, string> }
+interface Copies { readonly copies: Moves }
+
+/** Old names and new. */
+export type Moves = Iterable<readonly [from: string, to: string]>;
+/** The file that a text came from: its path and its name as the user sees it. */
+export interface Source { readonly path: string; readonly rel: string }
 
 /** What the agent did in one turn, in order. Every question about one file takes the same time, however many there are. */
 export class Steps {
@@ -37,8 +42,8 @@ export class Steps {
     if (all) all.push(change);
     else this.#of.set(c.path, [change]);
   }
-  arrived(arrived: ReadonlyMap<Change, string>): void { if (arrived.size > 0) this.#all.add({ arrived }); }
-  copied(copies: ReadonlyMap<string, string>): void { if (copies.size > 0) this.#all.add({ copies }); }
+  arrived(arrived: ReadonlyMap<Change, readonly string[]>): void { if (arrived.size > 0) this.#all.add({ arrived }); }
+  copied(copies: Moves): void { this.#all.add({ copies: [...copies] }); }
   /** The agent's last change of the file in the turn. */
   last(path: string): Change | undefined { return this.#of.get(path)?.at(-1); }
   forget(path: string): void {
@@ -59,7 +64,7 @@ interface Piece {
   /** Whether a copy saved at a turn's start may have it, or it was too large for one. */
   saved: boolean;
   /** The file it came from, as in Change. */
-  readonly only: string | null;
+  readonly only: Source | null;
   /** The newest turn whose copy is just this text; 0 when there is none. */
   copy: number;
 }
@@ -84,7 +89,10 @@ export class OthersText {
     const o = new OthersText(targets);
     for (const [turn, steps] of undone) for (const s of steps) {
       yield;
-      if ("arrived" in s) for (const [from, to] of s.arrived) for (const p of o.#onTheWay.get(from) ?? []) o.#put(p, to);
+      if ("arrived" in s) for (const [from, [to, ...more]] of s.arrived) for (const p of o.#onTheWay.get(from) ?? []) {
+        o.#put(p, to!);
+        for (const m of more) o.#add(p.text, m, m, { saved: p.saved, copy: p.copy });
+      }
       else if ("copies" in s) for (const [from, to] of s.copies) o.#copy(from, to);
       else o.#follow(turn, s);
     }
@@ -161,10 +169,10 @@ export class OthersText {
   #any(file: string, what: (p: Piece) => boolean): boolean { return this.#held.get(file)?.some(what) ?? false; }
   /** Whether the file holds their text, or may. */
   heldBy(file: string): boolean { return this.#any(file, p => p.at === file); }
-  /** When all that the file, in this state, holds of theirs is the only copy of a text that was moved here: the files it came from; else null. */
-  onlyFrom(file: string, now: string): string | null {
+  /** When all that the file, in this state, holds of theirs is a text that was moved here and had no other place then: the file it came from; else null. */
+  onlyFrom(file: string, now: string): Source | null {
     const all = this.#in(file);
-    return all.length > 0 && all.every(p => p.only !== null && p.text === now) ? [...new Set(all.map(p => p.only))].join(", ") : null;
+    return all.length > 0 && all.every(p => p.only !== null && p.text === now) ? all.at(-1)!.only : null;
   }
   /** Whether the file was the last to hold a text of theirs that only a copy may have now, or they deleted it. */
   onlyInCopy(file: string): boolean { return this.#any(file, p => p.at === null && p.saved); }

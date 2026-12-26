@@ -17,7 +17,8 @@ import { inSlices } from "../events/slices.ts";
 import { PathError } from "../security/workspace.ts";
 import { leniently } from "./charsets.ts";
 import { unifying } from "./diffs.ts";
-import { ABSENT, type Change, OthersText, Steps, TOO_LARGE } from "./otherstext.ts";
+import { type Kept, keep } from "./kepttexts.ts";
+import { ABSENT, type Change, type Moves, OthersText, type Source, Steps, TOO_LARGE } from "./otherstext.ts";
 import * as Plain from "./plainfiles.ts";
 
 /** The largest file that is saved. */
@@ -82,7 +83,12 @@ export interface Restore {
   /** The files, of `conflicts`, that nobody changed, but that have the only copy of the text that the file `from` had. */
   readonly only: readonly Only[];
 }
-export interface Only { readonly file: string; readonly from: string }
+export interface Only {
+  readonly file: string;
+  readonly from: string;
+  /** Whether the undo writes the file rather than removes it. A file that was moved away would then be missing. */
+  readonly replaces: boolean;
+}
 const onlyCopy = (o: Only): string => `the only copy of the text that ${o.from} had before someone else changed or removed it during a move`;
 /** An outcome with nothing in it but what is given. */
 export const outcome = (r: Partial<Restore> = {}): Restore =>
@@ -101,7 +107,8 @@ function messageFor(r: Restore, browser: boolean): string {
     const changed = "Not undone:" + (theirs.length === 0 ? "" : ` these files changed since the agent wrote them: ${theirs.join(", ")}.`)
       + r.only.map(o => ` ${o.file} has ${onlyCopy(o)}.`).join("");
     if (stuck && r.blocked.length === r.conflicts.length) return `${changed} Even --force can't restore them until you act: ${blocked}.`;
-    const how = theirs.length === 0 ? `Move ${r.only.length === 1 ? "it" : "them"} elsewhere to keep ${r.only.length === 1 ? "it" : "them"}, or `
+    const it = r.only.length === 1 ? "it" : "them";
+    const how = theirs.length === 0 ? (r.only.some(o => o.replaces) ? `To keep ${it}, copy ${it} elsewhere; then ` : `Move ${it} elsewhere to keep ${it}, or `)
       + (browser ? "run the same command with --force in the terminal to undo anyway" : "use --force to undo anyway")
       : browser ? "Resolve them, or run the same command with --force in the terminal to restore them anyway" : "Use --force to restore them anyway";
     return `${changed} ${how}${stuck ? "; even --force can't restore " + blocked : ""}.${notes}`;
@@ -234,7 +241,7 @@ export class Checkpoints {
   #masked = 0;
 
   /** @param workspace the workspace the files are in: every read and write of them goes from here, without following a link */
-  constructor(private readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin) {}
+  constructor(readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin) {}
 
   #run<T>(work: () => Generator<void, T>, signal?: AbortSignal): Promise<T> { return this.#lock.run(() => inSlices(work(), signal)); }
 
@@ -292,6 +299,8 @@ export class Checkpoints {
 
   /** Whether the turn has a record of the file. */
   changed(turn: number, file: string): boolean { return this.#turns.get(turn)?.has(file) ?? false; }
+  /** Keeps a file's text in the turn's folder, flushed, until the caller drops it (kepttexts.ts). */
+  keepText(turn: number, rel: string, data: Uint8Array): Promise<Kept> { return keep(this.#privateDir(join(this.root, String(turn))), rel, data); }
   /** Whether the turn has a copy of the file's text from before. */
   copyOf(turn: number, file: string): boolean { return (this.#turns.get(turn)?.get(file)?.blob ?? null) !== null; }
   /**
@@ -313,19 +322,20 @@ export class Checkpoints {
    * holds it. All moves are read before any is recorded, as two files may have swapped names. Permission bits someone else set are no text, so their mark
    * stays.
    */
-  moved(turn: number, moves: ReadonlyMap<string, string>): Promise<void> { return this.#lock.run(() => this.#moved(turn, moves)); }
-  #moved(turn: number, moves: ReadonlyMap<string, string>): void {
-    const t = this.#turns.get(turn), steps = this.#stepsOf(turn), arrived = new Map<Change, string>(), withText: string[] = [];
-    for (const [from, to] of moves) {
-      const last = steps.last(from), e = t?.get(from);
+  moved(turn: number, moves: Moves): Promise<void> { return this.#lock.run(() => this.#moved(turn, moves)); }
+  #moved(turn: number, moves: Moves): void {
+    const t = this.#turns.get(turn), steps = this.#stepsOf(turn), arrived = new Map<Change, string[]>(), withText: string[] = [], all = [...moves];
+    for (const [from, to] of all) {
+      const last = steps.last(from);
       if (last) {
         last.moved = true;
-        arrived.set(last, to);
+        arrived.set(last, [...arrived.get(last) ?? [], to]);
       }
-      if (e?.mixedText) {
-        t!.set(from, { ...e, mixed: false, mixedText: false });
-        withText.push(to);
-      }
+      if (t?.get(from)?.mixedText) withText.push(to);
+    }
+    for (const [from] of all) {
+      const e = t?.get(from);
+      if (e?.mixedText) t!.set(from, { ...e, mixed: false, mixedText: false });
     }
     for (const to of withText) this.#mix(turn, to);
     steps.arrived(arrived);
@@ -334,8 +344,8 @@ export class Checkpoints {
    * As `moved`, for moves that stopped half way, with the old file still there and the new one too: someone else's text is in both, so undo names either one it
    * would delete.
    */
-  copied(turn: number, copies: ReadonlyMap<string, string>): Promise<void> { return this.#lock.run(() => this.#twice(turn, copies)); }
-  #twice(turn: number, copies: ReadonlyMap<string, string>): void {
+  copied(turn: number, copies: Moves): Promise<void> { return this.#lock.run(() => this.#twice(turn, copies)); }
+  #twice(turn: number, copies: Moves): void {
     for (const [from, to] of copies) if (this.#turns.get(turn)?.get(from)?.mixedText) this.#mix(turn, to);
     this.#stepsOf(turn).copied(copies);
   }
@@ -343,14 +353,14 @@ export class Checkpoints {
    * For a move that stopped half way as someone else changed or removed the old file meanwhile: its text, `data`, is in the new file `to` only. From here on it
    * counts as theirs, unless this turn's copy of the old file has it, which an undo puts back.
    */
-  stranded(turn: number, from: { readonly path: string; readonly rel: string }, to: string, data: Uint8Array): Promise<void> {
+  stranded(turn: number, from: Source, to: string, data: Uint8Array): Promise<void> {
     return this.#run(() => this.#stranded(turn, from, to, data));
   }
-  *#stranded(turn: number, from: { readonly path: string; readonly rel: string }, to: string, data: Uint8Array): Generator<void, void> {
+  *#stranded(turn: number, from: Source, to: string, data: Uint8Array): Generator<void, void> {
     const e = this.#turns.get(turn)?.get(from.path);
     if (e !== undefined && e.blob !== null && e.before === (yield* hashOf(data))) return this.#twice(turn, new Map([[from.path, to]]));
     this.#mix(turn, to);
-    this.#stepsOf(turn).add({ path: to, found: (yield* this.#stateOf(to)).saved, others: true, only: from.rel });
+    this.#stepsOf(turn).add({ path: to, found: (yield* this.#stateOf(to)).saved, others: true, only: from });
   }
   /** Marks the file's entry, when it has one, as holding someone else's text. */
   #mix(turn: number, file: string): void {
@@ -488,6 +498,7 @@ export class Checkpoints {
     const others = yield* OthersText.following(turns.map(t => [t, this.#stepsOf(t)] as const), new Map(first.map(e => [e.path, e.before])));
     const conflicts = new Set<string>(), already = new Set<string>(), wanted = new Map<string, number | null>(), inCopies: string[] = [], gone: string[] = [], only: Only[] = [];
     let blocked: Blocked[] = [], allAsLeft = true;
+    const undoes = new Set(first.map(e => e.path));
     for (const e of first) {
       yield;
       const p = e.path;
@@ -504,13 +515,16 @@ export class Checkpoints {
         // undo or the user put this one back: it counts as restored.
         conflict = left && others.onlyInCopy(p);
       } else conflict = !left || others.heldBy(p) || others.onlyInCopy(p) || others.bitsChanged(p);
+      const from = conflict && left && !others.bitsChanged(p) ? others.onlyFrom(p, now) : null;
+      // The user may have put the text back in the meantime: then nothing is lost with this file, unless the undo changes that one too.
+      const back = from !== null && (yield* this.#hashOf(from.path)) === now;
+      if (back && !undoes.has(from.path) && !others.onlyInCopy(p)) conflict = false;
       if (!conflict) {
         if (others.gone(p)) gone.push(e.display);
         continue;
       }
       conflicts.add(e.display);
-      const from = left && !others.bitsChanged(p) ? others.onlyFrom(p, now) : null;
-      if (from !== null) only.push({ file: e.display, from });
+      if (from !== null && !back) only.push({ file: e.display, from: from.rel, replaces: e.existed });
       if (others.undoMayBring(p)) inCopies.push(e.display);
       const b = this.#blocker(e);
       if (b !== null) blocked.push(b);
@@ -561,7 +575,8 @@ export class Checkpoints {
         if (!refused(x)) {
           // Nothing after it is touched, as that may have the only text there is of this file.
           stopped = true;
-          notes.push(`${e.display} couldn't be put back${e.hidden ? "" : ` (${reason(x)})`}; the undo stopped there.`);
+          notes.push(`${e.display} couldn't be put back${e.hidden ? "" : ` (${reason(x)})`}; the undo stopped there.`
+            + (e.existed ? " Until the command has run again, the text from before is only in the checkpoint." : ""));
           continue;
         }
         // What is in the way now: the user's to move, or a race a rerun can get past.

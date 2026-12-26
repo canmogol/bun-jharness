@@ -15,7 +15,7 @@ import { locked } from "../filelocks.ts";
 import * as Diffs from "../diffs.ts";
 import * as Plain from "../plainfiles.ts";
 import * as Reads from "../reads.ts";
-import { ApiError, json, message, optText, type Answer, type Call } from "./call.ts";
+import { ApiError, json, message, optText, quietly, type Answer, type Call } from "./call.ts";
 
 export const MAX_WRITE_BYTES = 10 << 20;
 /** The most files that one deleteFolder may remove (spec 056), so that undo stays complete and the question readable. */
@@ -99,7 +99,7 @@ async function step(c: Call, { path, rel, from, hidden = false }: Step, what: st
     // Nothing was changed, so /undo has nothing to take back: with a copy left there, one that is forced would put it over what the user writes later. Where
     // the system failed, the copy stays, as in the original: it tells a later edit that someone else changed the file. And where the write did happen before
     // someone's swap was seen, the copy is the only one there is of the old text.
-    if (saved && !replaced && (e instanceof ApiError || e instanceof Interrupted)) await checkpoints!.forget(c.turn, path);
+    if (saved && !replaced && (e instanceof ApiError || e instanceof Interrupted)) await quietly(checkpoints!.forget(c.turn, path));
     throw e;
   }
   await checkpoints?.afterChange(c.turn, path, left);
@@ -115,7 +115,7 @@ async function change(c: Call, to: Step, diff: string, bytes: Uint8Array): Promi
  * place that undo knows of; the event for the new name comes only once the new file is there to stay (spec 231).
  */
 async function move(c: Call, from: Step, to: Step, diff: string, { data, permissions }: Plain.Kept): Promise<void> {
-  const { s: { checkpoints }, turn, root } = c, moves = new Map([[from.path, to.path]]);
+  const { s: { checkpoints }, turn, root } = c, moves = [[from.path, to.path]] as const;
   // Whether the turn had changed the old file before this move, so its record isn't this move's to drop.
   const known = checkpoints?.changed(turn, from.path) ?? false, first = await checkpoints?.beforeChange(turn, to.path, to.rel) ?? false;
   let made: Wrote;
@@ -126,7 +126,7 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
       made = wrote(to.path, data);
     } catch (e) { throw refused(to.rel, e, "moved"); }
   } catch (e) {
-    if (first) await checkpoints!.forget(turn, to.path);
+    if (first) await quietly(checkpoints!.forget(turn, to.path));
     throw e;
   }
   const arrived = (): void => c.publish("file.changed", { path: to.rel, diff });
@@ -147,18 +147,18 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
     if (removed) { arrived(); throw e; }
     const old = bytesNow(c, from.path)?.equals(data) ?? false;
     if (old && takenBack(c, to.path, data)) {
-      await (first ? checkpoints?.forget(turn, to.path) : checkpoints?.afterChange(turn, to.path, wrote(to.path, null)));
-      if (!known) await checkpoints?.forgetUnchanged(turn, from.path);
+      await quietly(first ? checkpoints?.forget(turn, to.path) : checkpoints?.afterChange(turn, to.path, wrote(to.path, null)));
+      if (!known) await quietly(checkpoints?.forgetUnchanged(turn, from.path));
       throw new ApiError(`IOException: ${from.rel} wasn't moved: the old file couldn't be removed (${message(e)})`);
     }
     arrived();
     const there = F.isThere(from.path);
-    if (old) await checkpoints?.copied(turn, moves);
+    if (old) await quietly(checkpoints?.copied(turn, moves));
     else {
       // Someone else changed or removed the old file. A forced undo would put its copy over what is there now; and one that was gone before its copy was made has
       // nothing to come back to.
-      if (saved && (there || !checkpoints!.copyOf(turn, from.path))) await checkpoints!.forget(turn, from.path);
-      await checkpoints?.stranded(turn, from, to.path, data);
+      if (saved && (there || !checkpoints!.copyOf(turn, from.path))) await quietly(checkpoints!.forget(turn, from.path));
+      await quietly(checkpoints?.stranded(turn, from, to.path, data));
     }
     if (e instanceof Changed) throw new ApiError(`${from.rel} changed while it was moved: it stays with its new text, and ${to.rel} has the text from before`);
     if (!there) throw e;

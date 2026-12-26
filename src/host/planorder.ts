@@ -3,7 +3,7 @@ import type { FileChange } from "../lsp/workspaceedits.ts";
 
 /**
  * First every write, a file that others were renamed from only after those have its text, then every removal. Of names that go round in a ring, such as two that
- * are swapped, the first one's text must be kept beside it before it is written over: `spare` has their paths.
+ * are swapped, the first one's text must be kept elsewhere (kepttexts.ts) before it is written over: `spare` has their paths.
  */
 export function inOrder<F extends FileChange>(all: readonly F[]): { order: F[]; spare: ReadonlySet<string> } {
   const written = all.filter(f => f.after !== null), at = new Map(written.map(f => [f.path, f])), order = new Set<F>(), spare = new Set<string>();

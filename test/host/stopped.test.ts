@@ -273,11 +273,46 @@ describe("a move", () => {
     expect(fx.of("file.changed")).toEqual([{ path: "to.txt", diff: expect.any(String) }]);
     // The text from before is nowhere else, though nobody changed that file.
     const only = "the only copy of the text that from.txt had before someone else changed or removed it during a move", r = await cp.restore(0, false);
-    expect([r.done, r.conflicts, r.only]).toEqual([false, ["to.txt"], [{ file: "to.txt", from: "from.txt" }]]);
+    expect([r.done, r.conflicts, r.only]).toEqual([false, ["to.txt"], [{ file: "to.txt", from: "from.txt", replaces: false }]]);
     expect(message(r)).toBe(`Not undone: to.txt has ${only}. Move it elsewhere to keep it, or use --force to undo anyway.`);
     expect(browserMessage(r)).toBe(`Not undone: to.txt has ${only}. Move it elsewhere to keep it, or run the same command with --force in the terminal to undo anyway.`);
     expect(message(await cp.restore(0, true))).toBe(`Undid turn 1. Restored to.txt. Removed to.txt, which had ${only}.`);
     expect([read("from.txt"), read("to.txt")]).toEqual(["written meanwhile", null]);
+  });
+  /** A move that stopped as someone else wrote the source: the target has the source's old text. */
+  async function stranded(): Promise<void> {
+    fx.write("from.txt", "old");
+    let on = true;
+    onSaved(p => { if (on && p === "from.txt") { on = false; fx.write("from.txt", "newer"); } });
+    await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "moveFile", "from.txt", "to.txt");
+    expect([read("from.txt"), read("to.txt")]).toEqual(["newer", "old"]);
+  }
+  test("whose source has its text again holds no undo back", async () => {
+    await stranded();
+    fx.write("from.txt", "old");
+    const r = await cp.restore(0, false);
+    expect([r.done, message(r), read("from.txt"), read("to.txt")]).toEqual([true, "Undid turn 1. Restored to.txt.", "old", null]);
+  });
+  test("whose target can be moved away or must be copied: the message says what works", async () => {
+    await stranded();
+    renameSync(fx.path("to.txt"), fx.path("kept.txt"));
+    expect((await cp.restore(0, false)).done).toBe(true);
+    // The undo writes this one, so it would miss it.
+    fx.write("to.txt", "from the start");
+    await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "deleteFile", "to.txt");
+    await stranded();
+    const r = await cp.restore(0, false);
+    expect(message(r)).toEndWith("during a move. To keep it, copy it elsewhere; then use --force to undo anyway.");
+    expect(browserMessage(r)).toEndWith("To keep it, copy it elsewhere; then run the same command with --force in the terminal to undo anyway.");
+    expect(message(await cp.restore(0, true))).toContain("Replaced to.txt, which had the only copy");
+    expect(read("to.txt")).toBe("from the start");
+  });
+  test("that stops while nothing can be recorded still says what is where", async () => {
+    fx.write("from.txt", "old");
+    const no = async (): Promise<never> => { throw new Error("cannot save checkpoint for x"); };
+    onSaved(p => { if (p === "from.txt") { fx.write("from.txt", "newer"); cp.forget = cp.stranded = no; } });
+    expect((await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "moveFile", "from.txt", "to.txt")).error)
+      .toBe("from.txt changed while it was moved: it stays with its new text, and to.txt has the text from before");
   });
   test("whose source someone removed meanwhile leaves its text where undo names it", async () => {
     fx.write("from.txt", "old");
@@ -310,7 +345,7 @@ describe("a move", () => {
     await go("moveFile", "from.txt", "to.txt");
     on = false;
     await go("moveFile", "to.txt", "on.txt");
-    expect((await cp.restore(0, false)).only).toEqual([{ file: "on.txt", from: "from.txt" }]);
+    expect((await cp.restore(0, false)).only).toEqual([{ file: "on.txt", from: "from.txt", replaces: false }]);
     await go("editFile", "on.txt", "old", "older");
     // No longer that very text.
     const r = await cp.restore(0, false);

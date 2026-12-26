@@ -789,7 +789,8 @@ describe("Checkpoints", () => {
     chmodSync(at("d"), 0o700);
     expect([r.done, r.restored, r.again, now("b"), now("z"), cp.turns()]).toEqual([false, ["b"], ["d/a", "z"], null, "v1", [1]]);
     expect(C.message(r)).toBe("Restored b. Not restored this time: d/a, z. The undone turns are kept as they were; run the same command again to finish."
-      + " d/a couldn't be put back (Permission denied); the undo stopped there.");
+      + " d/a couldn't be put back (Permission denied); the undo stopped there."
+      + " Until the command has run again, the text from before is only in the checkpoint.");
     expect(restoredEvents().at(-1)!.body).toEqual({ files: ["b"], turns: [1], forced: false, again: ["d/a", "z"] });
     expect(C.message(await cp.restore(0, false))).toBe("Undid turn 1. Restored b, d/a, z.");
     expect([now("d/a"), now("b"), now("z"), cp.turns()]).toEqual(["v0", null, "v0", []]);
