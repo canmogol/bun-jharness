@@ -2,7 +2,7 @@
 // line; the start of the screen; and what a new window size does.
 import type { Session } from "../agent/session.ts";
 import type { ExtensionChange } from "../agent/extensionchange.ts";
-import { main } from "../events/bus.ts";
+import { main, type Event } from "../events/bus.ts";
 import * as F from "../events/files.ts";
 import { readText } from "../events/readtext.ts";
 import { answer } from "./terminal.ts";
@@ -100,6 +100,12 @@ export class Screen {
     this.#moved = moves;
     this.#frame++;
     this.redraw();
+  }
+  /** What waited is over: its row goes before anything prints what came. Taken away later, it would stay empty under a prompt that was drawn meanwhile. */
+  follow(e: Event): void {
+    const { waiting } = this, was = waiting?.active ?? false;
+    waiting?.onEvent(e);
+    if (was && !waiting!.active) this.redraw();
   }
   redraw(): void { if (this.on) this.tui.reader.display.status(this.#rows()); }
   #rows(): string[] {

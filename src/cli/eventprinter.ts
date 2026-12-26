@@ -103,7 +103,7 @@ export class EventPrinter {
   onEvent(e: Event): void {
     const { tui } = this, { screen } = tui, { type, agent, body: b } = e;
     screen.statusLine?.onEvent(e);
-    screen.waiting?.onEvent(e);
+    screen.follow(e);
     if (screen.plugins?.onEvent(e)) screen.statusLine?.request();
     // Spec 128: a plugin's own steps stay out of the conversation; /plugins shows them.
     if (agent.startsWith("plugin-")) { this.#plugin(e); return; }

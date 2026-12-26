@@ -170,6 +170,17 @@ describe("TuiLiveTest", () => {
     await u.run({ replies: [js("api.writeFile('a.txt', 'new')"), "Written."] });
     expect(shown).toBe(false);
   });
+  test("the waiting line's row is not left empty under the prompt", async () => {
+    // Once the turn is over, the row above the status line is the prompt's. The window is small, so that the first turn fills it.
+    const above: string[] = [], look = (u: Ui) => (): boolean => {
+      const { lines } = u.vt;
+      return above.push(lines[lines.findLastIndex(l => l.startsWith("replay ·")) - 1] ?? "none") > 0;
+    };
+    const u = live((u, settled) => ["one\r", u.shows("First."), settled, wait(300), look(u), "two\r", () => u.tui.screen.waiting?.active ?? false, wait(400), "\x1b",
+      settled, wait(300), look(u), exit], { rows: 10 });
+    await u.run({ replies: [js(spin(400)), "First.", js(spin(5000))] });
+    expect(above.map(l => l.trimEnd())).toEqual([">", ">"]);
+  });
   test("aQuestionWakesAPromptThatStartsLate", async () => {
     let reads = 0;
     // The read after "write it": the loop has passed its check, the question is held, and the read starts later.
