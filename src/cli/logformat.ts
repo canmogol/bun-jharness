@@ -48,13 +48,19 @@ const DIM = "\x1b[2m", CYAN = "\x1b[36m", RED = "\x1b[31m";
 export type Logged = Fields | ReadonlyMap<string, unknown>;
 const all = (e: Logged): Iterable<[string, unknown]> => e instanceof Map ? e : Object.entries(e);
 const get = (e: Logged, name: string): unknown => e instanceof Map ? e.get(name) : Object.hasOwn(e, name) ? (e as Fields)[name] : undefined;
+const MOST = 2 ** 31 - 1;
 const plain = (v: unknown): unknown => v instanceof Num ? Number(v.text) : v;
 /** A field as text, `otherwise` when it is missing or null; without it, that is "" and "null". */
 export function textOf(e: Logged, name: string, otherwise?: string): string {
   const v = get(e, name);
-  return v === null && otherwise === undefined ? "null" : v instanceof Num ? v.text : asText(v, otherwise);
+  return v === null && otherwise === undefined ? "null" : v instanceof Num ? v.text.replaceAll('"', "") : asText(v, otherwise);
 }
-export const intOf = (e: Logged, name: string): number => asInt(plain(get(e, name)));
+/** A whole number as the original's int holds it: a longer one keeps its last 32 bits, and one with a fraction or an exponent stops at the ends. */
+export function intOf(e: Logged, name: string): number {
+  const v = get(e, name);
+  if (v instanceof Num) return v.integral ? Number(BigInt.asIntN(32, BigInt(v.text))) : Math.trunc(Math.min(Math.max(Number(v.text.replaceAll('"', "")), -MOST - 1), MOST));
+  return asInt(v);
+}
 
 const TIME = /^(\d{4}-\d\d-\d\d)[tT](\d\d:\d\d:\d\d)(?:\.\d{0,9})?([zZ]|[+-]\d\d(?::?\d\d)?)$/;
 /** The time an event says, in milliseconds, or null when that is none: a log may come from anywhere. */

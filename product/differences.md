@@ -216,3 +216,12 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
 | Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
 | Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
+| `jharness log`, `usage`: a line that isn't UTF-8 | Ends the command with `Input length = 1` | The line counts as not JSON, the others show | One torn write shouldn't hide a session |
+| `jharness log`, `usage`: a log named after a time that doesn't exist, such as month 13 | Ends the command | Left out, as other files there | A file that JHarness didn't write shouldn't hide the sessions |
+| `jharness log`: a reader that goes away (`\| head`) | The rest is still made | It ends, with the same exit code | A log may be large |
+| `jharness view`: a terminal that reads too slowly | What waits for it is kept without a limit | Past 200,000 events, the rest isn't printed, and a line says how many | Bounded memory |
+| `jharness tools` when `trusted.json` isn't JSON | A stack trace, exit code 1 | The same message as a line, exit code 2; only for `list` and `show`, which need it | As the other commands do |
+| `jharness models pull`: a server that stops sending | Waits for ever | Ends after 60 seconds without a byte | It could never end by itself |
+| `jharness models pull` ended by Ctrl-C or a signal | Leaves the part that was downloaded in the models folder | Takes it away | It would never be used |
+| Letters of options together that end in `=`, such as `view -qh=` | Takes the next argument as the value | The same as without the `=`, as `-h=` alone does in both | Nobody writes it |
+| Numbers of options in digits other than 0 to 9 | Read | Refused, as other text | The same |

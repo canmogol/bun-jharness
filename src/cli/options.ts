@@ -122,6 +122,7 @@ function parsing(args: string[], of: Name, total: number, asked: boolean): Parse
       if (o.param === undefined) {
         // Nothing after the "=" is a yes.
         if (attached === "") attached = null;
+        if (attached !== null && isOption(attached)) throw wrong(`Expected parameter for option '${shown(o)}' but found '${attached}'`);
         if (attached !== null && !/^(true|false)$/i.test(attached)) throw wrong(`Invalid value for option '${shown(o)}': '${attached}' is not a boolean`);
         return put(o, attached === null || attached.toLowerCase() === "true" ? true : "false");
       }
@@ -145,24 +146,27 @@ function parsing(args: string[], of: Name, total: number, asked: boolean): Parse
       for (let j = 1; j < arg.length; j++) {
         const o = byName.get("-" + arg[j]);
         if (o === undefined) { unmatched.push({ at: start + i - added, arg: "-" + arg.slice(j), within: arg }); break; }
-        if (o.param === undefined) { put(o, true); continue; }
+        if (o.param === undefined && arg[j + 1] !== "=") { put(o, true); continue; }
         const own = arg.slice(j + 1);
         take(o, own === "" ? null : own.replace(/^=/, ""));
         break;
       }
     } else if (of === "" && (SUBCOMMANDS as string[]).includes(arg))
       return done(parsing(args.slice(i + 1), arg as Name, total + added, asked || got.has("help") || got.has("version")));
-    else if (/^-(?!\d*$)/.test(arg)) unmatched.push({ at: start + i - added, arg });
+    else if (looksLikeOption(arg)) unmatched.push({ at: start + i - added, arg });
     else plain(arg, i);
   }
   return done(null);
 }
+/** A dash alone or before a number starts a word. */
+const looksLikeOption = (arg: string): boolean => /^-(?!(?:\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|0[xX][\da-fA-F]+)?$)/.test(arg);
 /** Arguments that nothing takes: an option that isn't one of ours, with those that start like it, or a word, with the subcommands most like it. */
 function unknown(all: readonly { readonly at: number; readonly arg: string; readonly within?: string }[], of: Name): Wrong {
   const first = all[0]!, list = all.map(u => `'${u.arg}'${u.within === undefined ? "" : ` (while processing option: '${u.within}')`}`).join(", "), s = all.length === 1 ? "" : "s";
-  if (first.arg.startsWith("-")) {
-    const start = first.arg.replace(/^--?/, "").slice(0, 2);
-    const like = COMMANDS[of].options.filter(o => !o.hidden).flatMap(o => o.names).filter(n => start !== "" && n.replace(/^--?/, "").startsWith(start));
+  if (first.within !== undefined || looksLikeOption(first.arg)) {
+    // What stands before the first letter doesn't count.
+    const start = (first.arg.replace(/^[^\p{L}\p{Nl}\p{Sc}\p{Pc}\p{M}\p{Nd}\p{Cf}\0-\x08\x0e-\x1b\x7f-\x9f]+/u, "") || first.arg).slice(0, 2);
+    const like = COMMANDS[of].options.filter(o => !o.hidden).flatMap(o => o.names).filter(n => n.replace(/^--?/, "").startsWith(start));
     return new Wrong(`Unknown option${s}: ${list}`, of, like.length === 0 ? null : "Possible solutions: " + like.join(", "));
   }
   const like = of === "" ? similar(first.arg).slice(0, 3).map(c => "jharness " + c) : [];

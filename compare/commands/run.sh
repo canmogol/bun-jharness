@@ -18,4 +18,5 @@ if [ ! "$main" -nt "$here/Runner.java" ]; then
   mkdir -p "$out/classes/dev/jharness/process/tools" && cp "$src"/examples/.jharness/tools/*.json "$out/classes/dev/jharness/process/tools"
   echo version=0.0.4 > "$out/classes/dev/jharness/events/version.properties"
 fi
-bun "$here/compare.ts" "$out" "$out/classes:$cp" "$@"
+# Times are shown in the zone of the machine: one that is hours and minutes away from UTC, so that a mistake shows.
+TZ=${ZONE:-Asia/Kathmandu} bun "$here/compare.ts" "$out" "$out/classes:$cp" "$@"

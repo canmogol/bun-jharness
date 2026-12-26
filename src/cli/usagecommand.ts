@@ -6,7 +6,6 @@ import { write, type Fields } from "../events/json.ts";
 import { fileName } from "../events/paths.ts";
 import * as SessionLogs from "../events/sessionlogs.ts";
 import { Summary } from "./logcommand.ts";
-import { eachEvent } from "./logevents.ts";
 import { startedText } from "./logformat.ts";
 import { say, type Run, type Subcommand } from "./subcommand.ts";
 import { textTable } from "./table.ts";
@@ -35,8 +34,7 @@ async function list({ out, home, workspace, utc, now }: Subcommand, days: number
   const rows: { readonly id: string; readonly started: number; readonly s: Summary; readonly t: Tally }[] = [], total = new Tally();
   for (const { id, file, started } of all ? SessionLogs.all(home) : SessionLogs.project(home, workspace)) {
     if (started < now() - days * DAY) continue;
-    const s = new Summary(), u = new Usage();
-    await eachEvent(file, e => { s.add(e); u.log(e); });
+    const u = new Usage(), s = await Summary.of(file, e => u.log(e));
     if (u.total.requests > 0) { rows.push({ id, started, s, t: u.total }); total.sum(u.total); }
   }
   if (json) {

@@ -2,7 +2,7 @@
 import { open, type FileHandle } from "node:fs/promises";
 import { beside } from "../events/bodylog.ts";
 import * as F from "../events/files.ts";
-import { write, type Exact } from "../events/json.ts";
+import { write, type Exact, type Fields } from "../events/json.ts";
 import * as SessionLogs from "../events/sessionlogs.ts";
 import { cut } from "../agent/javatext.ts";
 import { blank, eachLine, eventOf, exactEvent, type Line } from "./logevents.ts";
@@ -25,6 +25,7 @@ interface Args {
   readonly source?: string; readonly full?: unknown; readonly json?: unknown; readonly bodies?: unknown;
 }
 
+const STARTS: readonly unknown[] = ["session.started", "session.model_changed"];
 /** What the list of sessions and that of their use say about one, from its events. */
 export class Summary {
   model = "";
@@ -32,12 +33,19 @@ export class Summary {
   turns = 0;
   events = 0;
   errors = 0;
-  add(e: Logged): void {
+  /** That of a log; `each` gets every event too. */
+  static async of(file: string, each: (e: Fields) => void = () => {}): Promise<Summary> {
+    const s = new Summary();
+    // The few events whose texts are shown, or whose turn is no usual number, are read as they are written there; it takes several times as long.
+    await eachLine(file, b => { const e = eventOf(b); if (e) { s.#add(STARTS.includes(e["type"]) || intOf(e, "turn") !== e["turn"] ? exactEvent(b)! : e); each(e); } });
+    return s;
+  }
+  #add(e: Logged): void {
     this.events++;
     this.turns = Math.max(this.turns, intOf(e, "turn"));
     if (isError(e)) this.errors++;
     const type = textOf(e, "type");
-    if (type === "session.started" || type === "session.model_changed") this.model = `${textOf(e, "provider")}/${textOf(e, "model")}`;
+    if (STARTS.includes(type)) this.model = `${textOf(e, "provider")}/${textOf(e, "model")}`;
     if (type === "session.started") this.workspace = textOf(e, "workspace");
   }
 }
@@ -49,8 +57,7 @@ async function list({ out, home, workspace, utc }: Subcommand, limit: number, al
     line(`${id.padEnd(26)}  ${started.padEnd(16)}  ${model.padEnd(32)}  ${String(turns).padStart(5)}  ${String(events).padStart(6)}  ${String(errors).padStart(6)}${more}`);
   row("ID", "STARTED", "MODEL", "TURNS", "EVENTS", "ERRORS", all ? "  WORKSPACE" : "");
   for (const e of entries.slice(0, limit)) {
-    const s = new Summary();
-    await eachLine(e.file, b => { const x = eventOf(b); if (x) s.add(x); });
+    const s = await Summary.of(e.file);
     // Spec 206: a session with a body log says so, with its size.
     const bodies = F.linkInfo(beside(e.file)), note = bodies?.isFile() ? "  bodies " + size(Number(bodies.size)) : "";
     row(escape(e.id), startedText(e.started, utc), escape(cut(s.model, 32)), s.turns, s.events, s.errors, (all ? "  " + escape(s.workspace) : "") + note);
