@@ -8,7 +8,7 @@ import { instructionRules, projectHookProblem } from "../agent/hookdraft.ts";
 import { MAX_RULES } from "../agent/hookfromrule.ts";
 import type { Loaded } from "../agent/instructionfiles.ts";
 import { grouped, oneLine } from "../agent/javatext.ts";
-import { WHERE, type Scope } from "../agent/mountstore.ts";
+import type { Scope } from "../agent/mountstore.ts";
 import type { PluginInfo, SubagentInfo } from "../agent/sessionparts.ts";
 import type { Session } from "../agent/session.ts";
 import { cacheTtl, type ModelProfile } from "../config/modelprofiles.ts";
@@ -61,6 +61,7 @@ const KINDS: Readonly<Record<string, { title: string; one: string; use: string; 
     none: 'none: add "git": {"credentials": {"github.com": "GITHUB_TOKEN"}} (or github.com/OWNER, github.com/OWNER/REPO) to ~/.jharness/settings.json, put GITHUB_TOKEN in ' +
       "~/.jharness/secrets (0600) or the environment, and restart" },
 };
+const SAVED_IN: Readonly<Record<Scope, string>> = { project: ".jharness/settings.json", user: "~/.jharness/settings.json", session: "this session only" };
 const words = (s: string): string[] => s === "" ? [] : s.split(/[ \t\n\x0b\f\r]+/);
 /** The first word, and the rest. */
 const split = (s: string): [string, string] => { const [, a = "", b = ""] = /^([^ \t\n\x0b\f\r]*)[ \t\n\x0b\f\r]*([^]*)$/.exec(s)!; return [a, b]; };
@@ -353,7 +354,7 @@ export class Commands {
     if (arg === "") {
       const all = await mounts.list();
       if (all.length === 0) tui.say("No read-only mounts. /mount PATH adds one; the agent reads its files by their absolute path.");
-      else this.#table(["Mount", "Saved in"], all.map(m => [m.path, WHERE[m.scope]]));
+      else this.#table(["Mount", "Saved in"], all.map(m => [m.path, SAVED_IN[m.scope]]));
       return;
     }
     // Tab writes a space in a folder's name with a backslash.

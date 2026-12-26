@@ -181,7 +181,7 @@ export class LineReader {
     if (!this.terminal.dumb) this.redisplay();
   }
   /** Runs a widget by its name. */
-  async run(name: string): Promise<boolean | void> { return this.widgets.get(name)?.() ?? false; }
+  async run(name: string): Promise<boolean | void> { const w = this.widgets.get(name); return w ? w() : false; }
   async #binding(local: KeyMap | null = null): Promise<Binding> {
     const k = await readBinding(this.terminal.input, this.keys, local);
     if (k === INTERRUPTED) throw new Interrupted();

@@ -24,7 +24,7 @@ const texts = (v: unknown): string[] => items(v).map(x => asText(x));
 const cutLine = (s: string, n: number): string => { const one = oneLine(strip(s)); return one.length > n ? one.slice(0, n) + "…" : one; };
 const secs = (ms: number): string => (ms / 1000).toFixed(1) + " s";
 /** Pieces of a reply or of thinking: never a line of their own. */
-const streamed = (type: string): boolean => type === "model.delta" || type === "model.thinking_delta";
+export const streamed = (type: string): boolean => type === "model.delta" || type === "model.thinking_delta";
 /** A reload that loaded something not. */
 export const trouble = ({ what }: ExtensionChange): boolean => ["broken", "untrusted", "unconfirmed", "start-only"].includes(what);
 
