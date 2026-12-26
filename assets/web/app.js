@@ -1355,7 +1355,7 @@ function jharnessFollowing(following, y, lastY, gap) {
 
     function question(q) {
       const card = el("div", "question");
-      card.appendChild(el("div", "q-title", (q.agent ? q.agent + " asks: " : "") + "Allow " + q.api + ": " + q.summary + "?"));
+      card.appendChild(el("div", "q-title", (q.agent || q.who ? (q.agent || q.who) + " asks: " : "") + "Allow " + q.api + ": " + q.summary + "?"));
       if (q.review) card.appendChild(el("div", "step ask", "Reviewer: " + q.review));
       if (q.text) card.appendChild(el("pre", "", q.text));
       if (q.diff) card.appendChild(diff(q.diff));
@@ -1364,7 +1364,7 @@ function jharnessFollowing(following, y, lastY, gap) {
       for (const c of q.choices) {
         const b = el("button", c === "n" ? "deny" : "", labels[c]);
         b.type = "button";
-        b.onclick = () => { b.disabled = true; if (q.agent) act("agent.answer", { name: q.agent, choice: c }); else post("answer", { id: q.id, choice: c }); };
+        b.onclick = () => { b.disabled = true; if (q.agent) act("agent.answer", { name: q.agent, id: q.id, choice: c }); else post("answer", { id: q.id, choice: c }); };
         row.appendChild(b);
       }
       if (q.asking) row.appendChild(el("span", "status", "also asked in the terminal"));

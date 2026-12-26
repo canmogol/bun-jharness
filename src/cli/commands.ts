@@ -17,7 +17,6 @@ import { setUserValue } from "../config/settings.ts";
 import { AA, type Theme } from "../config/theme.ts";
 import * as Themes from "../config/themes.ts";
 import { EVENT_LEVELS } from "../config/uisettings.ts";
-import type { Event } from "../events/bus.ts";
 import type { Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
 import { asText, at } from "../net/jsonfields.ts";
@@ -26,9 +25,10 @@ import * as RulesEditor from "../net/ruleseditor.ts";
 import { url } from "../process/buildoperations.ts";
 import * as Style from "./commandstyle.ts";
 import { EXTENSIONS_IN_ORDER, MODES, openLabel, subagentFor, TODO_ACTIONS } from "./completion.ts";
-import { eventLine, trouble } from "./eventprinter.ts";
+import { trouble } from "./eventprinter.ts";
 import { ALIASES } from "./helptext.ts";
 import { eachEvent } from "./logevents.ts";
+import { LogFormat } from "./logformat.ts";
 import { ReviewerStatus } from "./reviewerstatus.ts";
 import { KEPT_BLOCKS } from "./styler.ts";
 import { table } from "./table.ts";
@@ -570,13 +570,8 @@ export class Commands {
     try { await eachEvent(s.logPath, e => { if (e["agent"] === name) { n++; last.push(e); if (last.length > 20) last.shift(); } }); }
     catch (e) { this.#error(`cannot read ${s.logPath}: ${message(e)}`); return; }
     tui.say(`Last ${last.length} of ${n} events of ${name} (jharness log --agent ${name} shows all):`);
-    for (const e of last) tui.print(this.#logLine(e));
-  }
-  #logLine(e: Fields): string {
-    const { styler: st, extras } = this.tui;
-    if (extras.logLine) return extras.logLine(e, st.color);
-    const { id: _id, ts: _ts, session: _s, turn: _t, source: _o, level: _l, agent, type, ...body } = e, l = eventLine({ agent, type, body } as unknown as Event, st.codes);
-    return st.color ? l : escape(l);
+    const f = new LogFormat({ color: tui.styler.color });
+    for (const e of last) tui.print(f.line(e));
   }
   async #stop(s: Session, name: string): Promise<void> {
     const { tui } = this, now = (): string => (s.subagents?.running() ?? []).join(", ") || "none";

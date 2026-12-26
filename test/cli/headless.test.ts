@@ -324,11 +324,6 @@ describe("MainTest", () => {
       expect(c.err.split("jharness: The OS sandbox can't bind paths by descriptor")).toHaveLength(2);
     } finally { descriptorBindsForTests(undefined); }
   });
-  test("what isn't there yet is said, with a usage error's exit code", async () => {
-    const c = new Cli();
-    for (const args of [["log"], ["--cwd", c.ws, "tools", "list"], ["view", "--help"]]) expect(await c.bare(args)).toBe(2);
-    expect(c.err).toBe("jharness: the view command isn't in this version yet\n");
-  });
   test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
     const c = new Cli(), r = c.replay("hi");
     for (const [home, ws] of [["/.nofollow" + c.home, c.ws], [c.home, "/.nofollow" + c.ws], ["/.resolve/0" + c.home, c.ws]] as const) {

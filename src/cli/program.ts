@@ -30,6 +30,7 @@ import { ReplayProvider } from "../llm/replay.ts";
 import { userHome } from "../process/hostpaths.ts";
 import { changed as changedTools, describeProject, projectHashes } from "../process/tooldefinitions.ts";
 import { TrustStore } from "../security/truststore.ts";
+import { openViewer } from "./browsercontrol.ts";
 import * as Crash from "./crashreport.ts";
 import { Ending, SIGNALS } from "./ending.ts";
 import { headless, jsonLine, OUTPUTS, startFailed, type Format } from "./headless.ts";
@@ -203,7 +204,7 @@ class Main {
   async #interactive(workspace: string, ending: Ending | null): Promise<number> {
     const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home), terminal = p.terminal ?? await openTerminal();
     this.#columns = terminal.dumb ? 0 : terminal.columns;
-    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), p.tui), interrupted = (): void => {
+    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), { viewer: openViewer, ...p.tui }), interrupted = (): void => {
       // Between two reads the terminal makes a signal of Ctrl-C: it ends what a command does, or an opening that takes long.
       if (this.#session === null) ending?.end(130); else tui.interrupt();
     };

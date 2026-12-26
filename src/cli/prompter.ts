@@ -32,7 +32,7 @@ interface Ticket {
   readonly done: PromiseWithResolvers<void>;
 }
 /** A question that waits for the user, for the browser. */
-export interface Waiting { readonly id: number; readonly op: Operation; readonly asking: boolean; readonly choices: readonly string[] }
+export interface Waiting { readonly id: number; readonly op: Operation; readonly who: string; readonly asking: boolean; readonly choices: readonly string[] }
 export const word = (a: Answer): string => a === "once" ? "yes" : a === "always" ? "always" : "no";
 /** So many ended questions are remembered, for an answer that comes late. */
 const REMEMBERED = 64;
@@ -141,7 +141,7 @@ export class TerminalPrompter {
   waiting(): Waiting[] {
     const order = ["asking", "released", "held"];
     return this.#tickets.filter(t => t.claim === null && order.includes(t.state)).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.id - b.id)
-      .map(({ id, op, state }) => ({ id, op, asking: state !== "held", choices: yesNoOnly(op) ? ["y", "n"] : ["y", "a", "n"] }));
+      .map(({ id, op, who, state }) => ({ id, op, who, asking: state !== "held", choices: yesNoOnly(op) ? ["y", "n"] : ["y", "a", "n"] }));
   }
   /** Answers the question `id` from beside the terminal; an error says why it can't be: the answer isn't one it takes, or it was answered or is over. */
   answer(id: number, answer: Answer, by = "browser"): void {

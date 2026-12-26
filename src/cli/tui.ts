@@ -491,6 +491,19 @@ export class Tui {
     this.#userWrote();
     this.#start(() => this.#work(s, t));
   }
+  /**
+   * A message for the main agent from beside the prompt (the browser): it waits for the turn that runs, or starts one. `told` is called before; the answer is
+   * whether it waits, or null when the session ends.
+   */
+  sendBeside(s: Session, text: string, told: (queued: boolean) => void): boolean | null {
+    if (this.#stopping) return null;
+    const { busy } = this;
+    if (busy) this.queued.push({ text, typed: false }); else this.#userWrote();
+    told(busy);
+    if (!busy) this.#start(() => this.#work(s, text));
+    return busy;
+  }
+  get stopping(): boolean { return this.#stopping; }
   #userWrote(): void { this.#autoRun = 0; this.#autoCapped = false; }
   /** A queued message as it goes: as it was typed, with the thin line under it before the reply. */
   #showSent(messages: readonly string[]): void {
