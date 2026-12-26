@@ -9,8 +9,10 @@ import type { EventBus, Origin } from "../events/bus.ts";
 import * as F from "../events/files.ts";
 import type { HostType } from "../events/eventtypes.ts";
 import type { Fields } from "../events/json.ts";
+import * as Kin from "../events/kin.ts";
 import { pipe } from "../events/libc.ts";
 import * as P from "../events/paths.ts";
+import { BWRAP } from "./bubblewrap.ts";
 import { Cancel, Interrupted } from "./cancel.ts";
 import { stillChecked } from "./checked.ts";
 import type { ChildSandbox, Launch } from "./childsandbox.ts";
@@ -73,7 +75,8 @@ export class Child {
     };
     try {
       const input = pipeStdin ? made(false) : "ignore", out = made(true), err = merge ? out : made(true);
-      this.#p = Bun.spawn([...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors] });
+      Kin.starting();
+      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors] });
     } catch (e) {
       ours.forEach(fd => closeSync(fd));
       throw e;
@@ -81,6 +84,7 @@ export class Child {
     if (pipeStdin) this.stdin = new Stdin(ours.shift()!);
     [this.stdout, this.stderr] = [ours[0]!, ours[1] ?? null];
     this.ended = this.#p.exited.then(() => {});
+    Kin.started(this.#p.pid, this.ended);
   }
   get pid(): number { return this.#p.pid; }
   get alive(): boolean { return this.#p.exitCode === null && this.#p.signalCode === null; }
@@ -158,6 +162,9 @@ export function descendants(pid: number): Running[] {
   for (const p of out) out.push(...children.get(p.pid) ?? []);
   return out.map(({ pid, start }) => ({ pid, start }));
 }
+
+/** For the guard: those of `pids` that are init's children, as their parent is gone, and every process below them. */
+export const orphans = (pids: readonly number[]): number[] => ps("-ax").filter(p => p.parent === 1 && pids.includes(p.pid)).flatMap(p => [...descendants(p.pid).map(d => d.pid), p.pid]);
 
 /** Reads a pipe to its end. */
 interface Reading {

@@ -13,7 +13,9 @@ import type { ModelPrice } from "../config/modelprice.ts";
 import { main as ofMain, type Event } from "../events/bus.ts";
 import { Interrupted } from "../events/cancel.ts";
 import * as Environment from "../events/environment.ts";
+import { SYSTEM, within } from "../events/clock.ts";
 import * as F from "../events/files.ts";
+import { lastEnded } from "../events/kin.ts";
 import { JsonError } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
@@ -45,6 +47,8 @@ export async function main(args: readonly string[]): Promise<never> {
   const p: Program = { out: output(process.stdout), err: output(process.stderr), signals: true };
   const code = await run(args, p);
   await Promise.all([p.out.flushed(), p.err.flushed()]);
+  // Those that were just stopped are gone in a moment, and then there is nothing left to guard.
+  await within(SYSTEM, 100, lastEnded());
   process.exit(code);
 }
 const colors = (): boolean => (process.stdout.isTTY ?? false) && !Environment.get("NO_COLOR") && Environment.get("TERM") !== "dumb";
