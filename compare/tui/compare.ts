@@ -1,0 +1,65 @@
+// Compares this port's terminal interface with the original's. compare/tui/run.sh starts it.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Gen } from "../../test/support/gen.ts";
+import * as Editor from "./editor.ts";
+import { planted } from "./plants.ts";
+
+const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2);
+const { load, plant } = await planted(out);
+
+/** The original's side: a line of JSON for each question, and one for each answer. */
+function original(main: string): { ask(q: unknown): Promise<unknown>; end(): void } {
+  const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli." + main],
+    { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, main + ".err")), env: process.env as Record<string, string> });
+  const lines = (async function* () {
+    let kept: string[] = [];
+    const d = new TextDecoder();
+    for await (const c of java.stdout) {
+      const all = d.decode(c, { stream: true }).split("\n");
+      while (all.length > 1) { yield kept.join("") + all.shift()!; kept = []; }
+      kept.push(all[0]!);
+    }
+  })();
+  return {
+    async ask(q) {
+      java.stdin.write(JSON.stringify(q) + "\n");
+      await java.stdin.flush();
+      const { value, done } = await lines.next();
+      if (done) throw new Error(`the original ended; see ${join(out, main + ".err")}`);
+      return JSON.parse(value);
+    },
+    end: () => { java.stdin.end(); },
+  };
+}
+
+let asked = 0, wrong = 0;
+const report = (what: string, theirs: string, ours: string, of: unknown): void => {
+  if (++wrong > Number(process.env["SHOW"] ?? 5)) return;
+  writeFileSync(join(out, `failed-${wrong}.json`), JSON.stringify(of));
+  console.log(`\n--- ${what} [failed-${wrong}.json]\noriginal:\n${theirs}\nhere:\n${ours}\ncase: ${JSON.stringify(of).slice(0, 900)}`);
+};
+
+if (only === "" || only === "editor") {
+  const g = new Gen(Number(seed)), java = original("Editor"), port = { ...await load("linereader"), ...await load("history"), ...await load("keys") } as unknown as Editor.Port;
+  let steps = 0, checked = 0;
+  for (let i = 0; i < 400 * Number(size); i++) {
+    const c = Editor.made(g), theirs = await java.ask(c) as { steps: { text: string; cursor: number; bytes: string }[]; ends: string[]; history: string[] }, ours = await Editor.port(c, port);
+    asked++;
+    const a = Editor.screens(c, theirs.steps.map(s => Buffer.from(s.bytes, "base64").toString())), b = Editor.screens(c, ours.bytes);
+    // What a read that ran out of keys does last is the driver's.
+    for (let n = 0; n <= c.steps.length; n++) {
+      steps++;
+      const t = theirs.steps[n], o = ours.steps[n], last = JSON.stringify(c.steps[n - 1] ?? "the start"), at = `case ${i}, after step ${n - 1} (${last}) of ${JSON.stringify(c.steps.slice(0, n))}`;
+      if (Editor.shownAs(c, t) !== Editor.shownAs(c, o)) { report("text, " + at, `${JSON.stringify(t?.text)} at ${t?.cursor}`, `${JSON.stringify(o?.text)} at ${o?.cursor}`, c); break; }
+      if (!c.odd && a[n] !== b[n]) { report("screen, " + at, a[n] ?? "", b[n] ?? "", c); break; }
+      checked++;
+    }
+    const end = JSON.stringify([theirs.ends, theirs.history]), own = JSON.stringify([ours.ends, ours.history]);
+    if (end !== own) report("lines", end, own, c);
+  }
+  java.end();
+  console.log(`editor: ${steps} rests, ${checked} alike`);
+}
+console.log(`${asked} cases, ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
+process.exit(wrong > 0 ? 1 : 0);
