@@ -194,8 +194,8 @@ describe("TuiTest", () => {
     expect(sc, "the screen was cleared").toContain(clear);
     expect(before, "before the banner").not.toContain("JHarness in ");
     const banner = after.indexOf("JHarness in ");
-    // The status line takes the last row on the screen before, so that the scroll which makes room for it can't take the banner's top line.
-    expect(before + after.slice(0, banner), "the status line's row was reserved first").toContain("\x1b[1;49r");
+    // The status line takes the last row of the empty screen first, so that the scroll which makes room for it can't take the banner's top line.
+    expect(after.slice(0, banner), "the status line's row was reserved first").toContain("\x1b[1;49r");
     expect(plain(after.slice(0, banner)).trim().replace(/^.*· clearws/, ""), "no line before the banner").not.toContain("\n");
     expect(after.indexOf("Session log: "), "the session log is the second").toBeLessThan(after.indexOf("\n", after.indexOf("\n", banner) + 1));
     expect(await new Ui({ input: "/exit\n" }).run(), "a dumb terminal keeps its screen").not.toContain("\x1b[2J");

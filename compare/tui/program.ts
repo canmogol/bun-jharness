@@ -43,7 +43,7 @@ function harmless(c: Case): void {
     if (!String(m["baseUrl"]).startsWith(NOWHERE) || m["apiKeyEnv"] !== "JHC_NO_SUCH_KEY") throw new Error("a case may only name models that nothing serves");
 }
 export function made(g: Gen): Case {
-  const cols = g.of([40, 50, 60, 79, 80, 81, 100, 120, 200]), rows = g.of([12, 16, 24, 30, 45]), env: Record<string, string> = g.below(3) > 0 ? { COLORTERM: "truecolor" } : g.below(4) === 0 ? { NO_COLOR: "1" } : {};
+  const cols = g.of([40, 50, 60, 79, 80, 82, 100, 120, 200]), rows = g.of([12, 16, 24, 30, 45]), env: Record<string, string> = g.below(3) > 0 ? { COLORTERM: "truecolor" } : g.below(4) === 0 ? { NO_COLOR: "1" } : {};
   const ui: Record<string, unknown> = {}, settings: Record<string, unknown> = { ui, agent: { autoTurns: 0 }, models: {
     claude: { provider: "anthropic", baseUrl: NOWHERE, apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "claude-sonnet-5-5" },
     local: { provider: "openai-compatible", baseUrl: NOWHERE + "/v1", apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "q" } } };
@@ -192,7 +192,7 @@ export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefin
   // Durations in the lines of events have more or fewer digits, which moves the ends of the rows.
   const flat = (r: Rest): string => r.lines.replace(/\n/g, "").replace(/\d+/g, "N").replace(/⟨[^⟩]*⟩|─+|\s+/g, "");
   if (a.plain.includes("· [main]") && flat(a).slice(-600) === flat(b).slice(-600)) return true;
-  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false, text = (r: Rest): string => r.lines.split("\n").filter(l => !/^[\s─q⟨⟩0-9;]*$/.test(l)).join("\n");
+  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false, text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("\n");
   if (!resized && !waited) return false;
   // The taller one's first rows may have gone off the other's top.
   const [x, y] = [text(a), text(b)];

@@ -284,12 +284,12 @@ export class Tui {
       screen.redraw();
     };
     try {
-      // Before the screen is cleared, so that the rows are there when the banner is drawn.
       await screen.start(s);
-      await screen.statusLine?.refreshNow();
       s.branch.watch(BRANCH_CHECK_MS);
       this.dictation = screen.on ? this.o.dictation?.(this, s) ?? null : null;
       screen.clear();
+      // The rows at the bottom take their place while nothing is on the screen that would move up for them.
+      await screen.statusLine?.refreshNow();
       this.#banner(s);
       await this.#out.wrapping(() => this.#startLines(s, notices, key?.warning ?? null));
       const kept = this.#kept;
