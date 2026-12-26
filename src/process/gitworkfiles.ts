@@ -72,6 +72,7 @@ function look(p: string): Stats | null {
 const tooMany = (what: string): Unlisted =>
   new Unlisted(what + " covers too many files to check them one by one, so nothing was changed; name smaller folders in \"paths\"");
 const unreadable = (what: string): Unlisted => new Unlisted(what + " got a listing that can't be read, so nothing was changed");
+const late = (what: string): Unlisted => new Unlisted(what + " ran out of time, so nothing was changed");
 /** git's answer to a call that changed nothing. */
 export const refusedWith = (exitCode: number, text: string, r: { readonly timedOut: boolean; readonly durationMs: number }): ProcessResult =>
   ({ exitCode, output: text, truncated: false, full: text, fullTruncated: false, timedOut: r.timedOut, durationMs: r.durationMs, unlisted: [] });
@@ -109,7 +110,7 @@ export class GitWorkFiles {
           || l.includes(NOT_SHOWN)))
         [dry, exit, unread] = [rest, 0, true];
       // It names every file git can't read, not only the first.
-      else if (rest.exitCode <= 1) said = rest.stderr;
+      else if (rest.exitCode <= 1 && !rest.timedOut) said = rest.stderr;
     }
     if (exit > 1 || dry.timedOut) return { refused: refusedWith(exit, await this.#withoutHidden(said) + "Nothing was staged.\n", dry) };
     if (dry.stdoutCut) throw tooMany("git add");
@@ -207,7 +208,8 @@ export class GitWorkFiles {
   /** The workspace's place in the repository, such as sub/, as git's bytes; empty at the top. */
   async #prefix(): Promise<string> {
     const r = await this.#git.run(true, ["rev-parse", "--show-prefix"]), p = r.stdout.toString("latin1");
-    if (r.exitCode !== 0 || r.timedOut || !p.endsWith("\n")) throw unreadable("git rev-parse");
+    if (r.timedOut) throw late("git rev-parse");
+    if (r.exitCode !== 0 || !p.endsWith("\n")) throw unreadable("git rev-parse");
     return p.slice(0, -1);
   }
   #isUnreadable(name: Buffer): boolean {
@@ -303,8 +305,8 @@ export class GitWorkFiles {
   }
   async #list(what: string, args: readonly string[]): Promise<Buffer[]> {
     const r = await this.#git.run(true, args);
-    if (r.exitCode !== 0 || r.timedOut) throw new Unlisted(what
-      + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.#withoutHidden(r.stderr))));
+    if (r.timedOut) throw late(what);
+    if (r.exitCode !== 0) throw new Unlisted(`${what} failed: ${P.strip(await this.#withoutHidden(r.stderr))}`);
     if (r.stdoutCut) throw tooMany(what);
     return tokens(r.stdout, false, what);
   }

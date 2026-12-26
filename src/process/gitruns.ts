@@ -5,14 +5,15 @@ import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import type { Workspace } from "../security/workspace.ts";
-import { Cancel } from "./cancel.ts";
+import { Cancel, Interrupted } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { filterOverrides, LIST, settings, VALUES, type Setting } from "./gitconfig.ts";
+import { type Clone, type GitClosing, type Head } from "./gitclosing.ts";
 import { checkGitFolder, type GitFolders } from "./gitfolder.ts";
 import { HASH, type Git } from "./gitoutputfilter.ts";
 import { HARDENING, HARDENING_MAGIC } from "./gitrequest.ts";
 import { Tokens } from "./nestedrepositories.ts";
-import { OperationException } from "./operationexception.ts";
+import { inTime, OperationException, OutOfTime, SETTINGS } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
 import { DENIED_FILES, grants, type Grants } from "./policy.ts";
 import type { Env, ProcessResult, ProcessRunner, RunOptions, Separate } from "./runner.ts";
@@ -29,7 +30,7 @@ export const LOCAL = grants({ reads: DENIED_FILES });
 export const ENV: Env = { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 
 export const unchecked = (timedOut: boolean, exitCode: number, said: string): OperationException =>
-  new OperationException("JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: "
+  new (timedOut ? OutOfTime : OperationException)("JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: "
     + (timedOut ? "git ran out of time" : P.isBlank(said) ? "git ended with exit code " + exitCode : P.strip(said)));
 /** The result of a check, which counts only when git finished it: anything else refuses the call. */
 export function answered(r: ProcessResult): ProcessResult {
@@ -38,6 +39,12 @@ export function answered(r: ProcessResult): ProcessResult {
 }
 /** Whether git answered a --quiet question with no: exit code 1 without a word. */
 export const saidNo = (r: ProcessResult): boolean => !r.timedOut && r.exitCode === 1 && P.isBlank(r.output);
+
+/** What `ask` gives, or `none` when git can't answer or start. A cancelled call ends all the same, as no more git may run then. */
+export async function orElse<T>(ask: () => Promise<T>, none: T): Promise<T> {
+  try { return await ask(); }
+  catch (e) { if (e instanceof Interrupted) throw e; return none; }
+}
 
 /** Ends a check that takes longer than its time. */
 function* within(work: Generator<void, void>, deadline: number): Generator<void, void> {
@@ -71,8 +78,10 @@ export class GitRuns {
   }
 
   run(argv: readonly string[], timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
-    return this.#runner.run(this.#git, argv, this.#cwd, timeoutMs, { env: this.env, grants: LOCAL, ...o });
+    return this.#runner.run(this.#git, argv, this.#cwd, timeoutMs, { ...this.#own, ...o });
   }
+  /** What every run gets. One that is stopped removes its locks first, or later git commands fail (spec 232). */
+  get #own(): RunOptions { return { env: this.env, grants: LOCAL, askFirst: true }; }
   /** Runs a read-only git query; the result is checked by the caller. */
   query(timeoutMs: number, ...args: readonly string[]): Promise<ProcessResult> { return this.run([...HARDENING, ...args], timeoutMs); }
   /** Where the repository keeps its things, as real paths; null where there is no repository. */
@@ -87,7 +96,7 @@ export class GitRuns {
   async checkFolder(): Promise<void> {
     const f = await this.folders();
     if (f === null) return;
-    const own = await this.asked("config", "--local", "--get", "core.worktree"), worktree = own.exitCode === 0 ? P.strip(own.full) : null;
+    const own = inTime(await this.asked("config", "--local", "--get", "core.worktree"), SETTINGS), worktree = own.exitCode === 0 ? P.strip(own.full) : null;
     await inSlices(within(checkGitFolder(f, this.#cwd, worktree), performance.now() + this.checkTime), Cancel.current());
   }
   /**
@@ -105,14 +114,29 @@ export class GitRuns {
   /** The settings of remotes and branches that a network operation goes by, with their values. */
   values(timeoutMs: number): Promise<Setting[]> { return this.#listed(VALUES, timeoutMs); }
   async #listed(query: readonly string[], timeoutMs: number): Promise<Setting[]> {
-    const r = await this.#runner.runSeparate(this.#git, [...HARDENING, ...query], this.#cwd, timeoutMs, { env: this.env, grants: LOCAL });
+    const r = await this.#runner.runSeparate(this.#git, [...HARDENING, ...query], this.#cwd, timeoutMs, this.#own);
     return query === VALUES && !r.timedOut && r.exitCode === 1 && r.stdout.length === 0 ? [] : settings(r);
   }
   /** What turns the repository's own filter drivers off. */
   async filtersOff(timeoutMs: number): Promise<string[]> { return filterOverrides(await this.settings(timeoutMs)); }
-  /** A local git write with the repository's filter drivers turned off. */
-  async local(args: readonly string[], timeoutMs: number, given: Grants = LOCAL): Promise<ProcessResult> {
-    return this.run([...HARDENING, ...await this.filtersOff(timeoutMs), ...args], timeoutMs, { grants: given });
+  /**
+   * A local git write with the repository's filter drivers turned off.
+   *
+   * @param lookup the time to find them, when it isn't the write's own
+   */
+  async local(args: readonly string[], timeoutMs: number, given: Grants = LOCAL, lookup = timeoutMs): Promise<ProcessResult> {
+    return this.run([...HARDENING, ...await this.filtersOff(lookup), ...args], timeoutMs, { grants: given });
+  }
+  /**
+   * The time a step gets that changes files in the working tree: a switch, a merge or a restore. Cut short it leaves them half changed, so a call that asks for less than
+   * the default gets the default here (D-264).
+   */
+  stepTime(timeoutMs: number): number { return Math.max(timeoutMs, this.checkTime); }
+  /** Runs such a step. The lookup before it has the call's own time: nothing is changed yet. */
+  changeFiles(args: readonly string[], timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
+    const step = this.stepTime(timeoutMs);
+    closing.gets(step);
+    return this.local(args, step, LOCAL, timeoutMs);
   }
 
   /** Runs that read standard output apart and share this time, for the call `op`. */
@@ -123,8 +147,7 @@ export class GitRuns {
       run: async (literal, args) => {
         const left = deadline - performance.now();
         if (left <= 0) throw new OperationException(`git ${op} ran out of time (${timeoutMs} ms)`);
-        return this.#runner.runSeparate(this.#git, [...literal ? HARDENING : HARDENING_MAGIC, ...filters, ...args], this.#cwd, left,
-          { env: this.env, grants: LOCAL });
+        return this.#runner.runSeparate(this.#git, [...literal ? HARDENING : HARDENING_MAGIC, ...filters, ...args], this.#cwd, left, this.#own);
       },
     };
   }
@@ -150,7 +173,7 @@ export class GitRuns {
     const working = work().catch(e => { wrong = e as Error; queue.length = 0; });
     let r: Separate;
     try {
-      r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, { env: this.env, grants: LOCAL }, b => {
+      r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, this.#own, b => {
         if (wrong !== null) return;
         waiting += b.length;
         if (waiting > GitRuns.maxWaiting) { wrong = unchecked(false, 0, "git lists too many names"); queue.length = 0; return; }
@@ -215,6 +238,35 @@ export class GitRuns {
     const r = await this.asked("symbolic-ref", "--quiet", "HEAD");
     return saidNo(r) ? null : P.strip(answered(r).full);
   }
+
+  // ---- What a call left (gitclosing.ts) ----
+
+  /** Where HEAD is; null when git can't say. */
+  async headNow(): Promise<Head | null> { return orElse(async () => ({ ref: await this.headRef(), commit: await this.commitOf("HEAD") }), null); }
+  /** Where git's lock on the index is, when one is there. git says where: a linked worktree has its index elsewhere. */
+  async lock(): Promise<string | null> {
+    return orElse(async () => {
+      const r = await this.asked("rev-parse", "--git-path", "index.lock"), at = P.strip(r.full);
+      return r.exitCode === 0 && at !== "" && F.isThere(P.resolve(this.#cwd, at)) ? at : null;
+    }, null);
+  }
+  /**
+   * How far a clone in this folder has got. Only commits and the index are compared, never files, so none of the clone's filters is asked for, and the prefix turns its
+   * other programs off as everywhere.
+   */
+  async cloneIn(folder: string): Promise<Clone> {
+    if (![folder, P.resolve(folder, ".git")].every(F.isRealDirectory)) return "unfinished";
+    // The folder is named, so that git never takes the workspace's repository around it instead.
+    const asked = (...args: string[]): Promise<ProcessResult> =>
+      this.#runner.run(this.#git, [...HARDENING, "--git-dir=.git", "--work-tree=.", ...args], folder, this.checkTime, { ...this.#own, env: ENV });
+    return orElse<Clone>(async () => {
+      const head = await asked("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+      if (head.exitCode !== 0) return saidNo(head) ? "no commit" : "unknown";
+      const index = await asked("diff-index", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=all", "HEAD", "--");
+      return index.exitCode === 0 ? "complete" : saidNo(index) ? "no files" : "unknown";
+    }, "unknown");
+  }
+
   /** The object a full ref name has, a tag's own when it is one, or null when there is no such ref. */
   async objectOf(ref: string): Promise<string | null> {
     const r = await this.asked("rev-parse", "--verify", "--quiet", ref);
