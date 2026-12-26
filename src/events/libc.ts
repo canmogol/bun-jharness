@@ -32,6 +32,13 @@ export function ignored(signal: number): boolean {
   return symbols.sigaction(signal, null, ptr(now)) === 0 && now[0] === 1n;
 }
 
+/** The path of the terminal that a descriptor is open on, or null when it isn't one. */
+export function terminalName(fd: number): string | null {
+  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { ttyname_r: { args: ["i32", "ptr", "u64"], returns: "i32" } });
+  const name = Buffer.alloc(1024);
+  return symbols.ttyname_r(fd, ptr(name), name.length) === 0 ? name.toString("utf8", 0, name.indexOf(0)) : null;
+}
+
 /**
  * macOS: moves the strings the environment was started with elsewhere and clears them and every argument but the program's
  * name, where the kernel lets any process of the same user read them. `environ` points at the copies from now on.
