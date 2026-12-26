@@ -595,13 +595,13 @@ describe("whisper-cli", () => {
       return { text, left: readdirSync(o.session.childTmp), events: o.events.filter(e => e.agent === "dictation").map(e => e.body) };
     } finally { process.env["PATH"] = path; }
   }
-  test.skipIf(MAC)("its text comes from the file it writes, and nothing is left", async () => {
+  test("its text comes from the file it writes, and nothing is left", async () => {
     const { text, left, events } = await transcribed(`echo 'whisper_init: loading' >&2; size=$(wc -c < "$wav"); printf ' Heard %s bytes.\\n Done.\\n' "$size" > "$out.txt"; echo noise`);
     expect(text).toBe("Heard 32044 bytes. Done.");
     expect(left).toEqual([]);
     expect(events.length, "its process is in the log").toBeGreaterThanOrEqual(2);
   });
-  test.skipIf(MAC)("one that lies, fails or never ends is an error with a reason", async () => {
+  test("one that lies, fails or never ends is an error with a reason", async () => {
     expect((await transcribed("echo 'bad model' >&2; exit 3")).text).toBe("whisper-failed: whisper-cli failed (exit 3): bad model");
     expect((await transcribed("echo nothing")).text).toBe("whisper-failed: whisper-cli wrote no transcript: nothing");
     expect((await transcribed('ln -s /etc/passwd "$out.txt"')).text, "a link isn't followed").toStartWith("whisper-failed: whisper-cli wrote no transcript");

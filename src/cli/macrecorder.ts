@@ -7,6 +7,8 @@ import { BYTES_PER_SECOND, CHANNELS, DictationError, Kept, RATE, TAKE_MS, type R
 const LINEAR_PCM = 0x6c70636d, SIGNED_PACKED = 4 | 8, BUFFERS = 5, UTF8 = 0x08000100, HANDLED_SOURCE = 4;
 /** AudioQueueBuffer on 64 bits: where mAudioData and mAudioDataByteSize are. */
 const DATA = 8, DATA_SIZE = 16;
+/** Longer than a queue takes to go. */
+const GONE_MS = 5000;
 
 const load = () => {
   const { symbols: cf } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", {
@@ -31,6 +33,7 @@ export class MacRecorder implements Recorder {
   #queue: Pointer | null = null;
   #callback: JSCallback | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
+  #stopping = false;
   ended = false;
 
   listen(block: (pcm: Buffer) => void): void { this.#kept.listener = block; }
@@ -66,20 +69,23 @@ export class MacRecorder implements Recorder {
     try {
       const size = read.u32(buffer, DATA_SIZE);
       if (size > 0) this.#kept.add(Buffer.from(new Uint8Array(toArrayBuffer(read.ptr(buffer, DATA) as Pointer, 0, size))));
+      // The stop hands back what was half full, which counts, but doesn't go into the queue again.
+      if (this.#stopping) return;
       if (this.#kept.full || library!.queue.AudioQueueEnqueueBuffer(this.#queue, buffer, 0, null) !== 0) this.ended = true;
     } catch { this.ended = true; }
   }
   #close(): void {
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
+    this.#stopping = true;
     const queue = this.#queue, callback = this.#callback;
+    if (queue === null) { callback?.close(); this.#callback = null; return; }
+    // The stop is at once, and the microphone is off after it. To dispose of the queue at once too would hold the program for half a second; it goes by itself.
+    library!.queue.AudioQueueStop(queue, true);
+    library!.queue.AudioQueueDispose(queue, false);
     this.#queue = this.#callback = null;
-    if (queue !== null) {
-      library!.queue.AudioQueueStop(queue, true);
-      library!.queue.AudioQueueDispose(queue, true);
-    }
-    // Nothing calls it once the queue is gone.
-    callback?.close();
+    // Nothing runs its run loop any more, so nothing calls this; freed once the queue is surely gone.
+    setTimeout(() => callback?.close(), GONE_MS).unref();
   }
   stop(): Buffer {
     this.#take();

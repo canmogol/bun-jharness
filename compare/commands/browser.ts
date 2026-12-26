@@ -90,7 +90,7 @@ class Side {
 }
 /** What both should show; without times, and ids of questions, which only have to name one. The original lists the commands as the folder does. */
 const byName = (l: Obj[]): Obj[] => l.toSorted((a, b) => a["name"] < b["name"] ? -1 : 1);
-const shown = (s: Obj): Obj => ({ ...s, commands: byName(s["commands"]), status: String(s["status"]).replace(/~?\d+% of/, "N% of"), questions: (s["questions"] as Obj[]).map(q => ({ ...q, id: 0 })), agents: (s["agents"] as Obj[]).map(a => ({ ...a, durationMs: 0 })) });
+const shown = (s: Obj): Obj => ({ ...s, commands: byName(s["commands"]), status: String(s["status"]).replace(/~?\d+% of/, "N% of").replace(/(working|model) \d+s/, "$1 Ns"), questions: (s["questions"] as Obj[]).map(q => ({ ...q, id: 0 })), agents: (s["agents"] as Obj[]).map(a => ({ ...a, durationMs: 0 })) });
 const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : typeof v === "object" && v !== null ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
 const plain = (s: string): string => s.replace(/question \d+/g, "question N").replaceAll(/"id":\d+/g, '"id":0');
 
