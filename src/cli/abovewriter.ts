@@ -13,7 +13,7 @@ export const Speaker = {
   as: <T>(who: string, body: () => T): T => speakers.run(who, body),
   now: (): string => speakers.getStore() ?? "",
 };
-/** What prints above a line that is read. */
+/** What prints whole lines, each with its end, above a line that is read. */
 export interface Above { readonly reading: boolean; printAbove(text: string): void }
 
 export class AboveWriter {
@@ -62,8 +62,9 @@ export class AboveWriter {
     if (end < all.length) this.#waiting.set(who, all.slice(end));
   }
   #printAbove(text: string): void {
-    text = this.#takeRule() + text;
-    if (this.reader) this.reader.printAbove(text); else this.direct(text + "\n");
+    // With its end, as the last line may be an empty one.
+    text = this.#takeRule() + text + "\n";
+    if (this.reader) this.reader.printAbove(text); else this.direct(text);
   }
 
   /** From now on only this speaker's text shows, and the others' waits: a question is shown. */

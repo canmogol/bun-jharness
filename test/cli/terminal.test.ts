@@ -222,7 +222,7 @@ describe("AboveWriterTest", () => {
   const written = (): { w: AboveWriter; text: () => string } => { let t = ""; return { w: new AboveWriter(s => { t += s; }, null), text: () => t }; };
   const above = (): { w: AboveWriter; text: () => string; direct: () => string } => {
     let t = "", d = "";
-    return { w: new AboveWriter(s => { d += s; }, { reading: false, printAbove: s => { t += s + "\n"; } }), text: () => t, direct: () => d };
+    return { w: new AboveWriter(s => { d += s; }, { reading: false, printAbove: s => { t += s; } }), text: () => t, direct: () => d };
   };
   test("otherThreadsWaitWhileAQuestionIsShown", () => {
     const { w, text } = written(), question = "Allow writeFile: write a.txt?\n[y] once  [a] always  [n] no: ";
@@ -264,6 +264,9 @@ describe("AboveWriterTest", () => {
     expect(w.ruleWaits, "a partial line doesn't take the rule yet").toBe(true);
     w.write(" reply\nsecond\n");
     expect(text()).toBe("----\npartial reply\nsecond\n");
+    w.ruleBeforeNext("====");
+    w.write("\n");
+    expect(text(), "an empty line is one too").toEndWith("second\n====\n\n");
   });
   test("aDroppedRuleNeverShows", () => {
     const { w, text } = written();
