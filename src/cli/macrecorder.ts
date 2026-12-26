@@ -2,7 +2,7 @@
 // which a timer runs for a moment, so that the callback comes on the program's one thread and nothing else of the system's does. The first recording makes
 // macOS ask whether the terminal may use the microphone; when it may not, the audio is silence, which the dictation reports.
 import { dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
-import { BYTES_PER_SECOND, CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Recorder } from "./recorder.ts";
+import { BYTES_PER_SECOND, CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Device } from "./recorder.ts";
 
 const LINEAR_PCM = 0x6c70636d, SIGNED_PACKED = 4 | 8, BUFFERS = 5, UTF8 = 0x08000100, HANDLED_SOURCE = 4;
 /** AudioQueueBuffer on 64 bits: where mAudioData and mAudioDataByteSize are. */
@@ -28,7 +28,7 @@ const load = () => {
 };
 let library: ReturnType<typeof load> | null = null;
 
-export class MacRecorder implements Recorder {
+export class MacRecorder implements Device {
   readonly #kept = new Kept();
   #queue: Pointer | null = null;
   #callback: JSCallback | null = null;

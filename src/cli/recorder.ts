@@ -1,6 +1,8 @@
-// Records the default microphone as 16 kHz, 16-bit, mono PCM (spec 111, D-145), inside this program, through the system's own audio API: alsa.ts on Linux,
-// macrecorder.ts on macOS. One recording for each recorder.
+// Records the default microphone as 16 kHz, 16-bit, mono PCM (spec 111, D-145) through the system's own audio API: alsa.ts on Linux, macrecorder.ts on macOS,
+// both in a process of their own (recording.ts), which microphone.ts starts. One recording for each recorder.
 
+/** The argument that makes this program the recorder. */
+export const RECORD = "__record";
 export const RATE = 16_000, CHANNELS = 1, BYTES_PER_SECOND = RATE * CHANNELS * 2;
 /** The longest recording: it stops by itself after this many seconds. */
 export const MAX_SECONDS = 300;
@@ -12,14 +14,16 @@ export interface Recorder {
   /** Gets each block of audio as it is recorded, for the live text (spec 147); set before the start. A recorder that ignores it gives all at the stop. */
   listen(block: (pcm: Buffer) => void): void;
   /** Throws a DictationError when there is no input device, or no permission. */
-  start(): void;
+  start(): void | Promise<void>;
   /** Stops, and gives the whole recording. */
-  stop(): Buffer;
+  stop(): Buffer | Promise<Buffer>;
   /** Stops and drops the audio. */
   cancel(): void;
   /** Whether it stopped by itself: at the time limit, or because the device went away. */
   readonly ended: boolean;
 }
+/** One in this process, whose system may hold it for as long as it likes. */
+export interface Device extends Recorder { start(): void; stop(): Buffer }
 /** What the recorders of both systems do with the audio: keep it up to the limit, and hand it on. */
 export class Kept {
   readonly #blocks: Buffer[] = [];

@@ -167,7 +167,7 @@ interface Reading {
   readonly pieces: number;
   stop(): void;
 }
-function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
+export function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
   const r = Bun.file(fd).stream().getReader();
   let stopped: Promise<void> | null = null, pieces = 0;
   const read = async (): Promise<boolean> => {

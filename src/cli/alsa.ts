@@ -1,7 +1,7 @@
 // Records through ALSA's libasound.so.2, which every Linux desktop has, from the `default` capture device; PulseAudio and PipeWire provide it too. The device
-// is opened so that no call waits for audio, and a timer takes what there is: the program has one thread.
+// is opened so that no call waits for audio, and a timer takes what there is, so that a stop is heard meanwhile.
 import { dlopen, FFIType, ptr, read, type Pointer } from "bun:ffi";
-import { CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Recorder } from "./recorder.ts";
+import { CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Device } from "./recorder.ts";
 
 const CAPTURE = 1, NONBLOCK = 1, FORMAT_S16_LE = 2, ACCESS_RW_INTERLEAVED = 3, LATENCY_US = 500_000, EAGAIN = -11;
 const DEVICE = Buffer.from("default\0"), FRAME = 2 * CHANNELS, FRAMES = RATE / 10;
@@ -26,7 +26,7 @@ const load = () => {
 };
 let library: ReturnType<typeof load> | null = null;
 
-export class AlsaRecorder implements Recorder {
+export class AlsaRecorder implements Device {
   readonly #kept = new Kept();
   readonly #block = Buffer.allocUnsafeSlow(FRAMES * FRAME);
   #device: Pointer | null = null;

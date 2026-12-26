@@ -1,16 +1,17 @@
 // Dictation: whisper-cli's live passes, the prompt's and the browser's recordings, the key, and the recorder on Linux. No microphone and no model: a recorder
 // that hands on what a test feeds it, and canned text.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowserDictation, IDLE_MS, MAX_BYTES } from "../../src/cli/browserdictation.ts";
 import { openViewer } from "../../src/cli/browsercontrol.ts";
 import { args, Dictation, dictation as forTui, forThisSystem, missing, previewRoom, previewRows, silent, transcript, whisperOf,
   type Host } from "../../src/cli/dictation.ts";
 import { allowed, choose, dictationKey, taken, WIDGET } from "../../src/cli/dictationkey.ts";
+import { Microphone } from "../../src/cli/microphone.ts";
 import { ctrl } from "../../src/cli/keys.ts";
 import { cut, LiveTranscriber, speech as heard, TUNING, type Update, type Whisper } from "../../src/cli/livetranscriber.ts";
-import { BYTES_PER_SECOND, DictationError, RATE, seconds, wav, type Recorder } from "../../src/cli/recorder.ts";
+import { BYTES_PER_SECOND, DictationError, RATE, RECORD, seconds, wav, type Recorder } from "../../src/cli/recorder.ts";
 import { write, type Fields } from "../../src/events/json.ts";
 import { Refused } from "../../src/web/control.ts";
 import { WHISPER_BASE_EN } from "../../src/net/modelstore.ts";
@@ -173,7 +174,9 @@ class Fed implements Recorder {
   ended = false;
   feed(pcm: Buffer): void { this.parts.push(pcm); if (this.streams) this.block(pcm); }
   listen(block: (pcm: Buffer) => void): void { this.block = block; }
-  start(): void { if (this.fails) throw this.fails; this.started = true; }
+  /** Until when the start waits, as that of a sound server that is stuck. */
+  slow: Promise<void> | null = null;
+  start(): void | Promise<void> { if (this.fails) throw this.fails; this.started = true; return this.slow ?? undefined; }
   stop(): Buffer { return Buffer.concat(this.parts); }
   cancel(): void { this.cancelled = true; }
 }
@@ -218,6 +221,7 @@ describe("DictationTest", () => {
     d.toggle();
     expect(d.state).toBe("recording");
     expect(t.recorder.started).toBe(true);
+    await settle();
     t.now += 4000;
     expect(d.render(0, true, 80)).toBe("● recording · 4s · Ctrl+G stops · Esc cancels");
     expect(d.render(4, true, 80), "the dot blinks").toBe("  recording · 4s · Ctrl+G stops · Esc cancels");
@@ -257,13 +261,31 @@ describe("DictationTest", () => {
     expect(t.recorder.started).toBe(false);
     expect(missing(true, true)).toBeNull();
   });
-  test("noMicrophoneIsSaid", () => {
+  test("noMicrophoneIsSaid", async () => {
     const t = new Trial();
     t.recorder.fails = DEVICE;
     t.d.toggle();
+    await until("the end of it", () => !t.d.active);
     expect(t.d.state).toBe("idle");
     expect(t.notices.at(-1)).toStartWith("▸ dictation: no microphone");
     expect(t.events).toEqual(['dictation.failed {"reason":"no-device"}']);
+  });
+  test("a microphone that takes long to open is said after a second, and Esc or the key gives it up", async () => {
+    for (const [end, says] of [[(t: Trial) => { t.d.cancel(); }, "▸ dictation cancelled"],
+      [(t: Trial) => { t.d.toggle(); }, "▸ dictation: nothing recorded"]] as const) {
+      const t = new Trial(), open = Promise.withResolvers<void>();
+      t.recorder.slow = open.promise;
+      t.d.toggle();
+      expect(t.d.render(0, true, 80)).toStartWith("● recording · 0s");
+      t.now += 3000;
+      expect(t.d.render(0, true, 80)).toBe("⠋ opening the microphone · 3s · Esc cancels");
+      end(t);
+      open.resolve();
+      await until("the end of it", () => !t.d.active);
+      await settle();
+      expect(t.notices).toEqual([says]);
+      expect(t.events.length, "no start is told, and one end").toBe(1);
+    }
   });
   test("silenceAndShortRecordingsAreSaid", async () => {
     for (const [pcm, says] of [[quiet(1), "Privacy & Security → Microphone"], [speech(0.1), "nothing recorded"]] as const) {
@@ -299,7 +321,8 @@ describe("DictationTest", () => {
     expect(d.render(0, true, 20)).toMatch(/^.{18}…$/);
     d.cancel();
   });
-  test("anotherRecorderCanSayItIsntAvailable", () => { expect(() => forThisSystem("plan9").start()).toThrow("dictation records on macOS and Linux only"); });
+  test("anotherRecorderCanSayItIsntAvailable",
+    () => { expect(() => { void forThisSystem("plan9").start(); }).toThrow("dictation records on macOS and Linux only"); });
   test("a recording ends by itself at five minutes, or when the device goes", async () => {
     for (const over of [(t: Trial) => { t.now += 300_000; }, (t: Trial) => { t.recorder.ended = true; }]) {
       const t = new Trial();
@@ -650,19 +673,19 @@ describe("whisper-cli", () => {
   }, 60_000);
 });
 
+const ALSA = "/usr/share/alsa/alsa.conf", hasAlsa = !MAC &&
+  Bun.spawnSync(["sh", "-c", `test -e ${ALSA} && ls /usr/lib/*/libasound.so.2 /usr/lib/libasound.so.2 /usr/lib64/libasound.so.2`],
+    { stderr: "ignore" }).stdout.length > 0;
 describe("the recorders", () => {
   const RECORD = `const { forThisSystem } = await import(${JSON.stringify(join(import.meta.dir, "../../src/cli/dictation.ts"))});
     const r = forThisSystem(); let heard = 0; r.listen(b => { heard += b.length; });
-    try { r.start(); await Bun.sleep(Number(process.argv[1])); const longest = r.ended, pcm = r.stop(); console.log(JSON.stringify({ size: pcm.length, heard, ended: longest, start: pcm.toString("hex", 0, 32) })); }
+    try { await r.start(); await Bun.sleep(Number(process.argv[1])); const longest = r.ended, pcm = await r.stop(); console.log(JSON.stringify({ size: pcm.length, heard, ended: longest, start: pcm.toString("hex", 0, 32) })); }
     catch (e) { console.log(JSON.stringify({ reason: e.reason, message: e.message })); }`;
   const record = (config: string | null, ms = 400): { out: Fields; err: string } => {
     const { PATH = "" } = process.env, env = { PATH, ...config !== null && { ALSA_CONFIG_PATH: config } },
       r = Bun.spawnSync([process.execPath, "-e", RECORD, String(ms)], { env });
     return { out: JSON.parse(r.stdout.toString()) as Fields, err: r.stderr.toString() };
   };
-  const ALSA = "/usr/share/alsa/alsa.conf", hasAlsa = !MAC &&
-    Bun.spawnSync(["sh", "-c", `test -e ${ALSA} && ls /usr/lib/*/libasound.so.2 /usr/lib/libasound.so.2 /usr/lib64/libasound.so.2`],
-      { stderr: "ignore" }).stdout.length > 0;
   /** ALSA's own stand-in for a device: a file is what the microphone hears. */
   test.skipIf(!hasAlsa)("ALSA's default device is read as it is, up to five minutes", () => {
     const tmp = temp(), heard = tone(20, 9000), raw = join(tmp, "heard.raw");
@@ -688,6 +711,95 @@ describe("the recorders", () => {
     if (out["reason"] === undefined) { expect(out["size"]).toBe(out["heard"]); expect(out["size"] as number % 2).toBe(0);
     } else expect(out).toMatchObject({ reason: "no-device" });
   });
+});
+
+/** The recorder's own process, with a stand-in for it: what it writes, or that it hangs. */
+describe("the microphone's process", () => {
+  const BUILT = join(import.meta.dir, "../../bin/here/jharness");
+  const stand = (code: string): string[] =>
+    [process.execPath, "-e", `const piece = (k, b) => { const h = Buffer.alloc(5); h[0] = k; h.writeUInt32LE(b.length, 1);
+    process.stdout.write(Buffer.concat([h, b])); }; ${code}`];
+  const HANG = "setInterval(() => {}, 1000);", gone = (pid: number): boolean => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  test("one that is stuck holds up nothing, and is ended at the limit or when it is given up", async () => {
+    let longest = 0, last = performance.now();
+    const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 5);
+    const at = join(temp(), "pid"), argv = stand(`require("node:fs").writeFileSync(${JSON.stringify(at)}, String(process.pid)); ${HANG}`),
+      pid = (): number => Number(readFileSync(at, "utf8"));
+    await expect(new Microphone(argv, 1000).start()).rejects.toMatchObject({ reason: "no-device", message: "the microphone didn't open within 1 seconds" });
+    await until("its end", () => gone(pid()));
+    rmSync(at);
+    const m = new Microphone(argv), opened = m.start().then(() => null, (e: Error) => e);
+    await until("its start", () => existsSync(at) && pid() > 0);
+    m.cancel();
+    expect(await opened).toBeInstanceOf(DictationError);
+    await until("its end", () => gone(pid()));
+    clearInterval(tick);
+    expect(longest).toBeLessThan(60);
+  });
+  test("pieces are put together, and a stop gives what came, also from one that doesn't end", async () => {
+    const m = new Microphone(stand(`const b = Buffer.from([1, 0, 0, 0, 0]); process.stdout.write(b.subarray(0, 3));
+      setTimeout(() => { process.stdout.write(b.subarray(3)); piece(2, Buffer.from("abcd")); piece(2, Buffer.from("ef")); }, 50); process.on("SIGTERM", () => {}); ${HANG}`));
+    const heard: string[] = [];
+    m.listen(b => heard.push(b.toString()));
+    await m.start();
+    await until("the audio", () => heard.length === 2);
+    expect(m.ended).toBe(false);
+    expect((await m.stop()).toString()).toBe("abcdef");
+  });
+  test("its reason is told, and one that dies is a device that went", async () => {
+    await expect(new Microphone(stand('piece(3, Buffer.from(JSON.stringify({ reason: "no-device", message: "no microphone: x" })));')).start())
+      .rejects.toMatchObject({ reason: "no-device", message: "no microphone: x" });
+    await expect(new Microphone(stand("")).start()).rejects.toMatchObject({ reason: "no-device", message: "recording failed: the recorder ended" });
+    await expect(new Microphone(["/nonexistent/x"]).start()).rejects.toMatchObject({ reason: "no-device" });
+    const m = new Microphone(stand("piece(1, Buffer.alloc(0));"));
+    await m.start();
+    await until("its end", () => m.ended);
+    await expect(async () => m.stop()).toThrow("the microphone stopped");
+    const huge = new Microphone(stand(`piece(1, Buffer.alloc(0)); const h = Buffer.from([2, 255, 255, 255, 255]); process.stdout.write(h); ${HANG}`));
+    await huge.start();
+    await until("its end", () => huge.ended);
+  });
+  test("it gets no key of the environment", async () => {
+    process.env["SECRET_API_KEY"] = "made-up";
+    process.env["PULSE_SERVER"] = "unix:/made-up";
+    try {
+      const m = new Microphone(stand('piece(1, Buffer.alloc(0)); piece(2, Buffer.from(Object.keys(process.env).sort().join()));'));
+      await m.start();
+      expect((await m.stop()).toString().split(",")).toEqual(expect.arrayContaining(["HOME", "PATH", "PULSE_SERVER"]));
+      expect((await m.stop()).toString()).not.toContain("KEY");
+    } finally { delete process.env["SECRET_API_KEY"]; delete process.env["PULSE_SERVER"]; }
+  });
+  test.skipIf(!hasAlsa || !existsSync(BUILT))("the built program is its own recorder", async () => {
+    const tmp = temp(), raw = join(tmp, "heard.raw"), config = file(join(tmp, "asound.conf"),
+      `<${ALSA}>\npcm.!default { type file slave.pcm "null" file "/dev/null" infile "${raw}" format "raw" }\n`), heard = tone(20, 9000);
+    writeFileSync(raw, heard);
+    process.env["ALSA_CONFIG_PATH"] = config;
+    try {
+      const m = new Microphone([BUILT, RECORD]);
+      let n = 0;
+      m.listen(b => { n += b.length; });
+      await m.start();
+      await until("some audio", () => n > 6400);
+      const all = await m.stop();
+      expect(all.subarray(0, 6400).equals(heard.subarray(0, 6400))).toBe(true);
+      expect(all.length).toBe(n);
+    } finally { delete process.env["ALSA_CONFIG_PATH"]; }
+  });
+  test.skipIf(!hasAlsa)("an ALSA device that never opens is given up, and ends when JHarness is killed", async () => {
+    const tmp = temp(), fifo = join(tmp, "fifo");
+    Bun.spawnSync(["mkfifo", fifo]);
+    const config = file(join(tmp, "asound.conf"), `<${ALSA}>\npcm.!default { type file slave.pcm "null" file "/dev/null" infile "${fifo}" format "raw" }\n`);
+    const code = `const { Microphone } = await import(${JSON.stringify(join(import.meta.dir, "../../src/cli/microphone.ts"))});
+      let last = performance.now(), longest = 0; setInterval(() => { const n = performance.now(); longest = Math.max(longest, n - last); last = n; }, 5);
+      const m = new Microphone(undefined, 1500);
+      await m.start().catch(e => console.log(e.message)); console.log(longest < 100); void new Microphone().start(); setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);`;
+    const p = Bun.spawn([process.execPath, "-e", code], { env: { PATH: process.env["PATH"]!, ALSA_CONFIG_PATH: config }, stderr: "ignore" });
+    expect(await new Response(p.stdout).text()).toBe("the microphone didn't open within 1.5 seconds\ntrue\n");
+    // The kernel ends the one that is stuck; its environment names this test's own file.
+    const left = (): boolean => readdirSync("/proc").some(n => { try { return /^\d+$/.test(n) && readFileSync(`/proc/${n}/environ`, "utf8").includes(config);
+      } catch { return false; } });
+    await until("its end", () => !left(), 20_000);
+  }, 40_000);
 });
 
 /** The page's dictation through a real session and server, whisper-cli replaced. */

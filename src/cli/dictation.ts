@@ -14,9 +14,8 @@ import { inSlices } from "../events/slices.ts";
 import { folderOf, ModelStore, WHISPER_BASE_EN } from "../net/modelstore.ts";
 import { Cancel } from "../process/cancel.ts";
 import { resolve, type Executable } from "../process/executables.ts";
-import { AlsaRecorder } from "./alsa.ts";
 import { join, LiveTranscriber, spaced, type Update, type Whisper } from "./livetranscriber.ts";
-import { MacRecorder } from "./macrecorder.ts";
+import { Microphone } from "./microphone.ts";
 import { DictationError, MAX_SECONDS, samples, seconds, wav, type Recorder } from "./recorder.ts";
 import type { Dictation as Seam } from "./seams.ts";
 import { elapsed } from "./statusstate.ts";
@@ -24,6 +23,8 @@ import { escape } from "./terminalsafe.ts";
 import type { Tui } from "./tui.ts";
 import { ASCII_FRAMES, FRAMES } from "./waitingline.ts";
 
+/** From when on it is said that the microphone isn't open yet. */
+const SLOW_MS = 1000;
 const WHISPER = "whisper-cli", MODEL = WHISPER_BASE_EN, TRANSCRIBE_MS = 180_000;
 /** The most that is read of a transcript: five minutes of speech are a few thousand characters. */
 const MOST_TEXT = 256 * 1024;
@@ -89,8 +90,7 @@ export const silent = (pcm: Buffer): boolean => samples(pcm).every(s => Math.abs
 export const audioSeconds = (s: number): Num => new Num(double(Math.round(s * 10) / 10), false);
 
 export function forThisSystem(system: string = process.platform): Recorder {
-  if (system === "darwin") return new MacRecorder();
-  if (system === "linux") return new AlsaRecorder();
+  if (system === "darwin" || system === "linux") return new Microphone();
   return { ended: true, listen() {}, cancel() {}, stop: () => Buffer.alloc(0),
     start() { throw new DictationError("no-recorder", "dictation records on macOS and Linux only"); } };
 }
@@ -98,7 +98,7 @@ export function forThisSystem(system: string = process.platform): Recorder {
 // ---- The dictation
 
 /** One recording: the live transcriber, and how much of the audio it got as it came. */
-interface Take { readonly recorder: Recorder; readonly live: LiveTranscriber; fed: number }
+interface Take { readonly recorder: Recorder; readonly live: LiveTranscriber; fed: number; open: boolean }
 export interface DictationOptions {
   readonly recorder?: () => Recorder;
   /** In milliseconds, for the times shown. */
@@ -128,7 +128,7 @@ export class Dictation implements Seam {
   get preview(): Update | null { const p = this.#preview; return p !== null && this.active && join(p.final, p.draft) !== "" ? p : null; }
 
   toggle(): void {
-    if (this.state === "idle") this.#start();
+    if (this.state === "idle") void this.#start();
     else if (this.state === "recording") void this.#transcribe();
   }
   cancel(): boolean {
@@ -153,22 +153,27 @@ export class Dictation implements Seam {
   }
   #fail(e: DictationError): void { this.#failed(e.reason, "▸ dictation: " + e.message); }
 
-  #start(): void {
+  async #start(): Promise<void> {
     // Asked first, so that nothing is recorded that can't be turned into text.
     const no = this.host.missing();
     if (no !== null) { this.#fail(no); return; }
-    const recorder = this.#recorder(), take: Take = { recorder, fed: 0, live: this.#live(this.host.whisper, u => this.#updated(take, u)) };
+    const recorder = this.#recorder(), take: Take = { recorder, fed: 0, open: false, live: this.#live(this.host.whisper, u => this.#updated(take, u)) };
     recorder.listen(b => { if (take.live.append(b)) take.fed += b.length; });
     this.#take = take;
     this.state = "recording";
     this.#since = this.#now();
     this.host.redraw();
-    try { recorder.start(); }
+    try { await recorder.start(); }
     catch (e) {
+      // Esc was faster, and has said so.
+      if (this.#take !== take || this.state !== "recording") return;
       this.#end();
       this.#fail(e instanceof DictationError ? e : new DictationError("no-device", "recording failed: " + e));
       return;
     }
+    if (this.#take !== take || this.state !== "recording") return;
+    take.open = true;
+    this.#since = this.#now();
     this.host.publish("dictation.started", {});
     // It stops by itself at the limit, or when the device goes.
     const watch = setInterval(() => { if (recorder.ended || this.#now() - this.#since >= MAX_SECONDS * 1000) void this.#transcribe(); }, 200);
@@ -192,8 +197,9 @@ export class Dictation implements Seam {
     let length: number, text: string;
     try {
       let pcm: Buffer;
-      try { pcm = recorder.stop(); }
+      try { pcm = await recorder.stop(); }
       catch (e) { throw e instanceof DictationError ? e : new DictationError("device-lost", "recording failed: " + e); }
+      if (this.#take !== take) return;
       length = seconds(pcm.length);
       if (length < 0.3) throw new DictationError("too-short", "nothing recorded");
       if (silent(pcm)) throw new DictationError("silence",
@@ -226,7 +232,9 @@ export class Dictation implements Seam {
     const sep = unicode ? " · " : " - ", time = elapsed(Math.max(0, Math.trunc((this.#now() - this.#since) / 1000))), frames = unicode ? FRAMES : ASCII_FRAMES,
       max = Math.max(1, width - 1);
     // The dot blinks: four frames on, four off.
-    const line = this.state === "recording" ? `${frame % 8 < 4 ? unicode ? "●" : "*" : " "} recording${sep}${time}${sep}${this.#key} stops${sep}Esc cancels`
+    const opening = this.state === "recording" && this.#take?.open === false && this.#now() - this.#since >= SLOW_MS;
+    const line = opening ? `${frames[frame % frames.length]} opening the microphone${sep}${time}${sep}Esc cancels` : this.state === "recording"
+      ? `${frame % 8 < 4 ? unicode ? "●" : "*" : " "} recording${sep}${time}${sep}${this.#key} stops${sep}Esc cancels`
       : `${frames[frame % frames.length]} transcribing${sep}${time}${sep}Esc cancels`;
     return line.length <= max ? line : line.slice(0, max - 1) + (unicode ? "…" : ".");
   }
