@@ -555,3 +555,26 @@ describe("the prompt stays live", () => {
     await holds(u, { replies: [js("try { api.writeFile('big.txt', 'a line of text\\n'.repeat(50000)) } catch (e) { 'no' }"), "Not written."] });
   }, 30_000);
 });
+
+describe("a terminal that lies", () => {
+  const session: Setup = { settings: '{"permissions":{"mode":"ask"}}', replies: ["Some **text**\n\n" + js("api.writeFile('a.txt', 'new\\n')"), "Done."] };
+  test("about its size, however small or large, still gets its question asked and answered", async () => {
+    for (const [columns, rows] of [[0, 0], [1, 1], [2, 3], [5, 2], [20, 4], [3000, 3000], [-1, -5]] as const) {
+      const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", () => existsSync(join(u.opened.root, "a.txt")), settled, "/help\r", settled, "/exit\r"], { columns, rows });
+      await u.run(session);
+      expect(readFileSync(join(u.opened.root, "a.txt"), "utf8"), `${columns} by ${rows}`).toBe("new\n");
+    }
+  }, 60_000);
+  test("and changes it all the time", async () => {
+    let n = 0;
+    const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", u.shows("Done."), settled, "/exit\r"]);
+    const shake = setInterval(() => { n++; u.term.resize(n * 37 % 150 + 1, n * 13 % 50 + 1); }, 3);
+    try { await u.run(session); } finally { clearInterval(shake); }
+    expect(readFileSync(join(u.opened.root, "a.txt"), "utf8")).toBe("new\n");
+  }, 30_000);
+  test("about where its cursor is, or answers what wasn't asked, types nothing", async () => {
+    const u = live((u, settled) => [() => u.term.text.includes("\x1b[6n"), "\x1b[999;999R\x1b[?62;1;4c\x1b[5;1R\x1b[?2027;2$y", settled, "hello\r", u.shows("Hi."), settled, "/exit\r"]);
+    await u.run({ replies: ["Hi."] });
+    expect(prompts(u.opened)).toEqual(["hello"]);
+  });
+});

@@ -163,7 +163,7 @@ export class Commands {
         if (arg === "") for (const l of s.lsp.describe()) this.#one(l);
         else if (arg !== "on" && arg !== "off") tui.say("Usage: /lsp [on|off]");
         else {
-          s.lsp.turn(arg === "on", "user");
+          await s.lsp.turn(arg === "on", "user");
           tui.say(arg === "on" ? "Language servers are on; each starts when the agent edits a file it checks."
             : "Language servers are off for this session; /lsp on turns them on again.");
         }

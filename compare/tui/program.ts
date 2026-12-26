@@ -195,9 +195,9 @@ export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefin
   // Durations in the lines of events have more or fewer digits, which moves the ends of the rows.
   const flat = (r: Rest): string => r.lines.replace(/\n/g, "").replace(/\d+/g, "N").replace(/⟨[^⟩]*⟩|─+|\s+/g, "");
   if (a.plain.includes("· [main]") && flat(a).slice(-600) === flat(b).slice(-600)) return true;
-  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false, text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("\n");
+  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false, text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("").replace(/\s+/g, "");
   if (!resized && !waited) return false;
-  // The taller one's first rows may have gone off the other's top.
+  // Text that was wrapped by the terminal there is wrapped anew, and by the original isn't. The taller one's first rows may have gone off the other's top.
   const [x, y] = [text(a), text(b)];
   return x.endsWith(y) || y.endsWith(x);
 }
