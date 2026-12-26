@@ -7,6 +7,7 @@ import type { EventBus } from "../events/bus.ts";
 import type { HostClock } from "../events/clock.ts";
 import type { ApiServices, Subagents } from "../host/apiservices.ts";
 import type { ModelProvider, OnDelta } from "../llm/modelprovider.ts";
+import type { FilePolicy } from "../security/filepolicy.ts";
 import type { Operation } from "../security/operation.ts";
 import type { Answer, PermissionEngine, Prompter, Reply } from "../security/permissions.ts";
 import type { AgentDefinition } from "./agentdefinition.ts";
@@ -24,6 +25,7 @@ import type { Held } from "./heldquestions.ts";
 /** The session as its subagents and plugins see it. */
 export interface SessionParts extends Places {
   readonly settings: Settings;
+  readonly files: FilePolicy;
   readonly secrets: Secrets;
   readonly bus: EventBus;
   /** The main agent's; a subagent's follows it. */

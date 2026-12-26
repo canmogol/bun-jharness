@@ -4,8 +4,10 @@
 import * as ProjectFolder from "../config/projectfolder.ts";
 import type { Source } from "../engine/wire.ts";
 import * as P from "../events/paths.ts";
+import type { DenyList } from "../security/denylist.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { folder, entries, look, open, shown, stamping, text, Watched, type Loaded, type Places, type Scope } from "./extensionfiles.ts";
+import { denies, WHY, type Definitions } from "./denieddefinitions.ts";
+import { folder, entries, look, open, shown, stamping, text, Watched, type Loaded, type Scope } from "./extensionfiles.ts";
 import { cut, sorted, WS } from "./javatext.ts";
 
 export const NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
@@ -46,11 +48,13 @@ export function parse(name: string, scope: Scope, content: string): SavedFunctio
 export class FunctionLibrary {
   readonly #files: Watched<SavedFunction>;
   readonly #home: string;
+  readonly #deny: DenyList;
   /** The workspace, when its functions may load. */
   readonly #project: string | null;
 
-  constructor({ home, workspace, trusted }: Places) {
+  constructor({ home, workspace, trusted, deny }: Definitions) {
     this.#home = home;
+    this.#deny = deny;
     this.#project = trusted && !ProjectFolder.isUsers(home, workspace, "functions") ? workspace : null;
     this.#files = new Watched(this.#stamp.bind(this), this.#load.bind(this));
   }
@@ -59,13 +63,13 @@ export class FunctionLibrary {
       (this.#project === null ? "" : "\n\n" + (yield* stamping("project", this.#project, "functions", false)));
   }
   *#load(): Generator<void, Loaded<SavedFunction>> {
-    const found = new Map<string, SavedFunction>(), errors = new Map<string, string>();
-    yield* read("user", this.#home, found, errors);
+    const found = new Map<string, SavedFunction>(), errors = new Map<string, string>(), denied = new Map<string, string>();
+    yield* read("user", this.#home, this.#deny, found, errors, denied);
     // Nothing in a folder behind a link loads.
-    if (this.#project !== null) yield* read("project", this.#project, found, errors);
+    if (this.#project !== null) yield* read("project", this.#project, this.#deny, found, errors, denied);
     const all = [...sorted(found)];
     for (const [, f] of all.slice(MAX_FUNCTIONS)) errors.set(path(f), `more than ${MAX_FUNCTIONS} functions; this one isn't loaded`);
-    return { found: new Map(all.slice(0, MAX_FUNCTIONS)), errors: sorted(errors) };
+    return { found: new Map(all.slice(0, MAX_FUNCTIONS)), errors: sorted(errors), denied: sorted(denied) };
   }
 
   /** The loaded functions by name, and why other files didn't load, by shown path; the folders are read again if a file changed. */
@@ -85,7 +89,8 @@ export class FunctionLibrary {
   async describe(): Promise<string[]> { return [...(await this.read()).found.values()].map(f => `  ${line(f)}  (${path(f)})`); }
 }
 
-function* read(scope: Scope, base: string, found: Map<string, SavedFunction>, errors: Map<string, string>): Generator<void, void> {
+function* read(scope: Scope, base: string, deny: DenyList, found: Map<string, SavedFunction>, errors: Map<string, string>,
+  denied: Map<string, string>): Generator<void, void> {
   const at = folder(base, "functions");
   try {
     using dir = open(scope, base, "functions");
@@ -93,6 +98,7 @@ function* read(scope: Scope, base: string, found: Map<string, SavedFunction>, er
     for (const file of yield* entries(scope, base, "functions", dir)) {
       yield;
       if (look(dir, file) === null) continue; // gone meanwhile
+      if (denies(deny, "functions", scope, file)) { denied.set(shown(scope, "functions") + file, WHY); continue; }
       const name = file.slice(0, -3);
       try {
         const t = text(dir, file, MAX_FILE_BYTES, { irregular: "isn't a regular file", large: "is larger than 16 KB" });

@@ -47,15 +47,37 @@ public final class Answers {
                     out.write("bad glob\n");
                     continue;
                 }
-                StringBuilder b = new StringBuilder("rg " + d.ripgrepGlobs() + " ");
+                StringBuilder b = new StringBuilder("rg " + d.ripgrepGlobs() + " " + d.ripgrepGlobsInMount() + " ");
+                String folder = q.get("folder").asText();
                 for (String p : strings(q.get("paths"))) {
                     b.append(d.denied(p) ? 1 : 0)
                             .append(only.denied(p) ? 1 : 0)
                             .append(d.deniedInWorkspace(p, x -> true) ? 1 : 0)
                             .append(d.deniedInWorkspace(p, x -> x.length() % 2 == 0) ? 1 : 0)
                             .append(only.deniedInWorkspace(p, x -> true) ? 1 : 0)
-                            .append(d.inBuildFolder(p, x -> true) ? 1 : 0);
+                            .append(d.inBuildFolder(p, x -> true) ? 1 : 0)
+                            .append(d.namesEntry(folder, p, true) ? 1 : 0)
+                            .append(d.namesEntry(folder, p, false) ? 1 : 0);
                     b.append(tried(() -> d.deniedEntry(Path.of(p)) ? "1" : "0")).append(' ');
+                }
+                out.write(b.append('\n').toString());
+            }
+            // Each glob by itself, as the JDK reads it where that has no line break and takes no minutes, else as Glob does.
+            for (JsonNode q : in.get("globs")) {
+                String glob = q.get("glob").asText();
+                Glob ours;
+                try {
+                    ours = Glob.of(glob, q.get("ignoreCase").asBoolean());
+                } catch (RuntimeException e) {
+                    out.write("bad glob\n");
+                    continue;
+                }
+                java.nio.file.PathMatcher jdk = q.get("jdk").asBoolean()
+                        ? java.nio.file.FileSystems.getDefault().getPathMatcher("glob:" + glob)
+                        : null;
+                StringBuilder b = new StringBuilder();
+                for (String p : strings(q.get("paths"))) {
+                    b.append(jdk != null ? jdk.matches(Path.of(p)) ? 1 : 0 : ours.matches(p) ? 1 : 0);
                 }
                 out.write(b.append('\n').toString());
             }

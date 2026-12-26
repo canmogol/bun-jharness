@@ -30,6 +30,7 @@ import { VERSION } from "../events/version.ts";
 import { ReplayProvider } from "../llm/replay.ts";
 import { userHome } from "../process/hostpaths.ts";
 import { changed as changedTools, describeProject, projectHashes } from "../process/tooldefinitions.ts";
+import { DenyList } from "../security/denylist.ts";
 import { TrustStore } from "../security/truststore.ts";
 import { openViewer } from "./browsercontrol.ts";
 import * as Crash from "./crashreport.ts";
@@ -280,7 +281,10 @@ class Main {
    * The user's, the project's and the command line's settings (D-043), and the custom agent, whose model profile counts unless --model names another (D-032).
    */
   async #settings(workspace: string, trusted: boolean): Promise<{ agent: AgentDefinition | null; layered: Layered }> {
-    const { o } = this, agent = o.agent === undefined ? null : await agentNamed(this.#home, workspace, trusted, o.agent),
+    const { o } = this,
+      // Its deny list doesn't depend on the command line's layer, which the agent's own model goes into.
+      agent = o.agent === undefined ? null : await agentNamed(this.#home, workspace, trusted, o.agent,
+        new DenyList(layers(this.#home, workspace, trusted, {}).settings.files.deny)),
       model = o.model ?? agent?.model ?? undefined;
     const layered = layers(this.#home, workspace, trusted, { ...model !== undefined && { model }, ...o.offline && { offline: true }, ...o.mode !== undefined &&
       { permissions: { mode: o.mode } } });

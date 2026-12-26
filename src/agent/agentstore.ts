@@ -8,8 +8,8 @@ import * as P from "../events/paths.ts";
 import { code } from "../events/safefs.ts";
 import { asText } from "../net/jsonfields.ts";
 import * as Agents from "./agentdefinition.ts";
-import { folder, forChange, foundIn, isFile, look, put, removeIfThere, request, scopeOf, shown, toShow, writable, type Places,
-  type Scope } from "./extensionfiles.ts";
+import { deniesFolder, refuse, type Definitions } from "./denieddefinitions.ts";
+import { defaultScope, folder, forChange, isFile, look, put, removeIfThere, request, scopeOf, shown, toShow, writable, type Scope } from "./extensionfiles.ts";
 
 const FIELDS = ["name", "description", "prompt", "helpers", "model", "tools", "maxSteps", "mode", "scope"];
 
@@ -34,14 +34,16 @@ export class AgentStore {
    * @param knownModel whether a model profile has the name
    * @param toolsOf the api methods an agent may call, by agent name; null for all
    */
-  constructor(private readonly at: Places, private readonly knownModel: (name: string) => boolean,
+  constructor(private readonly at: Definitions, private readonly knownModel: (name: string) => boolean,
     private readonly toolsOf: (agent: string) => ReadonlySet<string> | null,
     private readonly bus: EventBus, private readonly origin: () => Origin) {}
   #base(scope: Scope): string { return scope === "user" ? this.at.home : this.at.workspace; }
 
   /** api.customAgents(). */
   async list(): Promise<string> {
-    const { home, workspace, trusted } = this.at, all = await Agents.find(home, workspace, trusted), agents: Fields[] = [], errors: Fields[] = [];
+    const { home, workspace, trusted, deny } = this.at, agents: Fields[] = [], errors: Fields[] = [];
+    // Of those that the deny list names only the user's list tells.
+    const all = (await Agents.find(home, workspace, trusted, deny)).filter(f => !f.denied);
     const read = await Agents.readAll(all.filter(f => !f.ignored));
     for (const f of all) {
       const path = `${shown(f.source, "agents")}${f.name}/`, d = f.ignored ? null : read.shift()!;
@@ -63,15 +65,20 @@ export class AgentStore {
     if (!Agents.NAME.test(name)) throw new Error("\"name\" uses lower-case letters, digits and '-', at most 40 (it's the folder's name)");
     const names = [".jharness", "agents", name];
     const there = (base: string): boolean => isFile(P.resolve(folder(base, "agents"), name + "/agent.json"));
-    const scope = scopeOf(this.at, "agents", asText(q["scope"], remove ? foundIn(this.at, there) : "project")), path = `${shown(scope, "agents")}${name}/`;
+    // An agent always has an agent.json, so its name decides for a delete too.
+    const denied = (scope: Scope, written: readonly string[] = []): boolean =>
+      deniesFolder(this.at.deny, "agents", scope, this.#base(scope), name, Agents.FILES, new Set([...written, "agent.json"]));
+    const scope = scopeOf(this.at, "agents", asText(q["scope"], defaultScope(this.at, remove, denied("project"), there))),
+      path = `${shown(scope, "agents")}${name}/`, files = remove ? new Map<string, string>() : filesOf(q);
+    refuse(denied(scope, [...files.keys()]), "agent", name);
     using dir = forChange(this.#base(scope), names, false);
     const exists = dir !== null && (look(dir, "agent.json")?.isFile ?? false);
     if (remove) {
       if (!exists) throw new Error(`there is no ${"scope" in q ? scope + " " : ""}agent ${name}`);
-      const files = Agents.FILES.flatMap(f => { const t = toShow(dir!, f); return t === null ? [] : [[f, t] as const]; });
-      return { name, scope, files: new Map(), text: together(files), summary: `delete the agent ${name} (${path})`, path };
+      const texts = Agents.FILES.flatMap(f => { const t = toShow(dir!, f); return t === null ? [] : [[f, t] as const]; });
+      return { name, scope, files, text: together(texts), summary: `delete the agent ${name} (${path})`, path };
     }
-    const files = filesOf(q), def = this.#asLoaded(name, scope, files), mine = this.toolsOf(caller);
+    const def = this.#asLoaded(name, scope, files), mine = this.toolsOf(caller);
     if (def.model !== null && !this.knownModel(def.model)) throw new Error(`"model" ${def.model} isn't a model profile; api.models() lists them`);
     if (mine !== null) {
       if (def.tools === null) throw new Error(`you may use only some api methods, so the agent must list its "tools", within yours: ` +

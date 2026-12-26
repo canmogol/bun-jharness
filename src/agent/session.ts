@@ -382,7 +382,7 @@ export class Session implements SessionParts {
   }
   /** Spec 072: the custom agents the user can start, by name, each with its description. */
   async customAgents(): Promise<Map<string, string>> {
-    const all = (await Agents.find(this.home, this.workspace, this.trusted)).filter(f => !f.ignored), out = new Map<string, string>();
+    const all = (await Agents.find(this.home, this.workspace, this.trusted, this.files.denyList)).filter(Agents.loads), out = new Map<string, string>();
     // One that isn't valid can't start; /extensions agents says why.
     for (const d of await Agents.readAll(all)) if (!(d instanceof ConfigError) && !out.has(d.name)) out.set(d.name, d.description);
     return out;
@@ -408,12 +408,12 @@ export class Session implements SessionParts {
     if (this.#loadingCommands.getStore()) throw new Error("the commands are being loaded; a command's file can't ask for them");
     return this.#commandLoads.run(async () => {
       if (this.#closing) throw new Error("the session is closed");
-      const project = this.trusted && ProjectFolder.loads(this.home, this.workspace, "commands"), signal = Cancel.current();
-      const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
-        (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
+      const { home, workspace, trusted, files } = this, project = trusted && ProjectFolder.loads(home, workspace, "commands"), signal = Cancel.current();
+      const stamp = await inSlices(stamping("user", home, "commands", false)) +
+        (project ? "\n\n" + await inSlices(stamping("project", workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin,
-        signal));
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load({ home, workspace, trusted, deny: files.denyList }, this.#runScript,
+        this.bus, this.turns.origin, signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
       if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");
       this.#commands = { runner, stamp };

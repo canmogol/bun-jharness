@@ -240,7 +240,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   // Spec 166 (D-202): they check the files that the agents change, and start only in a trusted project.
   const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p) });
   opening.keep(() => lsp.close());
-  const functions = new FunctionLibrary(at), skills = new SkillLibrary(at, bus, origin),
+  const definitions = { ...at, deny: files.denyList }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
     folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
 
   const s = new Session({
@@ -332,10 +332,10 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   });
   s.mounts = new MountStore(at, files, bus, origin, note => plans.addNote(note));
   Object.assign(plans.stores, {
-    commands: new CommandStore(at, () => s.commands(), async () => s.forgetCommands(), bus, origin),
+    commands: new CommandStore(definitions, () => s.commands(), async () => s.forgetCommands(), bus, origin),
     // Spec 080: the session's custom agent for main, a subagent's own for a subagent.
-    agents: new AgentStore(at, m => settings.models.all.has(m), who => who === "main" ? agent?.tools ?? null : s.subagents?.tools(who) ?? null, bus, origin),
-    mounts: s.mounts, functions: new FunctionStore(at, functions, s.checkFunction, bus, origin), skills, skillStore: new SkillStore(at, bus, origin),
+    agents: new AgentStore(definitions, m => settings.models.all.has(m), who => who === "main" ? agent?.tools ?? null : s.subagents?.tools(who) ?? null, bus, origin),
+    mounts: s.mounts, functions: new FunctionStore(definitions, functions, s.checkFunction, bus, origin), skills, skillStore: new SkillStore(definitions, bus, origin),
   } satisfies PlanState["stores"]);
   return s;
 }

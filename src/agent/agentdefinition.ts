@@ -9,9 +9,11 @@ import { type Exact, Num, parseExact, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
+import type { DenyList } from "../security/denylist.ts";
 import * as UserFiles from "../security/userfiles.ts";
+import { denies, deniesFolder, NO_MORE, WHY } from "./denieddefinitions.ts";
 import { entries, ENTRY, look, open, shown, text, under, type Scope } from "./extensionfiles.ts";
-import { due, sorted } from "./javatext.ts";
+import { due } from "./javatext.ts";
 
 export interface AgentDefinition {
   readonly name: string;
@@ -48,24 +50,29 @@ export const FILES = ["agent.json", "prompt.md", "helpers.js"] as const;
 /** The largest prompt.md or helpers.js, and the largest agent.json. */
 export const MAX_FILE_BYTES = 32 * 1024, MAX_JSON_BYTES = 256 * 1024;
 
-/** An agent folder found on disk; `ignored` when it is in a project that isn't trusted. */
-export interface Found { readonly name: string; readonly source: Scope; readonly dir: string; readonly ignored: boolean }
+/** An agent folder found on disk; `ignored` when it is in a project that isn't trusted, `denied` when the deny list names it. Neither is one to start. */
+export interface Found { readonly name: string; readonly source: Scope; readonly dir: string; readonly ignored: boolean; readonly denied: boolean }
+export const loads = (f: Found): boolean => !f.ignored && !f.denied;
 
 /**
  * The agents in ~/.jharness/agents and the project's .jharness/agents, by name. A project agent replaces a user agent of the same name, unless it or a file of
  * it is a link, as it doesn't load then (D-263). Project agents of an untrusted project are listed as ignored: their prompt and helpers come from the
- * repository, and their model could send the code to another server (D-011).
+ * repository, and their model could send the code to another server (D-011). One of the project's that `deny` names stands beside the user's own.
  */
-export const find = (home: string, workspace: string, trusted: boolean): Promise<Found[]> => inSlices(finding(home, workspace, trusted));
-function* finding(home: string, workspace: string, trusted: boolean): Generator<void, Found[]> {
-  const found = new Map<string, Found>();
-  for (const f of yield* folders("user", home, false)) found.set(f.name, f);
+export const find = (home: string, workspace: string, trusted: boolean, deny: DenyList = NO_MORE): Promise<Found[]> =>
+  inSlices(finding(home, workspace, trusted, deny));
+function* finding(home: string, workspace: string, trusted: boolean, deny: DenyList): Generator<void, Found[]> {
+  const found = new Map<string, Found>(), hidden: Found[] = [];
+  for (const f of yield* folders("user", home, false, deny)) found.set(f.name, f);
   if (ProjectFolder.loads(home, workspace, "agents"))
-    for (const f of yield* folders("project", workspace, !trusted)) if (!found.has(f.name) || !f.ignored && !linked(f.dir)) found.set(f.name, f);
-  return [...sorted(found).values()];
+    for (const f of yield* folders("project", workspace, !trusted, deny)) {
+      if (!found.has(f.name) || loads(f) && !linked(f.dir)) found.set(f.name, f);
+      else if (f.denied && !f.ignored) hidden.push(f);
+    }
+  return [...found.values(), ...hidden].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
 const linked = (dir: string): boolean => F.isLink(dir) || FILES.some(f => F.isLink(P.resolve(dir, f)));
-function* folders(source: Scope, base: string, ignored: boolean): Generator<void, Found[]> {
+function* folders(source: Scope, base: string, ignored: boolean, deny: DenyList): Generator<void, Found[]> {
   const root = P.resolve(base, ".jharness/agents"), out: Found[] = [];
   let all: string[];
   try {
@@ -75,7 +82,7 @@ function* folders(source: Scope, base: string, ignored: boolean): Generator<void
   for (const [i, name] of all.entries()) {
     if (due(i * 8)) yield;
     const dir = P.resolve(root, name);
-    if (F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0]))) out.push({ name, source, dir, ignored });
+    if (F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0]))) out.push({ name, source, dir, ignored, denied: deniesFolder(deny, "agents", source, base, name, FILES) });
   }
   return out;
 }
@@ -93,19 +100,27 @@ export const notListed = (home: string, workspace: string, trusted: boolean): Pr
   return out;
 })());
 
-/** The agent of this name, read and checked; an unknown, ignored or invalid one is a ConfigError, which stops the start. */
-export async function resolve(home: string, workspace: string, trusted: boolean, name: string): Promise<AgentDefinition> {
-  const all = await find(home, workspace, trusted), f = all.find(f => f.name === name);
+/**
+ * The agent of this name, read and checked; an unknown, ignored or invalid one is a ConfigError, which stops the start.
+ *
+ * @param user whether the user asked, who is told why one that `deny` names doesn't load. The model learns only what the name itself tells: an agent hidden for
+ *   one of its files is unknown to it
+ */
+export async function resolve(home: string, workspace: string, trusted: boolean, name: string, deny: DenyList = NO_MORE,
+  user = true): Promise<AgentDefinition> {
+  const all = await find(home, workspace, trusted, deny), f = all.find(f => f.name === name && !f.denied);
   if (f?.ignored) fail(`agent "${name}" is in .jharness/agents of a project you haven't trusted; trust the project to use it`);
   if (f) return read(f);
-  const known = all.filter(f => !f.ignored).map(f => f.name),
+  if (NAME.test(name) && (denies(deny, "agents", "project", name) || denies(deny, "agents", "project", name + "/agent.json"))
+    || user && all.some(f => f.name === name && f.denied)) fail(`agent "${name}" ${WHY}`);
+  const known = all.filter(loads).map(f => f.name),
     cant = [...await notListed(home, workspace, trusted)].map(([folder, why]) => `; ${folder} ${why}`);
   return fail(`unknown agent "${name}"${known.length === 0 ? " (no agents in ~/.jharness/agents or .jharness/agents)" : ` (agents: ${known.join(", ")})`}` +
     cant.join(""));
 }
 
 /** Reads and checks one agent folder. */
-export function read({ name, source, dir }: Found): AgentDefinition {
+export function read({ name, source, dir }: Omit<Found, "ignored" | "denied">): AgentDefinition {
   const at = `${shown(source, "agents")}${name}/`, where = at + FILES[0], json = P.resolve(dir, FILES[0]);
   /** What a file's reader throws, with the file's name in front. */
   const of = <T>(file: string, body: () => T): T => {
@@ -131,7 +146,7 @@ export function read({ name, source, dir }: Found): AgentDefinition {
   return define({ name, source, dir }, main, () => optional(FILES[1]), () => optional(FILES[2]));
 }
 /** An agent of these texts, checked; a ConfigError says what is wrong. The other files are asked for only when agent.json is right. */
-export function define(f: Omit<Found, "ignored">, json: string, prompt: () => string | null, helpers: () => string | null): AgentDefinition {
+export function define(f: Omit<Found, "ignored" | "denied">, json: string, prompt: () => string | null, helpers: () => string | null): AgentDefinition {
   const where = `${shown(f.source, "agents")}${f.name}/agent.json`;
   let root: Exact;
   try { root = parseExact(json); }

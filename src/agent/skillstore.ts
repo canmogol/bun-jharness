@@ -5,7 +5,8 @@ import { utf8, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { asText } from "../net/jsonfields.ts";
 import { detail, together } from "./agentstore.ts";
-import { forChange, look, notOther, put, removeIfThere, request, scopeOf, writable, type Places, type Scope } from "./extensionfiles.ts";
+import { deniesFolder, refuse, type Definitions } from "./denieddefinitions.ts";
+import { defaultScope, folder, forChange, isFile, look, notOther, put, removeIfThere, request, scopeOf, writable, type Scope } from "./extensionfiles.ts";
 import * as Skills from "./skilllibrary.ts";
 
 export { detail };
@@ -22,16 +23,20 @@ export interface Change {
 }
 
 export class SkillStore {
-  constructor(private readonly at: Places, private readonly bus: EventBus, private readonly origin: () => Origin) {}
-  #folder(scope: Scope, name: string, create: boolean) { return forChange(scope === "user" ? this.at.home : this.at.workspace, [".jharness", "skills", name],
-    create); }
+  constructor(private readonly at: Definitions, private readonly bus: EventBus, private readonly origin: () => Origin) {}
+  #base(scope: Scope): string { return scope === "user" ? this.at.home : this.at.workspace; }
+  #folder(scope: Scope, name: string, create: boolean) { return forChange(this.#base(scope), [".jharness", "skills", name], create); }
+  #denied(scope: Scope, name: string, written: Pick<ReadonlySet<string>, "has">): boolean {
+    return deniesFolder(this.at.deny, "skills", scope, this.#base(scope), name, Skills.FILES, written);
+  }
 
   /** Checks a save request; throws for a bad one. */
   async check(json: string | null): Promise<Change> {
     const q = await request(json, '{name: "release-notes", description: "…", body: "…"}', ["name", "description", "body", "helpers", "scope"], true),
       name = asText(q["name"]);
     if (!Skills.NAME.test(name)) throw new Error("\"name\" uses lower-case letters, digits and '-', at most 40 (it's the folder's name)");
-    const scope = scopeOf(this.at, "skills", asText(q["scope"], "project"));
+    const scope = scopeOf(this.at, "skills", asText(q["scope"], defaultScope(this.at, false, this.#denied("project", name, new Set(["SKILL.md"])),
+      base => isFile(P.resolve(folder(base, "skills"), name + "/SKILL.md")))));
     const given = (k: string): string => {
       const v = q[k] ?? "";
       if (typeof v !== "string") throw new Error(`"${k}" must be a string`);
@@ -51,6 +56,7 @@ export class SkillStore {
       if (utf8(helpers).length > Skills.MAX_HELPERS_BYTES) throw new Error(`"helpers" is larger than ${Skills.MAX_HELPERS_BYTES / 1024} KB`);
       files.set("helpers.js", helpers.endsWith("\n") ? helpers : helpers + "\n");
     }
+    refuse(this.#denied(scope, name, files), "skill", name);
     using dir = this.#folder(scope, name, false);
     const exists = dir !== null && (look(dir, "SKILL.md")?.isFile ?? false), removes = exists && !files.has("helpers.js") && look(dir, "helpers.js") !== null,
       path = Skills.path({ scope, name });
@@ -63,7 +69,7 @@ export class SkillStore {
     using dir = this.#folder(scope, name, true)!;
     const change = look(dir, "SKILL.md") ? "replaced" : "saved";
     notOther(dir, "SKILL.md");
-    for (const f of ["SKILL.md", "helpers.js"]) {
+    for (const f of Skills.FILES) {
       const t = files.get(f);
       if (t !== undefined) put(dir, f, t);
       else if (look(dir, f)?.isLink) throw new Error(f + " is a link; JHarness doesn't change it");

@@ -10,6 +10,7 @@ import dev.jharness.events.Json;
 import dev.jharness.events.Origin;
 import dev.jharness.llm.ChatMessage;
 import dev.jharness.sandbox.RunResult;
+import dev.jharness.security.DenyList;
 import dev.jharness.security.FilePolicy;
 import dev.jharness.security.PermissionGate;
 import dev.jharness.security.Workspace;
@@ -267,22 +268,30 @@ public final class Answers {
         String full = arg == null ? null : arg.replace("BASE", base.toString());
         boolean delete = s.path("remove").asBoolean();
         List<String> deny = texts(s.path("deny"));
+        DenyList list = new DenyList(deny);
         return switch (s.get("do").asText()) {
             case "agents" -> {
-                StringBuilder b = new StringBuilder(agents(home, ws, trusted, bus).list());
+                StringBuilder b = new StringBuilder(agents(home, ws, trusted, list, bus).list());
                 AgentDefinition.describe(home, ws, trusted, "a").forEach(l -> b.append('\n').append(l));
                 for (String n : List.of("a", "b", "none")) {
                     b.append('\n').append(tried(() -> SystemPrompt.agent(AgentDefinition.resolve(home, ws, trusted, n))));
                 }
+                AgentDefinition.find(home, ws, trusted, list)
+                        .forEach(f -> b.append('\n').append(f.name() + " " + f.source() + " " + f.ignored() + " " + f.denied()));
+                for (String n : List.of("a", "b", "none")) {
+                    for (boolean user : new boolean[] {true, false}) {
+                        b.append('\n').append(tried(() -> AgentDefinition.resolve(home, ws, trusted, n, list, user).source()));
+                    }
+                }
                 yield b.toString();
             }
             case "agent" -> {
-                var st = agents(home, ws, trusted, bus);
+                var st = agents(home, ws, trusted, list, bus);
                 var c = st.check(full, delete, s.path("narrow").asBoolean() ? "narrow" : "main");
                 yield Json.write(c.detail()) + c.summary() + st.apply(c);
             }
             case "skills" -> {
-                var l = new SkillLibrary(home, ws, trusted, bus, ORIGIN);
+                var l = new SkillLibrary(home, ws, trusted, list, bus, ORIGIN);
                 StringBuilder b = new StringBuilder(l.list() + l.prompt() + SkillLibrary.projectSkills(home, ws));
                 for (String n : List.of("a", "b")) {
                     b.append('\n').append(tried(() -> l.load("main", n, null)));
@@ -292,33 +301,33 @@ public final class Answers {
                     b.append('\n').append(tried(() -> l.invoke(n, " x ")));
                 }
                 l.helpers("main").forEach(h -> b.append('\n').append(h.name()).append(h.code()));
-                yield b.toString();
+                yield b.toString() + l.allErrors();
             }
             case "skill" -> {
-                var st = new SkillStore(home, ws, trusted, bus, ORIGIN);
+                var st = new SkillStore(home, ws, trusted, list, bus, ORIGIN);
                 var c = st.check(full);
                 yield Json.write(c.detail()) + c.summary() + st.apply(c);
             }
             case "functions" -> {
-                var l = new FunctionLibrary(home, ws, trusted);
-                yield new FunctionStore(home, ws, trusted, l, (n, c, g) -> "function", bus, ORIGIN).list() + l.prompt() + l.describe();
+                var l = new FunctionLibrary(home, ws, trusted, list);
+                yield new FunctionStore(home, ws, trusted, list, l, (n, c, g) -> "function", bus, ORIGIN).list() + l.prompt() + l.describe() + l.allErrors();
             }
             case "function" -> {
-                var st = new FunctionStore(home, ws, trusted, new FunctionLibrary(home, ws, trusted), (n, c, g) -> "function", bus, ORIGIN);
+                var st = new FunctionStore(home, ws, trusted, list, new FunctionLibrary(home, ws, trusted, list), (n, c, g) -> "function", bus, ORIGIN);
                 var c = st.check(full, delete, PermissionGate.allowAll());
                 yield Json.write(c.detail()) + c.summary() + st.apply(c);
             }
             case "commands" -> {
-                var r = commands(home, ws, trusted, bus);
+                var r = commands(home, ws, trusted, list, bus);
                 StringBuilder b = new StringBuilder();
                 new TreeMap<>(r.commands())
                         .values()
                         .forEach(c -> b.append(c.name() + "|" + c.source() + "|" + c.description() + "|" + c.args() + "|" + r.run(c.name(), "x $1").prompt() + "\n"));
-                yield b + String.join("\n", r.describe()) + new TreeMap<>(r.errors());
+                yield b + String.join("\n", r.describe()) + new TreeMap<>(r.errors()) + r.allErrors();
             }
             case "command" -> {
-                CommandRunner[] r = {commands(home, ws, trusted, bus)};
-                var st = new CommandStore(home, ws, trusted, () -> r[0], () -> r[0] = commands(home, ws, trusted, bus), bus, ORIGIN);
+                CommandRunner[] r = {commands(home, ws, trusted, list, bus)};
+                var st = new CommandStore(home, ws, trusted, list, () -> r[0], () -> r[0] = commands(home, ws, trusted, list, bus), bus, ORIGIN);
                 var c = st.check(full, delete, PermissionGate.allowAll());
                 yield Json.write(c.detail()) + c.summary() + st.apply(c);
             }
@@ -391,11 +400,11 @@ public final class Answers {
         return m.list().stream().map(x -> x.path() + "=" + x.scope().wire()).toList().toString();
     }
 
-    static AgentStore agents(Path home, Path ws, boolean trusted, EventBus bus) {
-        return new AgentStore(home, ws, trusted, m -> m.equals("m"), a -> a.equals("narrow") ? Set.of("readFile", "grep") : null, bus, ORIGIN);
+    static AgentStore agents(Path home, Path ws, boolean trusted, DenyList list, EventBus bus) {
+        return new AgentStore(home, ws, trusted, list, m -> m.equals("m"), a -> a.equals("narrow") ? Set.of("readFile", "grep") : null, bus, ORIGIN);
     }
 
-    static CommandRunner commands(Path home, Path ws, boolean trusted, EventBus bus) {
-        return CommandRunner.load(home, ws, trusted, Settings.defaults(), new EventBus("quiet"), new TurnCounter("main"), null, new HashSet<>());
+    static CommandRunner commands(Path home, Path ws, boolean trusted, DenyList list, EventBus bus) {
+        return CommandRunner.load(home, ws, trusted, list, Settings.defaults(), new EventBus("quiet"), new TurnCounter("main"), null, new HashSet<>());
     }
 }

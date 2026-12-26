@@ -297,6 +297,17 @@ export class FilePolicy {
   /** Spec 213 (D-249): whether the workspace-relative prefix is a build folder as the OS sandbox's walk sees one. */
   readonly buildFolder = (prefix: string): boolean => isBuildFolder(this.workspace.root, prefix);
 
+  /** The places in the workspace that are hidden whatever the deny list says: JHarness's folders and the home's credentials. */
+  hiddenPlaces(): string[] {
+    const { root } = this.workspace;
+    return [...this.jharnessFolders(), ...this.#credentials.map(c => c.shown)].filter(p => p !== root && P.startsWith(p, root));
+  }
+  /** `hidden` of an absolute path, in the workspace, a mount or anywhere else. */
+  hiddenAt(p: string): boolean {
+    const { root } = this.workspace;
+    return this.hidden(p !== root && P.startsWith(p, root) ? this.workspace.relative(p) : p);
+  }
+
   /**
    * Whether a result path (workspace-relative, or absolute in a mount) is hidden by the deny list, or (spec 212) lies in
    * JHarness's own folder, or (spec 216) in one of the home's credential files and folders.

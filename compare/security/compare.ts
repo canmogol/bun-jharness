@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { DenyList } from "../../src/security/denylist.ts";
 import { FilePolicy, type Target } from "../../src/security/filepolicy.ts";
-import { GlobError } from "../../src/events/glob.ts";
+import { glob, GlobError } from "../../src/events/glob.ts";
+import * as P from "../../src/events/paths.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { PathError, Workspace } from "../../src/security/workspace.ts";
 import { Gen } from "../../test/support/gen.ts";
@@ -20,10 +21,29 @@ const GLOB = ["a", "b", "c", "K", "x", ".", "-", "^", "!", "/", "/", "*", "**", 
 const NAME = ["a", "b", "c", "k", "K", "x", ".", "-", "^", "!", "ab", "A", "é", "e\u0301", "E\u0301", "ß", "SS", "ss", "ſ", "s", "ﬁ", "fi", "İ", "i", "ı", "I", "ς", "Σ", "σ", "\u212a", "\u0958", "😀", "\n",
   "[", "]", "{", ",", "}", "\\", "*", "?", "&", "$", "(", "+", "#", " ", "\u200d", "\uf000", "\ufeff", ".env", ".git", "id_rsa", ".key", "target", "node_modules", "vault"];
 const nameOf = (): string => many(1, 3, NAME).join("");
-const lists = Array.from({ length: 6000 * k }, () => ({
+const lists: { globs: string[]; ignoreCase: boolean; folder: string; paths: string[] }[] = Array.from({ length: 6000 * k }, () => ({
+  folder: g.of(["a", "a/b", "target", "vault"]),
   globs: Array.from({ length: 1 + g.below(2) }, () => many(1, 5, GLOB).join("")), ignoreCase: g.below(2) === 0,
   paths: Array.from({ length: 40 }, () => g.below(12) === 0 ? g.of(["", ".", "/", "a//b", "./target/a", "/a/b", "a/../b", "a/"]) : Array.from({ length: 1 + g.below(4) }, nameOf).join("/").replaceAll("\\", "-")), // a "\\" denies more here than there (product/differences.md)
 }));
+// Of folders whose entries are asked about: the definitions in .jharness, and any other.
+const FOLDER = [".jharness/skills", ".jharness/agents", "a/b", "vault"], IN = [".jharness", ".jharness/", "skills", "agents", "/skills/", "zorro", "release", "zorro.*", "SKILL.md",
+  "*.md", "**/", "/**", "/*", "/*.*", "./", "/", "*", "**", "{skills,agents}", "{skills/*/*,skills/zorro}", "{a,zorro}", "{,x}", ",", "{", "}", "[!f]*", "z*", ".", "a/b", "vault", "\\"];
+const ENTRY = ["zorro", "release", "zorro/SKILL.md", "release/SKILL.md", "zorro.md", "a", "x", "f/helpers.js", "vault", ".env"];
+lists.push(...Array.from({ length: 6000 * k }, () => ({ globs: Array.from({ length: 1 + g.below(2) }, () => many(1, 6, IN).join("")), ignoreCase: g.below(4) === 0, folder: g.of(FOLDER), paths: ENTRY })));
+// Many braces and stars, and names that almost match: each took minutes or longer with a regular expression.
+const AGAIN = ["{a,a}", "{a,?}", "{a,[a-c]}", "{*,a}", "{**,a}", "{a,aa,}", "{a,}", "*a", "**a", "**/a", "?*", "{a,b/}", "{*a,a*}", "*", "**"];
+const hostile = Array.from({ length: 600 * k }, () => {
+  const again = many(1, 3, AGAIN).join("").repeat(20 + g.below(180)), end = g.of(["", "b", "/b", "/**", "x*"]), n = 20 + g.below(130);
+  return { glob: g.of(["", "x/", "**/"]) + again + end, name: g.of(["", "x/"]) + g.of(["a", "a/", "ab/"]).repeat(n).replace(/\/$/, "") };
+});
+lists.push(...hostile.slice(0, 300 * k).map(({ glob, name }, i) => ({ globs: [glob], ignoreCase: i % 2 === 0, folder: "x", paths: [name, name + "c", name + "b", name + "/b", "x/" + name + "/y"] })));
+const NO_JDK = /[\n]/;
+const globs = [...Array.from({ length: 20_000 * k }, () => {
+  const glob = many(1, 6, GLOB).join(""), paths = Array.from({ length: 20 }, () => Array.from({ length: 1 + g.below(3) }, nameOf).join("/")).map(p => P.of(p)).filter(p => p !== ""),
+    jdk = !NO_JDK.test(glob);
+  return { glob, ignoreCase: false, jdk, paths: jdk ? paths.filter(p => !NO_JDK.test(p)) : paths };
+}), ...hostile.slice(300 * k).map(({ glob, name }, i) => ({ glob, ignoreCase: i % 2 === 0, jdk: false, paths: [name, name + "c", name + "b", name + "/b"] }))];
 const names = Array.from({ length: 20_000 * k }, () => g.below(3) === 0
   ? String.fromCodePoint(...Array.from({ length: 3 }, () => { const c = 0x80 + g.below(0x2fff); return c; }), 0x2f, 0x10000 + g.below(0x1ffff)).normalize(g.of(["NFC", "NFD"]))
   : Array.from({ length: 1 + g.below(3) }, () => many(1, 3, [...NAME, ".jharness", ".JHARNE\u1e9e", ".jharne\u017fs"]).join("")).join("/")).filter(s => !s.includes("\n"));
@@ -50,6 +70,13 @@ const tried = (f: () => string): string => {
 };
 const show = (t: Target): string => `${t.path} ${t.display} ${t.relative} ${t.mounted}`, bit = (b: boolean): number => b ? 1 : 0;
 const answers: [string, string][] = [];
+let slowest = { ms: 0, what: "" };
+/** One match, which has to be quick whatever the glob is. */
+const timed = (glob: string, name: string, f: () => boolean): boolean => {
+  const t = performance.now(), is = f(), ms = performance.now() - t;
+  if (ms > slowest.ms) slowest = { ms, what: `${glob.slice(0, 60)}…, ${glob.length} characters, on ${name.length} characters` };
+  return is;
+};
 for (const q of lists) {
   const what = JSON.stringify(q);
   let d: DenyList, only: DenyList;
@@ -60,9 +87,13 @@ for (const q of lists) {
     continue;
   }
   const yes = (): boolean => true;
-  answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] ` + q.paths.map(p => [d.denied(p), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
-    only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes)].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
+  answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] [${d.ripgrepGlobs(true).join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
+    only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes), d.namesEntry(q.folder, p, true), d.namesEntry(q.folder, p, false)].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
 }
+for (const q of globs) answers.push([JSON.stringify(q), ((): string => {
+  try { const m = glob(q.glob, q.ignoreCase); return q.paths.map(p => bit(timed(q.glob, p, () => m(p)))).join(""); }
+  catch (e) { if (!(e instanceof GlobError)) throw e; return "bad glob"; }
+})()]);
 for (const s of names) answers.push([JSON.stringify(s), [Spelling.key(s), Spelling.fold(Spelling.withoutIgnored(s)), Spelling.inAnyProjectFolder(s), Spelling.inProjectFolder(s)].join("|")]);
 for (const q of policies) {
   const p = new FilePolicy(new Workspace(q.workspace), q);
@@ -72,7 +103,9 @@ for (const q of policies) {
     answers.push(["hidden, keepsFolder, givenInBuildFolder, readsPlain " + what, [p.hidden(x), p.keepsFolder(x), p.givenInBuildFolder(x), p.readsPlain(x)].join(" ")]);
   }
 }
-writeFileSync(join(out, "questions.json"), JSON.stringify({ lists, names, policies }));
+writeFileSync(join(out, "questions.json"), JSON.stringify({ lists, globs, names, policies }));
 writeFileSync(join(out, "bun"), answers.map(([, a]) => a.replaceAll("\n", "\\n")).join("\n") + "\n");
 writeFileSync(join(out, "what"), answers.map(([w]) => w).join("\n") + "\n");
-console.log(`${answers.length} questions: ${lists.length} glob lists with 40 paths each, ${names.length} names, ${answers.length - lists.length - names.length} policy calls; ${answers.filter(([, a]) => a === "bad glob").length} lists with a bad glob`);
+console.log(`${answers.length} questions: ${lists.length} glob lists with up to 40 paths each, ${globs.length} globs (${globs.filter(q => q.jdk).length} asked of the JDK's own matcher), ${names.length} names, ${answers.length - lists.length - globs.length - names.length} policy calls; ${answers.filter(([, a]) => a === "bad glob").length} lists with a bad glob`);
+console.log(`the slowest match took ${slowest.ms.toFixed(1)} ms: ${slowest.what}`);
+if (slowest.ms > 1000) throw new Error("a match takes too long");

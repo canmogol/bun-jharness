@@ -405,3 +405,50 @@ describe("the globs' own matcher", () => {
     expect(["k\u00e9x", "K\u00c9X", "\u212a\u00e9x", "k\u00e9\u017f", "j\u00e9x"].map(m)).toEqual([true, true, true, false, false]);
   });
 });
+
+// Spec 220: whether a deny list names an entry of a folder, or only the folder as a whole.
+describe("DenyListEntryTest", () => {
+  const names = (glob: string, path: string): boolean => list(glob).namesEntry(".jharness/skills", path, true);
+  // A project's list is read before the project is trusted, and each group doubles the choices.
+  test("manyBracesDontHoldUpTheAnswer", () => {
+    expect(names(".jharness/skills/*" + "{a,}".repeat(40), "release")).toBe(true);
+  }, 2000);
+  test("eachChoiceInBracesIsAskedByItself", () => {
+    expect(names(".jharness/{skills/*/*,skills/release}", "release")).toBe(true);
+    expect(names(".jharness/{skills/*/*,skills/release}", "other")).toBe(false);
+    expect(names(".jharness/{skills,commands}/**", "release")).toBe(false);
+  });
+});
+
+// Spec 233: how deny globs are matched. That they match what the JDK's own matcher does is asked by compare/security.
+describe("GlobTest", () => {
+  const quick = (glob: string, name: string, is: boolean): void => {
+    for (const ignoreCase of [false, true]) {
+      const t = performance.now();
+      expect(withCase([glob], ignoreCase).denied(name), glob.slice(0, 40)).toBe(is);
+      // Far more than a match takes, for slow machines.
+      expect(performance.now() - t, glob.slice(0, 40)).toBeLessThan(2000);
+    }
+  };
+  // With many ways to match, a name that doesn't is told at once, and one that does is still denied.
+  test("aGlobWithManyWaysToMatchIsQuick", () => {
+    const a200 = "a".repeat(200);
+    for (const choices of ["{a,a}", "{a,?}", "{a,[a-c]}", "{*,a}", "{a,aa,}"]) {
+      quick(choices.repeat(200) + "b", a200 + "c", false);
+      quick(choices.repeat(200) + "b", a200 + "b", true);
+    }
+    quick("*a".repeat(60) + "b", a200 + "c", false);
+    quick("*a".repeat(60) + "b", a200 + "b", true);
+    quick("**a".repeat(60) + "b", "a/".repeat(200) + "c", false);
+    quick("**/a".repeat(60) + "/b", "a/".repeat(200) + "b", true);
+    quick("x/" + "{a,a}".repeat(200) + "/**", `x/${a200}/y`, true);
+    // Longer than a regular expression can be matched without running out of stack.
+    quick("{a,b}".repeat(20_000), "a".repeat(20_000), true);
+  }, 30_000);
+  test("aCapitalSharpSIsTheSmallOneWhereCaseIsIgnored", () => {
+    for (const [glob, name] of [["stra\u00dfe", "STRA\u1e9eE"], ["STRA\u1e9eE", "stra\u00dfe"], ["[\u00df]x", "\u1e9ex"], ["[\u1e9e]x", "\u00dfx"]] as const) {
+      denied(withCase([glob], true), name);
+      open(withCase([glob], false), name);
+    }
+  });
+});

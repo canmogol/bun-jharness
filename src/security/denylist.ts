@@ -43,6 +43,8 @@ interface Meaning {
   readonly everyLevel: boolean;
   /** Whether it was written with one that rg would read otherwise. */
   readonly marked: boolean;
+  /** Whether it was written with a mark that says from the top, and none that says every level. */
+  readonly anchored: boolean;
 }
 function meaningOf(written: string): Meaning {
   // "\/" is a '/' like any other; every other escape stays.
@@ -55,8 +57,10 @@ function meaningOf(written: string): Meaning {
   }
   const marked = g !== written, folder = g.endsWith("/**");
   if (folder) g = g.slice(0, -3);
-  return { name: g === "." ? "" : g, everyLevel: every || !top && (folder || !g.includes("/")), marked };
+  return { name: g === "." ? "" : g, everyLevel: every || !top && (folder || !g.includes("/")), marked, anchored: top && !every };
 }
+/** The meaning for another name, as a glob. */
+const withName = (m: Meaning, name: string): string => (m.everyLevel ? "**/" : "/") + name;
 /** Whether the meaning holds all that `written` matches as written: it is the plain name, or the name at every level. */
 const says = (m: Meaning, written: string): boolean => written === m.name || m.everyLevel && written === "**/" + m.name;
 
@@ -68,6 +72,38 @@ const plainI = (s: string): string => s.replace(/[\u0130\u0131]/g, "i");
 const any = (patterns: readonly Pattern[], forms: readonly string[]): boolean => patterns.some(m => forms.some(f => m.matches(f)));
 /** In any folder, and with everything in it. */
 const BELOW: Part = { either: [[anything, slash], []] }, CONTENTS: Part = { either: [[slash, anything], []] };
+
+/** A glob without its last parts that hold no character of a name: only stars, and dots between stars. */
+function withoutAnyNames(glob: string): string {
+  let g = glob;
+  while (/^$|^\*$|^\*[*.]*\*$/.test(g.slice(g.lastIndexOf("/") + 1)) && g !== "") g = g.slice(0, Math.max(g.lastIndexOf("/"), 0));
+  return g;
+}
+/** The most choices in braces that are asked one by one. */
+const MAX_CHOICES = 1000;
+/**
+ * A valid glob without its braces: one for each choice. Null when there are more than MAX_CHOICES: each group multiplies them, and a
+ * project's list is read before the user trusts the project.
+ */
+function alternatives(glob: string): string[] | null {
+  let out = [""], before: string[] | null = null, done: string[] = [];
+  for (let i = 0, end: number; i < glob.length; i = end) {
+    const c = glob[i];
+    end = c === "\\" ? i + 2 : c === "[" ? glob.indexOf("]", i) + 1 : i + 1;
+    if (c === "{") before = out;
+    else if (before && c === ",") {
+      done = [...done, ...out];
+      if (done.length > MAX_CHOICES) return null;
+      out = before;
+    } else if (before && c === "}") {
+      out = [...done, ...out];
+      [done, before] = [[], null];
+    } else { const part = glob.slice(i, end); out = out.map(o => o + part); }
+  }
+  return out;
+}
+/** One glob asked about the entries of a folder: by itself, and what of it doesn't name the folder as a whole; null when that is all of it. */
+interface ForEntries { readonly glob: DenyList; readonly anchored: boolean; readonly within: DenyList | null }
 
 export class DenyList {
   /** The globs as written. */
@@ -81,6 +117,7 @@ export class DenyList {
   readonly #named: Pattern[] = [];
   /** The same, matching also everything in it: one match for a path and all its folders, none by itself. */
   readonly #namedWithContents: Pattern[] = [];
+  readonly #forEntries = new Map<string, readonly ForEntries[]>();
 
   constructor(extra: readonly string[], { builtIn = true, ignoreCase = IGNORE_CASE, reading = "denied" }: Options = {}) {
     this.#ignoreCase = ignoreCase;
@@ -134,15 +171,43 @@ export class DenyList {
   }
 
   /**
+   * Whether some glob names `path`, an entry of `folder`, and not only the folder as a whole. It counts by the path in the folder,
+   * unless it is anchored at the workspace's top (/release); and, when `inWorkspace`, by the path from the workspace's top. By that
+   * path a glob names the folder as a whole when what follows the folder, or one above it, holds no character of a name
+   * (.jharness/skills/*). Each alternative in braces is asked by itself.
+   *
+   * @param folder a folder's path from the workspace's top
+   */
+  namesEntry(folder: string, path: string, inWorkspace: boolean): boolean {
+    const full = folder + "/" + path;
+    if (!this.denied(path) && !(inWorkspace && this.denied(full))) return false;
+    let all = this.#forEntries.get(folder);
+    if (all === undefined) this.#forEntries.set(folder, all = this.globs.map(g => this.#entriesOf(folder, g)));
+    return all.some(({ glob, anchored, within }) => !anchored && glob.denied(path) || inWorkspace && glob.denied(full) && (within?.denied(full) ?? true));
+  }
+  #entriesOf(folder: string, written: string): ForEntries {
+    const alone = (...globs: string[]): DenyList => new DenyList(globs, { builtIn: false, ignoreCase: this.#ignoreCase, reading: this.#reading });
+    const m = meaningOf(written), choices = alternatives(m.name), glob = alone(written), { anchored } = m;
+    // What can't be asked choice by choice counts as a glob for the entries.
+    if (choices === null) return { glob, anchored, within: null };
+    const names = choices.filter(name => {
+      const top = withoutAnyNames(name);
+      return top !== "" && !alone(withName(m, top)).denied(folder);
+    });
+    return { glob, anchored, within: alone(...names.map(n => withName(m, n))) };
+  }
+
+  /**
    * The globs for rg's -g, meaning what this list makes of them: rg would take ./vault literally and vault/ for a folder
    * only. One that names nothing is left out. rg still takes an x/** without other marks from the top only, where this list
-   * matches it at every level.
+   * matches it at every level; in a mounted folder (`inMount`), which rg searches from the workspace, it is written so that rg
+   * finds it.
    */
-  ripgrepGlobs(): string[] {
+  ripgrepGlobs(inMount = false): string[] {
     return this.globs.flatMap(written => {
       const m = meaningOf(written);
       if (m.name === "") return [];
-      return [!m.marked ? written : m.name === "**" ? m.name : (m.everyLevel ? "**/" : "/") + m.name];
+      return [!m.marked && !(inMount && m.everyLevel && written.includes("/")) ? written : m.name === "**" ? m.name : withName(m, m.name)];
     });
   }
 

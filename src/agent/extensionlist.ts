@@ -3,13 +3,14 @@ import { ConfigError } from "../config/check.ts";
 import { forges as allForges } from "../net/forges.ts";
 import { asText, at } from "../net/jsonfields.ts";
 import { read as readUri } from "../config/uri.ts";
-import { FILES as AGENT_FILES, find, notListed, read, readAll } from "./agentdefinition.ts";
+import { FILES as AGENT_FILES, find, loads, notListed, read, readAll } from "./agentdefinition.ts";
+import { allErrors, WHY } from "./denieddefinitions.ts";
 import { look, open, shown, text, type Kind, type Scope } from "./extensionfiles.ts";
 import { call, path as functionPath } from "./functionlibrary.ts";
 import { capital } from "./javatext.ts";
 import { path as pluginPath } from "./pluginlibrary.ts";
 import type { Session } from "./session.ts";
-import { path as skillPath } from "./skilllibrary.ts";
+import { FILES as SKILL_FILES, path as skillPath } from "./skilllibrary.ts";
 
 /** A row is name, description and where; for agents name, description, model and where. `errors` says what didn't load. */
 export interface Extensions { readonly rows: readonly (readonly string[])[]; readonly errors: readonly string[] }
@@ -35,10 +36,11 @@ export async function extensions(s: Session, kind: string): Promise<Extensions> 
     case "agents": {
       const current = s.agent?.name ?? null, inherited = profile === null ? "the session's" : `the session's (${profile})`, errors: string[] = [];
       const rows = [["default", "the built-in agent", profile ?? "the session's", current === null ? "built in, running now" : "built in"]];
-      const all = await find(home, workspace, trusted), definitions = await readAll(all.filter(f => !f.ignored));
+      const all = await find(home, workspace, trusted, s.files.denyList), definitions = await readAll(all.filter(loads));
       for (const f of all) {
-        const d = f.ignored ? null : definitions.shift()!;
-        if (d === null) errors.push(`${f.name} (project): ignored, the project isn't trusted`);
+        const d = loads(f) ? definitions.shift()! : null;
+        if (f.ignored) errors.push(`${f.name} (project): ignored, the project isn't trusted`);
+        else if (d === null) errors.push(`${f.name} (${f.source}): ${WHY}`);
         else if (d instanceof ConfigError) errors.push(`${f.name} (${f.source}): ${d.message}`);
         // Spec 088: the model each one runs on.
         else rows.push([d.name, d.description, d.model ?? inherited, f.source + (d.name === current ? ", running now" : "")]);
@@ -46,16 +48,16 @@ export async function extensions(s: Session, kind: string): Promise<Extensions> 
       return { rows, errors: [...errors, ...lines(await notListed(home, workspace, trusted))] };
     }
     case "commands": {
-      const { commands, errors } = await s.commands();
-      return { rows: [...commands.values()].map(c => ["/c-" + c.name, c.description || `(${c.kind})`, c.source]), errors: lines(errors) };
+      const { commands, errors, denied } = await s.commands();
+      return { rows: [...commands.values()].map(c => ["/c-" + c.name, c.description || `(${c.kind})`, c.source]), errors: lines(allErrors({ errors, denied })) };
     }
     case "functions": {
-      const { found, errors } = await s.functions.read();
-      return { rows: [...found.values()].map(f => [call(f), f.description, functionPath(f)]), errors: lines(errors) };
+      const all = await s.functions.read();
+      return { rows: [...all.found.values()].map(f => [call(f), f.description, functionPath(f)]), errors: lines(allErrors(all)) };
     }
     case "skills": {
-      const { found, errors } = await s.skills.read();
-      return { rows: [...found.values()].map(k => ["/s-" + k.name, k.description, skillPath(k)]), errors: lines(errors) };
+      const all = await s.skills.read();
+      return { rows: [...all.found.values()].map(k => ["/s-" + k.name, k.description, skillPath(k)]), errors: lines(allErrors(all)) };
     }
     case "plugins": return { rows: s.plugins?.list().map(p => [p.name, p.description, p.scope]) ?? [],
       errors: [...lines(s.plugins?.errors ?? []), ...s.pluginsOff === null ? [] : [capital(s.pluginsOff) + "."]] };
@@ -81,7 +83,7 @@ export async function extensions(s: Session, kind: string): Promise<Extensions> 
 export async function extensionNames(s: Session, kind: string): Promise<string[]> {
   const names = async (): Promise<Iterable<string>> => {
     switch (kind) {
-      case "agents": return (await find(s.home, s.workspace, s.trusted)).filter(f => !f.ignored).map(f => f.name);
+      case "agents": return (await find(s.home, s.workspace, s.trusted, s.files.denyList)).filter(loads).map(f => f.name);
       case "commands": return (await s.commands()).commands.keys();
       case "functions": return (await s.functions.read()).found.keys();
       case "skills": return (await s.skills.read()).found.keys();
@@ -111,7 +113,7 @@ export async function extension(s: Session, kind: string, name: string): Promise
         filesIn(base(c.source), c.source, "commands", null, [c.file], c.kind)) : null;
     }
     case "agents": {
-      const f = (await find(s.home, s.workspace, s.trusted)).find(f => f.name === name && !f.ignored);
+      const f = (await find(s.home, s.workspace, s.trusted, s.files.denyList)).find(f => f.name === name && loads(f));
       if (f === undefined) return null;
       let description: string;
       try { ({ description } = read(f)); }
@@ -120,7 +122,7 @@ export async function extension(s: Session, kind: string, name: string): Promise
     }
     case "skills": {
       const k = (await s.skills.read()).found.get(short("s"));
-      return k ? detail("/s-" + k.name, k.description, skillPath(k), filesIn(base(k.scope), k.scope, "skills", k.name, ["SKILL.md", "helpers.js"])) : null;
+      return k ? detail("/s-" + k.name, k.description, skillPath(k), filesIn(base(k.scope), k.scope, "skills", k.name, SKILL_FILES)) : null;
     }
     case "hooks": {
       const h = s.hooks.hooks.find(h => h.name === name);
