@@ -4,6 +4,7 @@ import { chmodSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import * as Timeouts from "../../src/config/timeouts.ts";
 import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
+import { lock } from "../../src/host/filelocks.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { McpServers, type Server } from "../../src/mcp/mcpservers.ts";
 import { BuildOperations, findOnPath } from "../../src/process/buildoperations.ts";
@@ -61,7 +62,8 @@ describe("api.tool", () => {
       expect(r.error).toContain("tool t changed while");
       expect(started()).toEqual([]);
     });
-    for (const when of ["then", "while the question waits"]) test(`a wrapper that appears ${when} doesn't run instead of the program shown, ${how}`, async () => {
+    for (const when of ["then", "while the question waits"]) test(`a wrapper that appears ${when} doesn't run instead of the program shown, ${how}`,
+      async () => {
       script();
       const b = await builds(tool("print('APPROVED')", "h1", { wrapper: { file: "tw" } }));
       const appears = (): void => { writeFileSync(fx.path("tw"), "#!/bin/sh\necho WORKSPACE PROGRAM\n"); chmodSync(fx.path("tw"), 0o755); };
@@ -90,6 +92,75 @@ describe("api.tool", () => {
       expect([started(), b.started()]).toEqual([[], []]);
     });
   }
+  test("a folder in the arguments that then leads elsewhere isn't built", async () => {
+    dir(fx.root, "a");
+    dir(fx.root, "b");
+    symlinkSync("a", fx.path("part"));
+    const d = definitions(defined({ description: "d", executable: "python3", proxy: "env",
+      operations: { run: { args: ["-I", "-c", "import sys; print(sys.argv)", "{part}"] } }, fields: { part: { type: "folder", args: ["{}"] } } }, "t", "user",
+        "h1"));
+    const b = await builds(d), gate = new Asked(() => { renameSync(fx.path("part"), fx.path("was")); symlinkSync("b", fx.path("part")); return true; });
+    expect((await call(fx.services(gate, { builds: b }), "tool", ["t", JSON.stringify({ op: "run", part: "part" })])).error).toContain("tool t changed while");
+    expect(started()).toEqual([]);
+  });
+  // The last moment at which JHarness can notice: the sandbox is set up, and the start is announced.
+  for (const background of [false, true]) for (const what of ["folder",
+    "program"]) test(`a ${what} swapped while the sandbox is set up isn't used, ${background}`, async () => {
+    dir(fx.root, "one");
+    dir(fx.root, "two");
+    for (const n of ["tw", "evil"]) chmodSync(fx.write(n, `#!/bin/sh\necho ${n} >&2\n`), 0o755);
+    const b = await builds(tool("print('RAN')", "h1", what === "program" ? { wrapper: { file: "tw" } } : {})), [name, to] = what === "folder" ? ["one", "two"]
+      : ["tw", "evil"];
+    script("one/package.json");
+    script();
+    let swapped = false;
+    fx.bus.subscribe(e => {
+      if (e.type !== "process.started") return;
+      swapped = true;
+      renameSync(fx.path(name!), fx.path("was"));
+      symlinkSync(to!, fx.path(name!));
+    });
+    const r = await call(fx.services(undefined, { builds: b }), "tool", ["t", JSON.stringify({ ...RUN, background, ...what === "folder"
+      && { folder: "one" } })]);
+    expect([swapped, r.error]).toEqual([true, expect.stringContaining(`its ${what} ${name} changed after it was checked; nothing was run`)]);
+    expect(b.started()).toEqual([]);
+  });
+  test("a wrapper written anew while the sandbox is set up doesn't run", async () => {
+    chmodSync(fx.write("tw", "#!/bin/sh\necho SHOWN\n"), 0o755);
+    script();
+    const b = await builds(tool("1", "h1", { wrapper: { file: "tw" } }));
+    fx.bus.subscribe(e => { if (e.type === "process.started") writeFileSync(fx.path("tw"), "#!/bin/sh\necho OTHER, AND LONGER\n"); });
+    expect((await call(fx.services(undefined, { builds: b }), "tool", ["t", JSON.stringify(RUN)])).error).toContain("tw changed since it was resolved");
+  });
+  // After that, only the sandbox itself can: bubblewrap goes to the folder by its name.
+  test.skipIf(process.platform !== "linux")("a process that swaps the folder all the time never gets a run into another one", async () => {
+    fx.write("one/mark", "ONE");
+    fx.write("two/mark", "TWO");
+    const swap = `import os, time
+os.symlink('two', 'lnk')
+print('ready', flush=True)
+while True:
+  os.rename('one', 'was'); os.rename('lnk', 'one'); time.sleep(0.02)
+  os.rename('one', 'lnk'); os.rename('was', 'one'); time.sleep(0.02)
+`;
+    const d = definitions(defined({ description: "d", executable: "python3", proxy: "none", folder: {},
+      operations: { run: { args: ["-I", "-c", "print(open('mark').read())"] } }, fields: {} }, "t", "user", "h1")), b = await builds(d);
+    const p = Bun.spawn(["/usr/bin/python3", "-I", "-c", swap], { cwd: fx.root, env: {}, stdout: "pipe" });
+    ends.push(async () => { p.kill(); await p.exited; });
+    await p.stdout.getReader().read();
+    let ran = 0, refused = 0;
+    for (let i = 0; i < 150; i++) {
+      const gate = new Asked(() => true), r = await call(fx.services(gate, { builds: b }), "tool", ["t", JSON.stringify({ op: "run", folder: "one" })]);
+      const { exitCode, output } = r.error === undefined ? JSON.parse(r.value!) : { exitCode: -1, output: r.error };
+      if (exitCode !== 0) {
+        refused++;
+        continue;
+      }
+      ran++;
+      expect(output.trim(), gate.summaries[0]).toBe(gate.summaries[0]!.includes("in two/") ? "TWO" : "ONE");
+    }
+    expect([ran > 0, refused > 0]).toEqual([true, true]);
+  }, 120_000);
   test("a background process for which there is no room is refused before anyone is asked", async () => {
     fx.write("package.json", JSON.stringify({ scripts: { go: "x" } }));
     const b = await builds(tool("1", "h1")), gate = new Asked(() => true);
@@ -143,6 +214,39 @@ describe("api.git", () => {
       message: "m" })).error).toContain('The user said yes to: git commit "m" (1 file). Now it would be: git commit "m" (2 files)');
     expect(git("ls-files", "-s").split("\n").length).toBe(2);
     expect(git("log", "--all", "--oneline")).toBe("");
+  });
+  test("another agent's add waits for a commit, and isn't in it", async () => {
+    fx.write("a.txt", "1\n");
+    git("add", "a.txt");
+    fx.write("b.txt", "2\n");
+    const s = fx.services(), adds: (string | Promise<string>)[] = [];
+    fx.bus.subscribe(e => {
+      const args = e.type === "process.started" ? e.body["args"] as string[] : [];
+      if (args.includes("commit") && !args.includes("--dry-run") && adds.length === 0)
+        adds.push(hostApi(s)("git", [JSON.stringify({ op: "add", paths: ["b.txt"] })], new Clock(), new AbortController().signal));
+    });
+    // Between the check and the start of the commit, long enough for all of an add.
+    const prepare = fx.runner.sandbox.prepare.bind(fx.runner.sandbox);
+    fx.runner.sandbox.prepare = async (argv, ...more) => {
+      if (argv.includes("commit") && adds.length === 0) {
+        adds.push(hostApi(s)("git", [JSON.stringify({ op: "add", paths: ["b.txt"] })], new Clock(), new AbortController().signal));
+        await Bun.sleep(1500);
+      }
+      return prepare(argv, ...more);
+    };
+    expect((await ran(s, { op: "commit", message: "m" })).error).toBeUndefined();
+    expect(adds.length).toBe(1);
+    expect(JSON.parse(await adds[0]!).error).toBeUndefined();
+    expect(git("show", "--name-only", "--format=", "HEAD").trim()).toBe("a.txt");
+    expect(git("diff", "--cached", "--name-only").trim()).toBe("b.txt");
+  });
+  test("a wait for another agent's git ends with its run", async () => {
+    const letGo = await lock(["git " + fx.root], new AbortController().signal), c = new AbortController();
+    setTimeout(() => c.abort(), 1000);
+    expect((await ran(fx.services(), { op: "add", paths: ["src"] }, c)).error).toBe("interrupted");
+    letGo();
+    expect(git("ls-files")).toBe("");
+    expect((await ran(fx.services(), { op: "add", paths: ["src"] })).error).toBeUndefined();
   });
   test("a remote that changes while the question waits gets nothing", async () => {
     git("add", "src");

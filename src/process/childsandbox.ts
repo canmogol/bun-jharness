@@ -8,13 +8,13 @@ import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { atOnce, inSlices } from "../events/slices.ts";
 import { Caller } from "../security/permissions.ts";
-import { AUTH, SERVE } from "./bridge.ts";
+import { AUTH, CHECKED, SERVE } from "./bridge.ts";
 import { BWRAP, bubblewrapArgs, namedUnder, writableAsGiven } from "./bubblewrap.ts";
 import { hidesWorkspace, hiding, type Hidden } from "./hiding.ts";
 import { isExecutable, realOrAbsolute, underAny, userHome } from "./hostpaths.ts";
 import { HostSockets, RUN, runtimeFolders } from "./hostsockets.ts";
 import { OperationException } from "./operationexception.ts";
-import { DENIED_FILES, grants, NO_GRANTS, ProxyRoute, type Grants, type Policy } from "./policy.ts";
+import { bridged, DENIED_FILES, grants, NO_GRANTS, ProxyRoute, type Grants, type Policy } from "./policy.ts";
 import { ReadsDescriptors, tooOld } from "./readsdescriptors.ts";
 import { OWN, RootAllowlist } from "./rootallowlist.ts";
 import { probe } from "./runner.ts";
@@ -184,8 +184,8 @@ export class ChildSandbox {
       const real = { ...g, writable }, hidden = yield* hiding(p, real, hideWorkspace);
       return done([SANDBOX_EXEC, "-p", seatbeltProfile(p, real, route, { userTemp: g.userTemp ? this.#parts.userTemp : null, hideWorkspace, hidden })], hidden);
     }
-    const bridged = g.network || g.serves !== 0;
-    if (bridged && bridge.length === 0) throw new OperationException("this run needs the network, but there is no proxy bridge");
+    const throughBridge = bridged(g);
+    if (throughBridge && bridge.length === 0) throw new OperationException("this run needs the network, or a check of its folder, but there is no proxy bridge");
     // Before the binds: the caller's folder is bound into the run only when it exists.
     if (g.network) writeAuthFile(route!);
     const given = { ...g, writable: writableAsGiven(g.writable) }, hidden = yield* hiding(p, given, hideWorkspace);
@@ -194,9 +194,10 @@ export class ChildSandbox {
     // Spec 197: the child's root, from what this run starts (the bridge included), its environment and grants.
     const root = this.#root(given, argv, env, sockets.folders);
     const wrapper = bubblewrapArgs(p, cwd, given, route, { named: namedUnder(argv, sockets.folders, g.confined.args), hideWorkspace, sockets, root, fds, byDescriptor, hidden });
-    if (bridged) {
+    if (throughBridge) {
       wrapper.push("--", ...bridge, ...g.network ? [route!.socket, String(route!.port), AUTH, route!.authFile] : ["-", "0"]);
       if (g.serves !== 0) wrapper.push(SERVE, g.serveSocket!, String(g.serves));
+      if (g.checked) wrapper.push(CHECKED, g.checked.folderKey, g.checked.programKey ?? "-");
     }
     return done(wrapper, hidden);
   }
@@ -207,10 +208,10 @@ export class ChildSandbox {
    * with the folder and bound back after it).
    */
   #root(g: Grants, argv: readonly string[], env: Env, runtime: readonly string[]): RootAllowlist {
-    const p = this.policy, bridged = g.network || g.serves !== 0;
+    const p = this.policy;
     return RootAllowlist.of({
       home: userHome(), sessionTmp: p.tmp, runtime, readable: p.readable, toolReads: g.reads.home.map(P.absolute),
-      commands: bridged ? [this.#parts.bridge, argv] : [argv], env, workspace: p.workspace, confined: g.confined,
+      commands: bridged(g) ? [this.#parts.bridge, argv] : [argv], env, workspace: p.workspace, confined: g.confined,
     });
   }
 
