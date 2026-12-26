@@ -1,5 +1,5 @@
-// What a jharness that is gone leaves running. No moment has to be hit by chance here: a host that kills itself right after a start always comes before
-// bubblewrap asks for its death signal, and bubblewrap itself can be held in the moment after which its first process waits for ever.
+// What a jharness that is gone leaves running. No moment has to be hit by chance here: a bubblewrap that never asks for its death signal is for all its life what
+// every other one is in its first milliseconds, and bubblewrap itself can be held in the moment after which its first process waits for ever.
 import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,11 +33,11 @@ const seconds = (): string => `47.${process.pid}${Math.floor(Math.random() * 1e6
 
 describe("a jharness that is killed", () => {
   const start = (n: string, dies: string): string => {
-    const argv = MAC ? ["/bin/sleep", n] : ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--", "/usr/bin/sleep", n];
+    const argv = MAC ? ["/bin/sleep", n] : ["/usr/bin/bwrap", "--unshare-all", "--ro-bind", "/", "/", "--", "/usr/bin/sleep", n];
     return `new Child(${JSON.stringify(argv)}, { cwd: "/", env: {}, merge: true }); ${dies}`;
   };
   for (const [how, dies] of [["by SIGKILL", 'process.kill(process.pid, "SIGKILL"); await Bun.sleep(9000);'], ["by its own exit", "process.exit(3);"]] as const)
-    test(`${how} right after a start leaves nothing`, async () => {
+    test(`${how} before the death signal is set leaves nothing`, async () => {
       const alone = seconds(), guarded = seconds();
       try {
         await host(false, start(alone, dies));
