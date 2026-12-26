@@ -10,24 +10,33 @@ import { ConfigError, fail } from "../config/check.ts";
 import { MODES } from "../config/permissionsettings.ts";
 import { layered as layers, type Layered, type Settings } from "../config/settings.ts";
 import type { ModelPrice } from "../config/modelprice.ts";
+import { unlisted, type Kind } from "../agent/extensionfiles.ts";
+import { projectHooks } from "../agent/hookrunner.ts";
+import { projectPlugins } from "../agent/pluginlibrary.ts";
+import { projectSkills } from "../agent/skilllibrary.ts";
 import { main as ofMain, type Event } from "../events/bus.ts";
 import { Interrupted } from "../events/cancel.ts";
 import * as Environment from "../events/environment.ts";
 import * as F from "../events/files.ts";
-import { JsonError } from "../events/json.ts";
+import type { HostType } from "../events/eventtypes.ts";
+import { JsonError, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { VERSION } from "../events/version.ts";
 import { ReplayProvider } from "../llm/replay.ts";
 import { userHome } from "../process/hostpaths.ts";
-import { changed as changedTools, projectHashes } from "../process/tooldefinitions.ts";
+import { changed as changedTools, describeProject, projectHashes } from "../process/tooldefinitions.ts";
 import { TrustStore } from "../security/truststore.ts";
 import * as Crash from "./crashreport.ts";
 import { Ending } from "./ending.ts";
 import { headless, jsonLine, OUTPUTS, startFailed, type Format } from "./headless.ts";
 import { complaint, help, parse, type Options } from "./options.ts";
 import { output, type Output } from "./output.ts";
+import { open as openTerminal, type Tty } from "./terminal.ts";
 import * as Safe from "./terminalsafe.ts";
+import { askProjectTools, askTrust } from "./trustquestions.ts";
+import { historyFile, Tui, type TuiOptions } from "./tui.ts";
+import { wrapText } from "./wrap.ts";
 
 export interface Program {
   readonly out: Output;
@@ -36,6 +45,9 @@ export interface Program {
   readonly color?: boolean;
   /** Whether signals end a session in order: in the program, not in tests that run it in their process. */
   readonly signals?: boolean;
+  /** What other parts add to the terminal UI, and for tests a terminal of their own. */
+  readonly tui?: TuiOptions;
+  readonly terminal?: Tty;
   /** For tests: more for the session, and what runs once it is open, before the first turn. */
   readonly session?: Partial<SessionOptions>;
   readonly afterOpen?: (s: Session, crashed: (e: unknown, where: string) => void) => void | Promise<void>;
@@ -65,6 +77,9 @@ export async function run(args: readonly string[], p: Program): Promise<number> 
 class Main {
   readonly #opening = new Opening();
   #session: Session | null = null;
+  #tui: Tui | null = null;
+  /** The terminal's width once the UI started; 0 wraps nothing. */
+  #columns = 0;
   readonly #home: string;
   constructor(private readonly o: Options, private readonly p: Program, private readonly say: (line: string) => void) {
     this.#home = RealPath.shorter(P.absolute(o.home ?? userHome()));
@@ -86,8 +101,8 @@ class Main {
     if (!F.isDirectory(workspace)) { say(Safe.text(workspace) + " is not a folder"); return 2; }
     const wrong = this.#wrong();
     if (wrong !== null) { say(wrong); return 2; }
-    if (prompt === undefined) { say("the terminal UI isn't in this version yet; -p PROMPT runs one prompt without it"); return 2; }
-    const ending = this.p.signals ? new Ending(() => this.#session, this.#opening) : null, format = (output ?? "text") as Format;
+    // Its nudge ends what the UI waits for at the terminal; there is none while there is no UI.
+    const ending = this.p.signals ? new Ending(() => this.#session, this.#opening, () => this.#tui?.end()) : null, format = (output ?? "text") as Format;
     /** A promise nobody waited for, or an event's handler: a report and a line, and the session goes on. */
     const beside = (e: unknown): void => this.#beside(e, "main");
     if (ending) for (const event of ["uncaughtException", "unhandledRejection"]) process.on(event, beside);
@@ -99,13 +114,14 @@ class Main {
       return ending?.code || code;
     } finally { ending?.finished(); }
   }
-  async #outcome(workspace: string, prompt: string, format: Format, ending: Ending | null): Promise<number> {
+  async #outcome(workspace: string, prompt: string | undefined, format: Format, ending: Ending | null): Promise<number> {
     const { say } = this;
-    try { return await this.#headless(workspace, prompt, format, ending); }
+    try { return prompt === undefined ? await this.#interactive(workspace, ending) : await this.#headless(workspace, prompt, format, ending); }
     catch (e) {
       if (e instanceof Ended || e instanceof Interrupted && ending?.code) return 1;
       if (!isTheirs(e)) return this.#crashed(e);
-      say(Safe.text(e.message));
+      // Spec 123 (F-07): wrapped at words once the UI ran.
+      say(wrapText(Safe.text(e.message), this.#columns - "jharness: ".length));
       if (this.o.debug && !(e instanceof ConfigError)) this.p.err.write(Safe.text(Crash.trace(e)));
       if (format !== "text") this.p.out.write(jsonLine(startFailed(e.message)));
       return 2;
@@ -146,6 +162,60 @@ class Main {
         return this.#crashed(e);
       }
     } finally { await s.close(); }
+  }
+  /** The terminal UI: what must be asked before a session opens, the session, and its end; the terminal is given back in every case. */
+  async #interactive(workspace: string, ending: Ending | null): Promise<number> {
+    const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home), terminal = p.terminal ?? await openTerminal();
+    this.#columns = terminal.dumb ? 0 : terminal.columns;
+    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), p.tui), interrupted = (): void => {
+      // Between two reads the terminal makes a signal of Ctrl-C: it ends what a command does, or an opening that takes long.
+      if (this.#session === null) ending?.end(130); else tui.interrupt();
+    };
+    if (ending) { ending.on("HUP", "TERM"); process.on("SIGINT", interrupted); }
+    try {
+      const saved = store.trusted(workspace), hashes = projectHashes(home, workspace), confirmed = store.confirmedTools(workspace);
+      let trusted = saved ?? false, projectTools = true;
+      if (saved === null) {
+        // What can't be listed is only named, by its kind.
+        const cant = await unlisted(home, workspace), names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
+        const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks), names("skills", projectSkills), names("plugins", projectPlugins)]);
+        trusted = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
+        // A signal is no answer, and what nobody could show isn't trusted for good.
+        if (tui.ending) throw new Ended();
+        if (!trusted || cant.length === 0) store.record(workspace, trusted, hashes);
+      } else if (trusted) {
+        const changed = changedTools(hashes, confirmed);
+        if (changed.length > 0) projectTools = await askProjectTools(tui, (await describeProject(home, workspace)).filter(t => changed.includes(t.name)));
+        if (tui.ending) throw new Ended();
+        if (projectTools && (changed.length > 0 || !same(hashes, confirmed))) store.confirmTools(workspace, hashes);
+      }
+      const { agent, layered: { settings, ignored, reason } } = await this.#settings(workspace, trusted), price = priceOf(settings);
+      const s = await openSession({
+        home, workspace, settings, trusted, agent, resume, projectTools: trusted && projectTools ? hashes : null, opening: this.#opening, prompter: op => tui.prompter.ask(op),
+        interactive: true, plugins: !o.noPlugins, ...o.replay !== undefined && { provider: this.#replay(o.replay, price) }, ...p.session,
+      });
+      this.#session = s;
+      try {
+        const publish = (type: HostType, body: Fields): void => { s.bus.publish(ofMain(0), type, body); };
+        if (ignored.length > 0) publish("settings.ignored", { keys: ignored, reason });
+        if (!projectTools) publish("tools.project_ignored", { reason: "the user didn't confirm the changed project tools", tools: changedTools(hashes, confirmed) });
+        if (saved === null) publish("project.trusted", { trusted });
+        if (o.debug) tui.debug();
+        try {
+          await p.afterOpen?.(s, (e, where) => this.#beside(e, where));
+          await tui.run(s);
+        } catch (e) {
+          if (isTheirs(e)) throw e;
+          await terminal.close();
+          return this.#crashed(e);
+        }
+      } finally { await s.close(); }
+      return ending?.code ?? 0;
+    } finally {
+      this.#tui = null;
+      process.off("SIGINT", interrupted);
+      if (!p.terminal) await terminal.close();
+    }
   }
   /** The saved session to start from, found before anything opens (spec 043). */
   async #resume(workspace: string): Promise<Resume | null> {
@@ -196,7 +266,10 @@ class Main {
   }
   #beside(e: unknown, where: string): void {
     const report = this.#report(e, where);
-    this.say(`internal error in thread ${where} (${Safe.text(Crash.summary(e))})${report === null ? "" : "; crash report: " + report}`);
+    const line = `internal error in thread ${where} (${Safe.text(Crash.summary(e))})${report === null ? "" : "; crash report: " + report}`;
+    // On the UI's screen only the UI writes.
+    if (this.#tui?.session) { this.#tui.line(this.#tui.styler.error("jharness: " + line)); return; }
+    this.say(line);
     if (this.o.debug) this.p.err.write(Safe.text(Crash.trace(e)));
   }
 }
@@ -208,6 +281,7 @@ function unnamedFolder(folders: readonly string[]): string | null {
   }
   return null;
 }
+const same = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 /** The price of the default profile, or null when it has none or there is none. */
 function priceOf({ models }: Settings): ModelPrice | null {
   try { return models.resolve(null).price; }
