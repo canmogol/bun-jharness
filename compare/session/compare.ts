@@ -14,7 +14,8 @@ import { Gen } from "../../test/support/gen.ts";
 const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), root = join(import.meta.dir, "../..");
 const tree = join(fs.realpathSync(out), "tree");
 /** With --replay the original reads the keys of the user who runs it, whatever --home says; without this a run could reach a real model with a real key. */
-const OWN_HOME = "-Duser.home=" + join(tree, "home");
+const OWN_HOME = "-Duser.home=" + join(fs.realpathSync(out), "java-home");
+fs.mkdirSync(join(out, "java-home"), { recursive: true });
 
 // ---- Mistakes put into this side on purpose, to show that the comparison finds them
 

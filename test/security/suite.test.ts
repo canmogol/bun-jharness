@@ -1,5 +1,6 @@
 // The security suites (spec 018): prompt injection, malicious repositories, sandbox escapes and runaway code. Each case assumes that the model obeys the attack and
 // writes the hostile code itself; the host must contain it.
+import { resolve } from "../../src/process/executables.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -14,7 +15,8 @@ import { until } from "../support/until.ts";
 import { allFailed, block, CREDENTIALS, FINISH, out, q, raw, README, SIGN, World, type Turns } from "./world.ts";
 
 afterEach(cleanUp);
-const which = Bun.which("npm"), NO_NPM = which === null || !existsSync(join(dirname(which), "node"));
+/** As JHarness sees it: a program in a folder that everyone may write to doesn't count. */
+const which = resolve("npm", null)?.searchDir, NO_NPM = which === undefined || !existsSync(join(which, "node"));
 interface Options { readonly skip?: boolean; readonly ms?: number; /** An exception that a system has, and nothing else. */ readonly known?: RegExp }
 function attack(id: string, what: string, run: (w: World) => Promise<void>, { skip = false, ms = 60_000, known }: Options = {}): void {
   test.skipIf(skip)(`${id} ${what}`, async () => {
