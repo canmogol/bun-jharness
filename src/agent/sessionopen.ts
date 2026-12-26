@@ -28,7 +28,7 @@ import { stopProxy } from "../net/httpclient.ts";
 import { HttpOperations } from "../net/httpoperations.ts";
 import { selfBridgeCommand } from "../process/bridge.ts";
 import { BuildOperations, findOnPath } from "../process/buildoperations.ts";
-import { ChildSandbox } from "../process/childsandbox.ts";
+import { ChildSandbox, noEngine } from "../process/childsandbox.ts";
 import { resolve as resolveProgram, type Executable } from "../process/executables.ts";
 import { GitOperations } from "../process/gitoperations.ts";
 import { ProxyRoute, sessionPolicy } from "../process/policy.ts";
@@ -190,7 +190,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   publish("sandbox.os", { mechanism: sandbox.mechanism, available: sandbox.available, tmp: sandbox.policy.tmp, ...!sandbox.available &&
     { reason: sandbox.reason } });
   // The engine's processes start through bubblewrap too: without it no turn can do anything, and each would cost its price.
-  const without = engineOptions.without ?? sandbox.noEngine;
+  const without = engineOptions.without ?? (sandbox.available || sandbox.mechanism !== "bubblewrap" ? null : await opening.during(noEngine()));
   if (without !== null) notice("The agent can't run any code here, so it can't do its work: " + without);
   // Spec 201: too old to bind by descriptor.
   const binds = await sandbox.descriptorBindNotice();

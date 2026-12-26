@@ -24,6 +24,8 @@ export class Display {
   #status: readonly string[] = [];
   #drawn: string[] = [];
   #scrolls: number;
+  /** How many rows right above the status rows were theirs and are still empty, as nothing was printed since. */
+  #empty = 0;
   #columns: number;
   #rows: number;
 
@@ -68,6 +70,7 @@ export class Display {
     for (let i = next.length; i < old.length; i++) out += this.#move(i, 0) + CLEAR_LINE;
     out += this.#move(cursor.row, cursor.column);
     this.#block = next;
+    if (next.length > old.length) this.#empty = 0;
     if (out !== "") this.screen.write(out);
   }
   /** Takes the block away; the cursor is where it began. */
@@ -76,12 +79,13 @@ export class Display {
     for (let i = 0; i < this.#block.length; i++) if (this.#block[i]!.width > 0) out += this.#move(i, 0) + CLEAR_LINE;
     out += this.#move(0, 0);
     this.#block = [];
+    this.#empty = 0;
     if (out !== "") this.screen.write(out);
   }
   /** What is there stays as it is; the next block starts at the cursor. */
-  leave(): void { this.#block = []; this.#at = { row: 0, column: 0 }; }
+  leave(): void { this.#block = []; this.#at = { row: 0, column: 0 }; this.#empty = 0; }
   /** The rows are taken for something else's, but the next block starts where this one did, as the original's does. */
-  forget(): void { this.#block = []; this.#at = { row: this.#at.row, column: 0 }; }
+  forget(): void { this.#block = []; this.#at = { row: this.#at.row, column: 0 }; this.#empty = 0; }
 
   // ---- The status rows
 
@@ -94,11 +98,15 @@ export class Display {
     const scrolls = this.#rows - 1 - shown.length, more = this.#scrolls - scrolls;
     let out = "";
     if (more > 0) {
-      out = SAVE + to(this.#scrolls) + "\n".repeat(more) + region(scrolls) + RESTORE + up(more);
+      // Rows that they gave up a moment ago are taken back as they are, so that the prompt doesn't climb each time a row comes and goes.
+      const moves = Math.max(0, more - this.#empty);
+      this.#empty = Math.max(0, this.#empty - more);
+      out = SAVE + to(this.#scrolls) + "\n".repeat(moves) + region(scrolls) + RESTORE + up(moves);
       this.#drawn = [...Array<string>(more).fill(""), ...this.#drawn];
     } else if (more < 0) {
       const empty = this.#drawn.splice(0, -more);
       out = SAVE + region(scrolls) + empty.map((_, i) => to(this.#scrolls + 1 + i) + CLEAR_LINE).join("") + RESTORE;
+      this.#empty = this.#block.length > 0 ? this.#empty - more : 0;
     }
     this.#scrolls = scrolls;
     const changed = shown.flatMap((l, i) => l === this.#drawn[i] ? [] : [to(scrolls + 1 + i) + l + (width(l, grouping) < columns ? CLEAR_LINE : "")]);
@@ -134,6 +142,7 @@ export class Display {
    * the cursor, which stayed in its place in the text: the block is drawn anew from its own first row, and the status rows at the new bottom.
    */
   resize(reading: boolean): void {
+    this.#empty = 0;
     const { rows, columns } = this.screen, oldRows = this.#rows, oldColumns = this.#columns, taller = rows > oldRows;
     if (this.#status.length === 0 && reading) {
       // Without status rows nothing of ours has to move: the terminal wrapped the block itself.

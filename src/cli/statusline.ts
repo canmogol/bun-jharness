@@ -63,8 +63,9 @@ export class StatusLine {
 
   /** The conversation got shorter without a model's answer, which would say its size. */
   recount(): void {
-    this.state.contextTokens = this.session.loop.context().tokens;
-    this.state.contextEstimated = true;
+    const { tokens, estimated } = this.session.loop.context();
+    this.state.contextTokens = tokens;
+    this.state.contextEstimated = estimated;
     this.request();
   }
   /** Asks for a refresh: now, or when enough time has passed since the last. */

@@ -189,6 +189,16 @@ describe("TuiLiveTest", () => {
     await u.run({ replies: [SLOW, "First done.", "Second done."] });
     expect(u.plain.replaceAll("\r", "")).toContain("(it goes to the\nmain agent when this turn ends; Esc stops the turn)");
   });
+  for (const level of ["steps", "none"]) test(`a turn of several steps leaves no empty rows under the prompt (/events ${level})`, async () => {
+    let empty = -1;
+    const u = live((u, settled) => [`/events ${level}\r`, settled, "go\r", u.shows("Finished."), settled, wait(300), () => {
+      const { lines } = u.vt, at = lines.findLastIndex(l => l.startsWith("replay ·"));
+      empty = at - 1 - lines.findLastIndex((l, i) => i < at && l.trim() !== "");
+      return true;
+    }, exit], { rows: 10 });
+    await u.run({ replies: [...Array<string>(5).fill(js(spin(250))), "Finished."] });
+    expect(empty).toBe(0);
+  }, 20_000);
   test("a state that can't be saved is said on a line of its own", async () => {
     const u = live((u, settled) => ["go\r", u.shows("cannot save the session"), settled, exit]);
     await u.run({ replies: ["Answer 1."] }, { before: ({ home, root, session }) => dir(pathFor(home, root, session.id), "blocker") });
