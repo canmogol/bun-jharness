@@ -33,11 +33,12 @@ function* opening(text: string, from: number): Generator<void, Opening | null> {
 }
 /** The line at or after `from` that closes the block of `fence`. */
 function* closing(text: string, fence: string, from: number): Generator<void, { start: number; end: number } | null> {
-  const run = new RegExp(`${fence[0]}{${fence.length},}`, "g");
+  // Whole runs, whose length is looked at here: a pattern with the length in it tries every start in a run that is one too short.
+  const run = fence[0] === "`" ? /`{3,}/g : /~{3,}/g;
   run.lastIndex = from;
   for (let m = run.exec(text), i = 0; m; m = run.exec(text), i++) {
     if (due(i)) yield;
-    const start = lineStart(text, m.index, from);
+    const start = m[0].length < fence.length ? -1 : lineStart(text, m.index, from);
     if (start < 0) continue;
     let end = run.lastIndex;
     while (isBlank(text[end])) end++;

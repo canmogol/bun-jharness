@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { COMPACT_INSTRUCTIONS, COMPACT_SYSTEM, estimate, RESULT_PREFIX, SUMMARY_ACK, SUMMARY_PREFIX, threshold, thresholdReason, UNRUN_PREFIX, windowThreshold,
   type AgentLoop, type ContextUsage } from "../../src/agent/agentloop.ts";
+import { find } from "../../src/agent/jsblocks.ts";
 import { KEPT } from "../../src/agent/turnstop.ts";
 import { WRITE_1H, type ModelPrice } from "../../src/config/modelprice.ts";
 import type { EventBus, Origin } from "../../src/events/bus.ts";
@@ -464,6 +465,64 @@ describe("InterruptRaceTest", () => {
     }
     expect(seen).toBeGreaterThan(20);
   }, 60_000);
+  test("Esc as a summary ends at its token limit asks for no longer one", async () => {
+    await using s = await compacting({ replies: [full(js("1")), { reply: "", stopReason: "max_tokens", inputTokens: 10, outputTokens: 10 }, "A summary.", "done"] });
+    let answers = 0;
+    s.bus.subscribe(e => { if (e.type === "model.completed" && ++answers === 2) s.loop.interrupt(); });
+    expect((await s.turn("go")).stopReason).toBe("interrupted");
+    expect(s.replay.requests).toHaveLength(2);
+    expect(s.of("context.compacted")).toEqual([]);
+  });
+  test("a note that went with a message stays when Esc comes before the model answers", async () => {
+    const model = new Held();
+    await using s = await open({ provider: () => model, gate: allowAll });
+    for (const note of ["A note for the model.", ""]) {
+      s.loop.notes = () => note;
+      const asked = model.calls.length, turn = s.turn("go");
+      await model.call(asked);
+      s.loop.interrupt();
+      expect((await turn).stopReason).toBe("interrupted");
+      expect(s.loop.conversation.map(m => m.content), "a message without one is taken back").toEqual(["A note for the model.\n\ngo"]);
+      expect(s.of("turn.completed").at(-1)!["unsent"] ?? false).toBe(note === "");
+    }
+  });
+  test("Esc while a long reply is searched for code runs none of it", async () => {
+    await using s = await open({ replies: ["```text\n\n```\n".repeat(150_000) + js("1"), "done"], gate: allowAll, claims: { contextWindow: 10_000_000 } });
+    // The search pauses at least once in so long a reply, and Esc comes in its first pause.
+    s.bus.subscribe(e => { if (e.type === "model.completed") setImmediate(() => s.loop.interrupt()); });
+    expect((await s.turn("go")).stopReason).toBe("interrupted");
+    expect(s.of("loop.code")).toEqual([]);
+  });
+  test("Esc while a long reply is searched for code that has no js block asks for no other reply", async () => {
+    const text = "```text\n\n```\n".repeat(150_000) + "```\napi.readFile('a.txt')\n```", t0 = performance.now();
+    expect(await find(text)).toBeNull();
+    // The search for js blocks takes this long, and the one for other code follows it.
+    const took = performance.now() - t0;
+    await using s = await open({ replies: [text, "again"], gate: allowAll, claims: { contextWindow: 10_000_000 } });
+    s.bus.subscribe(e => { if (e.type === "model.completed") setTimeout(() => s.loop.interrupt(), took * 1.4); });
+    expect((await s.turn("go")).stopReason).toBe("interrupted");
+    expect(s.of("loop.nudged")).toEqual([]);
+  });
+  test("Esc while a stop hook runs ends the turn without the hook's message", async () => {
+    await using s = await open({ replies: ["Finished.", "never"], gate: allowAll });
+    s.loop.stopHook = { onStop: async () => { s.loop.interrupt(); return "go on"; }, messages: () => "" };
+    expect(await s.turn("go"), "it had finished").toMatchObject({ stopReason: "done", reply: "Finished." });
+    expect(s.loop.conversation.at(-1)!.content).toBe("Finished.");
+    expect(s.replay.requests).toHaveLength(1);
+  });
+  test("Esc while a block waits for a reload is an interrupted turn", async () => {
+    await using s = await open({ replies: [js("api.writeFile('a.txt', 'x')"), "again"], gate: allowAll });
+    const reload = Promise.withResolvers<void>();
+    s.session.reloadWhenIdle(() => reload.promise);
+    s.bus.subscribe(e => { if (e.type === "loop.code") setTimeout(() => s.loop.interrupt(), 50); });
+    const r = await s.turn("go");
+    expect(r).toMatchObject({ stopReason: "interrupted", error: null });
+    expect(s.of("loop.result")).toMatchObject([{ status: "cancelled" }]);
+    expect(s.loop.conversation.at(-1)!.content).toContain("The user stopped this code with Esc.");
+    expect(exists(s.root + "/a.txt")).toBeFalse();
+    reload.resolve();
+    expect(await s.turn("again")).toMatchObject({ stopReason: "done" });
+  });
   test("a cancelled loop ends each turn before the model is asked, until it is resumed", async () => {
     await using s = await open({ replies: ["one"] });
     s.loop.cancel();

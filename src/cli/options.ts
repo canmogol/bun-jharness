@@ -78,6 +78,8 @@ function parsing(args: readonly string[]): Command {
     /** One option, with the text attached to it if any; takes the next argument as its value when it needs one. */
     const take = (o: Option, attached: string | null): void => {
       if (o.param === undefined) {
+        // Nothing after the "=" is a yes.
+        if (attached === "") attached = null;
         if (attached !== null && !/^(true|false)$/i.test(attached)) throw new Wrong(`Invalid value for option '${shown(o)}': '${attached}' is not a boolean`);
         return put(o, attached === null || attached.toLowerCase() === "true" ? true : "false");
       }
@@ -98,6 +100,7 @@ function parsing(args: readonly string[]): Command {
         if (o === undefined) { unmatched.push({ at: i, arg: "-" + arg.slice(j) }); break; }
         if (o.param === undefined) { put(o, true); continue; }
         const own = arg.slice(j + 1);
+        if (isOption(own)) throw new Wrong(`Expected parameter for option '${shown(o)}' but found '${own}'`);
         take(o, own === "" ? null : own.replace(/^=/, ""));
         break;
       }

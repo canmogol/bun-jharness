@@ -212,3 +212,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
 | Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
+| A turn that background replies started, and that fails in a `-p` run | The raw error | The words that the prompt's own turn has, such as what to check | The user can do something with those |
+| Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
+| Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
+| Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
+| A signal while a `-p` run closes its session, or while its last output waits for a slow reader | Exit code 0 | The signal's: 143, 129 or 130, within 12 s | Who sent it sees that it was heard |

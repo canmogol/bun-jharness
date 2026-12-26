@@ -5,6 +5,7 @@ import { retryLine } from "../agent/modeltrouble.ts";
 import type { Session } from "../agent/session.ts";
 import { forPrint, type TurnResult } from "../agent/turnstop.ts";
 import type { Event } from "../events/bus.ts";
+import { Interrupted } from "../events/cancel.ts";
 import { exact } from "../events/bus.ts";
 import { write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
@@ -13,7 +14,7 @@ import { asBool, asText } from "../net/jsonfields.ts";
 import { updateLines } from "../process/tooldefinitions.ts";
 import { Lines, type Output } from "./output.ts";
 import * as Safe from "./terminalsafe.ts";
-import { millionths, Tally } from "./usage.ts";
+import { dollars, millionths, Tally } from "./usage.ts";
 
 export const OUTPUTS = ["text", "json", "stream-json"] as const;
 export type Format = typeof OUTPUTS[number];
@@ -91,8 +92,10 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
       r = { reply: "", stopReason: "done", steps: 0, error: null };
     }
   } catch (e) {
-    if (!(e instanceof CommandFailed)) throw e;
-    r = { reply: "", stopReason: "error", steps: 0, error: e.message };
+    // A signal also ends the loading of the commands, or the one that runs, before there is a turn.
+    if (ended() !== 0 && (e instanceof Interrupted || e instanceof CommandFailed)) r = { reply: "", stopReason: "interrupted", steps: 0, error: null };
+    else if (e instanceof CommandFailed) r = { reply: "", stopReason: "error", steps: 0, error: e.message };
+    else throw e;
   }
   const stopped = cost?.stopped() ?? null;
   if (stopped !== null) r = { reply: r.reply, stopReason: "max_cost", steps: r.steps, error: stopped };
@@ -142,7 +145,6 @@ async function deliver(s: Session, first: TurnResult, onDelta: OnDelta, say: (li
  */
 function watchCost(s: Session, limit: number): { stopped(): string | null } {
   let spent = 0, stopped: string | null = null;
-  const dollars = (n: number): string => "$" + n.toFixed(4);
   s.gateRequests(() => stopped !== null);
   s.bus.subscribe(({ type, agent, body }) => {
     if (type !== "model.completed") return;

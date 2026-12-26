@@ -11,6 +11,7 @@ import { MODES } from "../config/permissionsettings.ts";
 import { layered as layers, type Layered, type Settings } from "../config/settings.ts";
 import type { ModelPrice } from "../config/modelprice.ts";
 import { main as ofMain, type Event } from "../events/bus.ts";
+import { Interrupted } from "../events/cancel.ts";
 import * as Environment from "../events/environment.ts";
 import * as F from "../events/files.ts";
 import { JsonError } from "../events/json.ts";
@@ -90,19 +91,25 @@ class Main {
     /** A promise nobody waited for, or an event's handler: a report and a line, and the session goes on. */
     const beside = (e: unknown): void => this.#beside(e, "main");
     if (ending) for (const event of ["uncaughtException", "unhandledRejection"]) process.on(event, beside);
+    // A signal says the exit code, whenever it comes: also while the session closes, or while a slow reader takes the rest. That reader is waited for here, as
+    // an ending waits only so long.
+    try {
+      const code = await this.#outcome(workspace, prompt, format, ending);
+      if (ending) await Promise.all([this.p.out.flushed(), this.p.err.flushed()]);
+      return ending?.code || code;
+    } finally { ending?.finished(); }
+  }
+  async #outcome(workspace: string, prompt: string, format: Format, ending: Ending | null): Promise<number> {
+    const { say } = this;
     try { return await this.#headless(workspace, prompt, format, ending); }
     catch (e) {
-      // A signal, which says the exit code.
-      if (e instanceof Ended) return ending?.code || 1;
+      if (e instanceof Ended || e instanceof Interrupted && ending?.code) return 1;
       if (!isTheirs(e)) return this.#crashed(e);
       say(Safe.text(e.message));
       if (this.o.debug && !(e instanceof ConfigError)) this.p.err.write(Safe.text(Crash.trace(e)));
       if (format !== "text") this.p.out.write(jsonLine(startFailed(e.message)));
-      return ending?.code || 2;
-    } finally {
-      ending?.finished();
-      this.#session = null;
-    }
+      return 2;
+    } finally { this.#session = null; }
   }
 
   async #headless(workspace: string, prompt: string, format: Format, ending: Ending | null): Promise<number> {
