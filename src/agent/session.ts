@@ -407,6 +407,7 @@ export class Session implements SessionParts {
   async commands(): Promise<CommandRunner> {
     if (this.#loadingCommands.getStore()) throw new Error("the commands are being loaded; a command's file can't ask for them");
     return this.#commandLoads.run(async () => {
+      if (this.#closing) throw new Error("the session is closed");
       const project = this.trusted && ProjectFolder.loads(this.home, this.workspace, "commands"), signal = Cancel.current();
       const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
         (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
@@ -506,6 +507,8 @@ export class Session implements SessionParts {
     for (const p of this.#providers) await close(() => p.close());
     // A switch under way asks its server about the context window, which ended with its provider; what it says of that comes before the log goes.
     await within(SYSTEM, END_MS, this.#switches.run(() => {}));
+    // So does what is said of commands that were loading.
+    await within(SYSTEM, END_MS, this.#commandLoads.run(() => {}));
     await close(() => Promise.all([runner.end(), this.dictationRunner.end()]));
     await close(() => { stopProxy(proxy.address); return proxy.close(); });
     await close(() => temp.close());
