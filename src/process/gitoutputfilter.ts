@@ -117,7 +117,8 @@ export class GitOutputFilter {
     const r = await this.#git.run(true, ["rev-parse", "--show-toplevel", "--show-prefix"]);
     if (r.exitCode !== 0 || r.stdoutCut || r.timedOut) {
       this.#outside = r.exitCode === 128 && !r.timedOut;
-      return answer(r.exitCode === 0 ? 128 : r.exitCode, (P.strip(r.stderr) || (r.timedOut ? "git was still looking for the repository" : "git found no repository")) + "\n", r.timedOut);
+      const found = r.timedOut ? "git was still looking for the repository" : "git found no repository";
+      return answer(r.exitCode === 0 ? 128 : r.exitCode, (P.strip(r.stderr) || found) + "\n", r.timedOut);
     }
     const [top = "", prefix] = r.stdout.toString().split("\n", 2);
     try {

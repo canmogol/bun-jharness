@@ -117,11 +117,12 @@ export class Child {
 }
 
 /**
- * Asks the program in `c` to end, kills what is left after `asking` at most, and waits until all of it is gone, so that the caller may read what it left. A git that is
- * asked removes its lock files, which would stop later git commands, and a clone whose commits haven't all arrived.
+ * Asks the program in `c` to end, kills what is left after `asking` at most, and waits until all of it is gone, so that the caller may read what it left. A git
+ * that is asked removes its lock files, which would stop later git commands, and a clone whose commits haven't all arrived.
  *
- * Only the program itself is asked. Bubblewrap, or the first process inside it, would end at once and take the program with it before that has cleaned up; so would the
- * bridge. A program that is only about to start is waited for, as one that starts between a look at the processes and a kill would leave its files behind after all.
+ * Only the program itself is asked. Bubblewrap, or the first process inside it, would end at once and take the program with it before that has cleaned up; so
+ * would the bridge. A program that is only about to start is waited for, as one that starts between a look at the processes and a kill would leave its files
+ * behind after all.
  *
  * @param wrappers how many processes are between `c` and the program (ChildSandbox.wrappers)
  * @param going how long the killed ones may take to be gone
@@ -437,8 +438,8 @@ export interface RunOptions {
    */
   readonly secrets?: readonly string[];
   /**
-   * What happens when its time runs out, the call is cancelled or the session ends: it is asked to end (askThenKill) and killed when it doesn't, instead of killed at
-   * once, with all it started. For git's own runs only.
+   * What happens when its time runs out, the call is cancelled or the session ends: it is asked to end (askThenKill) and killed when it doesn't, instead of
+   * killed at once, with all it started. For git's own runs only.
    */
   readonly askFirst?: boolean;
 }
@@ -501,7 +502,8 @@ export class ProcessRunner {
 
   /** Everything before the start: the checks, the sandbox's argv and descriptors, and process.started. */
   async #prepare(
-    exe: Executable, args: readonly string[], cwd: string, { env = {}, grants = NO_GRANTS, askFirst = false }: RunOptions, more: Fields = {}, by?: Origin, quiet = false,
+    exe: Executable, args: readonly string[], cwd: string, { env = {}, grants = NO_GRANTS, askFirst = false }: RunOptions, more: Fields = {}, by?: Origin,
+    quiet = false,
   ): Promise<Prepared> {
     if (askFirst && exe.name !== "git") throw new RangeError("only git is asked to end before it is killed, not " + exe.name);
     const { sandbox } = this;
@@ -571,7 +573,8 @@ export class ProcessRunner {
   }
 
   /**
-   * Waits for its end: whether it had to be stopped for taking too long, and whether it is gone. A cancelled call stops it and calls `stopped`; nothing cuts that short.
+   * Waits for its end: whether it had to be stopped for taking too long, and whether it is gone. A cancelled call stops it and calls `stopped`; nothing cuts
+   * that short.
    */
   async #wait(c: Child, { exe, argv }: Prepared, timeoutMs: number, stopped: () => void): Promise<{ timedOut: boolean; gone: boolean }> {
     const signal = Cancel.current(), stops = this.#running.get(c)!;
@@ -580,7 +583,8 @@ export class ProcessRunner {
     if (signal?.aborted) stop();
     signal?.addEventListener("abort", stop);
     try {
-      const inTime = await this.waiting(Promise.race([c.ended, cancelled]), argv.slice(1), timeoutMs), gone = c.alive || stops.begun ? await stops.stop() : true;
+      const inTime = await this.waiting(Promise.race([c.ended, cancelled]), argv.slice(1), timeoutMs);
+      const gone = c.alive || stops.begun ? await stops.stop() : true;
       if (signal?.aborted) {
         stopped();
         throw interrupted(exe.name);

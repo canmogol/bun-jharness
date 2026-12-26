@@ -128,8 +128,8 @@ export class GitRuns {
     return this.run([...HARDENING, ...await this.filtersOff(lookup), ...args], timeoutMs, { grants: given });
   }
   /**
-   * The time a step gets that changes files in the working tree: a switch, a merge or a restore. Cut short it leaves them half changed, so a call that asks for less than
-   * the default gets the default here (D-264).
+   * The time a step gets that changes files in the working tree: a switch, a merge or a restore. Cut short it leaves them half changed, so a call that asks for
+   * less than the default gets the default here (D-264).
    */
   stepTime(timeoutMs: number): number { return Math.max(timeoutMs, this.checkTime); }
   /** Runs such a step. The lookup before it has the call's own time: nothing is changed yet. */
@@ -251,8 +251,8 @@ export class GitRuns {
     }, null);
   }
   /**
-   * How far a clone in this folder has got. Only commits and the index are compared, never files, so none of the clone's filters is asked for, and the prefix turns its
-   * other programs off as everywhere.
+   * How far a clone in this folder has got. Only commits and the index are compared, never files, so none of the clone's filters is asked for, and the prefix
+   * turns its other programs off as everywhere.
    */
   async cloneIn(folder: string): Promise<Clone> {
     if (![folder, P.resolve(folder, ".git")].every(F.isRealDirectory)) return "unfinished";

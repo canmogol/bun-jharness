@@ -1,6 +1,6 @@
-// Spec 232: the lines that end the output of a git call that ran out of time, or of a write that failed: what the call did and left. gitoperations.ts and gitswitch.ts
-// note here what the call is about to do; what became of it is then read from the repository, never told from how git ended. The lines hold counts, branches, commits,
-// the clone's folder and the lock's path only, so they name no file that is hidden from the agent.
+// Spec 232: the lines that end the output of a git call that ran out of time, or of a write that failed: what the call did and left. gitoperations.ts and
+// gitswitch.ts note here what the call is about to do; what became of it is then read from the repository, never told from how git ended. The lines hold
+// counts, branches, commits, the clone's folder and the lock's path only, so they name no file that is hidden from the agent.
 import * as F from "../events/files.ts";
 import { clean, count } from "./gitworkfiles.ts";
 import type { ProcessResult } from "./runner.ts";
@@ -13,8 +13,8 @@ export interface Head {
   readonly commit: string | null;
 }
 /**
- * How far a clone has got: all its commits and files are there; its commits are, but git writes the index once every file is, and there is none; a repository whose HEAD
- * has no commit, as git didn't get that far or the remote has none; no repository yet; or it couldn't be told.
+ * How far a clone has got: all its commits and files are there; its commits are, but git writes the index once every file is, and there is none; a repository
+ * whose HEAD has no commit, as git didn't get that far or the remote has none; no repository yet; or it couldn't be told.
  */
 export type Clone = "complete" | "no files" | "no commit" | "unfinished" | "unknown";
 /** How the repository is read once git has ended. Nothing here fails for an answer that didn't come. */
@@ -33,7 +33,8 @@ const LOOK = "look at api.git({op: \"status\"}) before you go on.";
 export const brief = (hash: string): string => hash.slice(0, 12);
 const HEADS = "refs/heads/";
 export const onBranch = (h: Head | null, branch: string): boolean => h !== null && h.ref === HEADS + branch;
-const shown = ({ ref, commit }: Head): string => ref === null ? "at " + brief(commit!) : "on " + clean(ref.startsWith(HEADS) ? ref.slice(HEADS.length) : ref, 300);
+const shown = ({ ref, commit }: Head): string =>
+  ref === null ? "at " + brief(commit!) : "on " + clean(ref.startsWith(HEADS) ? ref.slice(HEADS.length) : ref, 300);
 
 /**
  * Whether a signal ended git, which then had no say: exit code 128 + N, N up to 64. git itself uses 129, for wrong arguments, and 255, for an ordinary error.
@@ -41,9 +42,9 @@ const shown = ({ ref, commit }: Head): string => ref === null ? "at " + brief(co
 export const killed = (r: { readonly exitCode: number }): boolean => r.exitCode > 129 && r.exitCode <= 128 + 64;
 
 /**
- * How git's output begins when it refuses a switch or merge before it changes any file. Its messages are in English here (LC_ALL). Only its first line counts, after the
- * hints and the line on what a merge is about to do: git prints file names as they are, so what follows may be part of one. A first line of another kind, a warning too,
- * may hold one itself.
+ * How git's output begins when it refuses a switch or merge before it changes any file. Its messages are in English here (LC_ALL). Only its first line counts,
+ * after the hints and the line on what a merge is about to do: git prints file names as they are, so what follows may be part of one. A first line of another
+ * kind, a warning too, may hold one itself.
  */
 const REFUSED = new RegExp("^(?:" + [
   // Files that would be lost, or are in conflict.
@@ -150,8 +151,8 @@ export class GitClosing {
     return now !== null && now !== this.#before.commit;
   }
   /**
-   * Whether a switch or merge failed in a way that may have changed files. A switch ends with 1 only when it refuses, before it changes any; a merge does so for a file
-   * it couldn't replace too, and only what it says tells the two apart.
+   * Whether a switch or merge failed in a way that may have changed files. A switch ends with 1 only when it refuses, before it changes any; a merge does so
+   * for a file it couldn't replace too, and only what it says tells the two apart.
    */
   inDoubt(r: Ended): boolean {
     if (r.timedOut || r.exitCode === 0 || this.#branch === null && this.#commit === null) return false;
@@ -182,7 +183,8 @@ export class GitClosing {
         return this.#before !== null && await this.head() !== null ? "No commit was made."
           : "Whether the commit was made couldn't be read: look at api.git({op: \"log\"}) before you commit again.";
       case "add": case "restore":
-        return this.#done === null ? "" : `${count(this.#count, "file")} ${this.#count === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${LOOK}`;
+        return this.#done === null ? ""
+          : `${count(this.#count, "file")} ${this.#count === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${LOOK}`;
       case "push": return "The remote may have taken the push: fetch before you push again.";
       case "clone": {
         const { path, shown } = this.#folder!;

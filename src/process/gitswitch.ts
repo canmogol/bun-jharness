@@ -248,8 +248,8 @@ export class GitSwitch {
     const r = await g.changeFiles([...command, "--quiet", ...args], timeoutMs, closing);
     if (r.exitCode !== 0) return r;
     // The switch is made, whether or not the list is.
-    const changed = await orElse(() => g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--"],
-      g.checkTime), null);
+    const changed = await orElse(() => g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty",
+      "HEAD", "--"], g.checkTime), null);
     return prefixed(r, `${changed?.exitCode === 0 ? changed.output : ""}Switched to ${made ? "a new branch" : "branch"} '${branch}'\n`);
   }
   async #updateHint(branch: string): Promise<string> {
@@ -284,7 +284,8 @@ export class GitSwitch {
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
     // It may have moved the branch all the same.
     if (u.timedOut || killed(u))
-      throw new OperationException(`git ${u.timedOut ? "ran out of time" : "was stopped"} while moving ${branch}, so there was no switch. ${await this.#goesBack(ff, closing)}`);
+      throw new OperationException(`git ${u.timedOut ? "ran out of time" : "was stopped"} while moving ${branch}, so there was no switch. `
+        + await this.#goesBack(ff, closing));
     if (u.exitCode !== 0) throw new OperationException(`${branch} changed while it was being fast-forwarded; nothing was switched (${P.strip(u.output)})`);
     closing.switchesTo(branch, true);
     let s: ProcessResult;

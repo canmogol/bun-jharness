@@ -13,8 +13,8 @@ import { until } from "../support/until.ts";
 afterEach(cleanUp);
 setDefaultTimeout(120_000);
 
-// Spec 232: a git that is stopped is asked to end first, so that it cleans up, and is killed when it doesn't. The stand-in git here holds a "lock" file as git holds
-// its index lock. Files say how far it has got; nothing depends on timing.
+// Spec 232: a git that is stopped is asked to end first, so that it cleans up, and is killed when it doesn't. The stand-in git here holds a "lock" file as git
+// holds its index lock. Files say how far it has got; nothing depends on timing.
 let tmp: string, events: Event[], r: ProcessRunner;
 beforeEach(async () => {
   tmp = temp();

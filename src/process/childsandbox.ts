@@ -157,8 +157,8 @@ export class ChildSandbox {
   }
 
   /**
-   * How many processes stand between the one that is started and the program itself. sandbox-exec becomes the program; bubblewrap stays, with a first process of its own
-   * inside, and so does the bridge.
+   * How many processes stand between the one that is started and the program itself. sandbox-exec becomes the program; bubblewrap stays, with a first process
+   * of its own inside, and so does the bridge.
    */
   wrappers(g: Grants): number { return this.mechanism !== "bubblewrap" ? 0 : bridged(g) ? 3 : 2; }
 

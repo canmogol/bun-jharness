@@ -15,8 +15,8 @@ import { until } from "../support/until.ts";
 afterEach(cleanUp);
 setDefaultTimeout(180_000);
 
-// Spec 232: what a git call says and leaves when its time runs out. No test waits for a race: a stand-in git stops at a known point and marks it with a file, and
-// `waiting` lets the time run out once the file is there.
+// Spec 232: what a git call says and leaves when its time runs out. No test waits for a race: a stand-in git stops at a known point and marks it with a file,
+// and `waiting` lets the time run out once the file is there.
 let tmp: string, ws: string, reached: string, sandbox: ChildSandbox;
 const here = (...args: string[]): string => sh(ws, ...args), read = (p: string): string => readFileSync(`${ws}/${p}`, "utf8");
 const commit = (path: string, text: string): void => commitFile(ws, path, text);
@@ -398,7 +398,8 @@ describe("GitOutOfTimeTest", () => {
 
   // ---- A switch that can't be started ----
 
-  // The original finds only at the switch that so many filter drivers make too many arguments, and moves the branch back; here they are refused before anything moves.
+  // The original finds only at the switch that so many filter drivers make too many arguments, and moves the branch back; here they are refused before anything
+  // moves.
   test("anUpdateWithTooManyArgumentsMovesTheBranchBack", async () => {
     const old = here("rev-parse", "up");
     file(ws + "/.git/config", read(".git/config") + Array.from({ length: 520 }, (_, i) => `[filter "f${i}"]\n\tclean = cat\n`).join(""));
@@ -429,7 +430,8 @@ describe("GitOutOfTimeTest", () => {
   }
   const WORK = { ...UPDATE, branch: "work" };
 
-  // In the middle of the user's merge git refuses before it touches a file. To say that files may be half changed would send the agent to repair what the user is at.
+  // In the middle of the user's merge git refuses before it touches a file. To say that files may be half changed would send the agent to repair what the user
+  // is at.
   test("aRefusalInTheMiddleOfAnotherCommandRaisesNoDoubt", async () => {
     here("switch", "-q", "-c", "side");
     commit("a.txt", "side\n");
