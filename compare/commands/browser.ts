@@ -13,7 +13,7 @@ import { Fake } from "../../test/cli/ui.ts";
 
 const [out = "", classes = "", seed = "1", size = "1"] = process.argv.slice(2), g = new Gen(Number(seed)), root = join(import.meta.dir, "../.."), tree = join(fs.realpathSync(out), "btree"), home = join(tree, "home"), ws = join(tree, "ws");
 const PLANTS: Record<string, [from: string, to: string]> = {
-  clear: ['"The conversation is already empty."', '"The conversation is empty."'], status: ["throw notNow(name + \" isn't running.\")", "throw bad(name + \" isn't running.\")"], turns: ["turns: s.loop.turns", "turns: s.loop.turns.slice(1)"],
+  todo: ["Changed ${agent}'s todo list: ", "Changed ${agent}'s todos: "], status: ["throw notNow(name + \" isn't running.\")", "throw bad(name + \" isn't running.\")"], turns: ["turns: s.loop.turns", "turns: s.loop.turns.slice(1)"],
   log: ['this.#logged(action, "done");', ""], queue: ["n < 0 ||", "n <= 0 ||"],
 };
 const plant = process.env["PLANT"] ?? "";
@@ -92,7 +92,8 @@ class Side {
 const byName = (l: Obj[]): Obj[] => l.toSorted((a, b) => a["name"] < b["name"] ? -1 : 1);
 const shown = (s: Obj): Obj => ({ ...s, commands: byName(s["commands"]), status: String(s["status"]).replace(/~?\d+% of/, "N% of").replace(/(working|model) \d+s/, "$1 Ns"), questions: (s["questions"] as Obj[]).map(q => ({ ...q, id: 0 })), agents: (s["agents"] as Obj[]).map(a => ({ ...a, durationMs: 0 })) });
 const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : typeof v === "object" && v !== null ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
-const plain = (s: string): string => s.replace(/question \d+/g, "question N").replaceAll(/"id":\d+/g, '"id":0');
+/** The original takes the stop of a question that the terminal asks for a no there. */
+const plain = (s: string): string => s.replace("Already answered in the terminal: no.", "That question was stopped.").replace(/question \d+/g, "question N").replaceAll(/"id":\d+/g, '"id":0');
 
 function build(files: Record<string, string>): void {
   fs.rmSync(tree, { recursive: true, force: true });

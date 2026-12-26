@@ -262,3 +262,4 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Dictation: what whisper-cli writes | All of its text file, also through a link | Up to 256 KB of a plain file, without control characters | It runs in the sandbox, and may have written anything |
 | Dictation: ALSA's own messages | On stderr, across the screen | Left out; the reason is in the notice | They garble the prompt |
 | Release archives | `jharness`, `jharness-model-helper` | `jharness-engine` too, and `sbom.cdx.json`; `install.sh` puts both programs in place or none | D-301; the bill of materials was inside the binary |
+| Browser: an answer to a question that a stop ended while the terminal asked it | "Already answered in the terminal: no." | "That question was stopped." | Nobody answered it |

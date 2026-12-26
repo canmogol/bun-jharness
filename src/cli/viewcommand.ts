@@ -13,7 +13,8 @@ import { escape } from "./terminalsafe.ts";
 export const view: Run = async c => {
   const { given: { session = "last", port = 0, quiet }, home, workspace, out, err, color, utc } = c;
   if (typeof port !== "number" || port < 0 || port > 65535) { say(err, "jharness view: --port must be 0 to 65535"); return 2; }
-  const file = SessionLogs.resolve(home, workspace, session as string), feed = new EventFeed(), ended = c.ended(), tail = new LogTail(file, feed);
+  const file = SessionLogs.resolve(home, workspace, session as string), feed = new EventFeed(), ended = c.ended();
+  let tail: LogTail | null = null;
   try {
     let viewer: SessionViewer;
     try { viewer = new SessionViewer(feed, port); }
@@ -22,10 +23,11 @@ export const view: Run = async c => {
       say(out, "Viewing " + escape(file), `Open ${viewer.url} (read-only, this machine only; Ctrl-C stops)`);
       c.viewing?.(viewer);
       if (quiet !== true) void print(feed, new Paced(out), new LogFormat({ color, utc }), ended);
+      await LogTail.start(file, feed, t => { tail = t; if (ended.aborted) t.close(); else ended.addEventListener("abort", () => t.close(), { once: true }); });
       await new Promise<void>(stop => { if (ended.aborted) stop(); else ended.addEventListener("abort", () => stop(), { once: true }); });
       return 0;
     } finally { await viewer.close(); }
-  } finally { tail.close(); }
+  } finally { (tail as LogTail | null)?.close(); }
 };
 
 /** Prints the log so far and then each new line. The feed's listener only queues, so a slow terminal never holds up the tail or the browsers. */

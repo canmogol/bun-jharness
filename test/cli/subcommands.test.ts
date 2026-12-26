@@ -495,6 +495,19 @@ describe("ViewTest", () => {
     expect(await c.sub("view", "s-nope")).toBe(2);
     expect(c.err).toContain("jharness view:");
   });
+  test("a large log from before there were levels leaves others their turn, and a stop doesn't wait for its end", async () => {
+    const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n", at = c.hand("s-2026-11-23T100003Z-aaaa"), feed = new EventFeed();
+    for (let i = 0; i < 5; i++) appendFileSync(at, line.repeat(1000));
+    let longest = 0, last = performance.now();
+    const t = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+    (await LogTail.start(at, feed)).close();
+    clearInterval(t);
+    expect(feed.size).toBe(5000);
+    expect(longest).toBeLessThan(60);
+    const cut = new EventFeed();
+    await LogTail.start(at, cut, tail => { setTimeout(() => tail.close(), 1); });
+    expect(cut.size).toBeLessThan(5000);
+  });
   test("a port that is taken is said", async () => {
     using taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
     const c = new Sub();
@@ -536,8 +549,8 @@ describe("HelpLayoutTest", () => {
 /** Logs of earlier releases, and one by hand, show as they did (spec 170, D-206): in `jharness log` and on the page, whose script runs on a stand-in for a browser. */
 describe("SessionLogGoldenTest", () => {
   const DIR = join(import.meta.dir, "golden/session-logs"), asset = (name: string): string => readFileSync(join(import.meta.dir, "../../assets/web", name), "utf8");
-  function page(log: string): string {
-    const feed = new EventFeed(), lines: string[] = [], tail = new LogTail(log, feed), js = createContext({ console: { log() {}, error() {}, warn() {} } });
+  async function page(log: string): Promise<string> {
+    const feed = new EventFeed(), lines: string[] = [], tail = await LogTail.start(log, feed), js = createContext({ console: { log() {}, error() {}, warn() {} } });
     try { feed.attach(l => lines.push(l)); } finally { tail.close(); }
     runInContext(readFileSync(join(import.meta.dir, "golden/viewer-dom.js"), "utf8"), js);
     // The page of the link that only watches.
@@ -552,7 +565,7 @@ describe("SessionLogGoldenTest", () => {
     const shown = async (...more: string[]): Promise<string> => { const code = await c.sub("log", log, ...more); return `${(c.out + c.err).replaceAll(log, "LOG")}exit ${code}\n`; };
     check(DIR, name + ".log.txt", await shown());
     if (name === "edge") check(DIR, name + ".full.txt", await shown("--full"));
-    check(DIR, name + ".viewer.txt", page(log));
+    check(DIR, name + ".viewer.txt", await page(log));
   });
 });
 
