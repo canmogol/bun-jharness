@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Compares the port's rules for child processes with JHarness's own Java classes on random questions:
 #   compare/process/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [PART]
-# PART is child (runs, the default), git, pattern, tools or search. Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
+# PART is child (runs, the default), git, pattern, tools, search or time (git calls that run out of time, for the source of 0.0.5).
+# Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
 # the JACKSON variable.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); src=$(cd "$1" && pwd); out=$2; seed=${3:-1}; size=${4:-1}; part=${5:-child}
-case $part in child) main=Answers;; git) main=GitAnswers;; pattern) main=PatternAnswers;; tools) main=ToolsAnswers;; search) main=SearchAnswers;; *) echo "no part $part" >&2; exit 2;; esac
+case $part in child) main=Answers;; git) main=GitAnswers;; pattern) main=PatternAnswers;; tools) main=ToolsAnswers;; search) main=SearchAnswers;; time) main=TimeAnswers;; *) echo "no part $part" >&2; exit 2;; esac
 jar() { find ~/.m2/repository/com/fasterxml/jackson/core/"$1" -name "$1-*.jar" | sort -V | tail -1; }
 jsoup=$(find ~/.m2/repository/org/jsoup/jsoup -name "jsoup-*.jar" 2>/dev/null | sort -V | tail -1) # only so that net compiles
 cp=${JACKSON:-$(jar jackson-core):$(jar jackson-databind):$(jar jackson-annotations)}${jsoup:+:$jsoup}
@@ -14,7 +15,7 @@ out=$(cd "$out" && pwd)
 if [ ! "$out/classes/dev/jharness/process/$main.class" -nt "$here/$main.java" ]; then
   # Only what the questions reach: some of the rest needs more libraries.
   roots=$(printf "$src/jharness-%s/src/main/java:" events config security net process)
-  javac -nowarn -proc:none -implicit:class -cp "$cp" -sourcepath "$roots" -d "$out/classes" "$here/$main.java"
+  javac -nowarn -proc:none -implicit:class -cp "$cp" -sourcepath "$roots" -d "$out/classes" "$here/$main.java" $([ "$part" != time ] || echo "$here/GitAnswers.java")
 fi
 # What Maven puts beside the classes.
 mkdir -p "$out/classes/dev/jharness/process/tools"

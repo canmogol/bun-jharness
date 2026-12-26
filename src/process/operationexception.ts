@@ -13,8 +13,21 @@ export class GitSaid extends OperationException {
   constructor(private readonly before: string, private readonly exitCode: number, private readonly words: string, private readonly cutStart = false,
     private readonly after = "") { super(before + ended(exitCode) + after); }
 
+  /** The same with more of our own words at its end. */
+  followedBy(more: string): GitSaid { return new GitSaid(this.before, this.exitCode, this.words, this.cutStart, this.after + more); }
   /** @param message what of git's words may be shown */
   async shown(message: (words: string, cutStart: boolean) => Promise<string>): Promise<OperationException> {
     return new OperationException(this.before + (P.strip(await message(this.words, this.cutStart)) || ended(this.exitCode)) + this.after);
   }
+}
+/** A git that JHarness asked something, and that ran out of time before it answered: never read as an answer, whatever it is. */
+export class OutOfTime extends OperationException {
+  static while(ms: number, doing: string): OutOfTime { return new OutOfTime(`git ran out of time (${ms} ms) while ${doing}, so JHarness didn't go on`); }
+}
+/** What a git that was asked something was doing. */
+export const SETTINGS = "looking up the repository's settings", LOOKING_AT_HEAD = "looking up HEAD";
+/** An answer that came; one that didn't come stops the call. */
+export function inTime<R extends { readonly timedOut: boolean; readonly durationMs: number }>(r: R, doing: string): R {
+  if (r.timedOut) throw OutOfTime.while(r.durationMs, doing);
+  return r;
 }

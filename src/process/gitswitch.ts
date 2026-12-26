@@ -6,13 +6,15 @@ import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import * as Spelling from "../security/spelling.ts";
 import type { Workspace } from "../security/workspace.ts";
+import { brief, killed, onBranch, type GitClosing } from "./gitclosing.ts";
 import { HIDDEN, type HidesPath } from "./gitoutputfilter.ts";
 import { HARDENING_MAGIC, KEEP_IGNORED } from "./gitrequest.ts";
-import { answered, saidNo, unchecked, type GitRuns } from "./gitruns.ts";
+import { answered, orElse, saidNo, unchecked, type GitRuns } from "./gitruns.ts";
 import { MAX, NestedRepositories } from "./nestedrepositories.ts";
-import { GitSaid, OperationException } from "./operationexception.ts";
+import { GitSaid, inTime, OperationException } from "./operationexception.ts";
 import { MAX_AT_RISK, OtherSpellings, type Lost } from "./otherspellings.ts";
-import type { ProcessResult } from "./runner.ts";
+import { Interrupted } from "./cancel.ts";
+import { StillRunning, type ProcessResult } from "./runner.ts";
 
 /**
  * A merge that only moves the branch on. branch.NAME.mergeOptions gives options too, of which the last counts: a stash put back after the merge would merge
@@ -82,6 +84,7 @@ const addedBy = (rev: string): string[] =>
 
 /** Spec 136: a branch, its upstream and the commits between them; `from` and `to` are full hashes. */
 export interface FastForward {
+  readonly branch: string;
   readonly from: string;
   readonly to: string;
   readonly moves: boolean;
@@ -91,7 +94,6 @@ export interface FastForward {
   readonly counted: string;
 }
 const commits = (n: number): string => `${n} commit${n === 1 ? "" : "s"}`;
-const short = (hash: string): string => hash.slice(0, 12);
 
 export class GitSwitch {
   readonly #g: GitRuns;
@@ -195,15 +197,15 @@ export class GitSwitch {
       throw new OperationException(`${branch}'s upstream is ${ref}, not a remote branch; "update" fast-forwards to remote branches only`);
     const upstream = ref.slice("refs/remotes/".length), to = await g.commitOf(ref);
     if (to === null) throw new OperationException(`${branch}'s upstream ${upstream} isn't here yet; fetch it first (api.git({op: "fetch"}))`);
-    if (from === to) return { from, to, upstream, moves: false, counted: commits(0) };
+    if (from === to) return { branch, from, to, upstream, moves: false, counted: commits(0) };
     const ahead = await this.#count(`${to}..${from}`);
     if (ahead !== 0)
       throw new OperationException(`${branch} has ${commits(ahead)} that ${upstream} doesn't have; "update" only fast-forwards, so it moved nothing.`
         + " Switch without update, then merge or pull, or ask the user");
-    return { from, to, upstream, moves: true, counted: commits(await this.#count(`${from}..${to}`)) };
+    return { branch, from, to, upstream, moves: true, counted: commits(await this.#count(`${from}..${to}`)) };
   }
   async #count(range: string): Promise<number> {
-    const r = await this.#g.asked("rev-list", "--count", range), n = P.strip(r.full);
+    const r = inTime(await this.#g.asked("rev-list", "--count", range), "counting commits"), n = P.strip(r.full);
     if (r.exitCode === 0 && /^[0-9]{1,9}$/.test(n)) return Number(n);
     throw new GitSaid(`git rev-list failed (exit ${r.exitCode}): `, r.exitCode, r.output, r.truncated);
   }
@@ -233,7 +235,7 @@ export class GitSwitch {
    * .jharness/ matches HEAD's, the error says so and suggests update. Without a local branch it is made from the remote one that was checked: git
    * never searches for one itself, as its search follows the remotes' own settings and could find another.
    */
-  async plain(branch: string, timeoutMs: number): Promise<ProcessResult> {
+  async plain(branch: string, timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
     const g = this.#g;
     let target = await g.commitOf("refs/heads/" + branch), from: string | null = null;
     if (target === null) {
@@ -246,22 +248,27 @@ export class GitSwitch {
     }
     const no = target === null ? null : await this.#refusal(target, "switching to " + branch, "switch");
     if (no !== null) throw new OperationException(no + await this.#updateHint(branch));
-    return this.#go(from === null ? ["--no-guess", branch] : ["-c", branch, "--track", from], branch, target, from !== null, timeoutMs);
+    closing.switchesTo(branch);
+    return this.#go(from === null ? ["--no-guess", branch] : ["-c", branch, "--track", from], branch, target, from !== null, timeoutMs, closing);
   }
   /** Makes a branch at the current commit and switches to it. */
-  create(branch: string, timeoutMs: number): Promise<ProcessResult> { return this.#go(["-c", branch], branch, null, true, timeoutMs); }
+  create(branch: string, timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
+    closing.makesBranch(branch);
+    return this.#go(["-c", branch], branch, null, true, timeoutMs, closing);
+  }
   /**
    * git switch, which ends by listing the changed files. With a repository nested in this one that would run its programs, so git then says nothing and the
    * list is made here, without looking into it.
    */
-  async #go(args: readonly string[], branch: string, target: string | null, made: boolean, timeoutMs: number): Promise<ProcessResult> {
+  async #go(args: readonly string[], branch: string, target: string | null, made: boolean, timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
     const g = this.#g, command = ["switch", KEEP_IGNORED];
-    if ((await g.nested(target)).length === 0) return g.local([...command, ...args], timeoutMs);
-    const r = await g.local([...command, "--quiet", ...args], timeoutMs);
+    if ((await g.nested(target)).length === 0) return g.changeFiles([...command, ...args], timeoutMs, closing);
+    const r = await g.changeFiles([...command, "--quiet", ...args], timeoutMs, closing);
     if (r.exitCode !== 0) return r;
-    const changed = await g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--"],
-      g.checkTime);
-    return prefixed(r, `${changed.exitCode === 0 ? changed.output : ""}Switched to ${made ? "a new branch" : "branch"} '${branch}'\n`);
+    // The switch is made, whether or not the list is.
+    const changed = await orElse(() => g.local(["diff", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty",
+      "HEAD", "--"], g.checkTime), null);
+    return prefixed(r, `${changed?.exitCode === 0 ? changed.output : ""}Switched to ${made ? "a new branch" : "branch"} '${branch}'\n`);
   }
   async #updateHint(branch: string): Promise<string> {
     try {
@@ -275,28 +282,66 @@ export class GitSwitch {
   /**
    * Spec 136: switch with update. Every check runs before anything changes: the fast-forward, the .jharness/ check against the final commit, and
    * other worktrees. The branch ref then moves with the old value checked (never forced); if git then refuses the switch (local changes), it moves
-   * back.
+   * back. Not when HEAD turns out to be on it, or can't be read: a branch that moves under HEAD shows the upstream's change as one the user staged.
    */
-  async update(branch: string, timeoutMs: number): Promise<ProcessResult> {
+  async update(branch: string, timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
     const g = this.#g, ff = await this.fastForward(branch);
-    if (!ff?.moves) return this.plain(branch, timeoutMs);
+    if (!ff?.moves) return this.plain(branch, timeoutMs, closing);
     const { from, to, upstream } = ff, local = "refs/heads/" + branch;
     await this.refuseConfigChange(to, `switching to ${branch} at ${upstream}`, "switch");
-    const moved = `Fast-forwarded ${branch} from ${short(from)} to ${short(to)} (${ff.counted}, ${upstream}).\n`;
+    const moved = `Fast-forwarded ${branch} from ${brief(from)} to ${brief(to)} (${ff.counted}, ${upstream}).\n`;
     if (local === await g.headRef()) {
-      const m = await g.local([...FAST_FORWARD, to], timeoutMs);
-      return m.exitCode === 0 ? prefixed(m, moved) : m;
+      closing.movesTo(to);
+      const m = await g.changeFiles([...FAST_FORWARD, to], timeoutMs, closing);
+      if (m.exitCode === 0) return prefixed(m, moved);
+      if (m.timedOut || closing.inDoubt(m)) closing.add(await this.#standing(ff));
+      return m;
     }
     if (answered(await g.asked("worktree", "list", "--porcelain")).full.split("\n").includes("branch " + local))
       throw new OperationException(branch + " is checked out in another worktree; \"update\" won't move it there. Ask the user");
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
+    // It may have moved the branch all the same.
+    if (u.timedOut || killed(u))
+      throw new OperationException(`git ${u.timedOut ? "ran out of time" : "was stopped"} while moving ${branch}, so there was no switch. `
+        + await this.#goesBack(ff, closing));
     if (u.exitCode !== 0)
       throw new GitSaid(branch + " changed while it was being fast-forwarded; nothing was switched (", u.exitCode, u.output, u.truncated, ")");
-    const s = await this.#go(["--no-guess", branch], branch, to, false, timeoutMs);
+    closing.switchesTo(branch, true);
+    let s: ProcessResult;
+    try { s = await this.#go(["--no-guess", branch], branch, to, false, timeoutMs, closing); }
+    catch (e) {
+      // No more git may run then.
+      if (e instanceof Interrupted) throw e;
+      // What HEAD says now may change yet, so the branch stays.
+      const stands = e instanceof StillRunning ? `${branch} was moved to ${brief(to)} for the switch; it was at ${brief(from)}.` : await this.#goesBack(ff, closing);
+      // git didn't start: a lookup without an answer, no process to be had, too many arguments. Its words, when it said some, are still to be checked.
+      throw e instanceof GitSaid ? e.followedBy(`. ${stands}`) : new OperationException(`${(e as Error).message}. ${stands}`, { cause: e });
+    }
     if (s.exitCode === 0) return prefixed(s, moved);
-    const back = await g.asked("update-ref", "-m", "jharness: switch --update failed", local, from, to);
-    const note = back.exitCode === 0 ? `\n${branch} was left at ${short(from)}; nothing was switched.`
-      : `\n${branch} is now at ${short(to)} (${upstream}); it was at ${short(from)}.`;
-    return { ...s, output: s.output + note, full: s.full + note, unlisted: [] };
+    const stands = await this.#goesBack(ff, closing), head = await closing.head();
+    // Another failure may come once files are changed, such as with HEAD locked.
+    const refused = !s.timedOut && !closing.inDoubt(s) && head !== null && !onBranch(head, branch);
+    closing.add(refused ? stands.slice(0, -1) + "; nothing was switched." : stands);
+    return s;
+  }
+  /** Moves the branch an update moved back to where it was, once git has ended, and only when HEAD is known to be elsewhere; then says where the branch is. */
+  async #goesBack(ff: FastForward, closing: GitClosing): Promise<string> {
+    const { branch, from, to } = ff, head = await closing.head();
+    if (head !== null && !onBranch(head, branch)) {
+      try { await this.#g.asked("update-ref", "-m", "jharness: switch --update failed", "refs/heads/" + branch, from, to); }
+      catch (e) {
+        if (e instanceof Interrupted) throw e;
+        if (e instanceof StillRunning) return `Whether ${branch} went back to ${brief(from)} isn't known.`;
+        // Where the branch is now says it.
+      }
+    }
+    return this.#standing(ff);
+  }
+  /** Where the branch of an update is, as git has it now. */
+  async #standing({ branch, from, to, upstream }: FastForward): Promise<string> {
+    const now = await orElse(() => this.#g.commitOf("refs/heads/" + branch), undefined), was = brief(from);
+    if (now === undefined) return `Where ${branch} is couldn't be read; it was at ${was}.`;
+    if (now === from) return `${branch} was left at ${was}.`;
+    return `${branch} is now ${now === null ? "gone" : "at " + brief(now)}${now === to ? ` (${upstream})` : ""}; it was at ${was}.`;
   }
 }

@@ -3,7 +3,7 @@
 // choose a host, carry credentials or loosen a check are refused by one rule (`refused`), instead of a list of the bad ones.
 import * as P from "../events/paths.ts";
 import type { Separate } from "./runner.ts";
-import { GitSaid, OperationException } from "./operationexception.ts";
+import { GitSaid, inTime, OperationException, SETTINGS } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
 
 const no = (why: string): never => { throw new OperationException(why); };
@@ -35,8 +35,8 @@ export const VALUES: readonly string[] = ["config", "--show-scope", "--null", "-
 const REPO_SCOPES = ["local", "worktree"];
 
 /** The settings from the output of LIST. One that isn't whole is refused, as what was cut off could be anything. */
-export function settings(r: Pick<Separate, "exitCode" | "stdout" | "stdoutCut" | "stderr" | "timedOut">): Setting[] {
-  if (r.timedOut) no("git config ran out of time, so the repository's configuration couldn't be checked");
+export function settings(r: Separate): Setting[] {
+  inTime(r, SETTINGS);
   if (r.exitCode !== 0) throw new GitSaid(`git config failed (exit ${r.exitCode}): `, r.exitCode, r.stderr);
   const parts: Buffer[] = [];
   for (let at = 0, end; at < r.stdout.length; at = end + 1) {

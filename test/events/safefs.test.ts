@@ -334,7 +334,8 @@ describe("deletingTree", () => {
     expect([gone, swapped, isThere(tree), text(outside), isThere(join(top, "held/f"))]).toEqual([true, true, false, "keep", true]);
   });
   test("a tree deeper than the calls a program can nest", () => {
-    const top = temp(), depth = MAC ? 3000 : 20_000;
+    // On macOS the time goes up with the square of the depth, in the system itself: 3,000 took 52 s.
+    const top = temp(), depth = MAC ? 1200 : 20_000;
     expect(Bun.spawnSync(["python3", "-c", "import os,sys\nos.chdir(sys.argv[1])\nfor i in range(int(sys.argv[2])): os.mkdir('d'); os.chdir('d')", top, String(depth)], { env: {}, stderr: "inherit" }).exitCode).toBe(0);
     // With little room for calls, as when the host is deep in work of its own.
     const nested = (n: number): boolean => n === 0 ? finish(Folder.deletingTree(join(top, "d"))) : nested(n - 1);

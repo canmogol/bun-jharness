@@ -30,6 +30,8 @@ export class GitServer {
   readonly redirects = new Map<string, string>();
   /** When set, every request fails with this text, which git prints as `remote:` lines. */
   failure: string | null = null;
+  /** Runs before a request is answered. */
+  beforeAnswer: () => void | Promise<void> = () => {};
   proxy!: TestProxy;
   sandbox!: ChildSandbox;
   #server!: Server;
@@ -82,6 +84,7 @@ export class GitServer {
     const auth = q.headers.authorization, [path = "", query = ""] = q.url!.split("?");
     if (auth !== undefined) this.authorizations.push(auth);
     this.requests.push(`${path} ${auth ?? "-"}`);
+    await this.beforeAnswer();
     const body: Buffer[] = [];
     for await (const b of q) body.push(b as Buffer);
     if (this.failure !== null) return void a.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }).end(this.failure);

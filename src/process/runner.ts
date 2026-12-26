@@ -1,7 +1,7 @@
 // The only place JHarness starts a process (constitution Article IV, D-008), but for the engine and the proxy bridge. It takes an
 // argv list, never a command string; the executable comes from executables.ts; the environment is cleared except for named
 // variables; the executable must still be the file it resolved to; argument sizes are capped; stdin is empty; the whole process
-// tree is killed on timeout (D-028); and every process runs inside the OS sandbox, or not at all (D-048).
+// tree is killed on timeout (D-028), once git had a moment to clean up; and every process runs inside the OS sandbox, or not at all (D-048).
 import { closeSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants } from "node:os";
 import type { FileSink, Subprocess } from "bun";
@@ -33,12 +33,14 @@ const STREAMED_KEPT = 65_536;
 const WRAPPER_START = 2000;
 /** How long the last output of a process that ended is waited for at most, and a killed one's end. */
 const GRACE = 5000;
+/** How long a git that was asked to end may take before it is killed. */
+const ASKED = 2000;
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 export type Env = Readonly<Record<string, string>>;
 
 /** Whether `what` settled within `ms`. */
-async function within(what: Promise<unknown>, ms: number): Promise<boolean> {
+export async function within(what: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: Timer | undefined;
   const late = new Promise<boolean>(done => { timer = setTimeout(done, Math.min(ms, 2 ** 31 - 1), false); });
   try { return await Promise.race([what.then(() => true), late]); }
@@ -47,7 +49,14 @@ async function within(what: Promise<unknown>, ms: number): Promise<boolean> {
 
 // ---- One child ----
 
-interface Start { readonly cwd: string; readonly env: Env; readonly pipeStdin?: boolean; readonly merge: boolean; readonly descriptors?: readonly number[] }
+interface Start {
+  readonly cwd: string;
+  readonly env: Env;
+  readonly pipeStdin?: boolean;
+  readonly merge: boolean;
+  readonly descriptors?: readonly number[];
+  readonly ownGroup?: boolean;
+}
 
 export class Child {
   readonly #p: Subprocess;
@@ -61,8 +70,9 @@ export class Child {
   /**
    * Starts `argv` with exactly `env`: stdin from /dev/null or a pipe, stdout and stderr as pipes (or stderr into stdout), the given
    * descriptors as 3, 4, ..., and every other descriptor closed.
+   * With `ownGroup` in a session and process group of its own, by which askThenKill finds what it started when no namespace holds that.
    */
-  constructor(argv: readonly string[], { cwd, env, pipeStdin = false, merge, descriptors = [] }: Start) {
+  constructor(argv: readonly string[], { cwd, env, pipeStdin = false, merge, descriptors = [], ownGroup = false }: Start) {
     if (!argv[0]?.startsWith("/")) throw new Error("the program must be an absolute path");
     // Bun would say that the program is missing.
     if (!F.isDirectory(cwd)) throw new Error(`Cannot run program "${argv[0]}" (in directory "${cwd}"): No such file or directory`);
@@ -76,7 +86,8 @@ export class Child {
     try {
       const input = pipeStdin ? made(false) : "ignore", out = made(true), err = merge ? out : made(true);
       Kin.starting();
-      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors] });
+      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv],
+        { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors], detached: ownGroup });
     } catch (e) {
       ours.forEach(fd => closeSync(fd));
       throw e;
@@ -102,15 +113,100 @@ export class Child {
    * @param afterLook runs between the snapshot of the tree and the kill; tests use it to widen that window
    */
   async killTree(wrapper: boolean, afterLook: () => void = () => {}): Promise<void> {
-    for (const end = performance.now() + WRAPPER_START; wrapper && this.alive && descendants(this.pid).length === 0 && performance.now() < end;) await Bun.sleep(2);
+    let tree: Running[] = [];
     // Alive means not reaped, so its number is still its own.
-    const tree = this.alive ? descendants(this.pid) : [];
+    for (const end = performance.now() + WRAPPER_START; this.alive; await Bun.sleep(2)) {
+      // Without a list, such as for want of a free descriptor, it is tried again, and then the process itself is killed all the same.
+      const found = orNull(() => descendants(this.pid));
+      if (found !== null) tree = found;
+      if (found !== null && (!wrapper || found.length > 0) || performance.now() >= end) break;
+    }
     afterLook();
-    for (const p of tree) try { if (stillRuns(p)) process.kill(p.pid, "SIGKILL"); } catch { /* it ended meanwhile */ }
+    for (const p of orNull(() => running(tree)) ?? tree) send(p.pid, "SIGKILL");
     this.#p.kill("SIGKILL");
     await within(this.ended, GRACE);
   }
+  /** Asks this process alone to end (SIGTERM). */
+  ask(): void { this.#p.kill("SIGTERM"); }
+  /** Kills it alone. */
+  kill(): void { this.#p.kill("SIGKILL"); }
 }
+
+/**
+ * Asks the program in `c` to end, kills what is left after `asking` at most, and waits until all of it is gone, so that the caller may read what it left. A git
+ * that is asked removes its lock files, which would stop later git commands, and a clone whose commits haven't all arrived.
+ *
+ * Only the program itself is asked. Bubblewrap, or the first process inside it, would end at once and take the program with it before that has cleaned up; so
+ * would the bridge. A program that is only about to start is waited for, as one that starts between a look at the processes and a kill would leave its files
+ * behind after all.
+ *
+ * @param wrappers how many processes are between `c` and the program (ChildSandbox.wrappers)
+ * @param going how long the killed ones may take to be gone
+ * @returns whether they are
+ */
+export async function askThenKill(
+  c: Pick<Child, "pid" | "alive" | "ended" | "ask" | "kill" | "killTree">, wrappers: number, { asking = ASKED, going = GRACE } = {},
+): Promise<boolean> {
+  /** What it started and still runs, each with what tells the guard of its end. */
+  const seen = new Map<string, { readonly pid: number; readonly ended: PromiseWithResolvers<void> }>();
+  let start: string | null = null;
+  /**
+   * What it started that runs now, from one look; null without a list. Also what lies below one whose parent is gone, and with nothing around it all of its
+   * group: what starts right before its parent ends is init's child when it is first seen.
+   */
+  const all = (): Listed[] | null => {
+    const { alive } = c, now = orNull(() => look().filter(p => !over(p.state)));
+    if (now === null) return null;
+    const itself = now.find(p => p.pid === c.pid), keys = new Set(now.map(key));
+    if (alive) start ??= itself?.start ?? null;
+    // A number may be another's once its process has ended, so the guard mustn't know it any longer.
+    for (const [k, p] of seen) if (!keys.has(k)) { seen.delete(k); p.ended.resolve(); }
+    const mine = new Set(below(now, [...alive ? [c.pid] : [], ...[...seen.values()].map(p => p.pid)]));
+    // The group's number isn't given to another process while the group has one.
+    if (wrappers === 0 && (itself === undefined || itself.start === start)) for (const p of now) if (p.group === c.pid && p.pid !== c.pid) mine.add(p);
+    for (const p of mine) {
+      if (seen.has(key(p))) continue;
+      const ended = Promise.withResolvers<void>();
+      seen.set(key(p), { pid: p.pid, ended });
+      // With nothing around it no namespace takes along what it started, so the guard has to know of it, whatever becomes of its parent.
+      if (wrappers === 0) Kin.started(p.pid, ended.promise);
+    }
+    return [...mine];
+  };
+  try {
+    // A look goes through all processes of the machine, and on macOS it starts one: fewer and fewer, as the end is heard of without.
+    for (let end = performance.now() + asking, asked = false, pause = 4; c.alive && performance.now() < end; pause = Math.min(pause * 1.5, 100)) {
+      const found = all() ?? [];
+      if (!asked && wrappers === 0) {
+        c.ask();
+        asked = true;
+      } else if (!asked) {
+        let level = [c.pid];
+        for (let i = 0; i < wrappers; i++) level = found.filter(p => level.includes(p.parent)).map(p => p.pid);
+        level.forEach(p => send(p, "SIGTERM"));
+        asked = level.length > 0;
+        if (asked) pause = 4;
+      }
+      await within(c.ended, Math.max(0, Math.min(asked ? pause : 10, end - performance.now())));
+    }
+    const end = performance.now() + going;
+    if (c.alive && wrappers > 0) await c.killTree(true);
+    // Until a look after its end finds nothing more. The first process of a sandbox is gone only when all others in it are.
+    for (let pause = 5; ; pause = Math.min(pause * 1.5, 100)) {
+      const { alive } = c, found = all();
+      for (const { pid } of seen.values()) send(pid, "SIGKILL");
+      if (alive) c.kill();
+      else if (found !== null && seen.size === 0) return true;
+      if (performance.now() >= end) return false;
+      await Bun.sleep(pause);
+    }
+  } finally { for (const p of seen.values()) p.ended.resolve(); }
+}
+/** What `f` gives, or null when it fails. */
+function orNull<T>(f: () => T): T | null {
+  try { return f(); } catch { return null; }
+}
+const send = (pid: number, name: NodeJS.Signals): void => { try { process.kill(pid, name); } catch { /* it ended meanwhile */ } };
 
 /** The write end of a child's stdin. */
 export class Stdin {
@@ -138,33 +234,59 @@ export class Stdin {
 /** A process, by its number and when it started: a number is another's once its process ended. */
 export interface Running { readonly pid: number; readonly start: string }
 
-/** What Linux says of a process: PID (NAME) STATE PPID ...; the name may hold spaces and brackets. Null when it is gone. */
-function stat(pid: number | string): { parent: number; start: string } | null {
-  try {
-    const s = readFileSync(`/proc/${pid}/stat`, "latin1"), f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-    return { parent: Number(f[1]), start: f[19]! };
-  } catch { return null; }
-}
-/** The same of every process, or of one, on macOS. */
-const ps = (...which: string[]): (Running & { parent: number })[] =>
-  Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], { env: {}, stderr: "ignore" }).stdout.toString().split("\n").flatMap(l => {
-    const [pid, parent, ...start] = l.split(" ").filter(Boolean);
-    return parent === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), start: start.join(" ") }];
-  });
-/** Whether it is the process it was. */
-export const stillRuns = (p: Running): boolean => p.start === (process.platform === "linux" ? stat(p.pid) : ps("-p", String(p.pid))[0])?.start;
+/** A process as the system lists it: its parent, its process group and its state, as one letter. */
+export interface Listed extends Running { readonly parent: number; readonly group: number; readonly state: string }
+/** One that ended is listed until its parent has asked about its end, which init in a sandbox may do late; it does nothing any more. */
+const over = (state: string): boolean => state === "Z" || state === "X";
 
-/** Every process that `pid` started, and theirs, from one look at the system's list. */
-export function descendants(pid: number): Running[] {
-  const all = process.platform === "linux"
-    ? readdirSync("/proc").filter(n => /^\d+$/.test(n)).flatMap(n => { const s = stat(n); return s === null ? [] : [{ pid: Number(n), ...s }]; }) : ps("-ax");
-  const children = Map.groupBy(all, p => p.parent), out = [...children.get(pid) ?? []];
-  for (const p of out) out.push(...children.get(p.pid) ?? []);
-  return out.map(({ pid, start }) => ({ pid, start }));
+/** What Linux says of a process: PID (NAME) STATE PPID PGRP ...; the name may hold spaces and brackets. Null when it is gone. */
+function stat(pid: number): Listed | null {
+  let s: string;
+  try { s = readFileSync(`/proc/${pid}/stat`, "latin1"); }
+  // Any other failure, such as no free descriptor, says nothing about the process.
+  catch (e) { if (["ENOENT", "ESRCH"].includes((e as NodeJS.ErrnoException).code!)) return null; throw e; }
+  const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+  return { pid, state: f[0]!, parent: Number(f[1]), group: Number(f[2]), start: f[19]! };
 }
+/** The same of every process on macOS. */
+const ps = (): Listed[] =>
+  Bun.spawnSync(["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,state=,lstart="], { env: {}, stderr: "ignore" }).stdout.toString().split("\n").flatMap(l => {
+    const [pid, parent, group, state, ...start] = l.split(" ").filter(Boolean);
+    return state === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), group: Number(group), state: state[0]!, start: start.join(" ") }];
+  });
+/** Every process of the machine, from one look; throws when the system gives no list. */
+export function listed(): Listed[] {
+  if (process.platform === "linux") return readdirSync("/proc").filter(n => /^\d+$/.test(n)).flatMap(n => stat(Number(n)) ?? []);
+  const all = ps();
+  if (all.length === 0) throw new Error("ps lists no process");
+  return all;
+}
+let look = listed;
+/** For tests: another list, or null for the system's again. */
+export function listedForTests(f: (() => Listed[]) | null): void { look = f ?? listed; }
+
+const key = (p: Running): string => `${p.pid} ${p.start}`;
+/** Those of `some` that are the processes they were, and haven't ended, from one look. */
+function running(some: readonly Running[]): Running[] {
+  if (some.length === 0) return [];
+  const now = new Set(look().filter(p => !over(p.state)).map(key));
+  return some.filter(p => now.has(key(p)));
+}
+export const stillRuns = (p: Running): boolean => running([p]).length > 0;
+/** Those of `all` that `pids` started, and theirs. */
+function below(all: readonly Listed[], pids: readonly number[]): Listed[] {
+  const children = Map.groupBy(all, p => p.parent), out = new Set(pids.flatMap(p => children.get(p) ?? []));
+  for (const p of out) children.get(p.pid)?.forEach(c => out.add(c));
+  return [...out];
+}
+/** Every process that `pid` started, and theirs, from one look at the system's list. */
+export const descendants = (pid: number): Listed[] => below(look(), [pid]);
 
 /** For the guard: those of `pids` that are init's children, as their parent is gone, and every process below them. */
-export const orphans = (pids: readonly number[]): number[] => ps("-ax").filter(p => p.parent === 1 && pids.includes(p.pid)).flatMap(p => [...descendants(p.pid).map(d => d.pid), p.pid]);
+export function orphans(pids: readonly number[]): number[] {
+  const all = listed(), own = all.filter(p => p.parent === 1 && pids.includes(p.pid)).map(p => p.pid);
+  return [...below(all, own).map(p => p.pid), ...own];
+}
 
 /** Reads a pipe to its end. */
 interface Reading {
@@ -352,6 +474,12 @@ export function proxyRefused(output: string, port: number): boolean {
 // ---- The runner ----
 
 const interrupted = (name: string): Interrupted => new Interrupted("interrupted while running " + name);
+/** A git that was killed and hasn't gone (it waits for a disk that doesn't answer, say): what it leaves can't be told. */
+export class StillRunning extends OperationException {
+  constructor(name: string) { super(name + " ran out of time and hasn't ended even though it was killed, so what it leaves isn't known yet"); }
+}
+/** Waits for a run that ends when `ended` settles, also because the call was cancelled; says whether that came within its time. */
+export type Waiting = (ended: Promise<unknown>, args: readonly string[], timeoutMs: number) => Promise<boolean>;
 
 export interface RunOptions {
   /** Extra environment variables on top of the clean base. */
@@ -367,20 +495,37 @@ export interface RunOptions {
   readonly shown?: (r: ProcessResult) => Promise<string>;
   /** What `process.started` has for run()'s arguments, when they name what the file policy hides. */
   readonly shownArgs?: readonly string[];
+  /**
+   * What happens when its time runs out, the call is cancelled or the session ends: it is asked to end (askThenKill) and killed when it doesn't, instead of
+   * killed at once, with all it started. For git's own runs only.
+   */
+  readonly askFirst?: boolean;
 }
 /** What the event holds; nothing when that can't be told. */
 const forEvent = (r: ProcessResult, shown: RunOptions["shown"]): Promise<string> | string => shown ? shown(r).catch(() => "") : r.full;
-export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "shown" | "shownArgs"> {
+export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirst" | "shown" | "shownArgs"> {
   /** Characters of output kept, the latest. */
   readonly keepChars: number;
   /** Runs once when it ended, by itself or stopped. */
   readonly onExit?: (b: Background) => void;
 }
 
+/** Ends a run, once: the end of the session may come while a cancelled git cleans up. */
+export class Stop {
+  #ends: Promise<boolean> | null = null;
+  /** @param how says whether all of it is known to be gone */
+  constructor(private readonly how: () => Promise<boolean>) {}
+  get begun(): boolean { return this.#ends !== null; }
+  stop(): Promise<boolean> {
+    // One that failed is forgotten: whoever stops it next tries again.
+    return this.#ends ??= this.how().catch(e => { this.#ends = null; throw e; });
+  }
+}
+
 export class ProcessRunner {
   readonly #bus: EventBus;
   readonly #origin: () => Origin;
-  readonly #running = new Set<Child>();
+  readonly #running = new Map<Child, Stop>();
   #ended = false;
   /**
    * Test hooks: right before each read-back path is opened, and after the sandbox's arguments are made, right before the child
@@ -388,6 +533,8 @@ export class ProcessRunner {
    */
   beforeOpen: () => void = () => {};
   beforeStart: () => void = () => {};
+  /** Tests let a run's time end at a moment of their choice here, such as once the program has got somewhere. */
+  waiting: Waiting = (ended, _, timeoutMs) => within(ended, timeoutMs);
 
   /** @param outputChars the characters of output returned to the model (timeouts.outputChars) */
   constructor(bus: EventBus, origin: () => Origin, readonly outputChars: number, readonly sandbox: ChildSandbox) {
@@ -397,10 +544,10 @@ export class ProcessRunner {
   #publish(type: HostType, body: Fields, by = this.#origin()): void { this.#bus.publish(by, type, body); }
   get #wraps(): boolean { return this.sandbox.mechanism === "bubblewrap"; }
 
-  /** Kills every process that runs, with its tree, and starts no other: the session is breaking off. */
+  /** Ends every process that runs, with its tree, and starts no other: the session is breaking off. */
   async end(): Promise<void> {
     this.#ended = true;
-    await Promise.all([...this.#running].map(c => c.killTree(this.#wraps)));
+    await Promise.all([...this.#running.values()].map(s => s.stop()));
   }
 
   /** Spec 150: the folder a process runs in, relative to the workspace ("." for its root), or absolute outside it. */
@@ -417,7 +564,11 @@ export class ProcessRunner {
   }
 
   /** Everything before the start: the checks, the sandbox's argv and descriptors, and process.started. */
-  async #prepare(exe: Executable, args: readonly string[], cwd: string, env: Env, grants: Grants, more: Fields = {}, by?: Origin, quiet = false) {
+  async #prepare(
+    exe: Executable, args: readonly string[], cwd: string, { env = {}, grants = NO_GRANTS, askFirst = false }: RunOptions, more: Fields = {}, by?: Origin,
+    quiet = false,
+  ): Promise<Prepared> {
+    if (askFirst && exe.name !== "git") throw new RangeError("only git is asked to end before it is killed, not " + exe.name);
     const { sandbox } = this;
     const refused = (e: unknown): void => {
       if (e instanceof OperationException) this.#publish("process.refused", { executable: exe.name, path: exe.path, reason: e.message });
@@ -446,7 +597,7 @@ export class ProcessRunner {
       executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
       args: [...args], ...more,
     }, by);
-    return { exe, argv, cwd, env: childEnv, grants, launch };
+    return { exe, argv, cwd, env: childEnv, grants, launch, askFirst };
   }
 
   /** Starts a prepared run, which `end` then finds; JHarness's copies of the descriptors are closed once the child has started. */
@@ -459,8 +610,13 @@ export class ProcessRunner {
       // Again, as the sandbox took a while, and every process in the workspace goes on meanwhile. No wait from here to the start.
       if (run.grants.checked) stillChecked(run.grants.checked);
       run.exe.verify();
-      const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
-      this.#running.add(c);
+      const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors,
+        ownGroup: run.askFirst && !this.#wraps });
+      this.#running.set(c, new Stop(async () => {
+        if (run.askFirst) return askThenKill(c, this.sandbox.wrappers(run.grants));
+        await c.killTree(this.#wraps);
+        return true;
+      }));
       void c.ended.then(() => this.#running.delete(c));
       return c;
     } catch (e) {
@@ -480,33 +636,36 @@ export class ProcessRunner {
     return route === null ? [...secrets] : [...secrets, route.password];
   }
 
-  /** Waits for its end; true when it had to be killed for taking too long. A cancelled call kills it and calls `stopped`. */
-  async #wait(c: Child, name: string, timeoutMs: number, stopped: () => void | Promise<void>): Promise<boolean> {
-    const signal = Cancel.current();
+  /**
+   * Waits for its end: whether it had to be stopped for taking too long, and whether it is gone. A cancelled call stops it and calls `stopped`; nothing cuts
+   * that short.
+   */
+  async #wait(c: Child, { exe, argv }: Prepared, timeoutMs: number, stopped: () => void | Promise<void>): Promise<{ timedOut: boolean; gone: boolean }> {
+    const signal = Cancel.current(), stops = this.#running.get(c)!;
     let stop = (): void => {};
     const cancelled = new Promise<void>(done => { stop = done; });
     if (signal?.aborted) stop();
     signal?.addEventListener("abort", stop);
     try {
-      const inTime = await within(Promise.race([c.ended, cancelled]), timeoutMs);
-      if (c.alive) await c.killTree(this.#wraps);
+      const inTime = await this.waiting(Promise.race([c.ended, cancelled]), argv.slice(1), timeoutMs);
+      const gone = c.alive || stops.begun ? await stops.stop() : true;
       if (signal?.aborted) {
         await stopped();
-        throw interrupted(name);
+        throw interrupted(exe.name);
       }
-      return !inTime;
+      return { timedOut: !inTime, gone };
     } finally { signal?.removeEventListener("abort", stop); }
   }
 
   /** Runs a program to its end, with stdout and stderr together. */
   async run(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
-    const { env = {}, grants = NO_GRANTS, secrets, shown, shownArgs } = o;
-    const run = await this.#prepare(exe, args, cwd, env, grants, { ...grants.userTemp && { userTemp: true }, ...shownArgs && { args: [...shownArgs] } });
+    const { grants, secrets, shown, shownArgs } = o;
+    const run = await this.#prepare(exe, args, cwd, o, { ...grants?.userTemp && { userTemp: true }, ...shownArgs && { args: [...shownArgs] } });
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
     const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
     const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
     // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
-    const timedOut = await this.#wait(c, exe.name, timeoutMs, async () => {
+    const { timedOut, gone } = await this.#wait(c, run, timeoutMs, async () => {
       reader.stop();
       const r = capture.result(-1, false, ms()), output = await forEvent(r, shown);
       this.#publish("process.completed", {
@@ -518,6 +677,7 @@ export class ProcessRunner {
     this.#publish("process.completed", {
       executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output, outputTruncated: r.fullTruncated,
     });
+    if (!gone) throw new StillRunning(exe.name);
     return r.exitCode === 0 || timedOut ? r : { ...r, unlisted: this.#unlisted(run, r.full) };
   }
 
@@ -529,7 +689,7 @@ export class ProcessRunner {
    *   only its start
    */
   async runSeparate(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}, each?: (b: Buffer) => void): Promise<Separate> {
-    const run = await this.#prepare(exe, args, cwd, o.env ?? {}, o.grants ?? NO_GRANTS);
+    const run = await this.#prepare(exe, args, cwd, o);
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
     const c = this.#start(run, false, false), secrets = this.#hidden(o.secrets), keep = each ? STREAMED_KEPT : FULL_OUTPUT_CHARS;
     const pieces: Buffer[] = [];
@@ -549,7 +709,7 @@ export class ProcessRunner {
     const out = reading(c.stdout, b => take(redactor.none ? Buffer.from(b) : Buffer.from(redactor.feed(Buffer.from(b).toString("latin1")), "latin1")),
       () => { try { take(Buffer.from(redactor.finish(), "latin1")); } catch { failed = true; } });
     const said = new Capture(FULL_OUTPUT_CHARS), err = readingText(c.stderr!, new StreamRedactor(secrets), s => said.keep(s));
-    const timedOut = await this.#wait(c, exe.name, timeoutMs, () => {
+    const { timedOut, gone } = await this.#wait(c, run, timeoutMs, () => {
       out.stop();
       err.stop();
       this.#publish("process.completed", { executable: exe.name, exitCode: -1, durationMs: ms(), timedOut: false, cancelled: true, output: "", outputTruncated: false });
@@ -560,6 +720,7 @@ export class ProcessRunner {
     this.#publish("process.completed", {
       executable: exe.name, exitCode, durationMs, timedOut, output: shown.slice(0, FULL_OUTPUT_CHARS), outputTruncated: cut || shown.length > FULL_OUTPUT_CHARS,
     });
+    if (!gone) throw new StillRunning(exe.name);
     return { exitCode, stdout, stdoutCut: each ? !whole || failed : cut, stderr, timedOut, durationMs };
   }
 
@@ -576,9 +737,9 @@ export class ProcessRunner {
   }
 
   /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
-  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "shown" | "shownArgs"> = {}): Promise<Live> {
-    const { env = {}, grants = NO_GRANTS, secrets } = o;
-    const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {}, undefined, true);
+  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "askFirst" | "shown" | "shownArgs"> = {}): Promise<Live> {
+    const { grants, secrets } = o;
+    const run = await this.#prepare(exe, args, cwd, o, grants?.userTemp ? { userTemp: true } : {}, undefined, true);
     return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {
       hides: hides(run.launch.hidden), failed: err => { this.#unlisted(run, err); }, ended: body => this.#publish("process.completed", body),
     });
@@ -591,7 +752,7 @@ export class ProcessRunner {
     if (!this.sandbox.available) throw new OperationException(`cannot run ${exe.name}: no OS sandbox (${this.sandbox.reason})`);
     const served = given.serves === 0 ? null : await this.#serve(given);
     try {
-      const run = await this.#prepare(exe, args, cwd, o.env ?? {}, served?.grants ?? given,
+      const run = await this.#prepare(exe, args, cwd, { env: o.env ?? {}, grants: served?.grants ?? given },
         { process: id, background: true, ...given.userTemp ? { userTemp: true } : {}, ...given.serves === 0 ? {} : { serves: given.serves } }, by);
       const c = this.#start(run, false, true, id);
       return new Background(c, given.serves, o.keepChars, this.#hidden(), this.#wraps, b => {
@@ -652,6 +813,7 @@ interface Prepared {
   readonly env: Env;
   readonly grants: Grants;
   readonly launch: Launch;
+  readonly askFirst: boolean;
 }
 
 interface LiveEvents {

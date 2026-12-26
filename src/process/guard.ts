@@ -79,9 +79,10 @@ export async function run(): Promise<void> {
   const [mark = "", ...lines] = heard(), start = performance.now();
   if (lines.includes(BYE) || !/^JHARNESS_RUN_[0-9a-f]{32}$/.test(mark)) return;
   for (let last = start, now = start; now - last < QUIET && now - start < MOST; now = performance.now()) {
-    const found = process.platform === "darwin" ? await named(lines) : marked(mark);
-    found.forEach(kill);
-    if (found.length > 0) last = performance.now();
+    let found: number[] | null = null;
+    try { found = process.platform === "darwin" ? await named(lines) : marked(mark); } catch { /* no list this time: it looks on */ }
+    found?.forEach(kill);
+    if (found?.length !== 0) last = performance.now();
     Bun.sleepSync(now - start < 300 ? 10 : 50);
   }
 }

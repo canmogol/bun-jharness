@@ -9,7 +9,7 @@ import { defaultGate } from "../../src/security/permissions.ts";
 import { text } from "../support/files.ts";
 import { Asked, Fixture } from "../support/fixture.ts";
 import { sh } from "../support/git.ts";
-import { cleanUp, exists, file } from "../support/help.ts";
+import { cleanUp, dir, exists, file } from "../support/help.ts";
 
 let fx: Fixture;
 beforeEach(async () => { fx = await Fixture.create(); });
@@ -157,6 +157,18 @@ describe("ApiTest", () => {
     expect(await fx.fails("api.readFile('b.bin')", defaultGate)).toContain("UTF-8");
     writeFileSync(fx.path("big.txt"), Buffer.alloc(Reads.MAX + 1));
     expect(await fx.fails("api.readFile('big.txt')", defaultGate)).toContain("bytes");
+  });
+
+  // Spec 232: a clone's folder is checked as the agent wrote it, as a file's path is, not only where its links lead.
+  test("aCloneIsRefusedWhereAWriteIs", async () => {
+    for (const d of ["deep", "sub"]) {
+      dir(fx.root, d, "conf");
+      symlinkSync("conf", fx.path(d + "/.jharness"));
+    }
+    const clone = (d: string): string => `api.git({op: 'clone', url: 'https://example.invalid/a.git', dir: '${d}'})`;
+    for (const d of ["./deep/.jharness/a/b", "sub/.jharness/new", "sub/../deep/.jharness/new"])
+      for (const js of [`api.writeFile('${d}', 'x')`, clone(d)]) expect(await fx.fails(js), js).toContain("project configuration");
+    expect(await fx.fails(clone("sub/new"))).not.toContain("project configuration");
   });
 });
 
