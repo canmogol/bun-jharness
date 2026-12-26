@@ -164,7 +164,7 @@ async function apply(c: Call, e: Edit): Promise<Answer> {
       edits: sum(all), ...note,
     };
     const r = await c.run("write", `${title} by ${server}: ${short(all)}`, await detail(c, all), async () => {
-      await locked(all.map(f => f.path), () => writePlan(c, e, all));
+      await locked(all.map(f => f.path), c.signal, () => writePlan(c, e, all));
       return json(result);
     });
     if ("error" in r || e.commandName === null) return r;
@@ -204,7 +204,7 @@ async function serverEdit(c: Call, e: Edit, edit: Json, done: { edits: number })
   }
   if (all.length === 0) return { applied: true };
   const r = await c.run("write", `apply ${e.server}'s edit from its command ${e.commandName}: ${short(all)}`, await detail(c, all), async () => {
-    await locked(all.map(f => f.path), () => writePlan(c, e, all));
+    await locked(all.map(f => f.path), c.signal, () => writePlan(c, e, all));
     return "applied";
   });
   if ("error" in r) return { applied: false, failureReason: r.error };
@@ -255,7 +255,8 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
         if (f.after === null) Plain.remove(c.root, f.path, false);
         else Plain.write(c.root, f.path, utf8(f.after), f.before === null, { permissions: f.movedFrom === null ? null : permissions.get(f.movedFrom) ?? null });
       } catch (x) {
-        if (saved) await checkpoints!.forget(c.turn, f.path);
+        // But where the old text is gone, as it couldn't be put back, the copy is the only one there is.
+        if (saved && !(x instanceof Plain.NotPlain && x.wrote)) await checkpoints!.forget(c.turn, f.path);
         throw x;
       }
       touched.push(f);

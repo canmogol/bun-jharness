@@ -1,4 +1,5 @@
 // What the OS sandbox is told: a session's policy, and what one run may do beyond it.
+import type { Checked } from "./checked.ts";
 import { inspect } from "node:util";
 import { DenyList } from "../security/denylist.ts";
 import * as HiddenHome from "../security/hiddenhome.ts";
@@ -124,12 +125,16 @@ export interface Grants {
   readonly noWorkspace: boolean;
   readonly reads: Reads;
   readonly confined: Confined;
+  /** What the run was checked with and any process in the workspace could swap: compared right before the start, and on Linux in the sandbox by the bridge. */
+  readonly checked: Checked | null;
 }
+/** Whether the bridge starts the program (Linux). */
+export const bridged = (g: Grants): boolean => g.network || g.serves !== 0 || g.checked !== null;
 /** Grants of these alone. */
 export function grants(some: Partial<Grants> = {}): Grants {
   const g: Grants = {
     writable: [], network: false, loopback: false, semaphores: false, serves: 0, serveSocket: null, userTemp: false, noWorkspace: false,
-    reads: NO_READS, confined: NOT_CONFINED, ...some,
+    reads: NO_READS, confined: NOT_CONFINED, checked: null, ...some,
   };
   if (g.loopback && !g.network) throw new RangeError("loopback needs network");
   if (g.serves !== 0 && !(g.serves >= 1024 && g.serves <= 65535)) throw new RangeError("serves must be a port from 1024 to 65535");

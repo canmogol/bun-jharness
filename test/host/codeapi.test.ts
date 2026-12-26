@@ -5,6 +5,7 @@ import { Clock } from "../../src/engine/engine.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { message, type Checkpoints } from "../../src/host/checkpoints.ts";
+import { lock } from "../../src/host/filelocks.ts";
 import { LanguageServers } from "../../src/lsp/languageservers.ts";
 import { settings } from "../lsp/help.ts";
 import { text } from "../support/files.ts";
@@ -190,6 +191,23 @@ describe("HostApiCodeTest", () => {
     expect(await apply()).toBe("permission denied: test (the action's edit of 1 file was applied before its command)");
     expect(k.asked.kinds).toEqual(["read", "write", "build"]);
     expect([k.read("q.fake"), k.of("code.command")]).toEqual(["an FIXED here\n", []]);
+  });
+  test("every file of an edit is waited for while another agent changes it, also of an edit that a command asks for", async () => {
+    const k = await Kit.start();
+    k.write("a.fake", "foo\n");
+    k.write("q.fake", "an ERROR here\n");
+    await k.edited("q.fake");
+    const id = await k.action("q.fake", "Fix by command");
+    for (const [held, request] of [["q.fake", { op: "apply", id }], ["a.fake", k.rename("a.fake")]] as const) {
+      const letGo = await lock([k.fx.path(held)], new AbortController().signal), was = k.read(held);
+      let ended = false;
+      const r = k.call("code", request).then(a => { ended = true; return a; });
+      await Bun.sleep(1500);
+      expect([ended, k.read(held)], held).toEqual([false, was]);
+      letGo();
+      expect((await r).error, held).toBeUndefined();
+      expect(k.read(held), held).not.toBe(was);
+    }
   });
   test("a file that changes between the last check and its write keeps what it has", async () => {
     const k = await Kit.start();
