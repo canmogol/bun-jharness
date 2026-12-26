@@ -10,7 +10,7 @@ import { ConfigError, fail } from "../config/check.ts";
 import { MODES } from "../config/permissionsettings.ts";
 import { layered as layers, type Layered, type Settings } from "../config/settings.ts";
 import type { ModelPrice } from "../config/modelprice.ts";
-import { unlisted } from "../agent/extensionfiles.ts";
+import { unlisted, type Kind } from "../agent/extensionfiles.ts";
 import { projectHooks } from "../agent/hookrunner.ts";
 import { projectPlugins } from "../agent/pluginlibrary.ts";
 import { projectSkills } from "../agent/skilllibrary.ts";
@@ -169,8 +169,9 @@ class Main {
       const saved = store.trusted(workspace), hashes = projectHashes(home, workspace), confirmed = store.confirmedTools(workspace);
       let trusted = saved ?? false, projectTools = true;
       if (saved === null) {
-        const [tools, hooks, skills, plugins, cant] = await Promise.all([describeProject(home, workspace), projectHooks(home, workspace), projectSkills(home, workspace),
-          projectPlugins(home, workspace), unlisted(home, workspace)]);
+        // What can't be listed is only named, by its kind.
+        const cant = await unlisted(home, workspace), names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
+        const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks), names("skills", projectSkills), names("plugins", projectPlugins)]);
         trusted = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
         // A signal is no answer, and what nobody could show isn't trusted for good.
         if (tui.ending) throw new Ended();

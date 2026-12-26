@@ -199,6 +199,8 @@ export class LineReader {
     this.terminal.input.pushBack(this.#last);
     this.#skipDraw = quietly;
   }
+  /** In raw mode a line feed alone doesn't go back to the first column; what isn't a terminal gets no carriage returns. */
+  get #newLine(): string { return this.terminal.dumb ? "\n" : "\r\n"; }
   /** The end of a read on the screen. */
   #finish(): void {
     const { buffer: b, terminal: t, display: d } = this, line = b.text;
@@ -214,7 +216,7 @@ export class LineReader {
       this.#dumbShown = "";
       d.leave();
       // Spec 123 (F-05): a line that Ctrl-C dropped is marked, as in a shell, so that it doesn't look like a message that was sent.
-      t.write(this.#dropped && line !== "" ? " ^C\r\n" : "\r\n");
+      t.write((this.#dropped && line !== "" ? " ^C" : "") + this.#newLine);
     }
     if (!t.dumb) t.write(NORMAL_KEYS + PASTE_OFF);
     this.history.toEnd();
@@ -228,7 +230,7 @@ export class LineReader {
     const { terminal: t } = this;
     if (this.#reading && !t.dumb) this.display.clear();
     if (this.#reading && t.dumb) { const n = width(this.#dumbShown.slice(this.#dumbShown.lastIndexOf("\n") + 1), null); t.write("\r" + " ".repeat(n) + "\r"); this.#dumbShown = ""; }
-    t.write(text.replaceAll("\n", "\r\n") + (text.endsWith("\n") ? "" : "\r\n"));
+    t.write((text.endsWith("\n") ? text : text + "\n").replaceAll("\n", this.#newLine));
     if (this.#reading) this.#drawNow();
   }
   /** The window changed: what is drawn is drawn again for its size. */
@@ -319,10 +321,10 @@ export class LineReader {
   #drawDumb(prompt: string): void {
     const post = this.#post?.() ?? null, now = prompt + this.buffer.text;
     if (now === this.#dumbShown && post === null) return;
-    if (this.#dumbShown === "" || !now.startsWith(this.#dumbShown)) this.terminal.write((this.#dumbShown === "" ? "" : "\r\n") + now.replaceAll("\n", "\r\n"));
+    if (this.#dumbShown === "" || !now.startsWith(this.#dumbShown)) this.terminal.write((this.#dumbShown === "" ? "" : "\n") + now);
     else this.terminal.write(now.slice(this.#dumbShown.length));
     this.#dumbShown = now;
-    if (post !== null) { this.terminal.write("\r\n" + withoutColors(post).replaceAll("\n", "\r\n") + "\r\n" + now.slice(now.lastIndexOf("\n") + 1)); }
+    if (post !== null) { this.terminal.write("\n" + withoutColors(post) + "\n" + now.slice(now.lastIndexOf("\n") + 1)); }
   }
   #dumbShown = "";
 

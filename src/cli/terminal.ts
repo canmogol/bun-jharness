@@ -200,7 +200,7 @@ export async function open(): Promise<Tty> {
   // Whatever ends the program, the shell gets its terminal back.
   process.on("exit", back);
   const tty = {
-    input, dumb, unicode, write, grouping: null as Grouping, echoes: stdin.isTTY,
+    input, dumb, unicode, write, grouping: null as Grouping, echoes: true,
     get columns() { return size()[0]; },
     get rows() { return size()[1]; },
     raw() {

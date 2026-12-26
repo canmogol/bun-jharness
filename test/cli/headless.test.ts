@@ -327,8 +327,6 @@ describe("MainTest", () => {
     const c = new Cli();
     for (const args of [["log"], ["--cwd", c.ws, "tools", "list"], ["view", "--help"]]) expect(await c.bare(args)).toBe(2);
     expect(c.err).toBe("jharness: the view command isn't in this version yet\n");
-    expect(await c.run()).toBe(2);
-    expect(c.err).toContain("the terminal UI isn't in this version yet");
   });
   test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
     const c = new Cli(), r = c.replay("hi");

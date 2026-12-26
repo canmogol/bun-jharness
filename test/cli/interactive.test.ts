@@ -1,0 +1,318 @@
+// The interactive program: what it asks before a session, and the built one on a terminal of its own: signals, Ctrl-Z, a closed window, input that is no terminal.
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { eventLine } from "../../src/cli/eventprinter.ts";
+import { textTable } from "../../src/cli/table.ts";
+import { help } from "../../src/cli/options.ts";
+import { dollars, Usage, usageNotes, usageTable } from "../../src/cli/usage.ts";
+import type { Event } from "../../src/events/bus.ts";
+import { ENVELOPE } from "../../src/events/bus.ts";
+import { LEVELS, levelOf, shows } from "../../src/events/eventlevel.ts";
+import type { Fields } from "../../src/events/json.ts";
+import { DEFAULTS, projectHashes, seed } from "../../src/process/tooldefinitions.ts";
+import { descendants, stillRuns } from "../../src/process/runner.ts";
+import { TrustStore } from "../../src/security/truststore.ts";
+import { EventFeed } from "../../src/web/eventfeed.ts";
+import { js, open } from "../agent/opened.ts";
+import { cleanUp, dir, file, MAC } from "../support/help.ts";
+import { until } from "../support/until.ts";
+import { Vt } from "../support/vt.ts";
+import { Cli } from "./help.ts";
+import { Fake, plain } from "./ui.ts";
+import type { Program } from "../../src/cli/program.ts";
+
+afterEach(cleanUp);
+/** Runs the UI on a dumb terminal that is given these lines; gives what it showed. */
+async function lines(c: Cli, input: string, { cwd = c.ws, code = 0, ...p }: { cwd?: string; code?: number } & Partial<Program> = {}): Promise<string> {
+  const terminal = new Fake(true);
+  terminal.input.type(input);
+  terminal.input.end();
+  expect(await c.bare(["--home", c.home, "--cwd", cwd, "--replay", c.replay("Hi.", "Hi.")], { terminal, ...p }), c.err).toBe(code);
+  return terminal.text;
+}
+
+describe("ToolsFlowTest", () => {
+  const GO = '{"executable":"go","proxy":"env","operations":{"build":{"args":["build","./..."]},"vet":{"args":["vet"]}}}';
+  const project = (): Cli => { const c = new Cli(); file(join(c.ws, ".jharness/tools/go.json"), GO); return c; };
+  /** The tools of the last session, with whose they are. */
+  const tools = (c: Cli): string[] => (c.logged("tools.loaded").sort((a, b) => String(a["ts"]) < String(b["ts"]) ? -1 : 1).at(-1)!["tools"] as Fields[]).map(t => `${t["name"]}:${t["source"]}`);
+  test("inTheHomeFolderTheUsersToolsStayTheirs", async () => {
+    const c = new Cli(), other = join(c.tmp, "link");
+    seed(c.home);
+    symlinkSync(c.home, other);
+    for (const cwd of [c.home, other, c.home + "/../home"]) {
+      // Trusted before, with a yes to "the project's tools" that an earlier version remembered.
+      TrustStore.load(c.home).record(c.home, true, new Map([["npm", "0"]]));
+      const sc = await lines(c, "/exit\n", { cwd });
+      for (const s of ["This project's tools", "is unavailable"]) expect(sc).not.toContain(s);
+      expect(tools(c)).toEqual([...DEFAULTS].sort().map(t => t + ":user"));
+    }
+  });
+  test("theHomeFoldersTrustQuestionListsNothingOfTheUsers", async () => {
+    const c = new Cli();
+    seed(c.home);
+    file(join(c.home, ".jharness/hooks/guard.js"), "function preTool(call) { return null; }");
+    file(join(c.home, ".jharness/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: d\n---\nBody.\n");
+    const sc = await lines(c, "y\n/exit\n", { cwd: c.home });
+    expect(sc).toContain("Do you trust ");
+    expect(sc).not.toContain("It also");
+  });
+  test("theTrustQuestionListsTheProjectsToolsAndRecordsThem", async () => {
+    const c = project(), sc = await lines(c, "y\n/exit\n");
+    for (const s of ["It also lets JHarness run the tools the project defines in .jharness/tools/:", "  go: runs go (build, vet)", "Project tools: go: runs go (build, vet)"]) expect(sc).toContain(s);
+    expect(TrustStore.load(c.home).confirmedTools(c.ws)).toEqual(projectHashes(c.home, c.ws));
+    expect(tools(c)).toContain("go:project");
+    expect(existsSync(join(c.home, ".jharness/tools/maven.json")), "the shipped tools were seeded").toBe(true);
+    expect(c.logged("project.trusted")).toMatchObject([{ trusted: true }]);
+  });
+  test("changedProjectToolsAskAgain", async () => {
+    const c = project(), confirmed = (): unknown => TrustStore.load(c.home).confirmedTools(c.ws);
+    TrustStore.load(c.home).record(c.ws, true, projectHashes(c.home, c.ws));
+    file(join(c.ws, ".jharness/tools/go.json"), GO.replace('"vet"', '"lint"'));
+    file(join(c.ws, ".jharness/tools/rg2.json"), GO.replace('"go"', '"rg"'));
+    const sc = await lines(c, "n\n/exit\n");
+    for (const s of ["This project's tools are new or changed since you last confirmed them", "  go: runs go (build, lint)", "  rg2: runs rg (build, vet)"]) expect(sc).toContain(s);
+    expect(tools(c).filter(t => t.endsWith(":project")), "only the user's tools").toEqual([]);
+    expect(confirmed()).not.toEqual(projectHashes(c.home, c.ws));
+    expect(c.logged("tools.project_ignored")).toMatchObject([{ reason: "the user didn't confirm the changed project tools", tools: ["go", "rg2"] }]);
+    await lines(c, "y\n/exit\n");
+    expect(tools(c)).toContain("go:project");
+    expect(confirmed()).toEqual(projectHashes(c.home, c.ws));
+    expect(await lines(c, "/exit\n"), "unchanged: no question").not.toContain("new or changed");
+  });
+  test("headlessRunsLeaveOutUnconfirmedProjectTools", async () => {
+    const c = project(), run = (): Promise<number> => c.run("--replay", c.replay("done"), "-p", "tools");
+    TrustStore.load(c.home).record(c.ws, true);
+    expect(await run()).toBe(0);
+    expect(c.err).toContain("the project's tools go are new or changed since you confirmed them; they are left out");
+    expect(tools(c)).toEqual([...DEFAULTS].sort().map(t => t + ":user"));
+    TrustStore.load(c.home).confirmTools(c.ws, projectHashes(c.home, c.ws));
+    expect(await run()).toBe(0);
+    expect(c.err).toBe("");
+    expect(tools(c)).toContain("go:project");
+  });
+  test("textTableColumnsAreAsWideAsTheirLongestValue", () => {
+    expect(textTable(["NAME", "STATUS", "OPERATIONS"], ["go", "not found on PATH", "build, test"], ["maven", "ok", "compile"], ["e\x1bvil", "ok", "x"]))
+      .toEqual(["NAME    STATUS             OPERATIONS", "go      not found on PATH  build, test", "maven   ok                 compile", "e\\evil  ok                 x"]);
+  });
+});
+
+describe("the questions before a session", () => {
+  test("a folder that can't be listed is named, and the yes isn't kept", async () => {
+    // Whoever may read everything can list it.
+    if (process.getuid!() === 0) return;
+    const c = new Cli(), hooks = dir(c.ws, ".jharness/hooks");
+    chmodSync(hooks, 0);
+    try {
+      expect(await lines(c, "y\n/exit\n")).toContain("Its .jharness/hooks/ can't be listed, so nothing in there loads now, and JHarness asks again at the next start.");
+      expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
+      await lines(c, "n\n/exit\n");
+      expect(TrustStore.load(c.home).trusted(c.ws), "a no is").toBe(false);
+    } finally { chmodSync(hooks, 0o755); }
+  });
+  test("names that would steer the terminal or look like a line of their own are made plain", async () => {
+    const c = new Cli(), evil = dir(c.tmp, "x\n[y] trust\x1b[2J"), sc = await lines(c, "n\n/exit\n", { cwd: evil });
+    expect(sc).toContain("Do you trust " + c.tmp + "/x\\n[y] trust\\e[2J?");
+    expect(sc).not.toContain("\x1b[2J");
+  });
+  test("a mistake of ours gives the terminal back and says where the report is", async () => {
+    const c = new Cli();
+    await lines(c, "n\n", { code: 3, afterOpen: () => { throw new TypeError("no such thing"); } });
+    expect(c.err).toMatch(/internal error \(TypeError: no such thing\); crash report: .*crash/);
+  });
+});
+
+/** The original's --help; the subcommands' own come with them. */
+describe("HelpLayoutTest", () => {
+  const all = help(false).trimEnd().split("\n");
+  test("everySectionHasAHeading", () => {
+    for (const h of ["Options:", "Commands:"]) expect(all[all.indexOf(h) - 1]).toBe("");
+    expect(all[all.indexOf("") + 1]).toMatch(/^[^ ].*[^:]$/);
+  });
+  test("nothingIsCutOrSplit", () => {
+    for (const l of all) expect(l.length).toBeLessThanOrEqual(80);
+    for (const w of ["accept-edits", "--output", "stream-json", "--max-cost"]) expect(all.some(l => l.includes(w)), w).toBe(true);
+  });
+});
+
+/** One stream, a log from before there were levels, shows the same events in the terminal and on the page (spec 176, D-212). */
+describe("EventLevelParityTest", () => {
+  const fixture = readFileSync(join(import.meta.dir, "golden/event-levels.jsonl"), "utf8").split("\n").filter(l => l.trim() !== "").map(l => JSON.parse(l) as Fields);
+  const terminal = fixture.map((e): Event => {
+    const body = Object.fromEntries(Object.entries(e).filter(([k]) => !(ENVELOPE as readonly string[]).includes(k)));
+    return { ...e, level: levelOf(String(e["agent"]), e["type"] as Event["type"], body), body } as unknown as Event;
+  });
+  const browser = ((): Fields[] => {
+    const feed = new EventFeed(), out: Fields[] = [];
+    for (const e of fixture) feed.add(JSON.stringify(e));
+    feed.attach(l => { out.push(JSON.parse(l) as Fields); });
+    return out;
+  })();
+  const page = new Function(/\nfunction jharnessShows\([^]*?\n}\n/.exec(readFileSync(join(import.meta.dir, "../../assets/web/app.js"), "utf8"))![0] + "return jharnessShows;")() as (choice: string, level: unknown) => boolean;
+  test("theTerminalAndTheBrowserShowTheSameEventsAtEachLevel", () => {
+    const sizes = LEVELS.map(choice => {
+      const here = terminal.filter(e => shows(choice, e.level)).map(e => e.id);
+      expect(browser.filter(e => page(choice, e["level"])).map(e => e["id"]), "at " + choice).toEqual(here);
+      return here.length;
+    });
+    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeGreaterThan(sizes[i - 1]!);
+    expect(sizes.at(-1), "all shows every event").toBe(fixture.length);
+    for (const e of terminal) expect(eventLine(e)).toStartWith(`· [${e.agent}] ${e.type}`);
+  });
+  test("bothSidesReadTheHostsLevel", () => {
+    expect(browser.map(e => e["level"])).toEqual(terminal.map(e => e.level));
+    expect([...new Set(terminal.map(e => e.level))].sort()).toEqual([...LEVELS].sort());
+    for (const e of fixture) expect(e, "the fixture is an old log").not.toHaveProperty("level");
+  });
+});
+
+describe("UsageTest", () => {
+  test("aLogAddsUpByAgent", async () => {
+    const price = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6, tiers: [] }, reply = (text: string): Fields => ({ reply: text, inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 });
+    const o = await open({ replies: [reply("One."), reply("Two.")], claims: { price, contextWindow: 10_000_000 } });
+    for (const p of ["go 0", "go 1"]) expect((await o.turn(p)).stopReason).toBe("done");
+    await o.close();
+    // A subagent's request from a profile with no price.
+    writeFileSync(o.session.logPath, '{"type":"model.completed","agent":"sub-1","inputTokens":10,"outputTokens":5}\n', { flag: "a" });
+    const u = await Usage.ofLog(o.session.logPath), t = usageTable("AGENT", u.agents, u.total);
+    expect(u.total).toMatchObject({ requests: 3, input: 2_000_010, cacheRead: 800_000, unpriced: 1 });
+    // Each priced request: 600,000 fresh at $3, 400,000 cached at $0.30, 100,000 out at $15.
+    expect(u.total.cost).toBeCloseTo(6.84, 9);
+    expect([...u.agents.keys()]).toEqual(["main", "sub-1"]);
+    expect(t[0]).toBe("AGENT  REQUESTS  INPUT      OUTPUT   CACHE-READ  CACHE-WRITE  COST");
+    expect(t[1]).toStartWith("main   2         2,000,000  200,000  800,000     0            $6.84");
+    expect(t[2]).toEndWith("  -");
+    expect(t[3], "some requests had no price").toMatch(/^total {2}3.*\$6\.84\+$/);
+    expect(usageNotes(u.total).join("\n")).toContain('1 request has no price: set "price"');
+    expect([dollars(0.00123), dollars(1234.5)]).toEqual(["$0.0012", "$1,234.50"]);
+  });
+});
+
+const PROGRAM = join(import.meta.dir, "../../bin/here/jharness");
+/** Local modes of a terminal that the UI turns off while it reads. */
+const ICANON = MAC ? 0x100 : 0x2, ECHO = 0x8;
+/** Starts a program as a terminal does: in a session of its own, which the terminal controls. */
+const OWN = ["python3", "-I", "-c", "import fcntl, os, sys, termios\nos.setsid()\nfcntl.ioctl(0, termios.TIOCSCTTY, 0)\nos.execvp(sys.argv[1], sys.argv[1:])"];
+/** A program on a terminal of its own. */
+class Pty implements AsyncDisposable {
+  text = "";
+  readonly #decoder = new TextDecoder();
+  readonly terminal: Bun.Terminal;
+  readonly process: Bun.Subprocess;
+  readonly modes: readonly number[];
+  constructor(argv: readonly string[], env: Record<string, string> = {}, readonly cols = 100, readonly rows = 30) {
+    this.terminal = new Bun.Terminal({ cols, rows, data: (_, b) => { this.text += this.#decoder.decode(b, { stream: true }); } });
+    this.modes = this.#now;
+    this.process = Bun.spawn([...OWN, ...argv], { terminal: this.terminal, env: { PATH: process.env["PATH"]!, TERM: "xterm-256color", LANG: "C.UTF-8", ...process.env["TMPDIR"] && { TMPDIR: process.env["TMPDIR"] }, ...env } });
+  }
+  get #now(): number[] { const { inputFlags, outputFlags, localFlags } = this.terminal; return [inputFlags, outputFlags, localFlags]; }
+  get raw(): boolean { return (this.terminal.localFlags & (ICANON | ECHO)) === 0; }
+  /** Whether it has the settings that it had before. */
+  get restored(): boolean { return this.#now.join() === this.modes.join(); }
+  type(s: string): void { this.terminal.write(s); }
+  get vt(): Vt { return Vt.play(this.cols, this.rows, this.text); }
+  shows(s: string, ms = 15_000): Promise<void> { return until(`${JSON.stringify(s)} on the screen; it wrote: ${plain(this.text).slice(-800)}`, () => plain(this.text).includes(s), ms); }
+  async code(ms = 15_000): Promise<number> { await until("the end: " + plain(this.text).slice(-800), () => this.process.exitCode !== null || this.process.signalCode !== null, ms); return this.process.exitCode ?? -1; }
+  async [Symbol.asyncDispose](): Promise<void> { this.process.kill("SIGKILL"); await this.process.exited; this.terminal.close(); }
+}
+describe("the built program on a terminal", () => {
+  const SPIN = js("while (true) {}");
+  const made = (...replies: string[]): { c: Cli; argv: string[] } => {
+    const c = new Cli();
+    TrustStore.load(c.home).record(c.ws, true);
+    return { c, argv: [PROGRAM, "--home", c.home, "--cwd", c.ws, "--replay", c.replay(...replies)] };
+  };
+  const temp = (c: Cli): string => /^(.*)\/tmp$/.exec(String(c.logged("sandbox.os").at(-1)?.["tmp"]))?.[1] ?? "";
+  test("every ending gives the terminal back, ends what ran, and says how it ended", async () => {
+    const endings: Record<string, [(p: Pty) => void, number]> = { "Ctrl-D": [p => p.type("\x04"), 0], SIGTERM: [p => p.process.kill("SIGTERM"), 143], SIGHUP: [p => p.process.kill("SIGHUP"), 129] };
+    for (const [how, [end, code]] of Object.entries(endings)) {
+      const { c, argv } = made(SPIN);
+      await using p = new Pty(argv);
+      await p.shows("/help for commands");
+      await until("the prompt", () => p.raw);
+      p.type("spin\r");
+      await p.shows("running 1 line");
+      const ran = descendants(p.process.pid), folder = temp(c);
+      expect(ran.length).toBeGreaterThan(0);
+      end(p);
+      expect(await p.code(), how).toBe(code);
+      await until("the terminal's settings", () => p.restored, 2000);
+      // Paste and application keys off, the scroll region the whole screen, and the cursor under what was written.
+      for (const s of ["\x1b[?2004l", "\x1b[>4m", "\x1b[?1l", "\x1b[1;30r"]) expect(p.text.slice(-400), how).toContain(s);
+      await until("the engine's end", () => !ran.some(stillRuns));
+      if (folder !== "") expect(existsSync(folder), "its temp folder is gone").toBe(false);
+    }
+  }, 60_000);
+  test("a closed window ends it", async () => {
+    const { argv } = made(SPIN);
+    await using p = new Pty(argv);
+    await p.shows("/help for commands");
+    p.type("spin\r");
+    await p.shows("running 1 line");
+    const ran = descendants(p.process.pid);
+    p.terminal.close();
+    // The end of the input may win over the signal.
+    expect([0, 129]).toContain(await p.code());
+    await until("the engine's end", () => !ran.some(stillRuns));
+  }, 30_000);
+  test("Ctrl-C breaks off a session that opens slowly", async () => {
+    const { c, argv } = made();
+    c.settings({ mcp: { servers: { slow: { command: "sleep", args: ["600"] } } } });
+    await using p = new Pty(argv);
+    await until("the server's start", () => descendants(p.process.pid).length >= (MAC ? 1 : 2));
+    const children = descendants(p.process.pid);
+    p.type("\x03");
+    expect(await p.code()).toBe(130);
+    expect(p.restored).toBe(true);
+    await until("the server's end", () => !children.some(stillRuns));
+  }, 30_000);
+  test("Ctrl-Z gives the shell its terminal, and fg brings the prompt back with what was typed", async () => {
+    const { argv } = made("Hello again.");
+    await using p = new Pty(["/bin/bash", "--norc", "--noprofile", "-i"], { PS1: "shell$ ", BASH_SILENCE_DEPRECATION_WARNING: "1" });
+    await p.shows("shell$ ");
+    p.type(argv.join(" ") + "\r");
+    await p.shows("/help for commands");
+    await until("the prompt", () => p.raw && p.vt.text.includes("\n>"));
+    p.type("hal");
+    await p.shows("> hal");
+    const from = p.text.length;
+    p.type("\x1a");
+    await until("the shell's prompt", () => plain(p.text.slice(from)).includes("shell$ "));
+    expect(p.text.slice(from), "the keys mean again what a shell expects").toContain("\x1b[?2004l");
+    p.type("echo $((40+2))\r");
+    await p.shows("42");
+    const back = p.text.length;
+    p.type("fg\r");
+    await until("the prompt again", () => plain(p.text.slice(back)).includes("> hal"));
+    await until("raw mode", () => p.raw);
+    p.type("lo\r");
+    await p.shows("Hello again.");
+    await until("the status line", () => p.vt.lines.at(-1)!.includes("turn 1"));
+    p.type("\x04");
+    await until("the shell again", () => plain(p.text.slice(back)).includes("shell$ "));
+    p.type("exit\r");
+    expect(await p.code()).toBe(0);
+  }, 40_000);
+  test("another size of the window moves the status line, and the prompt keeps its text", async () => {
+    const { argv } = made();
+    await using p = new Pty(argv, {}, 60, 20);
+    await p.shows("/help for commands");
+    await until("the prompt", () => p.raw && p.vt.lines.at(-1)!.includes("replay"));
+    p.type("some text");
+    await p.shows("some text");
+    const from = p.text.length;
+    p.terminal.resize(90, 28);
+    await until("the status line on the new last row", () => p.text.slice(from).includes("\x1b[28;1H"));
+    p.type("\x15/exit\r");
+    expect(await p.code()).toBe(0);
+  }, 30_000);
+  test("without a terminal it reads lines and writes text", async () => {
+    const { argv } = made("Hello."), p = Bun.spawn(argv, { stdin: new Blob(["say hello\n/usage\n"]), stdout: "pipe", stderr: "pipe", env: { PATH: process.env["PATH"]!, TERM: "xterm-256color" } });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    expect(await p.exited).toBe(0);
+    expect(err).toBe("");
+    for (const s of ["Hello.\n", "Usage this session:"]) expect(out).toContain(s);
+    expect(out).not.toMatch(/[\x1b\r]/);
+  }, 30_000);
+});
