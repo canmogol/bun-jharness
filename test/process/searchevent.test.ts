@@ -129,10 +129,10 @@ exit 2
     expect(await failure(() => fake.listFiles(root))).toBeInstanceOf(OperationException);
     expect(completed()["output"]).toBe("./a/open.txt\0");
   });
-  // New here: the session has one thread, and a policy that fails must not keep the event back.
-  test("a policy that fails leaves the event without output", async () => {
+  // New here: the session has one thread, and a policy that fails must not keep the event back. The answer asks it too, so there is none.
+  test("a policy that fails leaves the event without output, and the call without an answer", async () => {
     const x = new RipgrepSearch(run, resolve("rg", null)!, new Workspace(root), 60_000, files.denyList, { places: () => [], hidden: () => { throw new Error("no"); } });
-    expect((await x.grep("word", root + "/a")).matches).not.toEqual([]);
+    expect((await failure(() => x.grep("word", root + "/a"))).message).toBe("no");
     expect(completed()["output"]).toBe("");
   });
 });

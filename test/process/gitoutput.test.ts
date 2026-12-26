@@ -427,7 +427,8 @@ describe("HiddenGitOutputTest", () => {
     const tag = await run({ op: "show", rev: "v1" });
     for (const has of ["tagged", "+A2"]) expect(tag.output).toContain(has);
     clean(tag, ...HIDDEN);
-    clean(await run({ op: "log", rev: "HEAD:.env" }), "SECRET");
+    // The original hands it to git, whose answer tells whether there is such a path.
+    await refuse({ op: "log", rev: "HEAD:.env" });
     const walk = await run({ op: "log", max: 10 });
     expect(walk.output).toContain("only hidden");
     clean(walk, ".env", "server.key", "SECRET");
