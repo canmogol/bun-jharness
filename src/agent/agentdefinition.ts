@@ -82,7 +82,8 @@ function* folders(source: Scope, base: string, ignored: boolean, deny: DenyList)
   for (const [i, name] of all.entries()) {
     if (due(i * 8)) yield;
     const dir = P.resolve(root, name);
-    if (F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0]))) out.push({ name, source, dir, ignored, denied: deniesFolder(deny, "agents", source, base, name, FILES) });
+    if (F.isDirectory(dir) && F.isFile(P.resolve(dir, FILES[0])))
+      out.push({ name, source, dir, ignored, denied: deniesFolder(deny, "agents", source, base, name, FILES) });
   }
   return out;
 }

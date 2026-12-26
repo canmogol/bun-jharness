@@ -412,7 +412,8 @@ export class Session implements SessionParts {
       const stamp = await inSlices(stamping("user", home, "commands", false)) +
         (project ? "\n\n" + await inSlices(stamping("project", workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load({ home, workspace, trusted, deny: files.denyList }, this.#runScript,
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () =>
+        CommandRunner.load({ home, workspace, trusted, deny: files.denyList }, this.#runScript,
         this.bus, this.turns.origin, signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
       if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");

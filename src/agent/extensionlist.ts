@@ -49,7 +49,8 @@ export async function extensions(s: Session, kind: string): Promise<Extensions> 
     }
     case "commands": {
       const { commands, errors, denied } = await s.commands();
-      return { rows: [...commands.values()].map(c => ["/c-" + c.name, c.description || `(${c.kind})`, c.source]), errors: lines(allErrors({ errors, denied })) };
+      return { rows: [...commands.values()].map(c => ["/c-" + c.name, c.description || `(${c.kind})`, c.source]),
+        errors: lines(allErrors({ errors, denied })) };
     }
     case "functions": {
       const all = await s.functions.read();

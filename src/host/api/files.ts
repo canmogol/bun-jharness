@@ -369,7 +369,8 @@ interface Held { readonly files: string[]; readonly folders: string[]; bytes: nu
 function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
   const { files, files: { workspace } } = c.s, out: Held = { files: [], folders: [], bytes: 0 };
   /** What a message calls it: a file that the policy hides isn't named, but for git's and JHarness's own folders, whose names say nothing. */
-  const shown = (r: string): string => files.hidden(r) && ![".git", ".jharness"].includes(r.slice(r.lastIndexOf("/") + 1)) ? "something hidden from the agent" : r;
+  const shown = (r: string): string =>
+    files.hidden(r) && ![".git", ".jharness"].includes(r.slice(r.lastIndexOf("/") + 1)) ? "something hidden from the agent" : r;
   /** What is still to be looked at, the next one last. */
   const todo: [path: string, a: Attributes][] = [[folder, lookAt(folder)]];
   for (let next = todo.pop(); next !== undefined; next = todo.pop()) {

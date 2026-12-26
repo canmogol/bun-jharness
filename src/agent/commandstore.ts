@@ -27,7 +27,8 @@ export class CommandStore {
    * @param runner the loaded commands now
    * @param reload loads them again, after a change
    */
-  constructor(private readonly at: Definitions, private readonly runner: () => CommandRunner | Promise<CommandRunner>, private readonly reload: () => Promise<void>,
+  constructor(private readonly at: Definitions,
+    private readonly runner: () => CommandRunner | Promise<CommandRunner>, private readonly reload: () => Promise<void>,
     private readonly bus: EventBus,
     private readonly origin: () => Origin) {}
   #base(scope: Scope): string { return scope === "user" ? this.at.home : this.at.workspace; }

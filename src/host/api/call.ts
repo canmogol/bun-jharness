@@ -154,7 +154,8 @@ export class Call {
       catch { return true; }
     };
     for (let at = e, n = 0; at instanceof Error && n < 8; at = at.cause, n++) {
-      const { path, dest } = at as NodeJS.ErrnoException & { dest?: string }, found: (string | null)[] = [path, dest].filter(p => p !== undefined && p !== "" && hides(p)) as string[];
+      const { path, dest } = at as NodeJS.ErrnoException & { dest?: string };
+      const found: (string | null)[] = [path, dest].filter((p): p is string => p !== undefined && p !== "" && hides(p));
       // Ours start with the path; where it ends is where one that is hidden does.
       if ((at instanceof FileError || at instanceof NotPlain) && at.message.startsWith("/")) found.push(startOf(at.message, hides));
       for (const p of found) if (p) said = said.replaceAll(p, "a file hidden from the agent");

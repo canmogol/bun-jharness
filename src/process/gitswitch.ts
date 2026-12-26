@@ -113,8 +113,10 @@ export class GitSwitch {
     const changed = await changedProjectFile(this.#g, ["--ignore-submodules=none", await this.#headOrEmpty(), rev], this.#hidden);
     if (changed !== null) return configMessage(doing, changed, verb);
     const nested = await this.#replacedRepository(rev);
-    if (nested !== null)
-      return `${doing} would put files in the place of ${this.#hidesFromTop(nested, await this.#g.topFolder()) ? "a folder " + HIDDEN : nested + "/"}, a repository of its own, or of what it holds, which git may delete and /undo can't bring back; ask the user to ${verb}`;
+    if (nested !== null) {
+      const place = this.#hidesFromTop(nested, await this.#g.topFolder()) ? "a folder " + HIDDEN : nested + "/";
+      return `${doing} would put files in the place of ${place}, a repository of its own, or of what it holds, which git may delete and /undo can't bring back; ask the user to ${verb}`;
+    }
     const lost = await this.#lostToAnotherSpelling(rev);
     if (lost === null) return null;
     const top = await this.#g.topFolder(), named = this.#shownFromTop(lost.entry, top);
@@ -281,7 +283,8 @@ export class GitSwitch {
     if (answered(await g.asked("worktree", "list", "--porcelain")).full.split("\n").includes("branch " + local))
       throw new OperationException(branch + " is checked out in another worktree; \"update\" won't move it there. Ask the user");
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
-    if (u.exitCode !== 0) throw new GitSaid(branch + " changed while it was being fast-forwarded; nothing was switched (", u.exitCode, u.output, u.truncated, ")");
+    if (u.exitCode !== 0)
+      throw new GitSaid(branch + " changed while it was being fast-forwarded; nothing was switched (", u.exitCode, u.output, u.truncated, ")");
     const s = await this.#go(["--no-guess", branch], branch, to, false, timeoutMs);
     if (s.exitCode === 0) return prefixed(s, moved);
     const back = await g.asked("update-ref", "-m", "jharness: switch --update failed", local, from, to);

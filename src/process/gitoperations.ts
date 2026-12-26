@@ -237,7 +237,8 @@ export class GitOperations {
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }
     if (r.exitCode !== 0 && LACKS.test(r.full)) r = suffixed(r, (await this.#howToFill()).trimStart() + "\n");
     // Spec 216: what commit, switch and pull print about the files they changed, and why a listing failed.
-    return hidden === null || !NAMING.includes(op) && !(r.exitCode !== 0 && LISTING.includes(op)) ? r : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
+    return hidden === null || !NAMING.includes(op) && !(r.exitCode !== 0 && LISTING.includes(op)) ? r
+      : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
   }
   /**
    * What the user does in a partial clone, where git would fetch what it lacks in the middle of any operation, by a program or from a host that the repository

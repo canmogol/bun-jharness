@@ -237,7 +237,8 @@ export class GitRuns {
   async topFolder(): Promise<string> {
     const r = answered(await this.apart("rev-parse", this.checkTime, []).run(true, ["rev-parse", "--show-toplevel"]));
     const top = utf8(r.stdout);
-    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0")) throw unchecked("it can't tell the repository's folder");
+    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0"))
+      throw unchecked("it can't tell the repository's folder");
     return P.of(top.slice(0, -1));
   }
 }

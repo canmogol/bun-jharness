@@ -5,7 +5,7 @@ import { unmapped, unmappedGithubTarget, suggestedSecret } from "../../src/proce
 import { kind, network, operations, pullRead, withoutUserInfo, type GitOperations } from "../../src/process/gitoperations.ts";
 import { HARDENING, TITLE_MAX } from "../../src/process/gitrequest.ts";
 import { filterOverrides, settings } from "../../src/process/gitconfig.ts";
-import { OperationException } from "../../src/process/operationexception.ts";
+import { GitSaid, OperationException } from "../../src/process/operationexception.ts";
 import { ProxyRoute } from "../../src/process/policy.ts";
 import type { ProcessResult } from "../../src/process/runner.ts";
 import { PathError } from "../../src/security/workspace.ts";
@@ -222,14 +222,17 @@ describe("CommandExecutionTest", () => {
     expect(existsSync(m)).toBeTrue(); // the marker works
   });
 
-  test("repoFiltersAreFoundByScope", () => {
+  test("repoFiltersAreFoundByScope", async () => {
     const read = (stdout: string, exitCode = 0, stderr = "", stdoutCut = false) =>
       settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
     const all = read("local\0filter.evil.clean\nx\ny\0worktree\0filter.a.b.smudge\nz\0global\0filter.lfs.clean\nl\0command\0filter.x.clean\n\0local\0filter.x\0");
     expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"],
       ["filter.x", null, ""]]);
     expect(read("")).toEqual([]);
-    expect(() => read("", 128, "broken\n")).toThrow("git config failed (exit 128): broken");
+    // git's words may name a hidden file, so they wait for GitOperations to go through them (spec 233).
+    const failed = await failure(() => read("", 128, "broken\n"));
+    expect(failed.message).toBe("git config failed (exit 128): git ended with exit code 128");
+    expect((await (failed as GitSaid).shown(async (words: string) => words)).message).toBe("git config failed (exit 128): broken");
     const off = (d: string): string[] => ["clean=", "smudge=", "process=", "required=false"].flatMap(k => ["-c", `filter.${d}.${k}`]);
     expect(filterOverrides(all)).toEqual([...off("a.b"), ...off("evil")]);
     // One that was cut could go on with anything.

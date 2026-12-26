@@ -141,7 +141,8 @@ export class RipgrepSearch implements Search {
    * only text left is a fatal error.
    */
   listArgs(dir: string, glob: string | null = null, open = this.inBuildFolder(dir)): string[] {
-    return this.#args(["--files", "--no-config", "--sort=path", "--null", "--no-messages", "--no-ignore-messages"], glob, dir, open, ["--", display(this.#ws, dir)]);
+    return this.#args(["--files", "--no-config", "--sort=path", "--null", "--no-messages", "--no-ignore-messages"], glob, dir,
+      open, ["--", display(this.#ws, dir)]);
   }
 
   /** @param event what the event of the run may hold */
@@ -167,7 +168,8 @@ export class RipgrepSearch implements Search {
     const shown = display(this.#ws, dir);
     // With --no-messages rg says nothing about a folder that isn't there.
     if (!F.isDirectory(dir)) throw new OperationException("rg failed: no such folder: " + shown);
-    const open = givenInBuildFolder && this.inBuildFolder(dir), r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", this.#hides.hidden));
+    const open = givenInBuildFolder && this.inBuildFolder(dir);
+    const r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", this.#hides.hidden));
     // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk)
     // leaves the rest listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the
     // cut-off end of output too long to keep.
