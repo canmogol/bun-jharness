@@ -24,6 +24,14 @@ const text = (s: OpenedSubs, name = "a.txt"): string => readFileSync(join(s.root
 const all = (s: string, ...says: string[]): void => { for (const x of says) expect(s).toContain(x); };
 
 describe("SubagentTest", () => {
+  test("aSubagentWhoseCodeNeverRanSaysSo", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```";
+    await using s = await turn({ replies: [js("const r = JSON.parse(api.spawnAgent({task: 'Read a.txt.'})); [r.status, r.stopReason, r.steps, r.error].join('|')"),
+      miss, miss, miss, "The subagent did nothing."] });
+    expect(s.asked(4)).toContain("no_action|no_action|0|the last reply's code didn't run: a code block with no js label");
+    expect(s.of("subagent.completed")[0]).toMatchObject({ stopReason: "no_action" });
+    expect(s.of("turn.completed").at(-1)).toMatchObject({ stopReason: "done" });
+  });
   test("aSubagentRunsTheTaskAndReturnsItsReply", async () => {
     await using s = await turn({ replies: [
       js("const r = JSON.parse(api.spawnAgent({task: 'Read a.txt and tell me what it says.'})); r.agent + ' ' + r.stopReason + ' ' + r.steps + ': ' + r.reply"),

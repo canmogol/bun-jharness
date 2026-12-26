@@ -32,10 +32,12 @@ import type { TurnCounter } from "./turncounter.ts";
 import { fields, TurnStop, type TurnResult } from "./turnstop.ts";
 
 export const RESULT_PREFIX = "Result of your code:\n";
-/** Spec 083: the correction for code that didn't run because it wasn't in a js block. */
+/** Spec 083: the reminder for code that didn't run because it wasn't in a js block. */
 export const UNRUN_PREFIX = "Your last reply had code that didn't run (";
 const UNRUN_NOTE = "). Only a fenced block marked js runs:\n\n```js\n// your code\n```\n\nIf you meant to run it, send it again in one js block. If you meant " +
   "to finish, reply again without code.";
+/** Reminders for code that didn't run, in a row; more would let a model that never gets the form right spin. */
+const MAX_NUDGES = 2;
 /** Longest error text put on loop.result (spec 009 AC-03). */
 const ERROR_CHARS = 2000;
 /** At most this many times a turn is continued by stop hooks. */
@@ -536,7 +538,7 @@ export class AgentLoop {
       this.#liveTurns.delete(this.turnCounter.current);
       return true;
     };
-    let last = "", partial = "", continued = 0, nudged = false, checkTries = 0, checksFailed = false, checksGaveUp = false;
+    let last = "", partial = "", continued = 0, nudges = 0, checkTries = 0, checksFailed = false, checksGaveUp = false;
     const end = (stopReason: TurnResult["stopReason"], error: string | null = null): Promise<TurnResult> =>
       this.#end({ reply: last, stopReason, steps: this.#steps, error });
     const streamed: OnDelta = d => { partial += d; onDelta(d); };
@@ -571,16 +573,17 @@ export class AgentLoop {
       if (this.#interrupted) return end("interrupted");
       if (code !== null) {
         if (this.#steps >= this.maxSteps) return end("max_steps", `the turn reached agent.maxSteps (${this.maxSteps})`);
+        nudges = 0;
         await this.#step(code);
         if (this.#interrupted) return end("interrupted");
         continue;
       }
-      // Spec 083: code that didn't run because it wasn't in a js block gets one correction a turn.
-      const unrun = nudged ? null : await JsBlocks.unrun(last);
+      // Code that didn't run gets two reminders; then the turn ends. The checks and the stop hook are for finished work, so they don't run.
+      const unrun = await JsBlocks.unrun(last);
       if (this.#interrupted) return end("interrupted");
       if (unrun !== null) {
-        nudged = true;
-        this.#publish("loop.nudged", { reason: unrun });
+        if (nudges === MAX_NUDGES) return end("no_action", "the last reply's code didn't run: " + unrun);
+        this.#publish("loop.nudged", { reason: unrun, attempt: ++nudges });
         this.#conversation.push(user(UNRUN_PREFIX + unrun + UNRUN_NOTE));
         continue;
       }
@@ -607,9 +610,9 @@ export class AgentLoop {
   }
 
   /** Runs a reply's code and adds what the model reads of it to the conversation. */
-  async #step({ code, ignored }: JsBlocks.Found): Promise<void> {
+  async #step({ code, ignored, fenceMissing }: JsBlocks.Found): Promise<void> {
     const step = ++this.#steps, { agent } = this;
-    this.#publish("loop.code", { step, lines: lineCount(code), ...ignored > 0 && { ignoredBlocks: ignored } });
+    this.#publish("loop.code", { step, lines: lineCount(code), ...ignored > 0 && { ignoredBlocks: ignored }, ...fenceMissing && { fence: "missing" } });
     // Left from outside a step, such as a command's calls.
     this.folders?.clearMarks(agent);
     const feedback = all(this.checks?.feedback(this.turnCounter.origin, this.#check) ?? null, this.stepFeedback);

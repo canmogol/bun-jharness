@@ -166,6 +166,12 @@ describe("TuiTest", () => {
     u.event("main", "loop.nudged", { reason: "code outside a code block" });
     expect(u.screen).toContain("▸ that code didn't run (code outside a code block); asking for it in a js block");
   });
+  test("codeWithoutItsOpeningLineAndNoActionShow", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```", u = new Ui({ input: "read a.txt\n/exit\n" }), reason = "▸ that code didn't run (a code block with no js label); asking ";
+    const sc = await u.run({ replies: ["const t = api.readFile('a.txt');\nt\n```", miss, miss, miss], before: ({ root }) => file(join(root, "a.txt"), "old") });
+    for (const s of ["▸ step 1: running 2 lines (the js line before them was missing)", reason + "for it in a js block", reason + "again for it in a js block",
+      "[no_action: the last reply's code didn't run: a code block with no js label]"]) expect(sc).toContain(s);
+  });
   test("backgroundSubagentsShowOnlyStartAndEnd", () => {
     const u = new Ui({ input: "" });
     u.event("sub-2", "subagent.started", { task: "Scan", customAgent: "default", maxSteps: 30, background: true });

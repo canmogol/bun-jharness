@@ -208,6 +208,13 @@ describe("LogFormatTest", () => {
   });
   const response = (agent: string): Fields => event("2026-12-01T16:55:49Z", 1, "model.response", { status: 200, attempt: 1, durationMs: 3 }, { agent });
   const line = (e: Fields, color = false): string => new LogFormat({ utc: true, color }).line(e), last = (e: Fields): string => line(e).split("\n").at(-1)!;
+  test("codeThatDidntRunShows", () => {
+    const says = (type: string, body: Fields): string => last(event("2026-12-01T16:55:49Z", 1, type, body));
+    expect(says("loop.code", { step: 1, lines: 2, fence: "missing" })).toEndWith("loop.code  step=1 lines=2 fence=missing");
+    expect(says("loop.nudged", { reason: "code outside a code block", attempt: 2 })).toEndWith("loop.nudged  reason=code outside a code block attempt=2");
+    expect(says("turn.completed", { steps: 0, stopReason: "no_action", error: "the last reply's code didn't run" }))
+      .toEndWith("turn.completed  steps=0 stopReason=no_action error=the last reply's code didn't run");
+  });
   test("coloredLines", () => {
     expect(line(response("sub-1"), true)).toBe(
       `${ESC}[2m── 2026-12-01 ──${ESC}[0m\n${ESC}[2m16:55:49  t1${ESC}[0m ${ESC}[36m[sub-1]${ESC}[0m  model.response  status=200 attempt=1 durationMs=3`);
