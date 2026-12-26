@@ -6,6 +6,7 @@ import { forges } from "../../src/net/forges.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable, resolve } from "../../src/process/executables.ts";
 import { GitOperations, type GitOptions } from "../../src/process/gitoperations.ts";
+import { OperationException } from "../../src/process/operationexception.ts";
 import { sessionPolicy } from "../../src/process/policy.ts";
 import { ProcessRunner, within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
@@ -93,7 +94,7 @@ export function stub(repo: string, command: string, instead: string): Executable
 }
 export const refusal = async (g: GitOperations, req: Fields, ...more: [hidden?: ((p: string) => boolean) | null]): Promise<string> => {
   const e = await failure(() => g.run(req, ...more));
-  if (e.constructor.name !== "OperationException") throw e;
+  if (!(e instanceof OperationException)) throw e;
   return e.message;
 };
 export async function ok(g: GitOperations, req: Fields, hidden: ((p: string) => boolean) | null = null): Promise<ProcessResult> {

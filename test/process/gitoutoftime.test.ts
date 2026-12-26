@@ -616,3 +616,58 @@ describe("GitOutOfTimeTest", () => {
     expect([read("a.txt"), branches(), status()]).toEqual(["old\n", before, ""]);
   });
 });
+
+// The real git with nothing in its way, stopped after some milliseconds: wherever that hits it, what the call says is what there is, and git can go on.
+describe("a real checkout that is stopped at any moment", () => {
+  const FILES = 4000, stopped = [0, 5, 10, 15, 20, 30, 40, 60, 80, 120, 200];
+  let from = "", to = "";
+  beforeEach(() => {
+    const blob = here("hash-object", "-w", "a.txt");
+    here("switch", "-q", "up");
+    expect(tryGit(ws, ["update-index", "--index-info"], Array.from({ length: FILES }, (_, i) => `100644 ${blob}\td${i % 40}/f${i}\n`).join("")).code).toBe(0);
+    to = here("commit-tree", here("write-tree"), "-p", "up", "-m", "many");
+    here("reset", "-q", "--hard");
+    here("switch", "-q", "work");
+    here("update-ref", "refs/remotes/origin/up", to);
+    from = here("rev-parse", "up");
+  });
+  /** As it was before the call. A git that finds a lock, or files that another is still writing, fails here. */
+  function again(): void {
+    here("reset", "-q", "--hard", "work");
+    here("switch", "-q", "work");
+    here("clean", "-q", "-f", "-d", "--", "d*");
+    here("branch", "-q", "-f", "up", from);
+    here("branch", "-q", "--set-upstream-to=origin/up", "up");
+  }
+  const switches = (args: readonly string[]): boolean => holds(args, SWITCH);
+
+  test("by its time", async () => {
+    const ends = new Set<string>();
+    for (const ms of stopped) {
+      const r = await run(await git({ waiting: (ended, args, all) => within(ended, switches(args) ? ms : all) }), UPDATE), what = `after ${ms} ms: ${r.output}`;
+      const on = HEAD() === "ref: refs/heads/up\n";
+      expect(locked(), what).toBeFalse();
+      expect(here("rev-parse", "up"), what).toBe(on ? to : from);
+      if (r.timedOut) says(r, on ? ["HEAD is on up, so the switch was made.", "up is now at " + to.slice(0, 12)]
+        : ["HEAD is on work, and files may be half changed", "up was left at " + from.slice(0, 12)]);
+      else expect([r.exitCode, on], what).toEqual([0, true]);
+      if (on) expect(here("status", "--porcelain"), what).toBe("");
+      ends.add(r.timedOut ? on ? "late" : "stopped" : "done");
+      again();
+    }
+    expect(ends, "some were stopped, or this asked nothing").toContain("stopped");
+  });
+
+  test("by Esc", async () => {
+    for (const ms of stopped) {
+      const stop = new AbortController(), g = await git({ waiting: (ended, args, all) => {
+        if (switches(args)) setTimeout(() => stop.abort(), ms);
+        return within(ended, all);
+      } });
+      const said = await Cancel.by(stop.signal, () => run(g, UPDATE)).then(r => r.output, e => e as Error);
+      if (typeof said !== "string") expect(said, `after ${ms} ms`).toBeInstanceOf(Interrupted);
+      expect(locked(), `after ${ms} ms`).toBeFalse();
+      again();
+    }
+  });
+});
