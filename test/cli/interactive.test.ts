@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventLine } from "../../src/cli/eventprinter.ts";
+import { follow } from "../../src/cli/livefeed.ts";
 import { textTable } from "../../src/cli/table.ts";
 import { help } from "../../src/cli/options.ts";
 import { cost, Usage, usageNotes, usageTable } from "../../src/cli/usage.ts";
@@ -164,6 +165,35 @@ describe("EventLevelParityTest", () => {
     expect(browser.map(e => e["level"])).toEqual(terminal.map(e => e.level));
     expect([...new Set(terminal.map(e => e.level))].sort()).toEqual([...LEVELS].sort());
     for (const e of fixture) expect(e, "the fixture is an old log").not.toHaveProperty("level");
+  });
+});
+
+describe("ViewTest", () => {
+  const ids = (lines: readonly string[]): unknown[] => lines.map(l => (JSON.parse(l) as Fields)["id"]);
+  test("theLiveFeedIsThisRunsEventsInOrder", async () => {
+    const lines: string[] = [], o = await open({ replies: ["Before.", "Streamed."] });
+    await o.turn("already over");
+    // Events that come while the log is read are neither lost nor told twice.
+    const following = follow(o.session, l => { lines.push(l); });
+    o.session.publish("session.log_notice", { notice: "meanwhile" });
+    await following;
+    await o.turn("go");
+    await o.close();
+    const types = lines.map(l => (JSON.parse(l) as Fields)["type"]);
+    expect(types[0]).toBe("session.started");
+    expect(types.filter(t => t === "session.log_notice").length).toBe(1);
+    expect(types, "a stream's pieces too").toContain("model.delta");
+    expect(new Set(ids(lines)).size, "each event once").toBe(lines.length);
+    expect(types.filter(t => t === "turn.completed").length).toBe(2);
+    expect(types.indexOf("turn.started")).toBeLessThan(types.indexOf("model.completed"));
+  });
+  test("theLiveFeedKeepsNothingPerEvent", async () => {
+    const lines: string[] = [], o = await open({ replies: ["One.", "Two."] }), f = await follow(o.session, l => { lines.push(l); });
+    expect(f.remembered).toBe(0);
+    for (const p of ["one", "two"]) await o.turn(p);
+    await o.close();
+    expect(f.remembered).toBe(0);
+    expect(new Set(ids(lines)).size).toBe(lines.length);
   });
 });
 

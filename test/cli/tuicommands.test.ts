@@ -230,9 +230,8 @@ describe("TuiTest", () => {
     const before = ({ root }: { root: string }): void => { file(join(root, "README.md"), "# Shop\n"); };
     const [sc] = await lines("Explain @README.md and @gone.txt\n/exit\n", { before, replies: ["It is a shop."] });
     all(sc, "▸ attached README.md (7 characters)", "▸ not attached: @gone.txt: not found", "It is a shop.");
-    const u = new Ui({ keys: ["@REA\t\x15/exit\r"] });
+    const u: Ui = new Ui({ keys: ["@REA\t", () => u.plain.includes("@README.md"), "\x15/exit\r"] });
     await u.run({ before });
-    expect(u.plain, "Tab completed the path").toContain("@README.md");
   });
   test("mountCompletesFolders", async () => {
     const tmp = temp(), root = dir(tmp, "p89/ws"), home = dir(tmp, "home89"), alpha = dir(tmp, "p89/alpha"), inner = dir(home, "My Stuff/inner");

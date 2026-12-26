@@ -3,12 +3,13 @@ import { open } from "node:fs/promises";
 import { isObject, parse, type Fields } from "../events/json.ts";
 import { Breath, CHUNK } from "../events/slices.ts";
 
-/** Calls `each` with every event of a log, in order; a line that isn't one, such as the last while it is written, is skipped. */
-export async function eachEvent(path: string, each: (e: Fields) => void): Promise<void> {
+/** Calls `each` with every event of a log, in order, and with its line; a line that isn't one, such as the last while it is written, is skipped. */
+export async function eachEvent(path: string, each: (e: Fields, line: string) => void): Promise<void> {
   const file = await open(path, "r"), breath = new Breath(), one = (line: Buffer): void => {
+    const text = line.toString();
     let e: unknown;
-    try { e = parse(line.toString()); } catch { return; }
-    if (isObject(e)) each(e);
+    try { e = parse(text); } catch { return; }
+    if (isObject(e)) each(e, text);
   };
   try {
     const kept: Buffer[] = [];
