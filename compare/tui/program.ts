@@ -143,12 +143,19 @@ export class Runs {
   constructor(private readonly socket: string) {}
   async start(): Promise<void> { await tmux(this.socket, "new-session", "-d", "-s", "base", "-x", "80", "-y", "24", "sleep 100000");
     await tmux(this.socket, "set-option", "-g", "remain-on-exit", "on"); }
-  async stop(): Promise<void> { await tmux(this.socket, "kill-server").catch(() => {}); }
+  /** The folders of the runs; a program that was just ended may write a last file after they were removed. */
+  readonly #folders: string[] = [];
+  async stop(): Promise<void> {
+    await tmux(this.socket, "kill-server").catch(() => {});
+    await Bun.sleep(1000);
+    for (const f of this.#folders) rmSync(f, { recursive: true, force: true });
+  }
   async run(c: Case, id: string, side: Side, wait: (n: number) => Promise<void> = async () => {}): Promise<Rest[]> {
     harmless(c);
     const at = `/tmp/jhc-${id}-${side.name}`, home = join(at, "home"), ws = join(at, "ws"),
       put = (f: string, text: string, mode = 0o600): void => { mkdirSync(dirname(join(at, f)), { recursive: true });
       writeFileSync(join(at, f), text, { mode }); };
+    this.#folders.push(at);
     rmSync(at, { recursive: true, force: true });
     try {
       mkdirSync(join(home, ".jharness/sessions"), { recursive: true, mode: 0o700 });
