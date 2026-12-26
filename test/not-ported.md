@@ -18,5 +18,15 @@
 | `ApiContractTest.nativeMetadataListsEveryHostMethod` | Nothing is found by reflection, so there is no list for a native build |
 | `WriteHookTest.aPathWithoutAHooksFolderIsRefused` | A hook is written by its name into a home or a workspace, never by a path |
 | `HomeWorkspaceTest.theHandOverToTheScreenLosesNoNotice` | Thirty rounds of a race between threads; taking the kept notices and listening is one step here, which `HomeWorkspaceTest` checks once |
-| `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file, unchanged, and the contract lost no field |
+| `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file but for the questions' ids (see `product/differences.md`), and the contract lost no field |
 | `SecuritySuiteTest.idsAreUniqueAndEverySuiteHasCases` | The cases are tests, not a list that a program runs |
+| `GuideTest.theReadmeHasTheSameText` | The README here is about the port and links the guides; the text itself is `assets/guide.md`, the original's |
+| `BufferedTerminalTest.anUnknownKindOfTerminalFailsLoudly` | There is one kind of terminal, and all its output goes through the buffer |
+| `LockedWriterTest.aFlushDuringADrawWaitsForIt`, `LockedWriterTest.theTuiWritesUnderTheReadersLock` | One thread writes, and each write is whole; there is no lock |
+| `StatusAreaTest.jlineAloneLeavesTheUnchangedRowBlankWhenTheAreaGrows` | It shows a mistake of JLine's, which isn't here |
+| `TuiReaderTest.whenNotReadingRefusesWhileReading` | Rows are drawn by the one thread, while the prompt reads or not |
+| `TuiDictationTest.escWhileTheRowsAreBeingDrawnNeverBlocksThePrompt` | There are no locks: the rows are drawn and Esc is taken by the one thread, one after the other |
+| `HelperTest.all` | `jharness-model-helper` is the original's own program (D-108), whose tests are there |
+| `ArchitectureTest.theModelHelperHasNoNetworkAndStartsNoProcess` | The same; its sandbox is tested here |
+| `ArchitectureTest.testsSleepOnlyWithAReason`, `ArchitectureTest.theSleepRuleCatchesASleepWithoutAReason` | A rule for Java's tests, whose sleeps held a thread; tests here wait with `until`, or for a time that they are about |
+| `ModelContractTest.theChaosPassRepliesFitTheContract` | `scripts/chaos-check.py` isn't here: the chaos tests run in `test/` |

@@ -9,7 +9,7 @@ args = [a for a in sys.argv[1:] if not a.startswith("--")]
 names = {}
 for f in glob.glob(ROOT + "/test/**/*.test.ts", recursive=True):
     text = open(f).read()
-    parts = re.split(r'describe(?:\.\w+(?:\([^)]*\))?)?\("(\w+)', text)
+    parts = re.split(r'describe(?:\.\w+(?:\([^)]*\))?)?\("([A-Z]\w*Test)\b', text)
     for cls, body in zip(parts[1::2], parts[2::2]):
         names.setdefault(cls, set()).update(re.findall(r'\btest(?:\.\w+(?:\([^)]*\))?)*\(\s*"(\w+)', body))
 skipped = set(re.findall(r"`(\w+\.\w+)`", open(ROOT + "/test/not-ported.md").read()))

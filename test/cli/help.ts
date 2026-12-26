@@ -3,6 +3,7 @@ import { run, type Program } from "../../src/cli/program.ts";
 import { Kept } from "../../src/cli/output.ts";
 import { parse, write, type Fields } from "../../src/events/json.ts";
 import { read } from "../../src/events/sessionlog.ts";
+import { userHomeForTests } from "../../src/process/hostpaths.ts";
 import { TEST_ENGINE } from "../agent/opened.ts";
 import { dir, file, temp } from "../support/help.ts";
 import { readdirSync } from "node:fs";
@@ -24,7 +25,12 @@ export class Cli {
   /** Runs it with these arguments alone; `out` and `err` hold what it wrote. */
   async bare(args: readonly string[], p: Partial<Program> = {}): Promise<number> {
     const out = new Kept(), err = new Kept(), { session, ...more } = p;
-    const code = await run(args, { out, err, color: false, ...more, session: { engine: TEST_ENGINE, ...session } });
+    // The home comes from the user database, whatever $HOME says: a run that names none gets this one, never the user's own.
+    const named = args.some(a => a === "--home" || a.startsWith("--home="));
+    if (!named) userHomeForTests(this.home);
+    let code: number;
+    try { code = await run(args, { out, err, color: false, ...more, session: { engine: TEST_ENGINE, ...session } }); }
+    finally { if (!named) userHomeForTests(null); }
     [this.out, this.err] = [out.text, err.text];
     return code;
   }

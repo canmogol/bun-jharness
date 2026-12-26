@@ -187,7 +187,7 @@ describe("SessionViewerTest", () => {
     await until("the viewer that went away to be noticed", () => viewer.viewers === 0);
   });
   test("theTailFollowsALog", async () => {
-    const f = file(join(temp(), "s.jsonl"), '{"a":1}\n{"a":2}\n{"a":'), feed = new EventFeed(), tail = new LogTail(f, feed);
+    const f = file(join(temp(), "s.jsonl"), '{"a":1}\n{"a":2}\n{"a":'), feed = new EventFeed(), tail = await LogTail.start(f, feed);
     try {
       expect(feed.size, "only complete lines").toBe(2);
       appendFileSync(f, "3}\n");
@@ -196,10 +196,10 @@ describe("SessionViewerTest", () => {
       feed.attach(l => seen.push(l));
       expect(seen).toEqual(['{"a":1}', '{"a":2}', '{"a":3}']);
       writeFileSync(f, '{"b":1}\n');
-      tail.readAvailable();
+      await tail.readAvailable();
       expect(seen.at(-1), "a file that was cut starts again").toBe('{"b":1}');
     } finally { tail.close(); }
-    expect(() => new LogTail(f + "x", new EventFeed())).toThrow(f + "x is not a session log");
+    await expect(LogTail.start(f + "x", new EventFeed())).rejects.toThrow(f + "x is not a session log");
   });
   test("thePageNeverTurnsEventTextIntoMarkup", () => {
     for (const f of ["/app.js", "/markdown.js", "/highlight.js", "/dictation-worklet.js"])

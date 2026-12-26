@@ -39,6 +39,12 @@ describe.if(LINUX)("a running engine", () => {
     const pid = await running({ cgroup: "none" });
     expect(/^Max core file size\s+(\S+)\s+(\S+)/m.exec(of(pid, "limits"))!.slice(1)).toEqual(["1", "1"]);
   });
+  test("starts where core dumps are off, or CPU time is short, for all that a user starts", () => {
+    const code = `import { Engine, PROFILES } from ${JSON.stringify(import.meta.dir + "/../../src/engine/engine.ts")};
+      const e = new Engine(PROFILES.main, { program: ${JSON.stringify(ENGINE)}, cgroup: "none", spare: false }), r = await e.run("6 * 7", () => "{}"); console.log(r.status, r.value, r.error); process.exit();`;
+    for (const limits of ["-c 0", "-t 20"])
+      expect(Bun.spawnSync(["/bin/bash", "-c", `ulimit ${limits}; exec "$@"`, "bash", process.execPath, "-e", code], { env: {} }).stdout.toString().trim(), limits).toBe("ok 42");
+  });
   test("shares no namespace with the host, nor its session and environment", async () => {
     const pid = await running({ cgroup: "none" }), session = (p: number): string => of(p, "stat").replace(/^.*\) /s, "").split(" ")[3]!;
     for (const ns of ["user", "mnt", "pid", "net", "ipc", "uts"])

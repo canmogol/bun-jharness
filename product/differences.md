@@ -211,11 +211,68 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
 | Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
+| Terminal UI: a key's sequence that nothing is bound to, such as F5 or Ctrl+Up | Its letters are typed as text, `[15~` | Nothing happens | Nobody means them |
+| Terminal UI: arrow keys in the sequence of the terminal's other mode | Only the one of the mode that was asked for; else `[B` is typed | Both | Some terminals ignore the mode |
+| Terminal UI: `!!`, `!$`, `!TEXT`, `^A^B` and the like in what is sent, and before Tab | Replaced from the history, as in a shell | Sent as typed | A prompt is text: "!!" in it means "!!" |
+| Terminal UI: a backslash in what is sent | Dropped: `\d+` goes as `d+` | Sent as typed. `/mount` and `/unmount` still read `\ ` as a space, as Tab writes it | Patterns and Windows paths reached the model wrong |
+| Terminal UI: Tab on `@` and a name with a space | `@my\ file.txt`, of which only `@my` is looked up | `@"my file.txt"`, which is attached | The form that a mention takes |
+| Terminal UI: Ctrl-Z at the prompt | Does nothing | Stops the program as in a shell; `fg` brings the prompt back with what was typed | A shell's job control |
+| Terminal UI: JLine's vi mode, its editor, `find`, character info and its other widgets that no key of JHarness's help names | There, some bound | Left out | Not JHarness's |
+| Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |
+| Terminal UI: a window that gets narrower | Pieces of the old rule stay under the prompt; a line of the conversation above it may go | The prompt's rows are taken away whole | The original counts the rows as they were before the terminal wrapped them again |
+| Terminal UI: typed text wider than the window | Each row ends with a line end | The terminal wraps it | Copied, it is one line again |
+| Terminal UI: characters in the input that don't show: C1 controls, DEL, bidi controls, spaces without a width, tags | Written to the terminal, or left out | Shown by number, `\u202e`, `\x9b`, `\u{e0041}`; joiners and variation selectors stay as they are, as letters and emoji need them | What is sent should be what is seen |
+| Terminal UI: a paste with Windows line ends | Each becomes two line ends | One | A mistake of the original's |
+| Terminal UI: a question that comes up while something is pasted | What is left of the paste is typed into the question, and a `y` with its line end answers it | It waits for the end of the paste, however long that pauses, and the paste comes back in the prompt | Security: nothing typed before a question may answer it |
+| Terminal UI: keys typed while the program starts | Lost | Kept for the first prompt, where Enter sends; when a question comes first, they are text in the prompt after it | No typed key is lost (D-190), and none answers a question that didn't show yet |
+| Terminal UI: a question that a terminal which stopped reading lost, with over 8 MB of output waiting | Can still be answered, unseen | Asked again; no answer counts until all of the question went out. The status and the prompt are drawn anew too | Security: nobody can approve what they didn't see |
+| Terminal UI: the window is closed at the trust question | Saved as "not trusted" | Nothing is saved, and the next start asks again. Ctrl-C and Ctrl-D still mean no | Nobody answered |
+| Terminal UI: the end on a terminal that takes nothing for 2 s | What gives it back waits behind the rest, and may never come | The rest is dropped for it | The shell gets a terminal that works |
+| Terminal UI: line ends in a question's summary, in the names of agents and folders | Left out, or a line of their own | Shown as `\n` | Security: a name can't look like a question of JHarness's |
+| Terminal UI: questions of subagents and plugins | The agent is named when `/answer` or `/switch` asks | Always named | Who asks is part of the question |
+| Terminal UI: a file, plan or diff over 256 KB in a question | Whole | Without its middle, and it says how much | It would hold the terminal for long |
+| Terminal UI: Shift+Tab while a question is asked | The mode changes, and the main prompt is drawn in the question's place, though the question goes on | The question stays | A mistake of the original's |
+| Terminal UI: Esc or Ctrl-C while a command of the user's own or `/compact` runs | Nothing, until it ends by itself | Ends it | Nothing should run that can't be stopped |
+| Terminal UI: Ctrl-C while a session opens | Ends the program at once | In order, with 130: what was started ends | Nothing is left behind |
+| Terminal UI: an Esc just before a turn starts, or as one ends with a message queued | May stop the turn that comes next | Stops only the turn that ran when the key came in | The user meant that one, or none |
+| Terminal UI: the trust question when a folder of the project can't be listed | Not said | It names the folders, and a yes isn't kept, so the next start asks again | Nobody could see what is in them |
+| Terminal UI: `/extensions reload` while agents work | "… when this turn ends" | Names the agents it waits for too | It waits for them |
+| Terminal UI: a crash report's line while the screen is up | Written over it | A line above the prompt | One screen, one writer |
+| `--replay` with `--home` | The model keys come from the user's own `~/.jharness/secrets` | From the home that was given | A test must not find real keys |
 | A turn that background replies started, and that fails in a `-p` run | The raw error | The words that the prompt's own turn has, such as what to check | The user can do something with those |
 | Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
 | Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
 | Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
+| `jharness log`, `usage`: a line that isn't UTF-8 | Ends the command with `Input length = 1` | The line counts as not JSON, the others show | One torn write shouldn't hide a session |
+| `jharness log`, `usage`: a log named after a time that doesn't exist, such as month 13 | Ends the command | Left out, as other files there | A file that JHarness didn't write shouldn't hide the sessions |
+| `jharness log`: a reader that goes away (`\| head`) | The rest is still made | It ends, with the same exit code | A log may be large |
+| `jharness view`: a terminal that reads too slowly | What waits for it is kept without a limit | Past 200,000 events, the rest isn't printed, and a line says how many | Bounded memory |
+| `jharness tools` when `trusted.json` isn't JSON | A stack trace, exit code 1 | The same message as a line, exit code 2; only for `list` and `show`, which need it | As the other commands do |
+| `jharness models pull`: a server that stops sending | Waits for ever | Ends after 60 seconds without a byte | It could never end by itself |
+| `jharness models pull` ended by Ctrl-C or a signal | Leaves the part that was downloaded in the models folder | Takes it away | It would never be used |
+| Letters of options together that end in `=`, such as `view -qh=` | Takes the next argument as the value | The same as without the `=`, as `-h=` alone does in both | Nobody writes it |
+| Numbers of options in digits other than 0 to 9 | Read | Refused, as other text | The same |
 | A session that is open in another jharness | Opened again, by `--resume` too: both number their turns, copies and saved states alike, so `/undo` in one can write the other's text and say "restored" | Refused: "session … is open in another jharness", and `--fork` goes on from a copy. 0.0.4 doesn't know the lock, so it can still open a session that this program has. Without locks in the file system there is a notice | Data loss |
 | A session that is resumed | From the state that was read when it was looked for | From the state when it is this program's | Another program may have ended a turn in between |
 | A saved copy for `/undo` whose number is taken | Replaces the one that is there | Takes the next number | The same |
 | A project's `network.rules` of more than 128 KB, about 6,000 lines | Read, however long it takes | Refused with "is larger than 128 KB". The user's own file has no limit | Each start and reload reads it in one go, on the one thread |
+| Browser: an answer to a subagent's question | Names the agent: the answer counts for whatever it asks by then, and the page went on showing the old question when a new one took its place | Names the question that was shown; one that is over is refused with who answered. The page's own file sends the id | A yes must be for what the user saw |
+| Browser: whose question it is | Said for background subagents only | Also for one that works inside the main agent's step | The same |
+| Browser: a question's words | As they are | Control characters, and those that reorder text, are shown as codes, as in the terminal | The page would hide or reorder them |
+| Browser: Undo while background subagents run | Goes on | Refused until they end, as Rewind and Compact | It would race what they write |
+| Browser: Stop while one of the user's commands runs for the page and no turn does | "No turn is running." | Stops the command | A script that hangs had nothing else to stop it |
+| Browser: the state while the user's commands are read, whose scripts may take long | Waits for them | After 0.3 s it is sent with the commands as they were read last | Questions don't wait for a script |
+| Browser: the user's commands | In the folder's order | By name | The folder's order is chance |
+| Dictation from the browser: a page that goes away | Its recording is dropped at the next request | After 30 seconds by itself | No audio stays in memory |
+| Dictation from the browser: a second `stop` while the first one runs | Gives the same text, and logs it twice | Refused: the recording is stopping | One end for each recording |
+| Dictation: what whisper-cli writes | All of its text file, also through a link | Up to 256 KB of a plain file, without control characters | It runs in the sandbox, and may have written anything |
+| Dictation: where it records | In the program itself, a thread waits for the sound system | In a process of its own (`jharness __record`), which gets no key of the environment and ends with JHarness; one that a sound system holds is ended by the kernel after 15 s at most | There is one thread, and a stuck sound server held it, with Esc and signals |
+| Dictation: a microphone that takes long to open | `recording` from the start, for as long as it takes | After a second `opening the microphone · 3s · Esc cancels`; Esc gives it up, and so does JHarness after 10 seconds | The user would speak to nobody |
+| Browser: Stop while a command's file is still read | "No turn is running." | Stops the command | The file's own code may hang too |
+| `install.sh`: what is checked | The attestation's tag, when a version is named | That `release.yml` built it on `master`, and that the archive says it is the version that was named | Releases are built before there is a tag |
+| `install.sh`: a folder in a program's place, or a copy that fails | The program goes into the folder; `.new` files stay | Installs nothing; nothing stays | A half install looks like a whole one |
+| Dictation: ALSA's own messages | On stderr, across the screen | Left out; the reason is in the notice | They garble the prompt |
+| Release archives | `jharness`, `jharness-model-helper` | `jharness-engine` too, and `sbom.cdx.json`; `install.sh` puts both programs in place or none | D-301; the bill of materials was inside the binary |
+| Browser: an answer to a question that a stop ended while the terminal asked it | "Already answered in the terminal: no." | "That question was stopped." | Nobody answered it |
+| The session log on a busy disk | Each event is forced to the disk before anything goes on; a thread waits, and the prompt goes on | Each event is written at once, and forced to the disk right after, beside the work and once for all that came meanwhile; at the end the program waits for it. Only a power cut can lose the last events, no crash | There is one thread, and on a disk that others keep busy every event held up the keys, Esc too, for a quarter of a second |
+| Processes that a killed jharness leaves (`kill -9`, a crash) | On Linux a tool that was just starting runs on, and a bubblewrap can wait for ever, which only `kill -9` ends; on macOS all that ran goes on | A small process beside jharness, `jharness __guard`, ends them within moments and then itself. It uses about 6 MB and no time while it waits | bubblewrap's `--die-with-parent` counts only once it is set, and macOS has nothing like it |

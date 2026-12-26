@@ -10,24 +10,46 @@ import { ConfigError, fail } from "../config/check.ts";
 import { MODES } from "../config/permissionsettings.ts";
 import { layered as layers, type Layered, type Settings } from "../config/settings.ts";
 import type { ModelPrice } from "../config/modelprice.ts";
+import { unlisted, type Kind } from "../agent/extensionfiles.ts";
+import { projectHooks } from "../agent/hookrunner.ts";
+import { projectPlugins } from "../agent/pluginlibrary.ts";
+import { projectSkills } from "../agent/skilllibrary.ts";
 import { main as ofMain, type Event } from "../events/bus.ts";
 import { Interrupted } from "../events/cancel.ts";
+import { SYSTEM, within } from "../events/clock.ts";
 import * as Environment from "../events/environment.ts";
 import * as F from "../events/files.ts";
-import { JsonError } from "../events/json.ts";
+import { ignored } from "../events/libc.ts";
+import type { HostType } from "../events/eventtypes.ts";
+import { lastEnded } from "../events/kin.ts";
+import { JsonError, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
+import { LookupError } from "../events/sessionlogs.ts";
 import { VERSION } from "../events/version.ts";
 import { ReplayProvider } from "../llm/replay.ts";
 import { userHome } from "../process/hostpaths.ts";
-import { changed as changedTools, projectHashes } from "../process/tooldefinitions.ts";
+import { changed as changedTools, describeProject, projectHashes } from "../process/tooldefinitions.ts";
 import { TrustStore } from "../security/truststore.ts";
+import { openViewer } from "./browsercontrol.ts";
 import * as Crash from "./crashreport.ts";
-import { Ending } from "./ending.ts";
+import { dictation } from "./dictation.ts";
+import { dictationKey } from "./dictationkey.ts";
+import { Ending, SIGNALS } from "./ending.ts";
 import { headless, jsonLine, OUTPUTS, startFailed, type Format } from "./headless.ts";
-import { complaint, help, parse, type Options } from "./options.ts";
+import { log } from "./logcommand.ts";
+import { models } from "./modelscommand.ts";
+import { complaint, help, parse, type Command, type Options } from "./options.ts";
 import { output, type Output } from "./output.ts";
+import { atTerminal, places, type Run, type Subcommand } from "./subcommand.ts";
+import { open as openTerminal, type Tty } from "./terminal.ts";
 import * as Safe from "./terminalsafe.ts";
+import { tools } from "./toolscommand.ts";
+import { askProjectTools, askTrust } from "./trustquestions.ts";
+import { historyFile, Tui, type TuiOptions } from "./tui.ts";
+import { usage } from "./usagecommand.ts";
+import { view } from "./viewcommand.ts";
+import { wrapText } from "./wrap.ts";
 
 export interface Program {
   readonly out: Output;
@@ -36,15 +58,24 @@ export interface Program {
   readonly color?: boolean;
   /** Whether signals end a session in order: in the program, not in tests that run it in their process. */
   readonly signals?: boolean;
-  /** For tests: more for the session, and what runs once it is open, before the first turn. */
+  /** What other parts add to the terminal UI, and for tests a terminal of their own. */
+  readonly tui?: TuiOptions;
+  readonly terminal?: Tty;
+  /** For tests: more for the session or a subcommand, and what runs once it is open, before the first turn. */
   readonly session?: Partial<SessionOptions>;
+  readonly subcommand?: Partial<Subcommand>;
   readonly afterOpen?: (s: Session, crashed: (e: unknown, where: string) => void) => void | Promise<void>;
 }
+const LAST_MS = 2000;
 /** Runs the program and ends it. */
 export async function main(args: readonly string[]): Promise<never> {
   const p: Program = { out: output(process.stdout), err: output(process.stderr), signals: true };
   const code = await run(args, p);
-  await Promise.all([p.out.flushed(), p.err.flushed()]);
+  const read = Promise.all([p.out.flushed(), p.err.flushed()]);
+  // After a signal nobody may read any more, such as a terminal that was stopped.
+  if (code > 128) await within(SYSTEM, LAST_MS, read); else await read;
+  // Those that were just stopped are gone in a moment, and then there is nothing left to guard.
+  await within(SYSTEM, 100, lastEnded());
   process.exit(code);
 }
 const colors = (): boolean => (process.stdout.isTTY ?? false) && !Environment.get("NO_COLOR") && Environment.get("TERM") !== "dumb";
@@ -56,15 +87,43 @@ const isTheirs = (e: unknown): e is Error => e instanceof ConfigError || e insta
 export async function run(args: readonly string[], p: Program): Promise<number> {
   const { out, err, color = colors() } = p, c = parse(args);
   if ("error" in c) { err.write(complaint(c, color)); return 2; }
-  if ("show" in c) { out.write(c.show === "help" ? help(color) : `jharness ${VERSION}\n`); return 0; }
+  // A subcommand has no version of its own, and says nothing.
+  if ("show" in c) { out.write(c.show === "help" ? help(color, c.of) : c.of === "" ? `jharness ${VERSION}\n` : ""); return 0; }
   const say = (line: string): void => err.write(`jharness: ${line}\n`);
-  if ("sub" in c) { say(`the ${c.sub} command isn't in this version yet`); return 2; }
+  if ("sub" in c) return subcommand(c, p, color, say);
   return new Main(c.run, p, say).call();
+}
+
+const SUBCOMMANDS: Readonly<Record<Extract<Command, { sub: string }>["sub"], Run>> = { log, models, tools, usage, view };
+async function subcommand({ sub, given, options }: Extract<Command, { sub: string }>, p: Program, color: boolean, say: (line: string) =>
+  void): Promise<number> {
+  const { home, workspace } = places(given, options), unnamed = unnamedFolder(sub === "models" ? [home, userHome()] : [home, workspace, userHome()]);
+  if (unnamed !== null) { say(Safe.escape(unnamed)); return 2; }
+  const end = new AbortController();
+  let code = 0;
+  const signals = sub === "view" || sub === "models" ? (Object.keys(SIGNALS) as (keyof typeof SIGNALS)[]) : [];
+  const ended = (): AbortSignal => {
+    // Only once each: a second Ctrl-C ends the program as it is.
+    for (const n of p.signals ? signals.splice(0) : []) if (!ignored(SIGNALS[n])) process.once(`SIG${n}`, () => { code ||= 128 + SIGNALS[n]; end.abort(); });
+    return end.signal;
+  };
+  try {
+    const n = await SUBCOMMANDS[sub]({ given, options, home, workspace, color, out: p.out, err: p.err, utc: false, now: Date.now, ask: atTerminal(p.out), ended,
+      ...p.subcommand });
+    return code || n;
+  } catch (e) {
+    if (!isTheirs(e) && !(e instanceof LookupError)) throw e;
+    p.err.write(Safe.text(`jharness ${sub}: ${e.message}`) + "\n");
+    return 2;
+  }
 }
 
 class Main {
   readonly #opening = new Opening();
   #session: Session | null = null;
+  #tui: Tui | null = null;
+  /** The terminal's width once the UI started; 0 wraps nothing. */
+  #columns = 0;
   readonly #home: string;
   constructor(private readonly o: Options, private readonly p: Program, private readonly say: (line: string) => void) {
     this.#home = RealPath.shorter(P.absolute(o.home ?? userHome()));
@@ -72,7 +131,8 @@ class Main {
   /** What is wrong with the options themselves, or null. */
   #wrong(): string | null {
     const { output, prompt, maxCost, mode, resume, fork } = this.o;
-    if (output !== undefined && !(OUTPUTS as readonly string[]).includes(output)) return `--output must be text, json or stream-json, not ${Safe.escape(output)}`;
+    if (output !== undefined && !(OUTPUTS as readonly string[]).includes(
+      output)) return `--output must be text, json or stream-json, not ${Safe.escape(output)}`;
     if (output !== undefined && prompt === undefined) return "--output works with -p";
     if (maxCost !== undefined && prompt === undefined) return "--max-cost works with -p";
     if (maxCost !== undefined && !(maxCost > 0 && Number.isFinite(maxCost))) return "--max-cost must be a positive number of US dollars";
@@ -86,8 +146,8 @@ class Main {
     if (!F.isDirectory(workspace)) { say(Safe.text(workspace) + " is not a folder"); return 2; }
     const wrong = this.#wrong();
     if (wrong !== null) { say(wrong); return 2; }
-    if (prompt === undefined) { say("the terminal UI isn't in this version yet; -p PROMPT runs one prompt without it"); return 2; }
-    const ending = this.p.signals ? new Ending(() => this.#session, this.#opening) : null, format = (output ?? "text") as Format;
+    // Its nudge ends what the UI waits for at the terminal; there is none while there is no UI.
+    const ending = this.p.signals ? new Ending(() => this.#session, this.#opening, () => this.#tui?.end()) : null, format = (output ?? "text") as Format;
     /** A promise nobody waited for, or an event's handler: a report and a line, and the session goes on. */
     const beside = (e: unknown): void => this.#beside(e, "main");
     if (ending) for (const event of ["uncaughtException", "unhandledRejection"]) process.on(event, beside);
@@ -99,13 +159,14 @@ class Main {
       return ending?.code || code;
     } finally { ending?.finished(); }
   }
-  async #outcome(workspace: string, prompt: string, format: Format, ending: Ending | null): Promise<number> {
+  async #outcome(workspace: string, prompt: string | undefined, format: Format, ending: Ending | null): Promise<number> {
     const { say } = this;
-    try { return await this.#headless(workspace, prompt, format, ending); }
+    try { return prompt === undefined ? await this.#interactive(workspace, ending) : await this.#headless(workspace, prompt, format, ending); }
     catch (e) {
       if (e instanceof Ended || e instanceof Interrupted && ending?.code) return 1;
       if (!isTheirs(e)) return this.#crashed(e);
-      say(Safe.text(e.message));
+      // Spec 123 (F-07): wrapped at words once the UI ran.
+      say(wrapText("jharness: " + Safe.text(e.message), this.#columns).slice("jharness: ".length));
       if (this.o.debug && !(e instanceof ConfigError)) this.p.err.write(Safe.text(Crash.trace(e)));
       if (format !== "text") this.p.out.write(jsonLine(startFailed(e.message)));
       return 2;
@@ -147,6 +208,67 @@ class Main {
       }
     } finally { await s.close(); }
   }
+  /** The terminal UI: what must be asked before a session opens, the session, and its end; the terminal is given back in every case. */
+  async #interactive(workspace: string, ending: Ending | null): Promise<number> {
+    const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home),
+      terminal = p.terminal ?? await openTerminal();
+    this.#columns = terminal.dumb ? 0 : terminal.columns;
+    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), { viewer: openViewer, dictation, dictationKey, ...p.tui }),
+      interrupted = (): void => {
+      // Between two reads the terminal makes a signal of Ctrl-C: it ends what a command does, or an opening that takes long.
+      if (this.#session === null) ending?.end(130); else tui.interrupt();
+    };
+    if (ending) { ending.on("HUP", "TERM"); process.on("SIGINT", interrupted); }
+    try {
+      const saved = store.trusted(workspace), hashes = await projectHashes(home, workspace), confirmed = store.confirmedTools(workspace);
+      let trusted = saved ?? false, projectTools = true;
+      if (saved === null) {
+        // What can't be listed is only named, by its kind.
+        const cant = await unlisted(home, workspace),
+          names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
+        const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks),
+          names("skills", projectSkills), names("plugins", projectPlugins)]);
+        const said = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
+        // A signal and a closed window are no answer, and what nobody could show isn't trusted for good.
+        if (tui.ending) throw new Ended();
+        trusted = said ?? false;
+        if (said === false || said && cant.length === 0) store.record(workspace, trusted, hashes);
+      } else if (trusted) {
+        const changed = changedTools(hashes, confirmed);
+        if (changed.length > 0) projectTools = await askProjectTools(tui, (await describeProject(home, workspace)).filter(t => changed.includes(t.name)));
+        if (tui.ending) throw new Ended();
+        if (projectTools && (changed.length > 0 || !same(hashes, confirmed))) store.confirmTools(workspace, hashes);
+      }
+      const { agent, layered: { settings, ignored, reason } } = await this.#settings(workspace, trusted), price = priceOf(settings);
+      const s = await openSession({
+        home, workspace, settings, trusted, agent, resume, projectTools: trusted && projectTools ? hashes : null, opening: this.#opening,
+          prompter: op => tui.prompter.ask(op),
+        interactive: true, plugins: !o.noPlugins, ...o.replay !== undefined && { provider: this.#replay(o.replay, price) }, ...p.session,
+      });
+      this.#session = s;
+      try {
+        const publish = (type: HostType, body: Fields): void => { s.bus.publish(ofMain(0), type, body); };
+        if (ignored.length > 0) publish("settings.ignored", { keys: ignored, reason });
+        if (!projectTools) publish("tools.project_ignored", { reason: "the user didn't confirm the changed project tools",
+          tools: changedTools(hashes, confirmed) });
+        if (saved === null) publish("project.trusted", { trusted });
+        if (o.debug) tui.debug();
+        try {
+          await p.afterOpen?.(s, (e, where) => this.#beside(e, where));
+          await tui.run(s);
+        } catch (e) {
+          if (isTheirs(e)) throw e;
+          await terminal.close();
+          return this.#crashed(e);
+        }
+      } finally { await s.close(); }
+      return ending?.code ?? 0;
+    } finally {
+      this.#tui = null;
+      process.off("SIGINT", interrupted);
+      if (!p.terminal) await terminal.close();
+    }
+  }
   /** The saved session to start from, found before anything opens (spec 043). */
   async #resume(workspace: string): Promise<Resume | null> {
     const { resume, fork } = this.o;
@@ -170,7 +292,8 @@ class Main {
       try { return ReplayProvider.load(file, bus, origin).claim(price === null ? {} : { price }); }
       catch (e) {
         if (F.isNotFound(e)) throw new Error(`--replay ${file}: no such file`, { cause: e });
-        if (e instanceof RangeError || e instanceof JsonError) throw new Error(`--replay ${file}: not a recording: each line is a JSON object with "reply" or "error"`, { cause: e });
+        if (e instanceof RangeError ||
+          e instanceof JsonError) throw new Error(`--replay ${file}: not a recording: each line is a JSON object with "reply" or "error"`, { cause: e });
         throw e;
       }
     };
@@ -196,7 +319,10 @@ class Main {
   }
   #beside(e: unknown, where: string): void {
     const report = this.#report(e, where);
-    this.say(`internal error in thread ${where} (${Safe.text(Crash.summary(e))})${report === null ? "" : "; crash report: " + report}`);
+    const line = `internal error in thread ${where} (${Safe.text(Crash.summary(e))})${report === null ? "" : "; crash report: " + report}`;
+    // On the UI's screen only the UI writes.
+    if (this.#tui?.session) { this.#tui.line(this.#tui.styler.error("jharness: " + line)); return; }
+    this.say(line);
     if (this.o.debug) this.p.err.write(Safe.text(Crash.trace(e)));
   }
 }
@@ -208,6 +334,7 @@ function unnamedFolder(folders: readonly string[]): string | null {
   }
   return null;
 }
+const same = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 /** The price of the default profile, or null when it has none or there is none. */
 function priceOf({ models }: Settings): ModelPrice | null {
   try { return models.resolve(null).price; }

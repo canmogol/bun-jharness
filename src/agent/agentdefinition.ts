@@ -98,8 +98,10 @@ export async function resolve(home: string, workspace: string, trusted: boolean,
   const all = await find(home, workspace, trusted), f = all.find(f => f.name === name);
   if (f?.ignored) fail(`agent "${name}" is in .jharness/agents of a project you haven't trusted; trust the project to use it`);
   if (f) return read(f);
-  const known = all.filter(f => !f.ignored).map(f => f.name);
-  return fail(`unknown agent "${name}"${known.length === 0 ? " (no agents in ~/.jharness/agents or .jharness/agents)" : ` (agents: ${known.join(", ")})`}`);
+  const known = all.filter(f => !f.ignored).map(f => f.name),
+    cant = [...await notListed(home, workspace, trusted)].map(([folder, why]) => `; ${folder} ${why}`);
+  return fail(`unknown agent "${name}"${known.length === 0 ? " (no agents in ~/.jharness/agents or .jharness/agents)" : ` (agents: ${known.join(", ")})`}` +
+    cant.join(""));
 }
 
 /** Reads and checks one agent folder. */

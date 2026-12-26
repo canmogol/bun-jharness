@@ -26,10 +26,32 @@ export function pipe(): [read: number, write: number] {
 
 /** Whether this program was started to ignore a signal, as `nohup` does for a hangup. Asked before Bun is told to listen for it. */
 export function ignored(signal: number): boolean {
-  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
+  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6",
+    { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
   // struct sigaction starts with the handler on both systems, and has at most 152 bytes; SIG_IGN is 1.
   const now = new BigUint64Array(32);
   return symbols.sigaction(signal, null, ptr(now)) === 0 && now[0] === 1n;
+}
+
+/** The path of the terminal that a descriptor is open on, or null when it isn't one. */
+export function terminalName(fd: number): string | null {
+  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6",
+    { ttyname_r: { args: ["i32", "ptr", "u64"], returns: "i32" } });
+  const name = Buffer.alloc(1024);
+  return symbols.ttyname_r(fd, ptr(name), name.length) === 0 ? name.toString("utf8", 0, name.indexOf(0)) : null;
+}
+
+let poll: ((at: Int32Array) => number) | null = null;
+/** Whether something can be read from a descriptor right now, without waiting for it. */
+export function readable(fd: number): boolean {
+  if (poll === null) {
+    const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6",
+      { poll: { args: ["ptr", "u64", "i32"], returns: "i32" } });
+    poll = at => symbols.poll(ptr(at), 1, 0);
+  }
+  // struct pollfd: the descriptor, then two shorts: what is asked for, POLLIN, and what is so.
+  const at = new Int32Array([fd, 1]);
+  return poll(at) === 1 && (at[1]! >> 16 & 1) === 1;
 }
 
 /**
@@ -60,7 +82,7 @@ export function clearStartBlock(): void {
   for (let i = 1; i < argc; i++) clear(at(argv, i));
 }
 
-let flock: ((fd: number) => number) | null = null;
+let flock: ((fd: number, how: number) => number) | null = null;
 /**
  * Takes the whole file that `fd` is open on for this open descriptor alone, without waiting. The system gives it back when the descriptor closes, so also when
  * the program is killed. "taken" when another descriptor has it, in this program or another; "unsupported" where the file system has no such locks.
@@ -68,19 +90,22 @@ let flock: ((fd: number) => number) | null = null;
 export function lock(fd: number): "ours" | "taken" | "unsupported" {
   if (flock === null) {
     const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { flock: { args: ["i32", "i32"], returns: "i32" } });
-    flock = own => symbols.flock(own, 6); // LOCK_EX | LOCK_NB
+    flock = (own, how) => symbols.flock(own, how);
   }
   const mac = process.platform === "darwin", { errno } = mac ? macOpen() : linux ??= openLinux();
   for (;;) {
-    if (flock(fd) === 0) return "ours";
+    if (flock(fd, 6) === 0) return "ours"; // LOCK_EX | LOCK_NB
     const e = read.i32(errno, 0);
     if (e !== EINTR) return e === (mac ? 35 : 11) ? "taken" : "unsupported"; // EWOULDBLOCK
   }
 }
+/** Gives back what `lock` took. Closing alone does so later, when a call under way still uses the descriptor. */
+export function unlock(fd: number): void { flock?.(fd, 8); } // LOCK_UN
 
 /** What a call that takes a folder's descriptor and one name in it failed with: the errors callers tell apart, by number (sys/errno.h). */
 const ERRNO: Record<number, string> = {
-  1: "EPERM", 2: "ENOENT", 5: "EIO", 6: "ENXIO", 13: "EACCES", 17: "EEXIST", 18: "EXDEV", 20: "ENOTDIR", 21: "EISDIR", 23: "ENFILE", 24: "EMFILE", 28: "ENOSPC", 30: "EROFS",
+  1: "EPERM", 2: "ENOENT", 5: "EIO", 6: "ENXIO", 13: "EACCES", 17: "EEXIST", 18: "EXDEV", 20: "ENOTDIR", 21: "EISDIR", 23: "ENFILE", 24: "EMFILE", 28: "ENOSPC",
+    30: "EROFS",
   62: "ELOOP", 63: "ENAMETOOLONG", 66: "ENOTEMPTY", 69: "EDQUOT", 92: "EILSEQ", 102: "EOPNOTSUPP",
 };
 const EINTR = 4, AT_SYMLINK_NOFOLLOW = 0x20, AT_REMOVEDIR = 0x80;

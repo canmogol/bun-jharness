@@ -1,3 +1,4 @@
+import { longestWait } from "../support/holds.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -207,13 +208,10 @@ describe("texts and times", () => {
       if (i % 30 === 0) expect(atOnce(find(pad + t, part))).toEqual(naive(pad + t, part));
     }
     // The same characters in another order at the end: what a search that starts anew at each place reads millions of times.
-    const n = 3 << 20, t0 = performance.now(), ticks: number[] = [];
-    let last = t0;
-    const timer = setInterval(() => { const now = performance.now(); ticks.push(now - last); last = now; }, 1);
-    expect(await inSlices(find("b".repeat(2 * n), "b".repeat(n) + "ac"))).toEqual({ first: -1, count: 0 });
-    clearInterval(timer);
-    expect(performance.now() - t0).toBeLessThan(5000);
-    expect(Math.max(...ticks)).toBeLessThan(200);
+    const n = 3 << 20;
+    const { longest, took } = await longestWait(async () => expect(await inSlices(find("b".repeat(2 * n), "b".repeat(n) + "ac"))).toEqual({ first: -1, count: 0 }));
+    expect(took).toBeLessThan(5000);
+    expect(longest).toBeLessThan(200);
   }, 20_000);
   test("a time has as many digits as Java's Instant shows", () => {
     for (const [ns, want] of [[0n, "1970-01-01T00:00:00Z"], [1_500_000_000n, "1970-01-01T00:00:01.500Z"], [1_000_001_000n, "1970-01-01T00:00:01.000001Z"],

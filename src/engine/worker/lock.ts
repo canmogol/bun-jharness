@@ -7,10 +7,15 @@ export function lock(cpuSeconds: number): string {
   const mac = process.platform === "darwin";
   const { symbols: c, close } = dlopen(mac ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
     syscall: { args: [FFIType.i64, FFIType.u64, FFIType.u64, FFIType.ptr], returns: FFIType.i64 },
+    getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
     setrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
   });
   const limit = (what: number, n: number): void => {
-    if (c.setrlimit(what, ptr(new BigUint64Array([BigInt(n), BigInt(n)]))) !== 0) throw new Error("setrlimit " + what);
+    // Where JHarness was started with a lower one (ulimit), that one stays: nobody but root can raise it.
+    const now = new BigUint64Array(2);
+    if (c.getrlimit(what, ptr(now)) !== 0) throw new Error("getrlimit " + what);
+    const least = now[1]! < BigInt(n) ? now[1]! : BigInt(n);
+    if (c.setrlimit(what, ptr(new BigUint64Array([least, least]))) !== 0) throw new Error("setrlimit " + what);
   };
   if (cpuSeconds > 0) limit(0, cpuSeconds); // RLIMIT_CPU: the kernel's own stop, a little later than the host's, should the host hang
   limit(1, 0); // RLIMIT_FSIZE: no file can grow

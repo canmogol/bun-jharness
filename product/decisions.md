@@ -5127,7 +5127,7 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 **2026-12-25, owner.** Bun has no safe place for untrusted code inside its own process, so the engine is a program of its own, started and locked for each run (Articles I and III). Replaces D-002 and the polyglot parts of D-003 and D-004. D-036 (memory protection of isolates) no longer applies: its setting is accepted and has no effect.
 
 ## D-302 · What agent code needs from the system
-**2026-12-25, owner.** bubblewrap on Linux, and a systemd user session for the hard memory limit. macOS has no hard memory limit; the host's watch stops a script a few milliseconds late, up to about 140 MB over in our tests.
+**2026-12-25, owner.** bubblewrap on Linux, and a systemd user session for the hard memory limit. macOS has no hard memory limit; the host's watch stops a script a few milliseconds late, up to about 170 MB over in our tests.
 
 ## D-303 · One kind of build, three systems
 **2026-12-25, owner.** `bun build --compile` only; `bun compile` is not used. Linux x86-64, Linux ARM64, macOS on Apple silicon. Intel Macs are out of scope.
@@ -5143,3 +5143,12 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 
 ## D-307 · Our own HTTP client, not fetch
 **2026-12-25.** `src/net/httpclient.ts` speaks HTTP/1.1 on `node:net` and `node:tls`. Measured on Bun 1.5.0, `fetch` with an explicit `proxy` connects directly to every host that `NO_PROXY` names, normalises the URL that was checked, and offers no way to see that `NODE_TLS_REJECT_UNAUTHORIZED=0` turned the certificate check off. Ours can only connect to the session's proxy, reads no variable, and asks the TLS socket itself whether the server was trusted. The price is a connection for each request. HTML is read by our own parser (`src/net/html.ts`), written after jsoup 1.24.1, as HTMLRewriter builds no tree.
+
+## D-308 · Our own line editor and terminal, behaving as JLine did
+**2026-12-26.** The original's screen is JLine 4.7.1's: its line editor, its status rows and its way of drawing. With no packages at run time, `src/cli` has what JHarness used of it, and no more; what a user sees and which key does what stay as they were, quirks included, and `compare/tui` checks both against the original.
+- **Terminal** (`terminal.ts`): one object owns the tty. Input is read only while something waits for keys; in between the tty has the user's own settings, so that what is typed waits in the kernel, with Enter as a line feed, and can't send itself. Output goes through a descriptor of its own, opened on the tty without blocking, from a buffer of 8 MB (Bun's own `stdout` holds the one thread while a terminal stalls). Every ending, `exit`, signals, a crash and Ctrl-Z included, goes through one `restore`.
+- **Keys** (`keys.ts`): bytes become code points, and code points widgets, through a tree of key sequences. It knows the sequences of all terminals at once, instead of one terminal's from terminfo. A lone Esc is told from a sequence by 100 ms without another key, as in the original.
+- **Line reader** (`linereader.ts` with `editbuffer.ts`, `history.ts` and `menu.ts`): the editor's state knows nothing of the terminal, so that it can be compared key by key. A widget that needs more keys (a menu, a search, a paste) awaits them; everything else runs between two keys, so nothing can come between a key and its redraw.
+- **Drawing** (`display.ts`, `width.ts`): the prompt is a block of rows that remembers what it wrote and where the cursor is, and moves relative to it, so that it works anywhere on the screen and leaves the scrollback alone. The status rows are at the bottom, outside the scroll region. Text above the prompt takes the block away, prints, and draws it again, in one write. Widths come from JLine's own table.
+- **Safe text**: everything from outside goes through `TerminalSafe`; the only raw text is what `Styler` made of escaped text, and the fixed sequences in `terminal.ts` and `display.ts`.
+- **Speakers**: where the original told threads apart (whose half line this is, who may print while a question is shown), text belongs to a speaker, which follows a chain of calls through `AsyncLocalStorage` (`abovewriter.ts`).

@@ -1,7 +1,7 @@
 // Where a run without a terminal writes. Nothing here waits for a reader that is slow: the run goes on, as Esc and signals must, and `flushed` waits at the
 // end.
 import type { Writable } from "node:stream";
-import { write, writing } from "../events/json.ts";
+import { utf8, write, writing } from "../events/json.ts";
 import { CHUNK, inSlices } from "../events/slices.ts";
 import { escapeJson } from "./terminalsafe.ts";
 
@@ -9,6 +9,8 @@ export interface Output {
   write(text: string): void;
   /** Ends when what was written has reached the reader, or nobody reads it any more. */
   flushed(): Promise<void>;
+  /** Whether nobody reads it any more. */
+  readonly gone?: boolean;
 }
 export function output(to: Writable): Output {
   /** The first half of a character whose second half is still to come: a model may send them apart, and each alone would be written as U+FFFD. */
@@ -23,14 +25,16 @@ export function output(to: Writable): Output {
       if (half !== "") text = text.slice(0, -1);
       if (gone || text === "") return;
       if (open++ === 0) done = Promise.withResolvers();
-      to.write(text, () => { if (--open === 0) done.resolve(); });
+      to.write(utf8(text), () => { if (--open === 0) done.resolve(); });
     },
     flushed: async () => { if (open > 0 && !gone) await done.promise; },
+    get gone() { return gone; },
   };
 }
 /** Keeps what is written, for tests. */
 export class Kept implements Output {
   text = "";
+  readonly gone = false;
   write(text: string): void { this.text += text; }
   async flushed(): Promise<void> {}
 }

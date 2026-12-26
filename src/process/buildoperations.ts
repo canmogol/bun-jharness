@@ -720,7 +720,7 @@ export class BuildOperations {
 const confined = (d: ToolDefinition, argv: readonly string[], fromModel: readonly string[], settings: string | null): Confined =>
   d.source === "user" ? { args: fromModel, env: [] } : { args: [...fromModel, ...argv.filter(a => a !== settings)], env: [...d.env.keys(), ...d.offlineEnv.keys()] };
 
-const statusOf = ({ process: p }: Started): string => p.alive ? "running" : p.stopped ? "stopped" : "exited";
+export const statusOf = ({ process: p }: Started): string => p.alive ? "running" : p.stopped ? "stopped" : "exited";
 function info(st: Started): Fields {
   const { id, tool, op, agent, process: b } = st;
   return { id, tool, op, agent, status: statusOf(st), exitCode: b.alive ? null : b.exitCode, ...b.serves === 0 ? {} : { serves: b.serves, url: url(b.serves) }, durationMs: b.durationMs, outputChars: b.total };

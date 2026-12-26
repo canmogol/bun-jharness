@@ -92,7 +92,7 @@ Then (spec 133) it starts another live session whose replay streams long replies
 | Follows (spec 133) | Fewer than 5 samples while a reply streams, or any sample (taken once the frame is drawn) not at the bottom with the reply's newest line in view, on either link; the page not moving down while it streams; the jump button showing while following |
 | Stops and resumes (spec 133) | After a wheel up (control) or PageUp (watch) while the reply grows: the page still at the bottom, or moving, or no **Jump to latest** in view; after Tab to it and Enter (control) or End (watch): not following again, or the button still showing; a console error or CSP violation |
 
-It saves a full-page screenshot per browser (`target/viewer-check/viewer-BROWSER-OS.png`), the page in SynthWave '84, Poimandres, GitHub Light and Gruvbox Material Light (`theme-BROWSER-THEME-OS.png`), the menu in Dracula and Solarized Light (`agents-BROWSER-THEME-OS.png`), the todo list in both (`todos-BROWSER-THEME-OS.png`), the plugins pane in both (`plugins-BROWSER-THEME-OS.png`), the Settings panel in both and at 390 px (`settings-BROWSER-THEME-OS.png`, `settings-BROWSER-phone-OS.png`) and the jump button in both (`follow-BROWSER-THEME-OS.png`), and the menu closed and open in both (`menu-BROWSER-STATE-THEME-OS.png`), and exits 1 if any check fails. The menu, the cards, the pane and the follow check need tmux.
+It saves a full-page screenshot per browser (`work/viewer-check/viewer-BROWSER-OS.png`), the page in SynthWave '84, Poimandres, GitHub Light and Gruvbox Material Light (`theme-BROWSER-THEME-OS.png`), the menu in Dracula and Solarized Light (`agents-BROWSER-THEME-OS.png`), the todo list in both (`todos-BROWSER-THEME-OS.png`), the plugins pane in both (`plugins-BROWSER-THEME-OS.png`), the Settings panel in both and at 390 px (`settings-BROWSER-THEME-OS.png`, `settings-BROWSER-phone-OS.png`) and the jump button in both (`follow-BROWSER-THEME-OS.png`), and the menu closed and open in both (`menu-BROWSER-STATE-THEME-OS.png`), and exits 1 if any check fails. The menu, the cards, the pane and the follow check need tmux.
 Then (spec 145) it starts a live session with a stand-in `whisper-cli` on `PATH` (it writes as many words, from a fixed list, as the audio lasts) and a model file of the right size, opens `/view`'s control link with a fake microphone (chromium plays a WAV of tone bursts with 1.2 s pauses through `--use-fake-device-for-media-stream --use-file-for-fake-audio-capture`; firefox its own tone through `media.navigator.streams.fake`) and checks:
 
 | Check | Fails on |
@@ -100,7 +100,7 @@ Then (spec 145) it starts a live session with a stand-in `whisper-cli` on `PATH`
 | Key field (spec 145) | The field in the menu, or not in Settings' Dictation section (spec 174); with the panel open and focus taken off the field after the click (as Safari and WebKit on macOS leave it): Ctrl+Enter, Ctrl+A, Ctrl+V, Ctrl+E, Ctrl+K, D, Shift+X, Ctrl+Up or Alt+Enter taken as the dictation key, or taken without a red reason; Alt+Shift+K not taken or not stored as `jharness.dictationKey`; Esc in the field closing the panel or not keeping Alt+Shift+K; after **Default**, Reset to defaults not removing a taken key or the field and the microphone button not showing the default (spec 174) |
 | Dictation (spec 145) | The microphone button without `Dictate (KEY)` as its name; no draft in the strip within 12 s of a click; the button not red with its time (`0:04`) or not named `Stop dictating` while recording; the draft not dimmed; in chromium, no final text at a pause within 12 s; a second click not inserting the text at the cursor (`before … after`); anything sent (a prompt in the page, a message in the terminal); Esc leaving the strip or changing the message box; the held key showing no live text or its release not inserting the text; a console error or CSP violation. Playwright's WebKit has no fake microphone: when the strip says recording can't start, the audio part is skipped and noted (Playwright browsers only) |
 
-It saves a full-page screenshot per browser (`target/viewer-check/viewer-BROWSER-OS.png`), the page in SynthWave '84, Poimandres, GitHub Light and Gruvbox Material Light (`theme-BROWSER-THEME-OS.png`), the menu in Dracula and Solarized Light (`agents-BROWSER-THEME-OS.png`), the todo list in both (`todos-BROWSER-THEME-OS.png`), the plugins pane in both (`plugins-BROWSER-THEME-OS.png`) and the jump button in both (`follow-BROWSER-THEME-OS.png`), the message box with live text in both (`dictation-chromium-THEME-OS.png`), and exits 1 if any check fails. The cards, the pane and the follow check need tmux.
+It saves a full-page screenshot per browser (`work/viewer-check/viewer-BROWSER-OS.png`), the page in SynthWave '84, Poimandres, GitHub Light and Gruvbox Material Light (`theme-BROWSER-THEME-OS.png`), the menu in Dracula and Solarized Light (`agents-BROWSER-THEME-OS.png`), the todo list in both (`todos-BROWSER-THEME-OS.png`), the plugins pane in both (`plugins-BROWSER-THEME-OS.png`) and the jump button in both (`follow-BROWSER-THEME-OS.png`), the message box with live text in both (`dictation-chromium-THEME-OS.png`), and exits 1 if any check fails. The cards, the pane and the follow check need tmux.
 
 ### Setup
 
@@ -127,10 +127,10 @@ With the option it neither starts nor stops a driver. If nothing answers there, 
 ### Run
 
 ```bash
-node scripts/viewer-check.mjs jharness-cli/target/jharness                                  # Linux: chromium, firefox, webkit
-node scripts/viewer-check.mjs jharness-cli/target/jharness --browsers webkit,chromium,safari # macOS
-node scripts/viewer-check.mjs jharness-cli/target/jharness --browsers safari --safaridriver-url http://127.0.0.1:4444 # a running safaridriver
-node scripts/viewer-check.mjs jharness-cli/target/jharness --only dictation                 # one check (viewer, todos, text, settings, menu, agents, target, plugins, plugins-empty, follow, stop, dictation, events)
+node scripts/viewer-check.mjs bin/here/jharness                                  # Linux: chromium, firefox, webkit
+node scripts/viewer-check.mjs bin/here/jharness --browsers webkit,chromium,safari # macOS
+node scripts/viewer-check.mjs bin/here/jharness --browsers safari --safaridriver-url http://127.0.0.1:4444 # a running safaridriver
+node scripts/viewer-check.mjs bin/here/jharness --only dictation                 # one check (viewer, todos, text, settings, menu, agents, target, plugins, plugins-empty, follow, stop, dictation, events)
 ```
 
 ### Dictation with a real microphone (spec 145)
@@ -207,11 +207,11 @@ Then, at each size, it checks `/hook-from-rule` (spec 167) with a recorded reply
 Each screen is saved with its escape codes (`target/tui-check/tui-WxH-*.ansi`; `cat` one to see it) and as text. It needs `tmux` (`apt install tmux`, `brew install tmux`).
 
 ```bash
-scripts/tui-tmux-check.py jharness-cli/target/jharness
-scripts/tui-tmux-check.py jharness-cli/target/jharness --sizes 100x30,60x20
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only plugins --repeat 30
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only model-errors
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only events
+scripts/tui-tmux-check.py bin/here/jharness
+scripts/tui-tmux-check.py bin/here/jharness --sizes 100x30,60x20
+scripts/tui-tmux-check.py bin/here/jharness --only plugins --repeat 30
+scripts/tui-tmux-check.py bin/here/jharness --only model-errors
+scripts/tui-tmux-check.py bin/here/jharness --only events
 ```
 
 `--only` runs just the named checks (comma-separated: `tui`, `waiting`, `subagent`, `waiting-line`, `dictation`, `dictation-key`, `plugins`, `plugin-reload`, `branch`, `reviewer`, `instructions`, `named-agent`, `model-errors`, `hook-from-rule`, `events`); `--repeat N` runs them N times and ends with `K of N runs failed`. For a timing problem, run it with the CPU busy (spec 151: four `while :; do :; done` loops, or `stress-ng --cpu 4`), and stop the load afterwards.

@@ -7,7 +7,16 @@ A terminal coding agent whose model acts only by writing JavaScript, run in a lo
 | `product/` | The rules, decisions, architecture, and [every difference from 0.0.4](product/differences.md) |
 | `src/`, `test/` | The programs and their tests; `product/architecture.md` explains the folders |
 | `compare/` | The original's own classes, asked the same questions as ours |
+| `docs/` | The [user guide](docs/user-guide.md), [extending JHarness](docs/extensions.md) and the [`api` reference](docs/api.md) |
 | `docs/spike/` | The experiment that came first, and what the port was expected to cost |
+
+## What it does
+
+The same as the original: [what JHarness can do, and its commands](assets/guide.md).
+
+## Install
+
+There is no release yet. The [user guide](docs/user-guide.md#install) says how to install one, and [docs/releasing.md](docs/releasing.md) how one is made.
 
 ## Build
 

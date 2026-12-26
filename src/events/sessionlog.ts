@@ -1,12 +1,12 @@
 // The session log: every event but the live stream chunks as one JSON line in
 // HOME/.jharness/sessions/PROJECT-FOLDER/SESSION-ID.jsonl (D-038, D-070). Folders are 0700 and the file 0600.
-import { chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, truncateSync,
+import { chmodSync, closeSync, existsSync, fstatSync, fsync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, truncateSync,
   writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { toLine, type Event } from "./bus.ts";
 import { isDirectory, reason } from "./files.ts";
 import { parse, utf8 } from "./json.ts";
-import { lock } from "./libc.ts";
+import { lock, unlock } from "./libc.ts";
 import * as P from "./paths.ts";
 import * as RealPath from "./realpath.ts";
 import { bytes } from "./safefs.ts";
@@ -46,8 +46,41 @@ export function writeAll(fd: number, b: Uint8Array): void {
   for (let at = 0; at < b.length;) at += writeSync(fd, b, at);
 }
 /** Where a log's lines go; a test's own makes writes fail (spec 163). */
-export interface Sink { write(line: Uint8Array): void; close(): void }
-const sink = (fd: number): Sink => ({ write: b => { writeAll(fd, b); fsyncSync(fd); }, close: () => closeSync(fd) });
+export interface Sink {
+  write(line: Uint8Array): void;
+  /** Gets what forcing it to the disk failed with, later than the write. */
+  failed?: (e: unknown) => void;
+  close(): void;
+}
+/**
+ * A line is with the system when `write` returns, so that no end of this program loses it. Forcing it to the disk, for a power cut, goes on beside: on a disk
+ * that others keep busy each takes a quarter of a second and more, and the one thread would have no time for keys. One runs at a time, for all lines until then.
+ */
+function sink(fd: number): Sink {
+  let busy = false, more = false, closed = false;
+  const force = (): void => {
+    if (busy) { more = true; return; }
+    busy = true;
+    SessionLog.force(fd, e => {
+      busy = false;
+      if (closed) return;
+      if (e) s.failed?.(e);
+      if (more) { more = false; force(); }
+    });
+  };
+  const s: Sink = { write: b => { writeAll(fd, b); force(); }, close: () => {
+    closed = true;
+    // The program is at its end, and nobody types.
+    try { if (busy) fsyncSync(fd); }
+    catch { /* The program ends, and the lines are with the system. */ }
+    finally {
+      // The one beside may still be under way, and would keep the session taken.
+      unlock(fd);
+      closeSync(fd);
+    }
+  } };
+  return s;
+}
 
 /**
  * Spec 163: a log that ends inside a line (a crash or power loss mid-write) is cut back to its last whole line, so that the next
@@ -82,6 +115,8 @@ export class SessionLog {
 
   /** For tests, as another file system. */
   static lock = lock;
+  /** For tests, as a slow or a broken disk. */
+  static force: (fd: number, done: (e: Error | null) => void) => void = fsync;
   /** Whether no other program can open the session now; false where the file system has no locks. */
   locked = true;
 
@@ -90,6 +125,12 @@ export class SessionLog {
     this.path = path;
     this.#out = out;
     this.#good = good;
+    let told = false;
+    // Once: the notice is an event itself, whose line would fail in the same way.
+    out.failed = e => {
+      if (!told) this.#notices(`the session log ${path} is written, but not forced to the disk: ${reason(e)}; a power cut could lose its last events`);
+      told = true;
+    };
   }
   /**
    * Opens the log of a session and with it the session, for one program at a time: two would share its turn numbers, checkpoints and saved state. The open file
@@ -120,7 +161,7 @@ export class SessionLog {
   get closed(): boolean { return this.#closed; }
 
   /**
-   * The bus's subscriber: writes the event as one line and forces it to the disk. Spec 163: a write that fails is cut back off
+   * The bus's subscriber: writes the event as one line, which is forced to the disk soon after. Spec 163: a write that fails is cut back off
    * the file, so no half line stays; the event still reaches the other subscribers.
    */
   readonly accept = (e: Event): void => {

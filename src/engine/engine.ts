@@ -7,6 +7,7 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, unlinkSync
 import { dirname, join } from "node:path";
 import type { FileSink, Subprocess } from "bun";
 import * as Environment from "../events/environment.ts";
+import * as Kin from "../events/kin.ts";
 import { usage } from "./mac.ts";
 import { outer } from "./seccomp.ts";
 import { frame, Kind, MAX_DONE, MAX_FRAME, MAX_RESULT, MAX_SMALL, MB, texts, type Done, type Job } from "./wire.ts";
@@ -169,14 +170,16 @@ class Worker {
       else if (MAC) argv = [...prog, cpu]; // it shuts itself in: mac.ts
       else {
         filter = filterFile();
-        argv = ["bwrap", ...sandbox(), "--seccomp", "3", "--ro-bind", prog[0]!, "/engine"];
+        argv = ["bwrap", ...Kin.marked, ...sandbox(), "--seccomp", "3", "--ro-bind", prog[0]!, "/engine"];
         for (const [k, v] of Object.entries(jsc)) argv.push("--setenv", k, v);
         argv.push("--", "/engine", ...prog.slice(1), cpu);
         if (scoped) argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${l.memory}`, "-p", "MemorySwapMax=0",
           "-p", `TasksMax=${MAX_THREADS}`, "-p", "OOMPolicy=continue", "--", ...argv];
       }
+      Kin.starting();
       this.proc = Bun.spawn(argv, { stdio: ["pipe", "pipe", "ignore", ...filter < 0 ? [] : [filter]] as ["pipe", "pipe", "ignore"], env, cwd: "/" });
     } finally { if (filter >= 0) closeSync(filter); }
+    Kin.started(this.proc.pid, this.proc.exited);
     this.#in = this.proc.stdin;
     this.#out = this.proc.stdout.getReader();
     this.ready = this.#start(o, scoped ? env : null);
@@ -273,7 +276,7 @@ class Worker {
 
   /**
    * Ends it for good. One that is still starting ends when it has started: bubblewrap, killed in the middle, can leave a
-   * process behind that waits for ever.
+   * process behind that waits for ever. When this program ends before that, its guard ends it (process/guard.ts).
    */
   kill(): void {
     if (this.ended) return; // its number may be another process's by now

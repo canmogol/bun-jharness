@@ -246,14 +246,14 @@ const KINDS: Record<string, Kind> = {
       const i = q.viewer, host = fill(q.host, i);
       return `${viewers[i]!.refused({ method: q.method, host, origin: fill(q.origin, i), uri: fill(q.uri, i)!, token: fill(q.token, i), type: q.type, cookie: fill(q.cookie, i) })} ${hostName(host).replaceAll(String(viewers[i]!.port), "P")} ${query(q.uri.replace(/[{}]/g, ""), "t")}`;
     } },
-  tail: { count: 400, ask: n => ({ n, parts: list(1, 5, () => maybe(12, () => null, () => base64(damaged()))) }), answer: q => {
+  tail: { count: 400, ask: n => ({ n, parts: list(1, 5, () => maybe(12, () => null, () => base64(damaged()))) }), answer: async q => {
     const file = join(tree, "tail-" + q.n), feed = new EventFeed(), seen: string[] = [];
     writeFileSync(file, "");
     feed.attach(l => seen.push(l));
-    const t = new LogTail(file, feed);
+    const t = await LogTail.start(file, feed);
     for (const p of q.parts) {
       if (p === null) writeFileSync(file, ""); else writeFileSync(file, Buffer.from(p, "base64"), { flag: "a" });
-      t.readAvailable();
+      await t.readAvailable();
       seen.push("/");
     }
     t.close();

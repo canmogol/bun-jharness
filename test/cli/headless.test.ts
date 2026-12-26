@@ -146,7 +146,7 @@ describe("MainTest", () => {
     expect(await c.bare(["--help"], { color: false })).toBe(0);
     expect(c.out).not.toContain("\x1b");
     for (const env of [{ NO_COLOR: "1" }, {}]) {
-      const p = Bun.spawnSync([PROGRAM, "--help"], { env: { ...env, TERM: "xterm" } });
+      const p = Bun.spawnSync([PROGRAM, "--home", c.home, "--help"], { env: { ...env, TERM: "xterm" } });
       expect(p.stdout.toString()).toContain("--debug");
       expect(p.stdout.toString()).not.toContain("\x1b");
     }
@@ -324,13 +324,6 @@ describe("MainTest", () => {
       expect(c.err.split("jharness: The OS sandbox can't bind paths by descriptor")).toHaveLength(2);
     } finally { descriptorBindsForTests(undefined); }
   });
-  test("what isn't there yet is said, with a usage error's exit code", async () => {
-    const c = new Cli();
-    for (const args of [["log"], ["--cwd", c.ws, "tools", "list"], ["view", "--help"]]) expect(await c.bare(args)).toBe(2);
-    expect(c.err).toBe("jharness: the view command isn't in this version yet\n");
-    expect(await c.run()).toBe(2);
-    expect(c.err).toContain("the terminal UI isn't in this version yet");
-  });
   test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
     const c = new Cli(), r = c.replay("hi");
     for (const [home, ws] of [["/.nofollow" + c.home, c.ws], [c.home, "/.nofollow" + c.ws], ["/.resolve/0" + c.home, c.ws]] as const) {
@@ -358,11 +351,11 @@ describe("MainTest", () => {
     for (const v of ["-V", "-h", "--offline", "-p", "-pq", "--model=x"]) expect(parse(["-p" + v]), v).toMatchObject({ error: `Expected parameter for option '--print' but found '${v}'` });
     for (const v of ["-x", "-", "--nope", "V"]) expect(parse(["-p" + v]), v).toMatchObject({ run: { prompt: v } });
     for (const a of ["--print=-V", "-p=-V"]) expect(parse([a]), a).toMatchObject({ error: "Expected parameter for option '--print' but found '-V'" });
-    expect(parse(["--resume=-V"]), "a value may be left out, so this is --resume and -V").toEqual({ show: "version" });
+    expect(parse(["--resume=-V"]), "a value may be left out, so this is --resume and -V").toEqual({ show: "version", of: "" });
     expect(parse(["--fork=-p", "x"])).toMatchObject({ run: { fork: "last", prompt: "x" } });
     expect(parse(["--resume=-x", "-p", "x"])).toMatchObject({ run: { resume: "-x" } });
     expect(parse(["--offline=", "--debug=", "-p", "x"])).toMatchObject({ run: { offline: true, debug: true, prompt: "x" } });
-    expect(parse(["--help="])).toEqual({ show: "help" });
+    expect(parse(["--help="])).toEqual({ show: "help", of: "" });
   });
   test("what a command prints can't reach the terminal's controls", async () => {
     const c = new Cli();
@@ -597,7 +590,7 @@ describe("MainEndingTest", () => {
       const r0 = new Running();
       r0.c.settings({ mcp: { servers: { slow: process ? { command: "sleep", args: ["600"] } : { url: `http://127.0.0.1:${silent.port}/mcp` } } } });
       await using r = r0.start();
-      if (process) await until("the server's start", () => descendants(r.pid).length >= (MAC ? 1 : 2)); else await Bun.sleep(1500);
+      if (process) await until("the server's start", () => descendants(r.pid).length >= (MAC ? 2 : 3)); else await Bun.sleep(1500);
       await until("its temp folder", () => r.temp !== "");
       const children = descendants(r.pid), { temp } = r;
       expect(existsSync(temp)).toBeTrue();

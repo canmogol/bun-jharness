@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Manual browser check of the web session viewer (spec 053, D-083). Not run in CI: browsers add minutes per run.
-// Run it after any change to the viewer (jharness-web) and before each release; docs/testing/manual-checks.md says how.
+// Run it after any change to the viewer (assets/web, src/web) and before each release; docs/testing/manual-checks.md says how.
 //
 // Usage:
 //   node scripts/viewer-check.mjs path/to/jharness                       # chromium, firefox, webkit
-//   node scripts/viewer-check.mjs path/to/jharness --browsers webkit,safari --out target/viewer-check
+//   node scripts/viewer-check.mjs path/to/jharness --browsers webkit,safari --out work/viewer-check
 //   node scripts/viewer-check.mjs path/to/jharness --browsers safari --safaridriver-url http://127.0.0.1:4444
 //
 // It records a session whose reply has Markdown (bold, a code block, a list, a table, a link), starts
@@ -151,7 +151,7 @@ function usage(msg) {
 }
 
 function parseArgs(argv) {
-  const a = { browsers: PLAYWRIGHT_BROWSERS, out: path.join(ROOT, "target", "viewer-check"), timeout: 20, only: null,
+  const a = { browsers: PLAYWRIGHT_BROWSERS, out: path.join(ROOT, "work", "viewer-check"), timeout: 20, only: null,
     safaridriverUrl: null };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
@@ -342,7 +342,7 @@ async function pickSetting(page, sel, value) {
 }
 
 // Spec 198: the theme files the picker's entries must match, and the four themes photographed.
-const THEME_DIR = path.join(ROOT, "jharness-config/src/main/resources/dev/jharness/config/themes");
+const THEME_DIR = path.join(ROOT, "assets/themes");
 const THEME_SHOTS = ["synthwave-84", "poimandres", "github-light", "gruvbox-material-light"];
 
 function rgb(hex) {
