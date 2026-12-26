@@ -42,6 +42,9 @@ describe("compare/tui", () => {
       plain: l.join("\n"), cursor: "0,0" });
     const whole = rest("a", "b", "c", "─────", "> ", "status"), alikes = (o: Rest): boolean => alike(c, 1, whole, o) && alike(c, 1, o, whole);
     expect(alikes(rest("b", "c", "─────", "", "> ", "status")), "one row went off the top for an empty one").toBe(true);
+    const apart = rest("a", "", "", "", "> ", "status");
+    expect(alike(c, 1, apart, rest("", "", "", "> ", "", "status")), "with empty rows under it").toBe(true);
+    expect(alike(c, 1, apart, rest("", "", "", "", "> ", "status")), "nothing moved").toBe(false);
     expect(alikes(rest("", "", "", "", "", ""))).toBe(false);
     expect(alikes(rest("", "", "", "", "", "status")), "only the last row").toBe(false);
     expect(alikes(rest("", "", "", "", "> ", "status"))).toBe(false);

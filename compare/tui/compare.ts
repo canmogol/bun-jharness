@@ -86,6 +86,8 @@ if (only === "" || only === "program") {
   }
   const runs = new Program.Runs(`jhc-${id}`);
   let next = 0, rests = 0, alike = 0;
+  // Cut off, it takes its windows and folders with it too.
+  for (const s of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(s, () => { void runs.stop().finally(() => process.exit(130)); });
   await runs.start();
   try {
     await Promise.all(Array.from({ length: 3 }, async () => {

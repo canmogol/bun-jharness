@@ -264,9 +264,11 @@ export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefin
   const [short, long] = [written(a), written(b)].sort((x, y) => x.join("").length - y.join("").length) as [string[], string[]], rest = short.join("");
   if (long.join("") === rest) return true;
   if (rest === "" || !long.join("").endsWith(rest)) return false;
-  // Then that one's own text begins at its top, and it has rows without text, which took the place of all that is missing.
-  let missing = 0;
-  for (let left = long.join("").length - rest.length; left > 0; missing++) left -= long[missing]!.length;
-  return short.findIndex(l => l !== "") <= 1 && missing <= short.filter(l => l === "").length + Math.max(0, c.rows - short.length);
+  // What is missing went off the top: the rest stands higher there by at least as many rows. After a loss it would be where it was.
+  let left = long.join("").length - rest.length, gone = 0;
+  while (left > 0 && left >= long[gone]!.length) left -= long[gone++]!.length;
+  // Of a row that is there in part, the names were masked in another way.
+  const first = long.findIndex((l, i) => i >= gone && l !== "");
+  return first - short.findIndex(l => l !== "") >= gone;
 }
 export const copyPrograms = (from: string, to: string): void => { for (const f of ["jharness-engine", "jsbox"]) cpSync(join(from, f), join(to, f)); };
