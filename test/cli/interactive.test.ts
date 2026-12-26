@@ -206,18 +206,16 @@ describe("ViewTest", () => {
       const now = performance.now();
       longest = Math.max(longest, now - last);
       last = now;
-      if (lines.length > 0 && lines.length < n) o.session.publish("session.log_notice", { notice: String(told++) });
     }, 1);
     last = performance.now();
     await follow(o.session, l => {
       lines.push(l);
-      // Some also come while those that waited are handed over.
-      if (told > 0 && told < 20 && l.includes("session.log_notice")) o.session.publish("session.log_notice", { notice: String(told++) });
+      // Some come while the log is handed over, and some while those that waited are handed over.
+      if (lines.length === 1000 || told < 20 && l.includes("session.log_notice")) o.session.publish("session.log_notice", { notice: String(told++) });
     });
     clearInterval(tick);
     o.session.publish("session.log_notice", { notice: "after" });
     expect(longest).toBeLessThan(60);
-    expect(told).toBeGreaterThan(0);
     const all = lines.map(l => JSON.parse(l) as Fields), notices = all.filter(e => e["type"] === "session.log_notice").map(e => e["notice"]);
     expect(notices, "in order, each once, the last one too").toEqual([...Array.from({ length: told }, (_, i) => String(i)), "after"]);
     expect(all.findIndex(e => e["notice"] === "0"), "behind the log").toBeGreaterThan(all.findIndex(e => e["id"] === "x" + (n - 1)));
