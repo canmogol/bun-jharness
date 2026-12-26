@@ -286,6 +286,7 @@ export class Tui {
     try {
       // Before the screen is cleared, so that the rows are there when the banner is drawn.
       await screen.start(s);
+      await screen.statusLine?.refreshNow();
       s.branch.watch(BRANCH_CHECK_MS);
       this.dictation = screen.on ? this.o.dictation?.(this, s) ?? null : null;
       screen.clear();
