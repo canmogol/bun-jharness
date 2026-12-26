@@ -2,6 +2,7 @@
 // that gives both the same replies; then compares everything that comes out: exit codes, what is printed, each request the model got, the session's log and saved
 // state, and the files of the workspace and the home. "cross" runs take turns: each goes on with what the other saved. compare/session/run.sh starts it.
 import * as fs from "node:fs";
+import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { run as Run } from "../../src/cli/program.ts";
 import type { Fields } from "../../src/events/json.ts";
@@ -21,6 +22,9 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
   log: ["agent/agentloop.ts", "\"loop.code\", { step, lines: lineCount(code)", "\"loop.code\", { step, lines: lineCount(code) + 1"],
   option: ["cli/options.ts", "should be specified only once", "must be specified only once"],
   result: ["cli/headless.ts", "stopReason, reply, steps,", "stopReason, steps, reply,"],
+  amount: ["cli/usage.ts", "(units + by / 2n) / by", "units / by"],
+  retry: ["agent/modeltrouble.ts", "trying again in", "retrying in"],
+  turns: ["cli/headless.ts", "n < autoTurns", "n <= autoTurns"],
   exit: ["cli/headless.ts", "=== \"done\" ? 0 : 1", "=== \"error\" ? 1 : 0"],
 };
 const plant = process.env["PLANT"] ?? "";
@@ -38,8 +42,12 @@ const run = await program();
 
 // ---- The model server
 
-interface Reply { text?: string; thinking?: string; stop?: string; usage?: [input: number, output: number]; status?: number; cut?: boolean }
+interface Reply { text?: string; thinking?: string; stop?: string; usage?: [input: number, output: number]; status?: number; cut?: boolean; /** Before it answers, in milliseconds. */ late?: number }
 const queue: Reply[] = [];
+/** What each background subagent gets, by the number in its task: which asks first is chance, and main has its own. */
+const subQueue: Reply[] = [];
+/** Called with each request of the model. */
+let onAsked = (): void => {};
 let asked: { path: string; body: unknown }[] = [];
 const data = (...all: unknown[]): string => all.map(x => `data: ${typeof x === "string" ? x : JSON.stringify(x)}\n\n`).join("");
 const typed = (...all: { type: string }[]): string => all.map(x => `event: ${x.type}\ndata: ${JSON.stringify(x)}\n\n`).join("");
@@ -60,8 +68,11 @@ function messages({ text = "", thinking, stop = "stop", usage = [10, 5], cut }: 
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async r => {
   const path = new URL(r.url).pathname;
   if (!/\/(chat\/completions|messages)$/.test(path)) return new Response(null, { status: 404 });
-  asked.push({ path, body: await r.json() });
-  const a = queue.shift() ?? { status: 500 };
+  const body: unknown = await r.json(), sub = /# You are a subagent[^]*\blook (\d)\b/.exec(JSON.stringify(body));
+  asked.push({ path, body });
+  onAsked();
+  const a = sub && subQueue.length > 0 ? subQueue[Number(sub[1])]! : queue.shift() ?? { status: 500 };
+  if (a.late) await Bun.sleep(a.late);
   if (a.status) return Response.json({ error: { type: "x", message: `no reply (${a.status})` } }, { status: a.status });
   return new Response(path.endsWith("messages") ? messages(a) : chat(a), { headers: { "content-type": "text/event-stream" } });
 } });
@@ -69,7 +80,7 @@ const url = `http://127.0.0.1:${server.port}`;
 
 // ---- Made-up sessions
 
-interface Step { readonly args: readonly string[]; readonly replies: readonly Reply[] }
+interface Step { readonly args: readonly string[]; readonly replies: readonly Reply[]; readonly subs?: readonly Reply[]; readonly act?: Act }
 interface Session { readonly kind: string; readonly files: Readonly<Record<string, string>>; readonly trusted: boolean; readonly steps: readonly Step[] }
 const maybe = (one: number): boolean => g.below(one) === 0, some = <T>(most: number, f: (i: number) => T): T[] => Array.from({ length: g.below(most + 1) }, (_, i) => f(i));
 const block = (code: string): string => "```js\n" + code + "\n```", CODE = [
@@ -92,15 +103,16 @@ function reply(): Reply {
   return { text: g.of(TEXT) || "Yes.", ...more };
 }
 const PROMPTS = ["do it", "read a.txt", "", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
-const profile = (more: Fields = {}): Fields => ({ provider: maybe(3) ? "anthropic" : "openai-compatible", baseUrl: url + (maybe(2) ? "/v1" : "/x/v1"), model: "m", retries: 0, contextWindow: g.of([32768, 32768, 60_000, 200_000]), ...more });
+const profile = (more: Fields = {}): Fields => ({ provider: maybe(3) ? "anthropic" : "openai-compatible", baseUrl: url + (maybe(2) ? "/v1" : "/x/v1"), model: "m", retries: g.of([0, 0, 0, 1]), retryMaxWait: "1s", contextWindow: g.of([32768, 32768, 60_000, 200_000]), ...more });
 function files(): Record<string, string> {
   const f: Record<string, string> = { "ws/a.txt": "one\ntwo\nthree\n", "ws/big.txt": Array.from({ length: 4000 }, (_, i) => `line ${i}`).join("\n"), "ws/sub/b.txt": "b\n", "ws/.env": "KEY=hidden\n" };
-  const price = maybe(2) ? { price: { input: 1000, output: 2000 } } : {}, set = (k: string, v: unknown): Fields => ({ [k]: v });
+  const price = maybe(2) ? { price: { input: g.of([1000, 0.15, 3.3, 75, 0.000015]), output: g.of([2000, 0.6, 1.01]) } } : {}, set = (k: string, v: unknown): Fields => ({ [k]: v });
   const settings: Fields = { model: "m", models: { m: profile(price), n: profile({ ...price, ...maybe(2) && { notes: "Be brief." }, ...maybe(3) && { compactAt: 0.5 } }) }, agent: { maxSteps: g.of([1, 3, 6, 100]), ...maybe(4) && { autoCompact: false },
     ...maybe(4) && { compactAt: g.of([0.5, 0.9]) } }, ...maybe(3) && set("permissions", { mode: g.of(["ask", "auto", "accept-edits", "plan"]) }), ...maybe(6) && set("instructions", ["AGENTS.md", "NOTES.md"]),
-    ...maybe(8) && set("folderInstructions", false), ...maybe(30) && set("bogus", 1), ...maybe(4) && set("checks", { afterEdit: [{ tool: "mark", op: "x" }] }) };
+    ...maybe(8) && set("folderInstructions", false), ...maybe(30) && set("bogus", 1), ...maybe(4) && set("checks", { ...maybe(2) && { afterEdit: [{ tool: "mark", op: "x" }] }, ...maybe(2) && { beforeDone: [{ tool: g.of(["mark", "bad"]), op: "x" }], maxContinues: g.of([0, 1, 2]) } }) };
   f["home/.jharness/settings.json"] = JSON.stringify(settings);
   f["home/.jharness/tools/mark.json"] = '{"description": "marks", "executable": "echo", "proxy": "none", "operations": {"x": {"args": ["marked"]}}}';
+  f["home/.jharness/tools/bad.json"] = '{"description": "fails", "executable": "false", "proxy": "none", "operations": {"x": {"args": ["x"]}}}';
   f["home/.jharness/secrets"] = "ANTHROPIC_API_KEY=made-up-key-0123456789\n";
   const add = (one: number, path: string, text: string): void => { if (maybe(one)) f[path] = text; }, jh = "home/.jharness/";
   add(2, "ws/AGENTS.md", "# Rules\nBe kind.\n");
@@ -132,13 +144,13 @@ function files(): Record<string, string> {
   return f;
 }
 const flags = (): string[] => [...maybe(2) ? ["--output", g.of(["json", "stream-json", "text"])] : [], ...maybe(2) ? ["--mode", g.of(["accept-edits", "auto", "plan", "ask"])] : [], ...maybe(4) ? ["--model", g.of(["n", "m", "zz"])] : [],
-  ...maybe(8) ? ["--max-cost", g.of(["0.001", "50", "100000"])] : [], ...maybe(8) ? ["--agent", g.of(["reader", "reader", "reader", "nobody"])] : [], ...maybe(12) ? ["--offline"] : [], ...maybe(12) ? ["--no-plugins"] : []];
+  ...maybe(8) ? ["--max-cost", g.of(["0.001", "50", "100000", "0.00015", "0.00005", "1.00005", "1e-5"])] : [], ...maybe(8) ? ["--agent", g.of(["reader", "reader", "reader", "nobody"])] : [], ...maybe(12) ? ["--offline"] : [], ...maybe(8) ? ["--debug"] : [], ...maybe(10) ? ["--log-model-bodies"] : [], ...maybe(12) ? ["--no-plugins"] : []];
 function session(): Session {
   const f = files(), steps = Array.from({ length: 1 + g.below(4) }, (_, i): Step => ({ args: [...flags(), ...i > 0 ? [g.of(["--resume", "--resume", "--resume=last", "--fork"])] : [], "-p", g.of(PROMPTS)], replies: [...some(6, reply), { text: "The end." }] }));
   return { kind: "session", files: f, trusted: maybe(2), steps };
 }
 const WORDS = ["--model", "m", "--offline", "-p", "x", "--output", "json", "--mode", "auto", "--nope", "--modl", "--resume", "--fork", "-h", "-V", "--max-cost", "1", "abc", "tools", "log", "--", "-pq", "-Vp", "--output=xml", "--mode=yolo", "--resume=s-1",
-  "--offline=true", "--offline=no", "toolz", "--debug", "", "--cwd", "/nowhere", "--ver", "-x", "--max-cost=0", "--print=y", "-p=z"];
+  "--offline=true", "--offline=no", "toolz", "--debug", "", "--cwd", "/nowhere", "--ver", "-x", "--max-cost=0", "--print=y", "-p=z", "-p-V", "-p-x", "-p--offline", "-p-p", "--offline=", "--debug=", "--help=", "--print=-V", "-p=-V", "--resume=-V", "--fork=--offline", "--model=-V", "--mode=--model=x", "--max-cost=-h", "--resume=-x", "--model=", "--max-cost=", "-hV", "--resume="];
 const SUBCOMMANDS = ["log", "models", "tools", "usage", "view"];
 /** Command lines that end before a session: no model and no replies. */
 function options(): Session {
@@ -146,6 +158,33 @@ function options(): Session {
   // The subcommands and the terminal's interface aren't here yet, so what would reach them isn't asked.
   do args = [g.of(WORDS), ...some(4, () => g.of(WORDS))]; while (args.some(a => SUBCOMMANDS.includes(a)) || !args.some(a => /^(-p|--print|-h|-V|--n|--mod|--ver|-x|toolz|abc|--max|--out|--mode=)/.test(a)));
   return { kind: "options", files: {}, trusted: false, steps: [{ args, replies: [] }] };
+}
+
+/** Subagents in the background, and the turns that their replies start. Their events and main's are compared for each agent apart, as they work at the same time. */
+function background(): Session {
+  const f = files(), many = 1 + g.below(2), settings = JSON.parse(f["home/.jharness/settings.json"]!) as Fields;
+  delete settings["bogus"];
+  f["home/.jharness/settings.json"] = JSON.stringify({ ...settings, permissions: { mode: "auto" }, agent: { maxSteps: 6, autoTurns: g.of([0, 1, 3]) }, checks: {} });
+  for (const p of Object.keys(f)) if (/hooks|ws\/\.jharness/.test(p)) delete f[p];
+  const spawn = Array.from({ length: many }, (_, i) => `api.spawnAgent({task: 'look ${i}', background: true})`).join("; ");
+  const subs = Array.from({ length: many }, (_, i): Reply => ({ late: 1200 * (i + 1), ...maybe(5) ? { status: 400 } : { text: `Found ${i}.` } }));
+  return { kind: "background", files: f, trusted: false, steps: [{ args: [...maybe(2) ? ["--output", g.of(["json", "text"])] : [], "-p", "go"], subs,
+    replies: [{ text: block(spawn + "; 'started'") }, { text: "They work." }, ...Array.from({ length: 3 }, (_, i): Reply => maybe(4) ? { status: 400 } : { text: `Heard ${i}.` })] }] };
+}
+
+/** What happens to a run that is a program of its own: a signal at a moment, or a reader of its output that is slow or goes away. */
+interface Act { readonly signal?: "SIGTERM" | "SIGHUP" | "SIGINT"; /** When the model is asked, when code runs, while a command's file loads. */ readonly at?: "model" | "code" | "load";
+  readonly reader?: "slow" | "gone" }
+const SPIN = block("while (true) {}"), LONG = "word ".repeat(60_000);
+/** Each once, whatever the seed. */
+function acts(): Session[] {
+  const one = (act: Act, args: string[], replies: Reply[], more: Record<string, string> = {}): Session => ({ kind: "acts", trusted: false, steps: [{ args, replies, act }],
+    files: { "ws/a.txt": "a\n", "home/.jharness/settings.json": JSON.stringify({ model: "m", models: { m: { provider: "openai-compatible", baseUrl: url + "/v1", model: "m", retries: 0, contextWindow: 200_000 } } }), ...more } });
+  return [...(["SIGTERM", "SIGHUP", "SIGINT"] as const).flatMap(signal => ["text", "json"].flatMap(o => [
+    one({ signal, at: "model" }, ["--output", o, "-p", "x"], [{ text: "late", late: 60_000 }]), one({ signal, at: "code" }, ["--output", o, "-p", "x"], [{ text: SPIN }]),
+    one({ signal, at: "load" }, ["--output", o, "-p", "/c-x"], [{ text: "never" }], { "home/.jharness/commands/x.js": "// x\nwhile (true) {}\nfunction run() {}\n" })])),
+  ...["text", "json", "stream-json"].flatMap(o => [one({ reader: "slow" }, ["--output", o, "-p", "x"], [{ text: LONG }]),
+    one({ reader: "gone" }, ["--output", o, "--mode", "accept-edits", "-p", "x"], [{ text: LONG + "\n" + block("api.writeFile('after.txt', 'x')") }, { text: "Done." }])])];
 }
 
 // ---- One side's run
@@ -162,12 +201,40 @@ const port: Side = async args => {
     session: { engine: { program: join(root, "bin/here/jharness-engine"), cgroup: "none" } } });
   return { code, out: o, err: e };
 };
+/** The same, each as a program of its own, to which `act` happens. */
+const spawned = (program: readonly string[]) => async (args: readonly string[], { signal, at, reader }: Act): Promise<Ran> => {
+  const { XDG_RUNTIME_DIR = "", DBUS_SESSION_BUS_ADDRESS = "", PATH = "" } = process.env, seen = Promise.withResolvers<void>();
+  onAsked = () => { if (at === "model") seen.resolve(); };
+  const p = spawn(program[0]!, [...program.slice(1), ...args], { stdio: ["ignore", "pipe", "pipe"], env: { PATH, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS } });
+  let o = "", e = "";
+  const gone = new Promise<number>(f => p.on("close", (c, s) => f(c ?? -(s === null ? 1 : 2))));
+  p.stderr.setEncoding("utf8").on("data", (t: string) => { e += t; });
+  if (reader === "slow") await Bun.sleep(3000);
+  if (reader === "gone") p.stdout.once("data", () => { p.stdout.destroy(); }); else p.stdout.setEncoding("utf8").on("data", (t: string) => { o += t; });
+  if (signal) {
+    const runs = at === "model" ? null : at === "code" ? /"type":"loop\.code"/ : /"type":"sandbox\.run_started"[^]*"type":"sandbox\.run_started"/;
+    for (let i = 0; runs !== null && i < 1500; i++) {
+      if (inTree(join(tree, "home/.jharness/sessions")).some(f => f.endsWith(".jsonl") && runs.test(fs.readFileSync(join(tree, "home/.jharness/sessions", f), "utf8")))) { seen.resolve(); break; }
+      await Bun.sleep(20);
+    }
+    await seen.promise;
+    await Bun.sleep(300);
+    p.kill(signal);
+  }
+  const code = await gone;
+  onAsked = () => {};
+  return { code, out: o, err: e };
+};
+const originalProgram = spawned(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli.Main"]);
+const portProgram = spawned([join(root, "bin/here/jharness")]);
 const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: join(tree, "ws"), env: { PATH: process.env["PATH"]!, GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" } }); };
 /** The sessions of the made-up run being played, in the order they were made. */
 let ids: string[] = [];
 /** What differs between two runs of the same program. */
 const same = (s: string): string => s.replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
-  .replace(/"id":"[0-9a-f]+"/g, '"id":"<id>"').replace(/"(durationMs|waitMs|pid|port)":\d+/g, '"$1":0').replace(/(\\*"(?:durationMs|nanos)\\*":)\d+/g, "$10").replace(/(\\*"human\\*":\\*")[\d.]+/g, "$10");
+  .replace(/"id":"[0-9a-f]+"/g, '"id":"<id>"').replace(/[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} [\d:]{8} GMT/g, "<date>").replace(/"(id|bodyId)":"[0-9a-f]{8}-(\d+)"/g, '"$1":"<body $2>"')
+  // What --debug adds to a failure: the stack of another program.
+  .replace(/^(?:java\.|dev\.|Caused by: |Error: |ConfigError: )[^\n]*\n(?:(?:\t| {4})[^\n]*\n|Caused by: [^\n]*\n)*/gm, "").replace(/"(durationMs|waitMs|pid|port)":\d+/g, '"$1":0').replace(/(\\*"(?:durationMs|nanos)\\*":)\d+/g, "$10").replace(/(\\*"human\\*":\\*")[\d.]+/g, "$10");
 /** Whether the user confirmed the project's tools: by what the session is, so that both sides have the same. */
 const maybeConfirmed = (s: Session): boolean => s.steps.length % 2 === 0;
 const inTree = (d: string): string[] => fs.existsSync(d) ? (fs.readdirSync(d, { recursive: true }) as string[]).sort() : [];
@@ -176,7 +243,7 @@ async function play(s: Session, sides: readonly Side[]): Promise<Result> {
   fs.rmSync(tree, { recursive: true, force: true });
   for (const d of ["home", "ws"]) fs.mkdirSync(join(tree, d), { recursive: true });
   for (const [p, t] of Object.entries(s.files)) { fs.mkdirSync(dirname(join(tree, p)), { recursive: true }); fs.writeFileSync(join(tree, p), t, { mode: p.endsWith("/secrets") ? 0o600 : 0o644 }); }
-  if (s.kind === "session") {
+  if (s.kind === "session" || s.kind === "background") {
     git("init", "-q", "-b", "main");
     git("add", "a.txt", "sub");
     git("commit", "-q", "-m", "init");
@@ -185,9 +252,10 @@ async function play(s: Session, sides: readonly Side[]): Promise<Result> {
   asked = [];
   ids = [];
   const steps: Ran[] = [];
-  for (const [i, { args, replies }] of s.steps.entries()) {
+  for (const [i, { args, replies, subs = [], act }] of s.steps.entries()) {
     queue.splice(0, queue.length, ...replies);
-    const r = await sides[i % sides.length]!([...["--home", join(tree, "home"), "--cwd", join(tree, "ws")], ...args]);
+    subQueue.splice(0, subQueue.length, ...subs);
+    const side = sides[i % sides.length]!, r = await (act ? (a: readonly string[]) => (side === original ? originalProgram : portProgram)(a, act) : side)([...["--home", join(tree, "home"), "--cwd", join(tree, "ws")], ...args]);
     for (const [id] of `${r.out}\n${inTree(join(tree, "home/.jharness/sessions")).join("\n")}`.matchAll(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g)) if (!ids.includes(id)) ids.push(id);
     steps.push({ code: r.code, out: same(r.out), err: same(r.err) });
   }
@@ -214,6 +282,24 @@ function known(s: string): string {
   const all = lines.map((l, i) => filters(l) ? "filters listed" : filters(lines[i - 1]) ? "" : l);
   return [...all.filter(l => !beside(l)), "beside:", ...new Set(all.filter(beside).sort())].join("\n");
 }
+/** Agents that work at the same time: each one's requests and events in their own order, main's apart from the others'. The proxy
+ * names main for every connection, whoever makes it. */
+function apart({ steps, requests, files }: Result): Result {
+  const agentOf = (l: string): string => /"agent":"([^"]*)"/.exec(l)?.[1] ?? "";
+  // A run that ends stops those still at work, at times before their request has left.
+  const stopped = steps.some(x => x.err.includes("still running when the run ended"));
+  return { requests: requests.filter(r => !stopped || !r.includes("# You are a subagent")).sort(), files: Object.fromEntries(Object.entries(files).map(([f, t]) => [f, f.endsWith(".jsonl") ? t.replace(/^\d+ /, "").split("\n").filter(l => !l.includes('"type":"network.allowed"')).sort((x, y) => {
+    const [m, n] = [agentOf(x), agentOf(y)];
+    return m < n ? -1 : m > n ? 1 : 0;
+  }).join("\n") : t])), steps: steps.map(x => ({ ...x,
+    // The words of a failed automatic turn: the raw error there.
+    err: x.err.replace(/^jharness: (?:(?:openai-compatible|anthropic) returned HTTP 400|[mn] at \S+ refused the request \(HTTP 400).*$/m, "<a turn that failed>") })) };
+}
+/** A program of its own: without the JVM's warnings, and with one word for a stopped block. A stop while commands load ends the run here, and there after a turn that asks nothing. */
+function alone({ steps, requests, files }: Result, { at }: Act): Result {
+  return { requests, files: at === "load" ? {} : Object.fromEntries(Object.entries(files).map(([f, t]) => [f, t.replaceAll('"error":"Context execution was cancelled."', '"error":"interrupted"')])),
+    steps: steps.map(x => ({ ...x, err: x.err.replace(/^WARNING: .*\n/gm, "") })) };
+}
 function differences(a: Result, b: Result): string[] {
   const d: string[] = [], cut = (s = "(nothing)", at = 0): string => JSON.stringify(s.slice(Math.max(0, at - 60), at + 160));
   const eq = (what: string, x: string | undefined, y: string | undefined): void => {
@@ -232,21 +318,23 @@ function differences(a: Result, b: Result): string[] {
   return d;
 }
 
-const count = (n: number): number => Math.ceil(n * Number(size)), sessions = [...Array.from({ length: count(150) }, options), ...Array.from({ length: count(60) }, session)].filter(s => only === "" || s.kind === only);
+const count = (n: number): number => Math.ceil(n * Number(size)), sessions = [...acts(), ...Array.from({ length: count(12) }, background), ...Array.from({ length: count(150) }, options), ...Array.from({ length: count(60) }, session)].filter(s => only === "" || s.kind === only);
 let compared = 0, done = 0, crossed = 0, later = 0, requests = 0, wrong = 0;
 const report: string[] = [];
 for (const [i, s] of sessions.entries()) {
+  // What gets as far as the terminal's interface would talk and read on this comparison's own pipes there.
+  if (s.kind === "options" && (await play(s, [port])).steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
   const a = await play(s, [original]), show = (what: string, d: string[]): void => {
     if (d.length === 0) return;
     wrong++;
     report.push(`${what} ${i} (${s.kind}): ${s.steps.map(x => x.args.join(" ")).join(" ; ")}\n  ${d.join("\n  ")}`);
   };
   requests += a.requests.length;
-  if (process.env["SHOW"]) for (const x of a.steps) console.log(x.code, JSON.stringify(x.err.slice(0, 160)));
   done += a.steps.filter(x => x.code === 0).length;
   const b = await play(s, [port]);
   if (b.steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
-  show("run", differences(a, b));
+  if (s.kind === "background") show("run", differences(apart(a), apart(b)));
+  else if (s.kind === "acts") { const act = s.steps[0]!.act!; show("run", differences(alone(a, act), alone(b, act))); } else show("run", differences(a, b));
   compared++;
   if (s.steps.length > 1) { crossed++; show("cross", differences(a, await play(s, g.below(2) === 0 ? [original, port] : [port, original]))); }
 }

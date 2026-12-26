@@ -216,4 +216,3 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
 | Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
 | Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
-| A signal while a `-p` run closes its session, or while its last output waits for a slow reader | Exit code 0 | The signal's: 143, 129 or 130, within 12 s | Who sent it sees that it was heard |
