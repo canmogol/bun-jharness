@@ -24,6 +24,12 @@ public final class Runner {
             }
             var out = new ByteArrayOutputStream();
             var err = new ByteArrayOutputStream();
+            // Each run is a program of its own: it knows nothing of what a model's server told the last one about its context.
+            for (String provider : new String[] {"AnthropicProvider", "OpenAiCompatibleProvider"}) {
+                var forget = Class.forName("dev.jharness.llm." + provider).getDeclaredMethod("forgetReported");
+                forget.setAccessible(true);
+                forget.invoke(null);
+            }
             Main m = new Main();
             m.out = new PrintStream(out, true, StandardCharsets.UTF_8);
             m.err = new PrintStream(err, true, StandardCharsets.UTF_8);
