@@ -2,7 +2,7 @@
 // line; the start of the screen; and what a new window size does.
 import type { Session } from "../agent/session.ts";
 import type { ExtensionChange } from "../agent/extensionchange.ts";
-import { main } from "../events/bus.ts";
+import { main, type Event } from "../events/bus.ts";
 import * as F from "../events/files.ts";
 import { readText } from "../events/readtext.ts";
 import { answer } from "./terminal.ts";
@@ -17,6 +17,8 @@ import { FRAME_MS, WaitingLine } from "./waitingline.ts";
 export class Screen {
   statusLine: StatusLine | null = null;
   waiting: WaitingLine | null = null;
+  /** Whether its row is on the screen. */
+  #waits = false;
   plugins: PluginRows | null = null;
   /** Why the user's status script isn't used, told with the other lines of the start. */
   problem: string | null = null;
@@ -101,6 +103,16 @@ export class Screen {
     this.#frame++;
     this.redraw();
   }
+  /**
+   * What waited is over: its row goes before anything prints what came. Taken away later, it would stay empty under a prompt that was drawn meanwhile. At a
+   * step's end the next wait is about to take it over.
+   */
+  follow(e: Event): void {
+    const { waiting } = this;
+    waiting?.onEvent(e);
+    const ends = e.type === "model.delta" || e.type === "turn.completed" || e.type === "loop.result";
+    if (ends && this.#waits && !waiting?.active) this.redraw();
+  }
   redraw(): void { if (this.on) this.tui.reader.display.status(this.#rows()); }
   #rows(): string[] {
     const { tui: { terminal: { rows, columns, unicode }, styler: s, dictation }, statusLine } = this, out: string[] = [];
@@ -111,6 +123,7 @@ export class Screen {
     out.push(...dictation?.rows(this.#frame, unicode, columns, rows) ?? []);
     if (statusLine === null) return out;
     const wait = this.waiting?.render(statusLine.state.profile, this.#frame, unicode, columns) ?? null, asks = statusLine.state.waitingRow(columns);
+    this.#waits = wait !== null;
     if (wait !== null) { const line = escape(wait), space = line.indexOf(" "); out.push(s.bold("step", line.slice(0, space)) + line.slice(space)); }
     if (asks !== null) out.push(s.bold("warning", escape(asks)));
     if (this.#text !== "") out.push(s.dim(this.#text));

@@ -170,6 +170,51 @@ describe("TuiLiveTest", () => {
     await u.run({ replies: [js("api.writeFile('a.txt', 'new')"), "Written."] });
     expect(shown).toBe(false);
   });
+  test("a block that the reply never closed is the last one for /copy", async () => {
+    const u = live((u, settled) => ["go\r", u.shows("echo three"), settled, "/copy code\r", u.shows("copied code 2"), "/copy 2\r", exit]);
+    expect(await u.run({ replies: ["Two:\n```sh\necho one\n```\nand\n```sh\necho three"] })).not.toContain("There is no code block 2.");
+    expect(u.tui.styler.blocks.map(b => b.text)).toEqual(["echo one\n", "echo three\n"]);
+  });
+  test("the status line says what /context says after /undo", async () => {
+    let shown = [0, 0];
+    const u = live((u, settled) => ["read " + "many words ".repeat(300) + "\r", u.shows("Read."), settled, "/undo\r", u.shows("Undid turn 1."), () => {
+      shown = [u.tui.screen.statusLine!.state.contextTokens, u.session.loop.context().tokens];
+      return true;
+    }, exit]);
+    await u.run({ replies: ["Read."] });
+    expect(shown[0]).toBe(shown[1]!);
+  });
+  test("a notice above the prompt breaks between words", async () => {
+    const u = live((u, settled) => ["first\r", running(u), "please also look at the tests\r", u.shows("▸ queued"), u.shows("Second done."), settled, exit], { columns: 60 });
+    await u.run({ replies: [SLOW, "First done.", "Second done."] });
+    expect(u.plain.replaceAll("\r", "")).toContain("(it goes to the\nmain agent when this turn ends; Esc stops the turn)");
+  });
+  for (const level of ["steps", "none"]) test(`a turn of several steps leaves no empty rows under the prompt (/events ${level})`, async () => {
+    let empty = -1;
+    const u = live((u, settled) => [`/events ${level}\r`, settled, "go\r", u.shows("Finished."), settled, wait(300), () => {
+      const { lines } = u.vt, at = lines.findLastIndex(l => l.startsWith("replay ·"));
+      empty = at - 1 - lines.findLastIndex((l, i) => i < at && l.trim() !== "");
+      return true;
+    }, exit], { rows: 10 });
+    await u.run({ replies: [...Array<string>(5).fill(js(spin(250))), "Finished."] });
+    expect(empty).toBe(0);
+  }, 20_000);
+  test("a state that can't be saved is said on a line of its own", async () => {
+    const u = live((u, settled) => ["go\r", u.shows("cannot save the session"), settled, exit]);
+    await u.run({ replies: ["Answer 1."] }, { before: ({ home, root, session }) => dir(pathFor(home, root, session.id), "blocker") });
+    expect(u.vt.lines).toContain("Answer 1.");
+  });
+  test("the waiting line's row is not left empty under the prompt", async () => {
+    // Once the turn is over, the row above the status line is the prompt's. The window is small, so that the first turn fills it.
+    const above: string[] = [], look = (u: Ui) => (): boolean => {
+      const { lines } = u.vt;
+      return above.push(lines[lines.findLastIndex(l => l.startsWith("replay ·")) - 1] ?? "none") > 0;
+    };
+    const u = live((u, settled) => ["one\r", u.shows("First."), settled, wait(300), look(u), "two\r", () => u.tui.screen.waiting?.active ?? false, wait(400), "\x1b",
+      settled, wait(300), look(u), exit], { rows: 10 });
+    await u.run({ replies: [js(spin(400)), "First.", js(spin(5000))] });
+    expect(above.map(l => l.trimEnd())).toEqual([">", ">"]);
+  });
   test("aQuestionWakesAPromptThatStartsLate", async () => {
     let reads = 0;
     // The read after "write it": the loop has passed its check, the question is held, and the read starts later.

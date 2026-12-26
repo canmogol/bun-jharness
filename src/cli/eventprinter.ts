@@ -103,7 +103,7 @@ export class EventPrinter {
   onEvent(e: Event): void {
     const { tui } = this, { screen } = tui, { type, agent, body: b } = e;
     screen.statusLine?.onEvent(e);
-    screen.waiting?.onEvent(e);
+    screen.follow(e);
     if (screen.plugins?.onEvent(e)) screen.statusLine?.request();
     // Spec 128: a plugin's own steps stay out of the conversation; /plugins shows them.
     if (agent.startsWith("plugin-")) { this.#plugin(e); return; }
@@ -296,9 +296,9 @@ export class EventPrinter {
       }
       case "secrets.short": wrapped("▸ " + shortSecrets(b)); break;
       // Spec 163: a full disk or a failed write, where --resume and the log would fail unseen. Spec 134: a token that is missing or was refused.
-      case "session.log_notice": wrapped("▸ " + text("notice")); break;
+      case "session.log_notice": if (tui.midLine) gap(); wrapped("▸ " + text("notice")); break;
       case "git.credentials_needed": wrapped(`▸ ${who}${text("notice")}`); break;
-      case "session.state_failed": wrapped("▸ cannot save the session for --resume: " + text("error")); break;
+      case "session.state_failed": if (tui.midLine) gap(); wrapped("▸ cannot save the session for --resume: " + text("error")); break;
       case "review.verdict":
         if (b["outcome"] === "deny") error(`▸ reviewer refused ${text("api")} (confidence ${Number(b["confidence"] ?? 0).toFixed(2)})`);
         break;
@@ -354,18 +354,18 @@ export class EventPrinter {
       case "subagent.started": {
         // One with a name goes by it; the hint still says sub-N (spec 152).
         const custom = asText(b["customAgent"], "default"), named = nameOf(custom);
-        if (steps) tui.line(s.step(escape(
+        if (steps) tui.line(s.step(tui.wrap(escape(
           `▸ ${named !== null ? `[${named}] ` : who}started${where}${custom === "default" || named !== null ? "" : " as " + custom}: ` +
-            `${cutLine(asText(b["task"]), 100)}${watch}`)));
+            `${cutLine(asText(b["task"]), 100)}${watch}`))));
         return;
       }
-      case "subagent.continued": if (steps) tui.line(s.step(escape(`▸ ${who}continued${where}: ${cutLine(asText(b["message"]), 100)}${watch}`))); return;
+      case "subagent.continued": if (steps) tui.line(s.step(tui.wrap(escape(`▸ ${who}continued${where}: ${cutLine(asText(b["message"]), 100)}${watch}`)))); return;
       case "subagent.completed": {
         this.background.delete(agent);
         if (!this.userStarted.delete(agent)) return;
         const stop = asText(b["stopReason"]), named = nameIn(tui.session, agent),
           l = escape(`▸ ${named !== null ? `[${named}] ` : who}${stop} after ${count(asInt(b["steps"]), "step")} (/agents ${agent} shows its events)`);
-        tui.line((stop === "done" ? s.step(l) : s.error(l)) + "\n" + this.#reply(agent));
+        tui.line((stop === "done" ? s.step(tui.wrap(l)) : s.error(tui.wrap(l))) + "\n" + this.#reply(agent));
         return;
       }
       case "subagent.waiting": case "subagent.wait_ended": { const l = this.#held(type, agent, b, who); if (l !== null) tui.line(l); return; }

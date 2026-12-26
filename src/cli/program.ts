@@ -134,6 +134,8 @@ class Main {
     if (output !== undefined && !(OUTPUTS as readonly string[]).includes(
       output)) return `--output must be text, json or stream-json, not ${Safe.escape(output)}`;
     if (output !== undefined && prompt === undefined) return "--output works with -p";
+    // Such as a script's variable that isn't set; the provider would refuse it, and the message would blame the server.
+    if (prompt !== undefined && P.isBlank(prompt)) return "the prompt after -p is empty";
     if (maxCost !== undefined && prompt === undefined) return "--max-cost works with -p";
     if (maxCost !== undefined && !(maxCost > 0 && Number.isFinite(maxCost))) return "--max-cost must be a positive number of US dollars";
     if (mode !== undefined && !(MODES as readonly string[]).includes(mode)) return `--mode must be ask, accept-edits, plan or auto, not ${Safe.escape(mode)}`;

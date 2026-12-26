@@ -122,7 +122,8 @@ export function rule(action: Action, text: string, source: string): Rule {
     catch (e) { return no(`bad address or range "${t}": ${(e as Error).message}`); }
   };
   const host = (h: string): string => h.split(".").every(l => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l)) ? h : no(`bad host "${text}"`);
-  const t = text.toLowerCase();
+  const t = text.toLowerCase(), scheme = /^[a-z][a-z0-9+.-]*:\/\//.exec(t)?.[0];
+  if (scheme !== undefined) no(`give the host alone, without ${scheme} and a path: ${text}`);
   if (t.startsWith("[")) {
     const close = t.indexOf("]"), rest = t.slice(close + 1);
     if (close < 0) no("missing ] in " + text);

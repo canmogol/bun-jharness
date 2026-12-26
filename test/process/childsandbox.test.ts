@@ -6,7 +6,7 @@ import { dirname, join, relative } from "node:path";
 import type { Event } from "../../src/events/bus.ts";
 import * as HiddenHome from "../../src/security/hiddenhome.ts";
 import { Caller } from "../../src/security/permissions.ts";
-import { ChildSandbox, volumeType } from "../../src/process/childsandbox.ts";
+import { ChildSandbox, noEngine, volumeType } from "../../src/process/childsandbox.ts";
 import { bubblewrapArgs, emptyFile, namedUnder, SOCKET_FOLDERS, socketFolderCovers, type ArgsOptions } from "../../src/process/bubblewrap.ts";
 import { probe } from "../../src/process/runner.ts";
 import { deniedInWorkspace, hidden, hides, hidesWorkspace, jharnessFolder, pins, replaceableLinks } from "../../src/process/hiding.ts";
@@ -16,7 +16,7 @@ import { OperationException } from "../../src/process/operationexception.ts";
 import { DENIED_FILES, grants, MAX_HIDDEN_FILES, NO_GRANTS, policy, ProxyRoute, sessionPolicy, type Grants, type Policy, type Reads } from "../../src/process/policy.ts";
 import { RootAllowlist } from "../../src/process/rootallowlist.ts";
 import { machRule, quote, seatbeltProfile, userTemp } from "../../src/process/seatbelt.ts";
-import { cleanUp, dir, file, link } from "../support/help.ts";
+import { cleanUp, dir, file, link, temp } from "../support/help.ts";
 import { box, failure, helperGrants, host, LINUX, MAC, output, policyOf, runner, runs, sandbox, script, type Box } from "../support/sandbox.ts";
 
 afterEach(cleanUp);
@@ -1181,4 +1181,12 @@ describe("the port's own", () => {
     // bash holds its script open at 255.
     expect(o).toBe("open-0\nopen-1\nopen-2\nx\ny\n");
   });
+});
+
+test.if(process.platform === "linux")("why no agent code can run is known when bubblewrap itself can't start, and only then", async () => {
+  const t = temp(), fake = (name: string, does: string): string => { const f = file(join(t, name), `#!/bin/sh\n${does}\n`); chmodSync(f, 0o755); return f; };
+  expect(await noEngine(join(t, "missing"))).toStartWith("bubblewrap is not installed; install it");
+  expect(await noEngine(fake("refused", "echo 'bwrap: No permissions' >&2; exit 1"))).toMatch(/^bubblewrap did not start a process \(exit 1\): bwrap: No permissions.*AppArmor profile/);
+  expect(await noEngine(fake("works", "exit 0"))).toBeNull();
+  expect(await noEngine(fake("slow", "exec sleep 20"), 300), "a busy machine is no reason").toBeNull();
 });

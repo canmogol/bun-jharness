@@ -681,6 +681,13 @@ describe("HomeWorkspaceTest", () => {
     put(root, "settings.json", '{"git": {"credentials": {"e.test": "T"}}}');
     expect(layered(home, root, true).ignored).toEqual(["git"]);
   });
+  test("a system that lets no engine start says so before the first turn, and in the step", async () => {
+    // Such as Ubuntu 24.04 before bubblewrap has its AppArmor profile.
+    await using s = await open({ replies: [js("1"), "Ended."], engine: { program: "/nonexistent/jharness-engine", cgroup: "none", without: "bubblewrap says no" } });
+    expect(s.session.takeStartNotices()).toContain("The agent can't run any code here, so it can't do its work: bubblewrap says no");
+    await s.turn("go");
+    expect(s.asked(1)).toContain("agent code can't run here: bubblewrap says no");
+  });
   test("each notice is kept for the screen or goes to it", async () => {
     await using s = await open();
     const seen: string[] = [], notice = (n: string): void => s.session.publish("session.log_notice", { notice: n });

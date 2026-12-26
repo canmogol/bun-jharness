@@ -63,6 +63,8 @@ export interface Options {
   spare?: boolean;
   /** Told once, in a sentence for the user, when something the engine wants from the system is missing. */
   onNotice?: (notice: string) => void;
+  /** Why the system lets no engine start, when that is known: a run that gets none says it. */
+  without?: string | null;
   /** For tests: how long a process may take to start. */
   startMs?: number;
   /** For tests and measurements only. */
@@ -403,6 +405,7 @@ export class Engine {
         else x?.kill();
       }
       this.#notice();
+      if (!w && !why && this.#o.without) throw new Error("agent code can't run here: " + this.#o.without);
       if (!w && !why) throw new Error(MAC || Bun.which("bwrap", { PATH: "/usr/bin:/bin" }) ? "the engine's process did not start"
         : "agent code needs bubblewrap, and /usr/bin/bwrap isn't there; install it with your system's package manager");
       if (w && !why) {

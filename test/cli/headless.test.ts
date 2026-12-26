@@ -215,7 +215,7 @@ describe("MainTest", () => {
     expect(await c.run("--replay", loop, "-p", "loop")).toBe(1);
     expect(c.err).toContain("stopped: max_steps");
     for (const [args, says] of [[["--output", "xml", "-p", "x"], "--output must be text, json or stream-json"], [["--output", "json"], "--output works with -p"],
-      [["--mode", "yolo", "-p", "x"], "--mode must be"], [["--cwd", join(c.tmp, "nowhere"), "-p", "x"], "is not a folder"]] as const) {
+      [["--mode", "yolo", "-p", "x"], "--mode must be"], [["-p", ""], "the prompt after -p is empty"], [["-p", " \n"], "the prompt after -p is empty"], [["--cwd", join(c.tmp, "nowhere"), "-p", "x"], "is not a folder"]] as const) {
       expect(await c.bare(["--home", c.home, ...args[0] === "--cwd" ? [] : ["--cwd", c.ws], ...args])).toBe(2);
       expect(c.err).toContain(says);
     }

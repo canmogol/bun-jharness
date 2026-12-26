@@ -322,12 +322,14 @@ export class BrowserControl implements Control {
       this.#alone("/rewind");
       // Never forced: files that changed since are the terminal's to decide about.
       const said = browserMessage(await saying(() => this.s.loop.rewind(n)));
+      this.tui.screen.statusLine?.recount();
       this.#note(`/rewind ${n} — ${said}`);
       return said;
     },
     undo: async () => {
       this.#alone("/undo");
       const said = browserMessage(await saying(() => this.s.loop.undo()));
+      this.tui.screen.statusLine?.recount();
       this.#note("/undo — " + said);
       return said;
     },

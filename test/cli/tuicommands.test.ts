@@ -216,6 +216,12 @@ describe("TuiTest", () => {
     all(sc, "▸ mode accept-edits", "▸ plan mode on");
     expect(prompts(u), "what was typed stayed and was sent").toEqual(["hello"]);
   });
+  test("/undo takes nothing but --force", async () => {
+    const [sc] = await lines("one\ntwo\n/undo 1\n/undo force\n/undo --force\n/exit\n", { replies: ["First.", "Second."] });
+    expect(sc.split("Usage: /undo [--force]").length - 1).toBe(2);
+    expect(sc).toContain("Undid turn 2.");
+    expect(sc).not.toContain("Undid turn 1.");
+  });
   test("copyPutsTextOnTheClipboard", async () => {
     const reply = "Here:\n```java\nint a = 1;\nint b = 2;\n```\nDone.", [sc] = await lines("go\n/copy 1\n/copy code\n/copy\n/copy 9\n/copy x\n/exit\n",
       { replies: [reply] });
