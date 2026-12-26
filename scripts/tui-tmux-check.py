@@ -794,7 +794,7 @@ def check_plugin_reload(args, w, h, tmp):
         if not wait("/help for commands"):
             return ["no banner: %r" % joined()[-300:]]
         # The user's report: the example copied into the project while jharness runs.
-        shutil.copytree(os.path.join(ROOT, "third_party", "jharness", "examples", ".jharness", "plugins", "changes"), os.path.join(ws, ".jharness", "plugins", "changes"))
+        shutil.copytree(os.path.join(ROOT, "examples", ".jharness", "plugins", "changes"), os.path.join(ws, ".jharness", "plugins", "changes"))
         tmux("send-keys", "-t", target, "/plugins changes", "Enter")
         hint = "New plugin changes (project) added after start, not loaded yet; /plugins reload loads it."
         if not wait(hint):
