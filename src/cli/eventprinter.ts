@@ -332,10 +332,8 @@ export class EventPrinter {
   /** A held question (spec 033), when no row of waiting questions says it; and that nobody answered in time. */
   #held(type: string, agent: string, b: Fields, who: string): string | null {
     const { tui } = this, { styler: s } = tui;
-    if (type === "subagent.waiting") {
-      if (tui.session) tui.talk.shows(tui.session, agent);
-      return tui.screen.on ? null : s.error(escape(`▸ ${who}is waiting for you: ${asText(b["summary"])} (/answer ${agent} to answer)`));
-    }
+    if (type === "subagent.waiting") return tui.screen.on ? null :
+      s.error(escape(`▸ ${who}is waiting for you: ${asText(b["summary"])} (/answer ${agent} to answer)`));
     return b["outcome"] === "timeout" ? s.error(escape(`▸ ${who}no one answered in time; that question was denied`)) : null;
   }
   /** A todo list with its marks: done, in progress and to do (spec 036). */

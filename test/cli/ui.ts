@@ -37,7 +37,12 @@ export class Fake implements Tty {
   raw(): () => void { this.held++; let given = false; return () => { if (!given) this.held--; given = true; }; }
   onResize(f: () => void): void { this.#resized.push(f); }
   resize(columns: number, rows: number): void { [this.columns, this.rows] = [columns, rows]; for (const f of this.#resized) f(); }
-  async flushed(): Promise<boolean> { return true; }
+  drops = 0;
+  onDropped(f: () => void): void { this.dropped = f; }
+  dropped: () => void = () => {};
+  /** Whether it takes what is written, for a test that stalls it. */
+  takes = true;
+  async flushed(ms: number): Promise<boolean> { if (!this.takes) await Bun.sleep(ms); return this.takes; }
   onStop(f: () => Promise<void>): void { this.#stop = f; }
   askStop(): void { void this.#stop(); }
   async stop(): Promise<void> { this.stops++; }

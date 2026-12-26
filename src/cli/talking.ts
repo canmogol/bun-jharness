@@ -4,11 +4,8 @@ import type { Session } from "../agent/session.ts";
 import { oneLine } from "../agent/javatext.ts";
 import type { TurnResult } from "../agent/turnstop.ts";
 import { strip } from "../events/paths.ts";
-import { yesNoOnly } from "../security/operation.ts";
-import type { Answer } from "../security/permissions.ts";
 import { ownName } from "./completion.ts";
 import { EscWatcher } from "./escwatcher.ts";
-import { word } from "./prompter.ts";
 import { count, type Tui } from "./tui.ts";
 
 /** What /follow all follows. */
@@ -41,8 +38,6 @@ export function lastReplyLine(reply: string | null, status: string, columns: num
 }
 
 export class Talking {
-  /** The id of the question that was shown last for an agent: an answer in words is for that one, and no other. */
-  readonly #shown = new Map<string, string>();
   constructor(private readonly tui: Tui) {}
   /** The agent the prompt talks to, as the prompt names it. */
   get #label(): string { const { talking, talkingName } = this.tui; return talkingName === null ? talking! : `${talkingName} (${talking})`; }
@@ -121,14 +116,10 @@ export class Talking {
 
   // ---- /answer
 
-  /** Keeps which question the user sees for an agent, in the row of waiting questions or a notice. */
-  shows(s: Session, agent: string): void { const q = s.heldQuestions().get(agent); if (q) this.#shown.set(agent, q.id); }
-
-  /** Asks a held question here, the oldest first, and stays in the main chat; an answer in `arg` is for the question that was shown, and is given at once. */
+  /** Asks a held question here, the oldest first, and stays in the main chat. */
   async answer(s: Session, arg: string): Promise<void> {
     const { tui } = this, { prompter } = tui, held = [...prompter.holding ? ["main"] : [], ...s.held()],
-      [n = held[0], given] = arg === "" ? [] : arg.split(" ");
-    if (given !== undefined && n !== undefined && n !== "main") { this.#answerNow(s, n, given); return; }
+      n = arg === "" ? held[0] : arg;
     if (held.length === 0) { tui.say("No question is waiting for an answer."); return; }
     if (n === undefined || !held.includes(n)) { tui.say(`${n} isn't waiting for an answer. Waiting: ${held.join(", ")}.`); return; }
     const who = n === "main" ? prompter.nextAsker ?? "main" : n;
@@ -147,15 +138,6 @@ export class Talking {
       waiting = more.length === 0 ? "" : `Still waiting: ${more.join(", ")} (/answer).`;
     if (n !== "main") tui.say(waiting === "" ? "Back to the main chat." : "Back to the main chat. " + waiting);
     else if (waiting !== "") tui.say(waiting);
-  }
-  #answerNow(s: Session, agent: string, given: string): void {
-    const { tui } = this, answers: Readonly<Record<string, Answer>> = { y: "once", yes: "once", a: "always", always: "always", n: "deny", no: "deny" };
-    const a = Object.hasOwn(answers, given.toLowerCase()) ? answers[given.toLowerCase()]! : null, q = s.heldQuestions().get(agent), id = this.#shown.get(agent);
-    if (a === null || a === "always" && q &&
-      yesNoOnly(q)) { tui.warn(`Usage: /answer ${agent} yes|no${q && yesNoOnly(q) ? "" : "|always"}, or /answer ${agent} to be asked.`); return; }
-    if (id === undefined) { tui.say(`${agent} isn't waiting for an answer.`); return; }
-    const no = s.answerWith(agent, id, a);
-    if (no !== null) tui.warn(no); else tui.step(`Answered ${agent}: ${word(a)}.`);
   }
 
   // ---- /switch

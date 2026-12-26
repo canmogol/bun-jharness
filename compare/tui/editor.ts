@@ -67,7 +67,8 @@ export async function port(c: Case, { LineReader, History, KeyInput }: Port): Pr
   const bytes: string[] = [], did: { text: string; cursor: number }[] = [], ends: string[] = [];
   // Time doesn't pass: a wait for more of a sequence ends at once.
   const input = new KeyInput({ now: () => 0, millis: () => 0, after: (_ms, f) => { queueMicrotask(f); return () => {}; } });
-  const t = { columns: c.cols, rows: c.rows, grouping: null, dumb: false, echoes: false, input, write: (s: string) => { written += s; }, raw: () => () => {} };
+  const t = { columns: c.cols, rows: c.rows, grouping: null, dumb: false, echoes: false, input, write: (s: string) => { written += s; }, raw: () => () => {},
+    flushed: async () => true, drops: 0 };
   const history = new History(null), r = new LineReader(t, history);
   r.completer = () => c.candidates as never;
   r.widgets.set("jharness-newline", () => { r.buffer.insert("\n"); });

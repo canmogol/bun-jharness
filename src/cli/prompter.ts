@@ -38,6 +38,8 @@ export const word = (a: Answer): string => a === "once" ? "yes" : a === "always"
 const REMEMBERED = 64;
 /** A question's text is shown whole up to this; the user can't judge more. */
 const LONGEST = 256 * 1024;
+/** How long a terminal that reads may take to get a question; how often one that doesn't is looked at; and how often a question is shown anew. */
+const OUT_MS = 20, LOOK_MS = 100, TRIES = 5;
 
 export class TerminalPrompter {
   /** The Esc watcher that has the input now, if any. */
@@ -166,10 +168,9 @@ export class TerminalPrompter {
     if (t.claim !== null) { this.#answeredElsewhere(t); return; }
     t.state = "asking";
     await this.beforeAsk();
-    const { watcher, reader } = this;
-    // Keys typed before the question shows are no answer to it.
-    if (watcher) await watcher.pause();
-    else if (!reader.terminal.dumb) await this.takeTyped();
+    const { watcher } = this;
+    // Keys typed before the question shows are no answer to it (`read` takes the rest of them).
+    await watcher?.pause();
     this.onAsking(true);
     this.out.hold();
     try {
@@ -184,27 +185,68 @@ export class TerminalPrompter {
     }
   }
   /** The keys that are typed already go to the next prompt. */
-  async takeTyped(): Promise<void> {
+  async #takeTyped(): Promise<void> {
     const giveBack = this.reader.terminal.raw();
     try {
       const keys = await drain(this.reader.terminal.input);
-      if (keys !== "") this.typedAhead(keys);
+      if (keys !== "") if (this.watcher) this.watcher.take(keys); else this.typedAhead(keys);
     } finally { giveBack(); }
   }
+  /** Something else drew over the question that is asked, if one is: it shows again. */
+  askAgain(): void { if (this.#asks) this.reader.interrupt(); }
+  #asks = false;
+  /**
+   * Shows a question and reads a line for it; null when the read ends without one, or `over` says that the question is. Only what is typed after all of the
+   * question left for the terminal is an answer: keys typed before go to the next prompt, and a question that a stalled terminal lost is asked again.
+   * @param shown whether it shows already, as after an answer that it doesn't take
+   */
+  async read(prompt: string, show: () => void = () => {}, over: () => boolean = () => false, shown = false): Promise<string | null> {
+    const { reader } = this, t = reader.terminal, ended = (): boolean => over() || t.input.ended;
+    const seen = async (): Promise<void> => {
+      if (t.dumb || await t.flushed(OUT_MS)) return;
+      while (!ended() && !await t.flushed(LOOK_MS)) { /* the terminal takes nothing now */ }
+      await this.#takeTyped();
+    };
+    this.#asks = true;
+    try {
+      for (let i = 0; i < TRIES && !ended(); i++) {
+        const { drops } = t;
+        if (!shown || i > 0) {
+          show();
+          if (!t.dumb) await this.#takeTyped();
+          if (over()) break;
+        }
+        const r = await reader.readLine(() => prompt, { keep: false, shown: seen });
+        if (over()) break;
+        if (t.drops !== drops && !t.input.ended) continue;
+        return "line" in r ? r.line : null;
+      }
+      return null;
+    } finally { this.#asks = false; }
+  }
   /** Reads an answer among these words, as often as it takes; null when the read ends without one. Answers stay out of the history. */
-  async choose<T>(prompt: string, answers: Readonly<Record<string, T>>, again: string, over: () => boolean = () => false): Promise<T | null> {
-    while (!over()) {
-      const r = await this.reader.readLine(() => prompt, { keep: false });
-      if (!("line" in r)) return null;
-      const a = strip(r.line).toLowerCase();
+  async choose<T>(prompt: string, answers: Readonly<Record<string, T>>, again: string, show?: () => void, over?: () => boolean): Promise<T | null> {
+    for (let shown = false; ; shown = true) {
+      const line = await this.read(prompt, show, over, shown);
+      if (line === null) return null;
+      const a = strip(line).toLowerCase();
       if (Object.hasOwn(answers, a)) return answers[a]!;
       this.out.write(again + "\n");
     }
-    return null;
   }
   async #question(t: Ticket): Promise<Given | null> {
-    const { out, styler } = this, { op } = t, detail: Fields = op.detail ?? {}, over = (): boolean => t.claim !== null, diff = asText(detail["diff"]);
-    const yes = { y: "once", yes: "once", n: "deny", no: "deny" } as const, say = (s: string): void => out.write(s + "\n");
+    const { op } = t, over = (): boolean => t.claim !== null, show = (): void => this.#show(t);
+    const yes = { y: "once", yes: "once", n: "deny", no: "deny" } as const;
+    // Spec 036: the plan itself was shown when it was proposed.
+    if (op.api === "proposePlan") return this.choose<Given>("Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: ", yes,
+      "Please answer y or n.", show, over);
+    if (yesNoOnly(op)) return this.choose<Given>("[y] yes  [n] no: ", yes, "Please answer y or n.", show, over);
+    return this.choose<Given>(`[y] once  [a] always ${escape(asText(op.detail?.["always"], "for this project"))}  [n] no: `, { ...yes, a: "always",
+      always: "always" }, "Please answer y, a or n.", show, over);
+  }
+  /** All that the question says before its choices. */
+  #show(t: Ticket): void {
+    const { out, styler } = this, { op } = t, detail: Fields = op.detail ?? {}, diff = asText(detail["diff"]), say = (s: string): void => out.write(s + "\n");
     // The user always sees whose question it is.
     if (t.who !== "main" && t.who !== this.announced) say(escape(t.who) + " asks:");
     out.write("\n");
@@ -212,9 +254,7 @@ export class TerminalPrompter {
       out.write(styler.diff(shortened(diff)));
       this.shownPath = asText(detail["path"]) || null;
     }
-    // Spec 036: the plan itself was shown when it was proposed.
-    if (op.api === "proposePlan") return this.choose<Given>("Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: ", yes,
-      "Please answer y or n.", over);
+    if (op.api === "proposePlan") return;
     // Spec 038: why the reviewer made a question of what the mode allows.
     const review = asText(at(detail, "review", "reason"));
     if (review !== "") say(styler.dim("Reviewer: " + escape(review)));
@@ -222,9 +262,6 @@ export class TerminalPrompter {
     const file = op.kind === "config" ? asText(detail["text"]) : "", line = styler.dim("┄".repeat(20));
     if (file !== "") say(`${line}\n${safe(shortened(file).replace(/\n$/, ""))}\n${line}`);
     say(`Allow ${escape(op.api)}: ${escape(op.summary)}?`);
-    if (yesNoOnly(op)) return this.choose<Given>("[y] yes  [n] no: ", yes, "Please answer y or n.", over);
-    return this.choose<Given>(`[y] once  [a] always ${escape(asText(detail["always"], "for this project"))}  [n] no: `, { ...yes, a: "always",
-      always: "always" }, "Please answer y, a or n.", over);
   }
 }
 /** A text that would hold the terminal for long, without its middle, and saying so. */

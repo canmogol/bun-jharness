@@ -245,7 +245,8 @@ export class Runs {
  * only what is written counts then.
  */
 export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefined): boolean {
-  if (!a || !b) return false;
+  // A screen with nothing on it is a program that failed, on both sides too.
+  if (!a?.plain.trim() || !b?.plain.trim()) return false;
   if (a.lines === b.lines && a.cursor === b.cursor) return true;
   // Shift+Tab while a question is asked: the original draws its own prompt in the question's place, though the question goes on.
   const asked = (r: Rest): string => r.plain.replace(/(▸ (?:mode [a-z-]+|plan mode on)\n)(?:─+\n>|\[y\][^\n]*(?:\n[^\n]*no:)?)/g, "$1>");
@@ -257,10 +258,15 @@ export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefin
   const flat = (r: Rest): string => r.lines.replace(/\n/g, "").replace(/\d+/g, "N").replace(/⟨[^⟩]*⟩|─+|\s+/g, "");
   if (a.plain.includes("· [main]") && flat(a).slice(-600) === flat(b).slice(-600)) return true;
   const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false,
-    text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("").replace(/\s+/g, "");
+    written = (r: Rest): string[] => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "").replace(/^[\s─q]*$/, "").replace(/\s+/g, ""));
   if (!resized && !waited) return false;
   // Text that was wrapped by the terminal there is wrapped anew, and by the original isn't. The taller one's first rows may have gone off the other's top.
-  const [x, y] = [text(a), text(b)];
-  return x.endsWith(y) || y.endsWith(x);
+  const [short, long] = [written(a), written(b)].sort((x, y) => x.join("").length - y.join("").length) as [string[], string[]], rest = short.join("");
+  if (long.join("") === rest) return true;
+  if (rest === "" || !long.join("").endsWith(rest)) return false;
+  // Then that one's own text begins at its top, and it has rows without text, which took the place of all that is missing.
+  let missing = 0;
+  for (let left = long.join("").length - rest.length; left > 0; missing++) left -= long[missing]!.length;
+  return short.findIndex(l => l !== "") <= 1 && missing <= short.filter(l => l === "").length + Math.max(0, c.rows - short.length);
 }
 export const copyPrograms = (from: string, to: string): void => { for (const f of ["jharness-engine", "jsbox"]) cpSync(join(from, f), join(to, f)); };

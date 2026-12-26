@@ -129,6 +129,13 @@ export function rows(text: string, columns: number, g: Grouping): Row[] {
   const out: Row[] = [];
   let colors = "";
   for (const line of text.split("\n")) {
+    if (colors === "" && columns >= 1 && PLAIN.test(line)) {
+      for (let at = 0; at === 0 || at < line.length; at += columns) {
+        const t = line.slice(at, at + columns);
+        out.push({ text: t, width: t.length, wrapped: at + columns < line.length });
+      }
+      continue;
+    }
     let t = colors, used = 0;
     const end = (wrapped: boolean): void => {
       out.push({ text: colors === "" ? t : t + RESET, width: used, wrapped });

@@ -4,8 +4,8 @@ import { Breath, CHUNK } from "../events/slices.ts";
 
 /** No more keys will come; none came in time; the read was ended (`interrupt`). */
 export const EOF = -1, EXPIRED = -2, INTERRUPTED = -3;
-/** What stands around pasted text, and how long its next piece may take where nobody can wait for ever. */
-export const PASTE_START = "\x1b[200~", PASTE_GAP_MS = 500;
+/** What stands around pasted text. */
+export const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
 /**
@@ -15,6 +15,7 @@ const PASTE_END = "\x1b[201~";
 export class KeyInput {
   readonly #keys: number[] = [];
   #ended = false;
+  #stopped = false;
   #interrupted = false;
   #wake: ((why: number) => void) | null = null;
   /** The first half of a character whose second half is still to come. */
@@ -23,7 +24,11 @@ export class KeyInput {
   onEscape: () => void = () => {};
   constructor(private readonly clock: HostClock = SYSTEM) {}
 
+  /** Whether the system holds keys that didn't come in yet. */
+  unread: () => boolean = () => false;
+
   type(text: string): void {
+    if (this.#stopped) return;
     if (text.includes("\x1b")) this.onEscape();
     text = this.#half + text;
     this.#half = /[\ud800-\udbff]$/.exec(text)?.[0] ?? "";
@@ -37,6 +42,12 @@ export class KeyInput {
     if (this.#keys.length > 0) this.#wake?.(0);
   }
   end(): void { this.#ended = true; this.#wake?.(EOF); }
+  /** The program ends: every read does, now and from now on, and what is typed is nobody's answer. */
+  stop(): void {
+    this.#stopped = true;
+    this.#keys.length = 0;
+    this.end();
+  }
   /** Ends the read that waits now, or else the next one. */
   interrupt(): void { if (this.#wake) this.#wake(INTERRUPTED); else this.#interrupted = true; }
   /** Forgets an interrupt that ended nothing. */
@@ -65,10 +76,10 @@ export class KeyInput {
     return k;
   }
   /**
-   * What is pasted, up to its end mark, which is taken too. A paste comes in pieces: it is taken whole even when the read is to end meanwhile, as what is left
-   * of it would be read as keys, by a question perhaps; `interrupted` then says so. One whose end doesn't come within `gap` is over.
+   * What is pasted, up to its end mark, which is taken too. A paste comes in pieces, on a slow link with long pauses: it is taken whole, however long that
+   * takes and even when the read is to end meanwhile, as what is left of it would be read as keys, by a question perhaps; `interrupted` then says so.
    */
-  async pasted(gap: number | null = null): Promise<{ text: string; interrupted: boolean }> {
+  async pasted(): Promise<{ text: string; interrupted: boolean }> {
     const ks = this.#keys, breath = new Breath(), mark = Array.from(PASTE_END, c => c.codePointAt(0)!);
     for (let from = 0, interrupted = false; ;) {
       for (let i = ks.indexOf(mark[0]!, from); i >= 0; i = ks.indexOf(mark[0]!, i + 1))
@@ -82,19 +93,19 @@ export class KeyInput {
           return { text: await inPieces(got, breath), interrupted };
         }
       from = Math.max(0, ks.length - mark.length + 1);
-      const why = await this.#more(interrupted ? PASTE_GAP_MS : gap);
+      const why = await this.#more();
       if (why === INTERRUPTED) interrupted = true;
-      else if (why < 0) return { text: this.takeAll(), interrupted };
+      else if (why === EOF) return { text: this.takeAll(), interrupted };
     }
   }
   /** Ends when more keys came than there are now, or gives why none do. */
-  async #more(ms: number | null): Promise<number> {
+  async #more(): Promise<number> {
     if (this.#ended) return EOF;
     if (this.#interrupted) { this.#interrupted = false; return INTERRUPTED; }
-    const woken = Promise.withResolvers<number>(), cancel = ms === null ? null : this.clock.after(ms, () => woken.resolve(EXPIRED));
+    const woken = Promise.withResolvers<number>();
     this.#wake = woken.resolve;
     try { return await woken.promise; }
-    finally { this.#wake = null; cancel?.(); }
+    finally { this.#wake = null; }
   }
   /** Everything that waits. */
   takeAll(): string { return text(this.#keys.splice(0)); }

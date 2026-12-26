@@ -2,7 +2,7 @@
 // D-190). Every other key is kept, in the order typed, and given to `typed` in the end; the next prompt then holds them as text, never sent. A pause first
 // takes what is typed already, so that a question reads only keys typed after it was asked.
 import { SYSTEM, type HostClock } from "../events/clock.ts";
-import { PASTE_GAP_MS, PASTE_START, type KeyInput } from "./keys.ts";
+import { EXPIRED, PASTE_START, type KeyInput } from "./keys.ts";
 
 /**
  * The most that is kept, such as of a paste; and how long keys on their way are waited for, each and in all, so that a key held down holds no question
@@ -18,6 +18,8 @@ export async function drain(input: KeyInput, clock: HostClock = SYSTEM, esc: () 
   let kept = "";
   for (const end = clock.now() + DRAIN_MAX_MS; clock.now() < end; ) {
     const k = await input.read(DRAIN_MS);
+    // A busy machine may take longer to bring what the terminal has.
+    if (k === EXPIRED && input.unread()) continue;
     if (k < 0) break;
     if (k === 27) kept += await afterEsc(input, esc);
     else if (keep(k)) kept += String.fromCodePoint(k);
@@ -36,7 +38,7 @@ async function afterEsc(input: KeyInput, esc: () => void): Promise<string> {
     if (c >= 0x40 && c <= 0x7e) break; } }
   else if (n === 0x4f) await input.read(DRAIN_MS);
   if (seq !== PASTE_START) return "";
-  const { text, interrupted } = await input.pasted(PASTE_GAP_MS);
+  const { text, interrupted } = await input.pasted();
   if (interrupted) input.interrupt();
   return text.slice(0, KEEP_MAX).replace(/[^\t\n\r\x20-\x7e\x80-\u{10ffff}]/gu, "");
 }
@@ -87,11 +89,15 @@ export class EscWatcher {
       } else if (k === 3 || k === 26) this.stop(k === 3 ? "interrupt" : "suspend");
       else this.#keep(k);
     }
+    // Nothing more is watched when the input ended: a pause has nothing to wait for.
+    this.#running = false;
     // Keys typed before the prompt comes back are typed ahead too: an Enter among them must not send.
     await this.#drain(this.#whileStopping);
     this.#idle.resolve();
     if (this.#kept !== "") this.typed(this.#kept);
   }
+  /** Keeps keys that somebody else took meanwhile. */
+  take(keys: string): void { this.#kept = (this.#kept + keys).slice(0, KEEP_MAX); }
   #keep(k: number): void { if (keep(k) && this.#kept.length < KEEP_MAX) this.#kept += String.fromCodePoint(k); }
   async #drain(esc: boolean): Promise<void> {
     // The interrupt that ended the watch may have come between two reads; it isn't one of the drain's.

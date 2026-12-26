@@ -4,6 +4,7 @@ import { grouped } from "../agent/javatext.ts";
 import { threshold, thresholdReason, windowThreshold, type ContextUsage } from "../agent/agentloop.ts";
 import { message, type Restore } from "../host/checkpoints.ts";
 import type { Styler } from "./styler.ts";
+import { helpRow } from "./wrap.ts";
 
 /** One line of /help: a title, a row, or the rest of one, which is further in and stays as it is. */
 export function helpLine(s: Styler, line: string): string {
@@ -11,8 +12,8 @@ export function helpLine(s: Styler, line: string): string {
   if (!line.startsWith(" ")) return s.heading(line);
   if (line.startsWith("   ")) return s.plain(line);
   // A row's description comes after two spaces; without them, such as in `/network reload re-read …`, after the first word.
-  const [, indent, name, rest] = /^( {2})(\S.*?)(\s{2,}\S.*)$/.exec(line) ?? /^( {2})(\S+)( .*)$/.exec(line) ?? [];
-  if (name !== undefined) return indent! + s.code(name) + s.plain(rest!);
+  const end = helpRow(line)?.name ?? /^ {2}\S+(?= )/.exec(line)?.[0].length;
+  if (end !== undefined) return "  " + s.code(line.slice(2, end)) + s.plain(line.slice(end));
   return line.length > 2 ? "  " + s.code(line.slice(2)) : line;
 }
 export const help = (s: Styler, text: string): string => text.split("\n").map(l => helpLine(s, l)).join("\n");
@@ -35,8 +36,9 @@ export function context(s: Styler, c: ContextUsage): string {
 }
 /** A row of /model: the current profile's name as a heading. */
 export function profile(s: Styler, line: string, current: boolean): string {
-  const [, mark, name, main, tail] = /^(..)(.*?)((?: {2}.*?)?)((?: {2}(?:prompt cache |bodies logged).*)?)$/s.exec(line)!;
-  return (current ? s.heading(mark! + name!) : mark! + s.code(name!)) + s.plain(main!) + s.dim(tail!);
+  const mark = line.slice(0, 2), gap = line.indexOf("  ", 2), name = line.slice(2, gap < 0 ? undefined : gap), rest = gap < 0 ? "" : line.slice(gap),
+    at = rest.slice(2).search(/ {2}(?:prompt cache |bodies logged)/), end = at < 0 ? rest.length : at + 2;
+  return (current ? s.heading(mark + name) : mark + s.code(name)) + s.plain(rest.slice(0, end)) + s.dim(rest.slice(end));
 }
 /** What /undo or /rewind says: as a step when all of it was done, a warning when only a part or nothing was. */
 export function restore(s: Styler, r: Restore): string {
