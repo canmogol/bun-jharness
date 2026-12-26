@@ -7,8 +7,10 @@ import { eachLine } from "../../src/cli/logevents.ts";
 import { pretty, size } from "../../src/cli/logcommand.ts";
 import { CUT, failed, LogFormat, timeOf } from "../../src/cli/logformat.ts";
 import { help, type Name } from "../../src/cli/options.ts";
+import { StatusState } from "../../src/cli/statusstate.ts";
 import type { Subcommand } from "../../src/cli/subcommand.ts";
 import { usageTable, Tally } from "../../src/cli/usage.ts";
+import type { Event } from "../../src/events/bus.ts";
 import { instant } from "../../src/events/clock.ts";
 import { parseExact, write, type Fields } from "../../src/events/json.ts";
 import { pathFor, read } from "../../src/events/sessionlog.ts";
@@ -292,6 +294,19 @@ describe("UsageTest", () => {
     c.hand(ids()[0], start("m"), completed("main"));
     expect(await c.bare(["usage", "--home", c.home, "--cwd", c.ws, "--days", "1"], { subcommand: { utc: true, now: () => Date.now() + 3 * 86_400_000 } })).toBe(0);
     expect(c.out).toContain("No model requests in the last 1 days");
+  });
+  test("headlessResultHasTheCost", async () => {
+    const c = new Sub(), at = { provider: "openai-compatible", baseUrl: "http://127.0.0.1:1/v1", model: "q", contextWindow: 32768, price: { input: 3, output: 15 } };
+    c.settings({ model: "m", models: { m: at } });
+    expect(await c.run("--replay", c.replay({ reply: "ok", inputTokens: 1_000_000, outputTokens: 100_000 }), "--output", "json", "-p", "go"), c.err).toBe(0);
+    expect(c.result.usage).toMatchObject({ requests: 1, inputTokens: 1_000_000, costUsd: 4.5, unpricedRequests: 0 });
+  });
+  test("statusLineCost", () => {
+    const s = new StatusState(), cost = (agent: string, costUsd: number): void => { s.apply({ agent, type: "model.completed", body: { costUsd } } as unknown as Event); };
+    expect(s.line(["cost"]), "nothing until a request has a price").toBe("");
+    cost("sub-1", 0.5);
+    cost("main", 0.75);
+    expect(s.line(["cost"]), "every agent's").toBe("$1.25");
   });
   test("numbers that no request has are only added up", () => {
     const t = new Tally();

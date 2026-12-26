@@ -78,8 +78,19 @@ describe("WorkflowSafetyTest", () => {
     expect(pasted(`jobs:\n  a:\n    steps:\n      - name: one\n        run: echo "\${{ github.head_ref }}"\n      - name: two\n        env:\n          REF: \${{ github.head_ref }}\n        run: |\n          echo "$REF"
           echo "\${{ github.event.pull_request.title }}"\n          echo \${{ matrix.target }}\n      - uses: x/y@0123\n        with:\n          a: \${{ github.event.issue.body }}\n`)).toEqual(["github.head_ref", "github.event.pull_request.title", "matrix.target"]);
   });
-  test("every action is pinned by its commit", () => {
+  test("everyActionIsPinnedByItsCommit", () => {
     for (const f of files) for (const [, uses] of read(f).matchAll(/\buses:\s*(\S+)/g)) if (!uses!.startsWith("./")) expect(uses, f).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
   });
-  test("what is fetched to build with is checked against a checksum", () => { expect(text("scripts/setup.sh")).toContain('[ "$want" = "$got" ]'); });
+  test("whatIsFetchedToBuildWithIsChecked", () => {
+    const at = temp(), other = join(at, "bin"), setup = file(join(at, "scripts/setup.sh"), text("scripts/setup.sh"));
+    // A server that gives another file: setup ends before it is unpacked.
+    file(join(at, "env.sh"), "");
+    file(join(at, "scripts/bun.sha256"), text("scripts/bun.sha256"));
+    for (const [name, body] of [["curl", 'while [ $# -gt 1 ]; do [ "$1" = -o ] && echo other > "$2"; shift; done'], ["unzip", `touch "${at}/unpacked"`]]) Bun.spawnSync(["chmod", "+x", file(join(other, name!), `#!/bin/sh\n${body}\n`)]);
+    const r = Bun.spawnSync(["bash", setup], { env: { PATH: `${other}:${env.PATH}` } });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stdout.toString()).toContain("has the wrong checksum");
+    expect(existsSync(join(at, "unpacked"))).toBe(false);
+  });
+  test("noWorkflowUsesASecret", () => { for (const f of files) expect(read(f), f).not.toMatch(/\bsecrets\s*[.[]/); });
 });

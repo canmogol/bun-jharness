@@ -1,17 +1,21 @@
 // Spec 168: each provider against its contract in contracts/models/: the request it sends, the docs' example streams and error
 // bodies it reads, and the fakes the other tests use, which may only answer in shapes the contract allows.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parse, write, type Fields } from "../../src/events/json.ts";
 import { assistant, chat, user, type ModelProvider } from "../../src/llm/modelprovider.ts";
 import * as Contracts from "../support/contracts.ts";
+import { cleanUp, temp } from "../support/help.ts";
 import { JsonSchema } from "../support/jsonschema.ts";
 import { proxied } from "../support/proxied.ts";
 import { broken, CHAT, contract, MESSAGES } from "../support/shapes.ts";
 import * as S from "../support/streams.ts";
 import { json, sse, StubModel } from "../support/stubmodel.ts";
+import { until } from "../support/until.ts";
 import { ANTHROPIC, fails, Kit, OPENAI } from "./help.ts";
 
+afterEach(cleanUp);
 describe("ModelContractTest", () => {
   let stop: () => Promise<void>, stub: StubModel;
   beforeAll(async () => { stop = await proxied(); });
@@ -91,5 +95,33 @@ describe("ModelContractTest", () => {
     expect(broken(MESSAGES, delta, "cut")).not.toEqual([]);
     expect(broken(MESSAGES, 'event: ping\ndata: {"type":"message_stop"}\n\n', "cut")).not.toEqual([]);
     expect(broken(CHAT, S.chunk("x"), "whole")).not.toEqual([]);
+  });
+  /** The stand-in servers of the checks in tmux (scripts/tui-tmux-check.py). */
+  test("thePythonModelServersFitTheContract", async () => {
+    for (const [script, args, path] of [["slow_model_server.py", ["0"], "/v1/chat/completions"], ["failing_model_server.py", [], "/good/v1/chat/completions"]] as const) {
+      const port = join(temp(), "port"), p = Bun.spawn(["python3", "-I", join(import.meta.dir, "../../third_party/jharness/jharness-cli/src/test/resources", script), port, ...args], { env: { PATH: process.env["PATH"]! }, stdout: "ignore", stderr: "ignore" });
+      try {
+        await until(script + " to listen", () => existsSync(port) && readFileSync(port, "utf8").trim() !== "");
+        const r = await fetch(`http://127.0.0.1:${readFileSync(port, "utf8").trim()}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"model":"m","stream":true,"messages":[]}' });
+        expect(r.status).toBe(200);
+        expect(broken(CHAT, await r.text(), "whole"), script).toEqual([]);
+      } finally { p.kill(); await p.exited; }
+    }
+  });
+  /** Each `data: {…}` written out in a test or a script that is JSON and a model's event; the others are mistakes on purpose, or other streams. */
+  test("everyChunkInATestSourceFitsTheContract", () => {
+    const root = join(import.meta.dir, "../.."), bad: string[] = [];
+    let checked = 0;
+    for (const f of ["test", "scripts"].flatMap(d => (readdirSync(join(root, d), { recursive: true }) as string[]).filter(n => /\.(ts|py|mjs)$/.test(n) && n !== "llm/contract.test.ts").map(n => join(d, n))))
+      for (const [i, line] of readFileSync(join(root, f), "utf8").split("\n").entries()) for (const [, text] of line.matchAll(/data: (\{.*?\})(?=\\n|["'`]|$)/g)) {
+        let v: unknown;
+        try { v = JSON.parse(text!.replaceAll('\\"', '"')); } catch { continue; }
+        const o = v as { choices?: unknown; type?: string }, name = o.choices !== undefined ? CHAT : /^(message_|content_block_)/.test(o.type ?? "") ? MESSAGES : null;
+        if (name === null) continue;
+        checked++;
+        bad.push(...broken(name, `${name === MESSAGES ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(v)}\n\n`, "events").map(b => `${f}:${i + 1} ${b}`));
+      }
+    expect(checked, "most are made by streams.ts, which the tests above check").toBeGreaterThan(0);
+    expect(bad).toEqual([]);
   });
 });

@@ -17,7 +17,7 @@ const files = (readdirSync(SRC, { recursive: true }) as string[]).filter(f => /\
 const code = (f: string): string => readFileSync(SRC + f, "utf8").replace(/\/\*[^]*?\*\//g, "").replace(/(^|[\s;{}(,])\/\/.*$/gm, "$1");
 
 const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
-  { name: "process start", pattern: /\bBun\s*\.\s*(spawn|spawnSync|\$)|node:child_process|\bimport\s*\{[^}]*\b(spawn|spawnSync|\$)\b[^}]*\}\s*from\s*"bun"/,
+  { name: "process start", pattern: /\bBun\s*\.\s*(spawn|spawnSync|\$)|node:child_process|\bimport\s*\{[^}]*(?<![\w$])(spawn|spawnSync|\$)(?![\w$])[^}]*\}\s*from\s*"bun"/,
     allowed: ["engine/engine.ts", "process/runner.ts", "process/bridge.ts"] },
   { name: "HTTP client", pattern: /(?<![.\w])fetch\s*\(|node:https?\b|new\s+WebSocket\b/, allowed: ["net/httpclient.ts"] },
   { name: "socket", pattern: /\bBun\s*\.\s*(connect|listen|serve|udpSocket)\b|node:(net|tls|dgram|dns)\b/,
@@ -32,8 +32,25 @@ const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
 ];
 
 describe("ArchitectureTest", () => {
-  for (const r of RULES)
-    test(r.name, () => expect(files.filter(f => !r.allowed.includes(f) && r.pattern.test(code(f)))).toEqual([]));
+  test("sideEffectsStayInTheirModules", () => { for (const r of RULES) expect(files.filter(f => !r.allowed.includes(f) && r.pattern.test(code(f))), r.name).toEqual([]); });
+  test("rulesCatchViolations", () => {
+    const BAD: Record<string, string[]> = {
+      "process start": ["Bun.spawn(['x'])", 'import { spawn } from "node:child_process"', 'import { $ } from "bun"'], "HTTP client": ["await fetch(u)", 'import "node:https"', "new WebSocket(u)"],
+      socket: ["Bun.serve({})", 'import { connect } from "node:net"'], "agent code in a context": ["new Function(s)", "eval(s)", 'import "node:vm"'], "shell name": ['run("sh")', '"/bin/bash"'],
+      "TLS checks": ["{ rejectUnauthorized: false }"], environment: ["process.env.X", "Bun.env"], "native calls": ['import { dlopen } from "bun:ffi"'], "libc process start": ["posix_spawn: { args: [] }"], "home by $HOME": ["homedir()"],
+    };
+    expect(Object.keys(BAD)).toEqual(RULES.map(r => r.name));
+    for (const r of RULES) for (const b of BAD[r.name]!) expect(b, r.name).toMatch(r.pattern);
+  });
+  /** What runs agent code has nothing of the host's: its program knows the engine's own files and Bun, and starts nothing. */
+  test("theIsolateClassesUseNoProcessNetworkOrMcpCode", () => {
+    const worker = files.filter(f => f.startsWith("engine/worker/"));
+    expect(worker.length).toBeGreaterThan(0);
+    for (const f of worker) {
+      for (const [, to] of code(f).matchAll(/\bfrom\s*"(\.[^"]+)"/g)) expect(new URL(to!, "file:///" + f).pathname, f).toMatch(/^\/(engine|events)\//);
+      for (const r of RULES.filter(r => ["process start", "HTTP client", "socket", "libc process start"].includes(r.name))) expect(code(f), `${f}: ${r.name}`).not.toMatch(r.pattern);
+    }
+  });
   test("each folder imports only what lies below it", () => {
     const wrong = files.flatMap(f => {
       const from = f.split("/")[0]!;
@@ -42,8 +59,8 @@ describe("ArchitectureTest", () => {
     });
     expect(wrong).toEqual([]);
   });
-  test("no package at run time", () => {
-    const wrong = files.flatMap(f => [...code(f).matchAll(/(?:\bfrom|\bimport)\s*\(?\s*"([\w@][\w@\/:.-]*)"/g)].map(m => m[1]!).filter(m => !/^(node:|bun(:|$))/.test(m)).map(m => `${f}: ${m}`));
+  test("noPackageAtRunTime", () => {
+    const wrong = files.flatMap(f => [...code(f).matchAll(/(?<![.\w])(?:from|import)\s*\(?\s*"([\w@][\w@\/:.-]*)"/g)].map(m => m[1]!).filter(m => !/^(node:|bun(:|$))/.test(m)).map(m => `${f}: ${m}`));
     expect(wrong).toEqual([]);
   });
 });

@@ -25,3 +25,8 @@
 | `LockedWriterTest.aFlushDuringADrawWaitsForIt`, `LockedWriterTest.theTuiWritesUnderTheReadersLock` | One thread writes, and each write is whole; there is no lock |
 | `StatusAreaTest.jlineAloneLeavesTheUnchangedRowBlankWhenTheAreaGrows` | It shows a mistake of JLine's, which isn't here |
 | `TuiReaderTest.whenNotReadingRefusesWhileReading` | Rows are drawn by the one thread, while the prompt reads or not |
+| `TuiDictationTest.escWhileTheRowsAreBeingDrawnNeverBlocksThePrompt` | There are no locks: the rows are drawn and Esc is taken by the one thread, one after the other |
+| `HelperTest.all` | `jharness-model-helper` is the original's own program (D-108), whose tests are there |
+| `ArchitectureTest.theModelHelperHasNoNetworkAndStartsNoProcess` | The same; its sandbox is tested here |
+| `ArchitectureTest.testsSleepOnlyWithAReason`, `ArchitectureTest.theSleepRuleCatchesASleepWithoutAReason` | A rule for Java's tests, whose sleeps held a thread; tests here wait with `until`, or for a time that they are about |
+| `ModelContractTest.theChaosPassRepliesFitTheContract` | `scripts/chaos-check.py` isn't here: the chaos tests run in `test/` |
