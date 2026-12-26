@@ -224,7 +224,7 @@ describe("CommandExecutionTest", () => {
 
   test("repoFiltersAreFoundByScope", () => {
     const read = (stdout: string, exitCode = 0, stderr = "", stdoutCut = false) =>
-      settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false });
+      settings({ exitCode, stdout: Buffer.from(stdout, "latin1"), stdoutCut, stderr, timedOut: false, durationMs: 1 });
     const all = read("local\0filter.evil.clean\nx\ny\0worktree\0filter.a.b.smudge\nz\0global\0filter.lfs.clean\nl\0command\0filter.x.clean\n\0local\0filter.x\0");
     expect(all.filter(k => k.own).map(k => [k.key, k.sub, k.value])).toEqual([["filter.evil.clean", "evil", "x\ny"], ["filter.a.b.smudge", "a.b", "z"],
       ["filter.x", null, ""]]);

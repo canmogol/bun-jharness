@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { Fields } from "../../src/events/json.ts";
 import { basic, kind, toJson, type CredentialHint, type GitOperations } from "../../src/process/gitoperations.ts";
+import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import type { ProcessResult } from "../../src/process/runner.ts";
+import { within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
 import * as Spelling from "../../src/security/spelling.ts";
-import { boxOf, commitFile, gitIn, identity, ok, refusal, repository, sh, stub, type Setup } from "../support/git.ts";
+import { boxOf, commitFile, GIT, gitIn, holds, identity, noTimeFor, ok, outOfTimeAt, refusal, repository, sh, stub, type Setup } from "../support/git.ts";
 import { GitServer, HOST, TOKEN } from "../support/gitserver.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
-import { failure } from "../support/sandbox.ts";
+import { failure, processesWith } from "../support/sandbox.ts";
+import { until } from "../support/until.ts";
 
 setDefaultTimeout(180_000);
 let srv: GitServer, ws: string;
@@ -268,6 +270,149 @@ describe("GitNetworkTest", () => {
     expect(g.args({ op: "pull" })).toEqual(["pull", "--ff-only", "--no-verify-signatures", "--no-rebase", "--no-recurse-submodules", "--no-edit", "origin"]);
     expect(g.args({ op: "clone", url: "https://example.com/a/./b/../lib.git" })).toEqual(["clone", "--no-recurse-submodules", "--", "https://example.com/a/lib.git", "lib"]);
     expect(["fetch", "pull", "push", "clone"].map(op => kind({ op }))).toEqual(["git-read", "git-write", "git-write", "git-write"]);
+  });
+
+  // Spec 232: what is asked before git reaches the remote may run out of time too, and is no answer then.
+  test("aLookupBeforeTheNetworkThatRunsOutOfTimeStopsTheCall", async () => {
+    const b = await clone("b"), before = srv.requests.length;
+    for (const command of ["get-url", "--name-only --list", "--get-regexp"]) for (const op of ["fetch", "pull", "push"]) {
+      const what = `${op} ${command}`, no = await refusal(await srv.ops(b, { waiting: noTimeFor(command) }), { op, ref: "main" });
+      expect(no, what).toContain("ran out of time");
+      expect(no, what).not.toMatch(/no remote named|failed/);
+    }
+    expect(srv.requests.length, "nothing reached the remote").toBe(before);
+  });
+
+  // Spec 232: with the network git runs under one more program in the sandbox, and is still the one that is asked.
+  test("aStoppedCloneIsRemovedByGit", async () => {
+    const reached = ws + "/reached", ended = Promise.withResolvers<void>();
+    srv.beforeAnswer = () => { file(reached); return ended.promise; };
+    const c = await (await srv.ops(ws, { waiting: outOfTimeAt(reached, a => a.includes("clone")) })).run({ op: "clone", url: srv.url(), dir: "c" });
+    ended.resolve();
+    expect(c.timedOut).toBeTrue();
+    expect(existsSync(ws + "/c"), "git removed what it had made").toBeFalse();
+    expect(c.output).toContain("Time ran out");
+    expect(c.output).toContain("c isn't there: nothing was cloned.");
+  });
+
+  // Later git has several processes of its own, one of them in the middle of the pack that never ends.
+  test("a clone that waits for the rest of the pack leaves nothing when it is stopped, by its time or by Esc", async () => {
+    const reached = ws + "/reached", ended = Promise.withResolvers<void>();
+    srv.beforeAnswer = () => {
+      if (!srv.requests.at(-1)!.includes("/git-upload-pack ")) return;
+      file(reached);
+      return ended.promise;
+    };
+    const CLONE = { op: "clone", url: srv.url(), dir: "c" }, late = await srv.ops(ws, { waiting: outOfTimeAt(reached, a => a.includes("clone")) });
+    expect((await late.run(CLONE)).output).toContain("c isn't there: nothing was cloned.");
+    expect(await processesWith(srv.hostKey)).toEqual([]);
+    rmSync(reached);
+    const stop = new AbortController(), g = await srv.ops(ws), thrown = Cancel.by(stop.signal, () => failure(() => g.run(CLONE)));
+    await until("the clone", () => existsSync(reached));
+    expect((await processesWith(srv.hostKey)).length, "or this asks nothing").toBeGreaterThan(1);
+    stop.abort();
+    expect(await thrown).toBeInstanceOf(Interrupted);
+    ended.resolve();
+    expect(existsSync(ws + "/c")).toBeFalse();
+    expect(await processesWith(srv.hostKey)).toEqual([]);
+  });
+
+  /** Runs the call with a git that does `instead` for this command, until it has made the file REACHED. */
+  async function outOfTime(root: string, command: string, instead: string, req: Fields, waiting?: (at: Waiting) => Waiting): Promise<ProcessResult> {
+    const reached = root + "/.git/reached", at = outOfTimeAt(reached, a => holds(a, command));
+    rmSync(reached, { force: true });
+    const exe = stub(root, command, instead.replaceAll("REAL", `'${GIT.path}'`).replaceAll("REACHED", `: > '${reached}'`) + "; exec sleep 60");
+    const r = await (await srv.ops(root, { exe, waiting: waiting?.(at) ?? at })).run(req, () => false);
+    expect(r.timedOut, r.output).toBeTrue();
+    expect(r.output).toContain("Time ran out (60000 ms), so git was stopped.");
+    return r;
+  }
+
+  // Spec 232: each call to a remote says what it knows once its time is out.
+  test("aNetworkCallOutOfTimeSaysWhatItLeft", async () => {
+    const a = await clone("a"), b = await clone("b"), old = sh(a, "rev-parse", "HEAD");
+    file(b + "/README.md", "new\n");
+    sh(b, "commit", "-q", "-am", "new");
+    const pushed = sh(b, "rev-parse", "HEAD");
+    expect((await outOfTime(b, "push --no-verify", "REAL \"$@\"; REACHED", PUSH)).output).toContain("The remote may have taken the push: fetch before you push again.");
+    expect(srv.log(), "it had").toContain("new");
+
+    const FETCH = "fetch --no-recurse-submodules", MERGE = "merge --ff-only";
+    expect((await outOfTime(a, FETCH, "REACHED", { op: "fetch" })).output).toBe("Time ran out (60000 ms), so git was stopped.\n");
+    expect((await outOfTime(a, FETCH, "REACHED", PULL)).output).toContain("Nothing was merged.");
+    expect((await outOfTime(a, MERGE, "echo half > README.md; REACHED", PULL)).output).toContain("HEAD is on main, and files may be half changed");
+    expect(sh(a, "rev-parse", "HEAD")).toBe(old);
+    sh(a, "checkout", "-q", "README.md");
+    expect((await outOfTime(a, MERGE, "REAL \"$@\"; REACHED", PULL)).output).toContain("HEAD is on main, so the pull is done.");
+    expect(sh(a, "rev-parse", "HEAD")).toBe(pushed);
+
+    const c = await outOfTime(a, "clone --no-recurse-submodules", "mkdir c; REACHED", { op: "clone", url: srv.url(), dir: "c" });
+    expect(c.output).toContain("c is there and unfinished: ask the user to delete it");
+    expect(existsSync(a + "/c")).toBeTrue();
+  });
+
+  // Spec 232: git keeps a clone it is stopped in while it checks out the files, and a complete one is no rubbish.
+  test("aCloneThatStaysIsToldByItsState", async () => {
+    const b = await clone("b"), into = (dir: string): Fields => ({ op: "clone", url: srv.url(), dir }), CLONE = "clone --no-recurse-submodules";
+    file(b + "/.gitattributes", "*.slow filter=slow\n");
+    file(b + "/z.slow", "text\n");
+    sh(b, "add", ".");
+    sh(b, "commit", "-q", "-m", "slow");
+    await ok(await srv.ops(b), PUSH);
+
+    const part = await outOfTime(b, CLONE, "exec REAL -c \"filter.slow.smudge=REACHED; exec sleep 60\" \"$@\"", into("part"));
+    expect([existsSync(b + "/part/.git"), existsSync(b + "/part/.git/index")], "git keeps it").toEqual([true, false]);
+    expect(part.output).toContain("part is there with its commits, but not all its files are checked out");
+    expect(part.output).not.toContain("delete");
+    sh(b + "/part", "reset", "-q", "--hard");
+    expect(readFileSync(b + "/part/z.slow", "utf8"), "what the text says to run helps").toBe("text\n");
+
+    // The clone's own settings run nothing while it is looked at.
+    const whole = await outOfTime(b, CLONE, "REAL \"$@\"; REAL -C whole config core.fsmonitor 'touch ../ran'; REAL -C whole config diff.external 'touch ../ran'; REACHED",
+      into("whole"));
+    expect(whole.output).toContain("whole is there and complete");
+    expect(whole.output).not.toMatch(/delete|unfinished/);
+    expect(existsSync(b + "/ran")).toBeFalse();
+    expect((await outOfTime(b, CLONE, "REAL init -q none; REACHED", into("none"))).output).toContain("none is there without a commit");
+    const any = await outOfTime(b, CLONE, "REAL \"$@\"; REACHED", into("any"),
+      at => async (ended, args, ms) => !args.includes("diff-index") && at(ended, args, ms));
+    expect(any.output).toContain("any is there; it may be complete or unfinished");
+  });
+
+  // Spec 232: a pull's fetch has the call's time, and the merge that changes files at least the default.
+  test("aShortTimeIsForThePullsFetchOnly", async () => {
+    const a = await clone("a"), b = await clone("b"), given: string[] = [], pull = { ...PULL, timeoutMs: 7 };
+    file(b + "/README.md", "new\n");
+    sh(b, "commit", "-q", "-am", "new");
+    await ok(await srv.ops(b), PUSH);
+    await ok(await srv.ops(a, { waiting: (ended, args, ms) => {
+      for (const step of ["fetch", "merge"]) if (args.includes(step)) given.push(`${step} ${ms}`);
+      return within(ended, 60_000);
+    } }), pull, () => false);
+    expect(given).toEqual(["fetch 7", "merge 60000"]);
+    expect(readFileSync(a + "/README.md", "utf8")).toBe("new\n");
+    const r = await (await srv.ops(a, { waiting: async (ended, args) => !args.includes("fetch") && within(ended, 60_000) })).run(pull, () => false);
+    expect(r.timedOut).toBeTrue();
+    expect(r.output).toContain("Time ran out (7 ms), so git was stopped. Nothing was merged.");
+  });
+
+  // The upstream is set by a git of its own here, once the push is done: whatever becomes of that one, the push isn't said to have failed.
+  test("a push whose upstream isn't set in time says that it is done", async () => {
+    const b = await clone("b");
+    for (const [i, command] of ["--set-upstream-to=origin/main", "--name-only --list"].entries()) {
+      commitFile(b, "f" + i, "x\n", "push " + i);
+      let pushed = false;
+      const late = noTimeFor(command);
+      const g = await srv.ops(b, { waiting: async (ended, args, ms) => {
+        const inTime = await (pushed ? late(ended, args, ms) : within(ended, ms));
+        pushed ||= args.includes("push");
+        return inTime;
+      } });
+      const r = await g.run({ ...PUSH, setUpstream: true });
+      expect(r.exitCode, r.output).toBe(0);
+      expect(srv.log()).toContain("push " + i);
+      expect(r.output).toContain(i === 0 ? "set up to track 'origin/main'" : "The push is done, but its upstream couldn't be set: git ran out of time");
+    }
   });
 });
 

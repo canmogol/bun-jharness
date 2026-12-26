@@ -17,7 +17,7 @@ import { utf8 as bytes } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import { inSlices } from "../events/slices.ts";
 import { MAX_LOOKS, NameChecks } from "./namechecks.ts";
-import { OperationException } from "./operationexception.ts";
+import { inTime, OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
 import type { ProcessResult, Separate } from "./runner.ts";
 
@@ -49,6 +49,8 @@ export const STAGED = ["diff", "--cached", "--name-only", "-z", "--no-renames", 
 export const COMMITTED =
   ["diff-tree", "--root", "-r", "--diff-merges=first-parent", "-z", "--name-only", "--no-commit-id", "--no-renames", "--no-ext-diff", "HEAD"];
 
+/** No answer in time isn't an answer that git knows no such object. */
+const LOOKING = "looking up \"rev\"";
 const answer = (exitCode: number, text: string, timedOut: boolean): ProcessResult =>
   ({ exitCode, output: text, truncated: false, full: text, fullTruncated: false, timedOut, durationMs: 0, unlisted: [] });
 
@@ -115,7 +117,8 @@ export class GitOutputFilter {
     const r = await this.#git.run(true, ["rev-parse", "--show-toplevel", "--show-prefix"]);
     if (r.exitCode !== 0 || r.stdoutCut || r.timedOut) {
       this.#outside = r.exitCode === 128 && !r.timedOut;
-      return answer(r.exitCode === 0 ? 128 : r.exitCode, (P.strip(r.stderr) || "git found no repository") + "\n", r.timedOut);
+      const found = r.timedOut ? "git was still looking for the repository" : "git found no repository";
+      return answer(r.exitCode === 0 ? 128 : r.exitCode, (P.strip(r.stderr) || found) + "\n", r.timedOut);
     }
     const [top = "", prefix] = r.stdout.toString().split("\n", 2);
     try {
@@ -267,7 +270,7 @@ export class GitOutputFilter {
 
   /** The full hash of a rev's object, or null. */
   async #hash(rev: string): Promise<string | null> {
-    const r = await this.#git.run(true, ["rev-parse", "--verify", "--quiet", rev]), h = P.strip(r.stdout.toString());
+    const r = inTime(await this.#git.run(true, ["rev-parse", "--verify", "--quiet", rev]), LOOKING), h = P.strip(r.stdout.toString());
     return r.exitCode === 0 && HASH.test(h) ? h : null;
   }
 
@@ -336,7 +339,7 @@ export class GitOutputFilter {
 
   /** The object type of a rev (commit, tag, tree, blob), or empty if git finds none. */
   async #type(rev: string): Promise<string> {
-    const r = await this.#git.run(true, ["cat-file", "-t", rev]), t = P.strip(r.stdout.toString());
+    const r = inTime(await this.#git.run(true, ["cat-file", "-t", rev]), LOOKING), t = P.strip(r.stdout.toString());
     return r.exitCode === 0 && /^[a-z]+$/.test(t) ? t : "";
   }
 
