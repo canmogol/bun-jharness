@@ -2,7 +2,7 @@
 
 Usage: slow_model_server.py PORT_FILE DELAY_SECONDS. It writes its port to PORT_FILE and streams a short reply.
 """
-import http.server, json, sys, time
+import http.server, json, socket, sys, time
 DELAY = float(sys.argv[2])
 # Spec 168: the fields every Chat Completions chunk has (contracts/models/openai-chat).
 CHUNK = {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "created": 1700000000, "model": "fake"}
@@ -21,6 +21,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self.wfile.flush(); time.sleep(0.1)
         self.wfile.write(b"data: " + json.dumps(dict(CHUNK, choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}], usage={"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14})).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+# It would ask the network for the name of 127.0.0.1, which takes half a minute on some Macs.
+socket.getfqdn = lambda host: host
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(sys.argv[1], "w").write(str(s.server_address[1]))
 s.serve_forever()

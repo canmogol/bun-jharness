@@ -484,7 +484,7 @@ def check_waiting_line(args, w, h, tmp):
     os.makedirs(os.path.join(home, ".jharness"))
     os.makedirs(ws)
     port_file = os.path.join(tmp, "slow.port")
-    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "third_party", "jharness", "jharness-cli", "src", "test", "resources", "slow_model_server.py"),
+    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "test", "llm", "servers", "slow_model_server.py"),
                                port_file, "6"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         end = time.time() + 10
@@ -1358,7 +1358,7 @@ def check_model_errors(args, w, h, tmp):
     os.makedirs(os.path.join(home, ".jharness"))
     os.makedirs(ws)
     port_file = os.path.join(tmp, name + ".port")
-    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "third_party", "jharness", "jharness-cli", "src", "test", "resources", "failing_model_server.py"),
+    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "test", "llm", "servers", "failing_model_server.py"),
                                port_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         end = time.time() + 10
@@ -1458,7 +1458,7 @@ def check_beside_reply(args, w, h, tmp):
     os.makedirs(os.path.join(home, ".jharness"))
     os.makedirs(ws)
     port_file = os.path.join(tmp, "beside.port")
-    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "third_party", "jharness", "jharness-cli", "src", "test", "resources", "failing_model_server.py"),
+    server = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "test", "llm", "servers", "failing_model_server.py"),
                                port_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         end = time.time() + 10

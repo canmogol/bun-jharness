@@ -6,6 +6,7 @@ Usage: failing_model_server.py PORT_FILE. It writes its port to PORT_FILE. The f
 """
 import http.server
 import json
+import socket
 import sys
 import time
 
@@ -57,6 +58,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+# It would ask the network for the name of 127.0.0.1, which takes half a minute on some Macs.
+socket.getfqdn = lambda host: host
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 s.daemon_threads = True
 with open(sys.argv[1], "w", encoding="utf-8") as f:
