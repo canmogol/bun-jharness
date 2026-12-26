@@ -399,7 +399,7 @@ export class GitOutputFilter {
  */
 export function hides(abs: string, root: string, hidden: HidesPath): boolean {
   if (P.startsWith(root, abs)) return false;
-  const asked = (p: string): boolean => hidden(P.startsWith(p, root) ? P.relativize(root, p) : p);
+  const asked = (p: string): boolean => hidden(P.startsWith(p, root) ? P.relativize(root, p).replaceAll("\\", "/") : p);
   if (asked(abs)) return true;
   let real: string;
   try { real = RealPath.orAbsolute(abs); }
