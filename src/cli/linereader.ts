@@ -295,9 +295,9 @@ export class LineReader {
     }
     return out;
   }
-  /** The lines of the last drawing, by their text. */
-  #wrapped: { readonly columns: number; readonly grouping: Terminal["grouping"]; readonly rows: ReadonlyMap<string, readonly Row[]> } = { columns: 0,
-    grouping: null, rows: new Map() };
+  /** The lines of the last drawing that nothing was marked in, by their text. */
+  #wrapped: { readonly columns: number; readonly grouping: Terminal["grouping"]; readonly prompt: string; readonly rows: ReadonlyMap<string,
+    readonly Row[]> } = { columns: 0, grouping: null, prompt: "", rows: new Map() };
   #drawNow(): void {
     const { terminal: t, buffer: b, display: d } = this, g = t.grouping, columns = t.columns > 0 ? t.columns : Infinity;
     const prompt = this.#prompt(), found = this.#search ? b.text.indexOf(this.#search) : -1;
@@ -305,28 +305,31 @@ export class LineReader {
     if (t.rows > 0 && t.rows < FEW_ROWS) { this.#drawSideways(prompt, columns); return; }
     // Only the rows that show are made: those around the cursor's line, up to a screenful on each side.
     const room = Math.max(1, d.room), lines = lineStarts(b.text), at = lines.findLastIndex(s => s <= b.cursor);
-    const line = (i: number, upTo = Infinity): string => {
-      const from = lines[i]!, to = Math.min((lines[i + 1] ?? b.text.length + 1) - 1, upTo), before = i === 0 ? prompt : SECOND,
-        tail = before.slice(before.lastIndexOf("\n") + 1);
-      return before + tabbed(this.#shown(b.text.slice(from, to), from, found), withoutColors(tail).length);
-    };
-    const all: Row[] = [], kept = this.#wrapped.columns === columns && this.#wrapped.grouping === g ? this.#wrapped.rows : null,
-      rows = new Map<string, readonly Row[]>();
-    this.#wrapped = { columns, grouping: g, rows };
+    const was = this.#wrapped, kept = was.columns === columns && was.grouping === g && was.prompt === prompt ? was.rows : null,
+      rows = new Map<string, readonly Row[]>(), marked = b.region !== null || found >= 0;
+    this.#wrapped = { columns, grouping: g, prompt, rows };
     // A line stays as it was wrapped until its text changes: a long one takes a while.
-    const wrap = (s: string): readonly Row[] => { const r = rows.get(s) ?? kept?.get(s) ?? splitRows(s, columns, g); rows.set(s, r); return r; };
+    const line = (i: number, upTo = Infinity): readonly Row[] => {
+      const from = lines[i]!, to = Math.min((lines[i + 1] ?? b.text.length + 1) - 1, upTo), before = i === 0 ? prompt : SECOND,
+        tail = before.slice(before.lastIndexOf("\n") + 1), text = b.text.slice(from, to), key = (i === 0 ? "0" : "1") + text;
+      const made = marked ? undefined : rows.get(key) ?? kept?.get(key);
+      const all = made ?? splitRows(before + tabbed(this.#shown(text, from, found), withoutColors(tail).length), columns, g);
+      if (!marked) rows.set(key, all);
+      return all;
+    };
+    const all: Row[] = [];
     let first = at;
     // The cursor's own row: what stands before it on its line, wrapped.
-    const own = wrap(line(at)), ahead = wrap(line(at, b.cursor)), end = ahead.at(-1)!;
+    const own = line(at), ahead = line(at, b.cursor), end = ahead.at(-1)!;
     let row = ahead.length - 1, column = end.width;
     if (column >= columns) { row++; column = 0; }
     all.push(...own);
-    while (first > 0 && row < room) { const more = wrap(line(--first)); all.unshift(...more); row += more.length; }
+    while (first > 0 && row < room) { const more = line(--first); all.unshift(...more); row += more.length; }
     let last = at;
-    while (last < lines.length - 1 && all.length - row <= room) all.push(...wrap(line(++last)));
+    while (last < lines.length - 1 && all.length - row <= room) all.push(...line(++last));
     const post = this.#post?.() ?? null;
     if (post !== null) {
-      while (last < lines.length - 1) all.push(...wrap(line(++last)));
+      while (last < lines.length - 1) all.push(...line(++last));
       all.push(...splitRows(post, columns, g));
     }
     // The cursor stands after a full row.

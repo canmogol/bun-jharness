@@ -310,6 +310,7 @@ describe("the built program on a terminal", () => {
     expect(await q.code()).toBe(143);
     expect(performance.now() - start).toBeLessThan(3000);
     expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
+    expect(existsSync(join(c.home, ".jharness/sessions")), "and no session opens").toBe(false);
   }, 40_000);
   test("a signal ends every question at once, and a closed window at the trust question answers nothing", async () => {
     const hooks = (c: Cli): void => { file(join(c.ws, ".jharness/tools/go.json"), '{"executable":"go","proxy":"env","operations":{"vet":{"args":["vet"]}}}'); };

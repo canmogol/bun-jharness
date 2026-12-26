@@ -8,6 +8,7 @@ import { help, helpLine, profile } from "../../src/cli/commandstyle.ts";
 import { History } from "../../src/cli/history.ts";
 import { LineReader } from "../../src/cli/linereader.ts";
 import { menuRows } from "../../src/cli/menu.ts";
+import { PluginRows } from "../../src/cli/pluginrows.ts";
 import { Outbox } from "../../src/cli/terminal.ts";
 import { askProjectTools, askTrust, type Brings } from "../../src/cli/trustquestions.ts";
 import { wrapHelp, wrapText } from "../../src/cli/wrap.ts";
@@ -117,10 +118,14 @@ describe("a question on a terminal that stopped reading", () => {
     open = true;
     await box.flushed(2000);
     expect(got).toMatch(/^kept\n\x18\x1b\[0m\x1b\[r[^]*500 bytes of output were not shown[^]*\r\ndrawn anew$/);
-    const u: Ui = new Ui({ keys: ["dra", wait(100), () => { u.term.text = ""; u.term.dropped(); return true; }, "ft\x15/exit\r"] });
+    const u: Ui = new Ui({ keys: ["dra", () => u.tui.reader.buffer.text === "dra", wait(100), () => {
+      u.term.text = "";
+      u.term.dropped();
+      expect(u.plain).toContain("> dra");
+      expect(u.term.text, "the row that scrolls last").toMatch(/\x1b\[1;\d+r/);
+      return true;
+    }, "\x15/exit\r"] });
     await u.run();
-    expect(plain(u.term.text)).toContain("> dra");
-    expect(u.term.text, "the row that scrolls last").toMatch(/\x1b\[1;\d+r/);
   });
   test("at the end gives up what waits, and gives the terminal back first", async () => {
     let got = "", room = 7;
@@ -211,7 +216,8 @@ describe("Esc", () => {
   test("stops the command that runs beside the turn too", async () => {
     let model!: GatedModel, stopped = 0;
     const u: Ui = new Ui({ keys: ["go\r", () => model?.calls("main") === 1, () => { const { session: s } = u, real = s.stopCommands.bind(s);
-      s.stopCommands = () => { stopped++; real(); }; return true; }, "\x1b", () => !u.tui.busy, () => { expect(stopped).toBe(1); return true; }, wait(100), "\x15\x0b/exit\r"] });
+      s.stopCommands = () => { stopped++; real(); }; return true; }, "\x1b", () => !u.tui.busy, () => { expect(stopped).toBe(1); return true; }, wait(100),
+        "\x15\x0b/exit\r"] });
     await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) });
     expect(stopped).toBeGreaterThan(0);
   });
@@ -224,14 +230,15 @@ describe("names and texts from elsewhere", () => {
     expect(row).toContain("x\\e[2J\\n[y]\\u202e");
     for (const s of ["\x1b[2J", "\n", "\u202e"]) expect(row).not.toContain(s);
     const u: Ui = new Ui({ keys: [wait(100), () => {
-      u.tui.screen.plugins!.seed([["p\x1b[2J", "row \u202e\x1b[2J"]]);
-      u.tui.screen.statusLine!.state.waiting.set("sub-1", "do \u202e\x1b[3J it");
+      u.tui.screen.plugins = new PluginRows(3);
+      u.tui.screen.plugins.seed([["p\nq\x1b[2J", "row \u202e\x1b[2J"]]);
+      u.tui.screen.statusLine!.state.waiting.set("sub-1\nx", "do \u202e\x1b[3J it");
       u.term.text = "";
       u.tui.screen.redraw();
       return true;
     }, "/exit\r"] });
     await u.run();
-    for (const s of ["row \\u202e\\e[2J", "p\\e[2J", "do \\u202e\\e[3J it"]) expect(u.plain).toContain(s);
+    for (const s of ["row \\u202e\\e[2J", "p\\nq\\e[2J", "sub-1\\nx (", "do \\u202e\\e[3J it"]) expect(u.plain).toContain(s);
     for (const s of ["\x1b[2J", "\x1b[3J", "\u202e"]) expect(u.term.text).not.toContain(s);
     const { u: v, ask } = asking(), said = Caller.as(EVIL, () => ask(WRITE));
     await reads(v);
@@ -263,11 +270,12 @@ describe("names and texts from elsewhere", () => {
   });
   test("a long draft is wrapped once, not for each key", async () => {
     const t = new Fake(false), r = new LineReader(t, new History(null)), said = r.readLine(() => "> ", { initial: "日本 ".repeat(30_000) + "\nend" });
+    await until("the prompt", () => t.text.includes("end"));
     const start = performance.now();
-    for (let i = 0; i < 100; i++) { t.input.type("\x1b[D\x1b[C"); await Bun.sleep(1); }
+    for (let i = 0; i < 100; i++) { r.buffer.to(r.buffer.cursor + (i % 2 === 0 ? -1 : 1)); r.redisplay(); }
+    expect(performance.now() - start).toBeLessThan(500);
     t.input.type("\r");
     await said;
-    expect(performance.now() - start).toBeLessThan(2500);
   });
   test("a folder of agents that can't be listed is named with the reason", async () => {
     if (process.getuid!() === 0) return;
