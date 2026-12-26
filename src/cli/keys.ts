@@ -3,6 +3,9 @@ import { SYSTEM, type HostClock } from "../events/clock.ts";
 
 /** No more keys will come; none came in time; the read was ended (`interrupt`). */
 export const EOF = -1, EXPIRED = -2, INTERRUPTED = -3;
+/** What stands around pasted text, and how long its next piece may take where nobody can wait for ever. */
+export const PASTE_START = "\x1b[200~", PASTE_GAP_MS = 500;
+const PASTE_END = "\x1b[201~";
 
 /**
  * The keys typed and not read yet, as code points. One reader at a time: the prompt, a question or an Esc watcher. While somebody reads, `reading` keeps the
@@ -15,9 +18,12 @@ export class KeyInput {
   #wake: ((why: number) => void) | null = null;
   /** The first half of a character whose second half is still to come. */
   #half = "";
+  /** Called as an Esc comes in, before it is known whether it is a key of its own. */
+  onEscape: () => void = () => {};
   constructor(private readonly clock: HostClock = SYSTEM) {}
 
   type(text: string): void {
+    if (text.includes("\x1b")) this.onEscape();
     text = this.#half + text;
     this.#half = /[\ud800-\udbff]$/.exec(text)?.[0] ?? "";
     if (this.#half !== "") text = text.slice(0, -1);
@@ -55,21 +61,29 @@ export class KeyInput {
     if (k >= 0) this.#keys.shift();
     return k;
   }
-  /** Everything that waits, up to and without `end`, which is taken too; null when it isn't there yet. */
-  takeUntil(end: string): string | null {
-    const mark = Array.from(end, c => c.codePointAt(0)!), first = mark[0]!, ks = this.#keys;
-    for (let i = ks.indexOf(first); i >= 0; i = ks.indexOf(first, i + 1))
-      if (mark.every((c, j) => ks[i + j] === c)) return text(ks.splice(0, i + mark.length).slice(0, i));
-    return null;
+  /**
+   * What is pasted, up to its end mark, which is taken too. A paste comes in pieces: it is taken whole even when the read is to end meanwhile, as what is left of
+   * it would be read as keys, by a question perhaps; `interrupted` then says so. One whose end doesn't come within `gap` is over.
+   */
+  async pasted(gap: number | null = null): Promise<{ text: string; interrupted: boolean }> {
+    const ks = this.#keys, mark = Array.from(PASTE_END, c => c.codePointAt(0)!);
+    for (let from = 0, interrupted = false; ;) {
+      for (let i = ks.indexOf(mark[0]!, from); i >= 0; i = ks.indexOf(mark[0]!, i + 1))
+        if (mark.every((c, j) => ks[i + j] === c)) return { text: text(ks.splice(0, i + mark.length).slice(0, i)), interrupted };
+      from = Math.max(0, ks.length - mark.length + 1);
+      const why = await this.#more(interrupted ? PASTE_GAP_MS : gap);
+      if (why === INTERRUPTED) interrupted = true;
+      else if (why < 0) return { text: this.takeAll(), interrupted };
+    }
   }
-  /** Ends when more keys came than there are now, or why none do. */
-  async more(): Promise<number> {
+  /** Ends when more keys came than there are now, or gives why none do. */
+  async #more(ms: number | null): Promise<number> {
     if (this.#ended) return EOF;
     if (this.#interrupted) { this.#interrupted = false; return INTERRUPTED; }
-    const woken = Promise.withResolvers<number>();
+    const woken = Promise.withResolvers<number>(), cancel = ms === null ? null : this.clock.after(ms, () => woken.resolve(EXPIRED));
     this.#wake = woken.resolve;
     try { return await woken.promise; }
-    finally { this.#wake = null; }
+    finally { this.#wake = null; cancel?.(); }
   }
   /** Everything that waits. */
   takeAll(): string { return text(this.#keys.splice(0)); }

@@ -187,6 +187,9 @@ export class Runs {
 export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefined): boolean {
   if (!a || !b) return false;
   if (a.lines === b.lines && a.cursor === b.cursor) return true;
+  // Shift+Tab while a question is asked: the original draws its own prompt in the question's place, though the question goes on.
+  const asked = (r: Rest): string => r.plain.replace(/(▸ (?:mode [a-z-]+|plan mode on)\n)(?:─+\n>|\[y\][^\n]*(?:\n[^\n]*no:)?)/g, "$1>");
+  if (asked(a) !== a.plain && asked(a).trim().slice(-300) === asked(b).trim().slice(-300)) return true;
   let at = 0, resized = false;
   for (const s of c.steps) { if (at >= n) break; if ("size" in s) { resized = true; at++; } else at += 1 + [...("type" in s ? s.type : s.keys)].filter(k => k === "\r").length; }
   // Durations in the lines of events have more or fewer digits, which moves the ends of the rows.

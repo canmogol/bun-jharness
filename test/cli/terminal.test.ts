@@ -65,6 +65,19 @@ describe("EscWatcherTest", () => {
     await w.close();
     expect(handed).toEqual(["draft two"]);
   });
+  test("a paste that a pause comes into is taken whole, and none of it is left for the question", async () => {
+    const { input, w, escs, handed } = watching();
+    input.type("a\x1b[200~one\r");
+    await Bun.sleep(5);
+    const paused = w.pause();
+    await Bun.sleep(300);
+    input.type("y\r\x1b[Atwo\x1b[201~b");
+    await paused;
+    expect(input.takeAll()).toBe("");
+    await w.close();
+    expect(handed).toEqual(["aone\ry\r[Atwob"]);
+    expect(escs()).toBe(0);
+  });
   test("nothingTypedHandsNothing", async () => {
     const { w, handed } = watching();
     await w.close();
@@ -135,8 +148,8 @@ describe("EscWatcherSimTest", () => {
   }
   function script(g: Gen): Arrival[] {
     const gaps = [0, 1, D / 2, D - 1, D, D + 1, 5 * D, 15 * D], out: Arrival[] = [];
-    // "[2@" ends on the lowest final byte; the last runs past the 32 bytes that a sequence may take, so its tail is text.
-    const rests = ["[A", "[1;5C", "OB", "b", "[200~", "[2@", "[1;".repeat(20) + "m"];
+    // The start of a paste isn't among them: it takes what follows. "[2@" ends on the lowest final byte; the last runs past the 32 bytes that a sequence may take, so its tail is text.
+    const rests = ["[A", "[1;5C", "OB", "b", "[201~", "[2@", "[1;".repeat(20) + "m"];
     let t = 0;
     const add = (keys: string): void => { out.push({ at: t, keys }); }, gap = (): void => { t += g.of(gaps); };
     for (let k = 1 + g.below(24); k > 0; k--) {

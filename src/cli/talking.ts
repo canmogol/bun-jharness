@@ -48,7 +48,7 @@ export class Talking {
   get #label(): string { const { talking, talkingName } = this.tui; return talkingName === null ? talking! : `${talkingName} (${talking})`; }
 
   /** Runs `body` while Esc is watched for in the terminal, which nothing else reads but the questions that come up. */
-  async #watched<T>(esc: () => void, body: () => Promise<T>, { questions = true, whileStopping = false } = {}): Promise<T> {
+  async watched<T>(esc: () => void, body: () => Promise<T>, { questions = true, whileStopping = false } = {}): Promise<T> {
     const { tui } = this;
     if (!tui.live) return body();
     const giveBack = tui.terminal.raw(), w = new EscWatcher(tui.terminal.input, esc, keys => tui.typedAhead(keys), { whileStopping, stop: key => tui.key(key) });
@@ -81,7 +81,7 @@ export class Talking {
     tui.followOnly(name);
     let why: "esc" | "question" | "over";
     try {
-      why = await this.#watched(() => stopped.resolve("esc"), async () => {
+      why = await this.watched(() => stopped.resolve("esc"), async () => {
         for (;;) {
           if (!running(s).includes(name)) return "over";
           if (tui.questionWaiting) return "question";
@@ -132,7 +132,7 @@ export class Talking {
     prompter.announced = who;
     prompter.enter();
     // Spec 181: Esc while the question comes up, or right after its answer, stops the main agent's turn, as at the prompt.
-    try { await this.#watched(() => tui.escStopsMainTurn(), () => n === "main" ? prompter.answerHeld() : s.answer(n), { whileStopping: true }); }
+    try { await this.watched(() => tui.escStopsMainTurn(), () => n === "main" ? prompter.answerHeld() : s.answer(n), { whileStopping: true }); }
     finally {
       prompter.leave();
       prompter.announced = null;
@@ -184,7 +184,7 @@ export class Talking {
     // A held question is asked as soon as the user turns to it, so the prompter and its watcher come first.
     tui.prompter.enter();
     try {
-      await this.#watched(() => subagents.interrupt(name), async () => {
+      await this.watched(() => subagents.interrupt(name), async () => {
         subagents.attend(name);
         tui.say(talkingTo);
         tui.say(`${name} is running; you can type when its turn ends${tui.live ? " (Esc stops it)" : ""}.`);
@@ -202,7 +202,7 @@ export class Talking {
     tui.prompter.enter();
     try {
       // Its reply shows through the events of the agent that is followed.
-      return await this.#watched(() => subagents.interrupt(name), () => subagents.talk(name, text));
+      return await this.watched(() => subagents.interrupt(name), () => subagents.talk(name, text));
     } catch (e) {
       if (!(e instanceof Error)) throw e;
       return { reply: "", stopReason: "error", steps: 0, error: e.message };

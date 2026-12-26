@@ -2,7 +2,7 @@
 // D-190). Every other key is kept, in the order typed, and given to `typed` in the end; the next prompt then holds them as text, never sent. A pause first takes
 // what is typed already, so that a question reads only keys typed after it was asked.
 import { SYSTEM, type HostClock } from "../events/clock.ts";
-import type { KeyInput } from "./keys.ts";
+import { PASTE_GAP_MS, PASTE_START, type KeyInput } from "./keys.ts";
 
 /** The most that is kept, such as of a paste; and how long keys on their way are waited for, each and in all, so that a key held down holds no question back. */
 export const KEEP_MAX = 64 * 1024, DRAIN_MS = 10, DRAIN_MAX_MS = 200;
@@ -16,18 +16,25 @@ export async function drain(input: KeyInput, clock: HostClock = SYSTEM, esc: () 
   for (const end = clock.now() + DRAIN_MAX_MS; clock.now() < end; ) {
     const k = await input.read(DRAIN_MS);
     if (k < 0) break;
-    if (k === 27) { if (!await skipSequence(input)) esc(); }
+    if (k === 27) kept += await afterEsc(input, esc);
     else if (keep(k)) kept += String.fromCodePoint(k);
   }
   return kept;
 }
-/** The rest of a key's sequence after its Esc, so that its letters don't become text; false for a lone Esc, which has nothing right behind it. */
-async function skipSequence(input: KeyInput): Promise<boolean> {
+/**
+ * What follows an Esc: nothing right behind it makes it a lone one, which is `esc`'s; the rest of a key's sequence goes, so that its letters don't become text.
+ * Pasted text is given, whole: what is left of it would be read as keys by the question that comes next.
+ */
+async function afterEsc(input: KeyInput, esc: () => void): Promise<string> {
   const n = await input.read(DRAIN_MS);
-  if (n < 0) return false;
-  if (n === 0x5b) { for (let i = 0; i < 32; i++) { const c = await input.read(DRAIN_MS); if (c < 0 || c >= 0x40 && c <= 0x7e) break; } }
+  if (n < 0) { esc(); return ""; }
+  let seq = "\x1b" + String.fromCodePoint(n);
+  if (n === 0x5b) { for (let i = 0; i < 32; i++) { const c = await input.read(DRAIN_MS); if (c < 0) break; seq += String.fromCodePoint(c); if (c >= 0x40 && c <= 0x7e) break; } }
   else if (n === 0x4f) await input.read(DRAIN_MS);
-  return true;
+  if (seq !== PASTE_START) return "";
+  const { text, interrupted } = await input.pasted(PASTE_GAP_MS);
+  if (interrupted) input.interrupt();
+  return text.slice(0, KEEP_MAX).replace(/[^\t\n\r\x20-\x7e\x80-\u{10ffff}]/gu, "");
 }
 
 export class EscWatcher {
@@ -70,7 +77,7 @@ export class EscWatcher {
       if (k === -3) continue;
       if (k < 0) break;
       if (k === 27) {
-        if (!await skipSequence(this.#input) && !this.#paused && (this.#running || this.#whileStopping)) esc();
+        this.#kept = (this.#kept + await afterEsc(this.#input, () => { if (!this.#paused && (this.#running || this.#whileStopping)) esc(); })).slice(0, KEEP_MAX);
       } else if (k === 3 || k === 26) this.stop(k === 3 ? "interrupt" : "suspend");
       else this.#keep(k);
     }

@@ -26,7 +26,7 @@ export interface Terminal extends Screen {
 export type Read = { readonly line: string; /** It left the screen when it was sent (`eraseSent`). */ readonly erased: boolean } | { readonly interrupted: string } | { readonly end: true };
 export type Widget = () => boolean | void | Promise<boolean | void>;
 
-const PASTE_ON = "\x1b[?2004h", PASTE_OFF = "\x1b[?2004l", PASTE_END = "\x1b[201~", APP_KEYS = "\x1b[?1h\x1b=", NORMAL_KEYS = "\x1b[?1l\x1b>", BELL = "\x07";
+const PASTE_ON = "\x1b[?2004h", PASTE_OFF = "\x1b[?2004l", APP_KEYS = "\x1b[?1h\x1b=", NORMAL_KEYS = "\x1b[?1l\x1b>", BELL = "\x07";
 const INVERSE = "\x1b[7m", UPRIGHT = "\x1b[27m", UNDERLINE = "\x1b[4m", FLAT = "\x1b[24m", RESET = "\x1b[0m";
 /** What stands before each line of the text but the first; how far apart tab stops are. */
 const SECOND = ". ", TAB = 4;
@@ -442,15 +442,10 @@ export class LineReader {
   }
   /** What the terminal says was pasted goes in as text, whatever keys it looks like. */
   async #paste(): Promise<void> {
-    const { input } = this.terminal, { buffer: b } = this;
-    let got: string | null;
-    while ((got = input.takeUntil(PASTE_END)) === null) {
-      const k = await input.more();
-      if (k === INTERRUPTED) throw new Interrupted();
-      if (k === EOF) throw new Ended();
-    }
-    const from = b.cursor;
-    b.insert(got.replaceAll("\r", "\n"));
+    const { input } = this.terminal, { buffer: b } = this, { text, interrupted } = await input.pasted(), from = b.cursor;
+    // The next read ends.
+    if (interrupted) input.interrupt();
+    b.insert(text.replace(/\r\n?/g, "\n"));
     this.#marked = false;
     b.region = b.mark = from;
   }

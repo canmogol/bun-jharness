@@ -17,7 +17,7 @@ import { cleanUp, dir, file } from "../support/help.ts";
 import { validLog } from "../support/logcheck.ts";
 import { SimClock } from "../support/simclock.ts";
 import { until } from "../support/until.ts";
-import { HalfwayModel } from "./gated.ts";
+import { GatedModel, HalfwayModel } from "./gated.ts";
 import { times, Ui, wait, type Key, type UiOptions } from "./ui.ts";
 
 afterEach(cleanUp);
@@ -490,5 +490,50 @@ describe("LogBodiesTest", () => {
     expect(bodiesLine("/h/s.bodies.jsonl")).toBe("▸ model request and response bodies are logged to /h/s.bodies.jsonl");
     const sc = await new Ui({ input: "/model\n/exit\n" }).run({ settings: '{"models":{"x":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q","logBodies":true}}}' });
     expect(sc).toContain("  x  openai-compatible  q  bodies logged");
+  });
+});
+
+describe("Esc and Ctrl-C", () => {
+  const spins = ({ home }: { home: string }): void => { file(join(home, ".jharness/commands/spin.js"), "// spins\nfunction run(args) { if (args === 'on') while (true) {} return {print: 'ran'}; }\n"); };
+  test("end a command of the user's own that doesn't end by itself", async () => {
+    for (const [name, key] of [["Esc", "\x1b"], ["Ctrl-C", "\x03"]] as const) {
+      let ran = 0;
+      const u = live((u, settled) => ["/c-spin on\r", () => ++ran > 40 && u.tui.prompter.watcher !== null, key, settled, "/c-spin\r", u.shows("ran"), "/exit\r"]), start = performance.now();
+      await u.run({ before: spins });
+      expect(performance.now() - start, name).toBeLessThan(8000);
+      expect(u.term.held, "nobody holds the terminal any more").toBe(0);
+    }
+  }, 30_000);
+  test("an Esc that came in as a turn ended doesn't stop the one after it", async () => {
+    let model!: GatedModel;
+    const u = live((u, settled) => ["first\r", () => model?.calls("main") === 1, "second\r", u.shows("▸ queued"),
+      // A lone Esc is known as one only after a moment; by then the queued message's turn runs.
+      () => { u.term.input.type("\x1b"); model.reply("main", "First done."); return true; }, () => model.calls("main") === 2, wait(300), () => { model.reply("main", "Second done."); return true; }, u.shows("Second done."), settled, "/exit\r"]);
+    const sc = await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) });
+    expect(logged(u.opened, "turn.completed").map(e => e["stopReason"])).toEqual(["done", "done"]);
+    expect(sc).not.toContain("Stopped while");
+  });
+  test("the message of a turn that got no answer is kept for the arrow up", async () => {
+    let model!: GatedModel;
+    const u = live((u, settled) => ["keep me\r", () => model?.calls("main") === 1, "\x1b", u.shows(KEPT), settled, "\x1b[A", () => u.tui.reader.buffer.text === "keep me", "\x15/exit\r"]);
+    await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) }, { after: ({ session }) => expect(session.loop.conversation).toEqual([]) });
+  });
+});
+describe("what is pasted", () => {
+  test("in pieces answers no question that comes up in between", async () => {
+    const u = live((u, settled) => ["write it\r", running(u), "\x1b[200~one\r", () => u.tui.prompter.holding, "y\r", wait(50), "two\x1b[201~", u.shows("[y] once"), wait(200),
+      () => u.tui.prompter.waiting().length === 1, "n\r", u.shows("Not written."), () => u.tui.reader.buffer.text === "one\ny\ntwo", "\x15\x0b\x15\x0b\x15\x0b\x03", settled, "/exit\r"]);
+    await u.run({ replies: [js(`${spin(300)}\ntry { api.writeFile('a.txt', 'new') } catch (e) { 'denied' }`), "Not written."] });
+    expect(existsSync(join(u.opened.root, "a.txt"))).toBe(false);
+    expect(prompts(u.opened)).toEqual(["write it"]);
+  });
+  test("is text: its line ends send nothing, and its escape sequences reach neither the terminal nor the keys", async () => {
+    const evil = "rm -rf x\r\ny\r/exit\r\x1b[2J\x1b]0;title\x07\x03\x04", u = live((u, settled) => [`\x1b[200~${evil}\x1b[201~`, () => u.tui.reader.buffer.text.includes("title"), wait(100), "\r", u.shows("Got it."), settled, "/exit\r"]);
+    await u.run({ replies: ["Got it."] });
+    const [sent, ...more] = prompts(u.opened);
+    expect(more).toEqual([]);
+    expect(sent).toStartWith("rm -rf x\ny\n/exit\n");
+    const raw = u.term.text.replace("\x1b[H\x1b[2J", "");
+    for (const s of ["\x1b[2J", "\x1b]0;", "\x03"]) expect(raw).not.toContain(s);
   });
 });

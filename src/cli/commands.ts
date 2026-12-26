@@ -111,7 +111,7 @@ export class Commands {
         if (tui.talking !== null) tui.dim(`That was the main agent's conversation; ${tui.talking} keeps its own.`);
         break;
       }
-      case "/compact": if (!this.#waitsForSubagents(s, cmd)) await tui.compact(s); break;
+      case "/compact": if (!this.#waitsForSubagents(s, cmd)) await tui.stoppable(() => tui.compact(s)); break;
       case "/diff": { const d = await s.loop.lastTurnDiff(); if (d === "") tui.dim("No file changes in the last turn."); else tui.raw(tui.styler.diff(d)); break; }
       case "/undo": if (!this.#waitsForSubagents(s, cmd)) tui.print(Style.restore(tui.styler, await s.loop.undo(typed.includes("--force")))); break;
       case "/rewind": {
@@ -191,7 +191,7 @@ export class Commands {
       const c = await s.commands();
       if (!c.commands.has(name)) return false;
       try {
-        const x = await c.run(name, arg);
+        const x = await tui.stoppable(() => c.run(name, arg));
         if (x.print !== null) { tui.say(x.print); return true; }
         prompt = x.prompt;
       } catch (e) { tui.error(message(e)); return true; }
