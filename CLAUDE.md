@@ -23,7 +23,7 @@ bun check && bun test ./test
 
 ## Traps already found
 
-- `os.homedir()` follows `$HOME`. Use `userInfo().homedir`, as the original uses the user database.
+- `os.homedir()` follows `$HOME`. Use `userInfo().homedir`, as the original uses the user database. So `HOME=…` before a run of JHarness, the original's or ours, doesn't keep it out of the user's real `~/.jharness`: always give `--home FOLDER` and `--cwd FOLDER`. The original's also needs `-Duser.home=FOLDER`: with `--replay` it reads the keys in the real home despite `--home`, and a run that names a real model then reaches it. Every model in a test or a comparison points at 127.0.0.1.
 - A lone surrogate in a file name reaches the disk as U+FFFD. `events/paths.ts` refuses it.
 - Java's `isBlank`, `strip`, `split` and case folding differ from `trim`, `split` and `toLowerCase`. `split(",")` in Java drops empty strings at the end.
 - Java compares strings by UTF-16 unit, as `<` does here; `localeCompare` is something else.

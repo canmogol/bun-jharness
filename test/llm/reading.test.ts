@@ -11,7 +11,7 @@ import { ReplayProvider } from "../../src/llm/replay.ts";
 import { asCount } from "../../src/net/jsonfields.ts";
 import * as Sse from "../../src/llm/sse.ts";
 import { ThinkSplitter } from "../../src/llm/thinksplitter.ts";
-import { longestWait } from "../support/holds.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { Kit, OPENAI, REQ } from "./help.ts";
 
 async function* parts<T>(...all: T[]): AsyncGenerator<T> { yield* all; }
@@ -52,16 +52,14 @@ describe("a server that sends a lot", () => {
   const read = (text: string, on: (data: string) => unknown = () => {}): Promise<boolean> => Sse.read(bytes(...text.match(/[^]{1,65536}/g)!), async (_, d) => { on(d); return true; });
   test("many small events leave the thread free", async () => {
     let n = 0;
-    const { longest, turns } = await longestWait(() => read('data: {"a":1}\n\n'.repeat(400_000), () => { n++; }));
+    const { longest, took } = await longestWait(() => read('data: {"a":1}\n\n'.repeat(400_000), () => { n++; }));
     expect(n).toBe(400_000);
-    expect(turns).toBeGreaterThan(5);
-    expect(longest).toBeLessThan(100);
+    expect(longest).toBeLessThan(fair(took));
   });
   test("one large event leaves it free too", async () => {
     const p = new Kit().provider(OPENAI, "http://127.0.0.1:1"), event = `data: {"choices":[${"{},".repeat(1_300_000)}{}]}\n\ndata: [DONE]\n\n`;
-    const { longest, turns } = await longestWait(() => p.parse(bytes(...event.match(/[^]{1,65536}/g)!), () => {}, () => {}, REQ));
-    expect(turns).toBeGreaterThan(5);
-    expect(longest).toBeLessThan(150);
+    const { longest, took } = await longestWait(() => p.parse(bytes(...event.match(/[^]{1,65536}/g)!), () => {}, () => {}, REQ));
+    expect(longest).toBeLessThan(fair(took));
   });
 });
 

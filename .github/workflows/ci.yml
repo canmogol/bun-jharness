@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.all && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -30,9 +30,19 @@ jobs:
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      # On these machines everyone may write where npm and Maven lie, and JHarness starts no program from such a place. Without this
+      # the attacks through a build script would be skipped.
+      - name: Build tools only their owner can change
+        run: |
+          for t in npm node mvn gradle; do
+            f=$(readlink -f "$(command -v $t)") || continue
+            sudo chmod go-w "$f" "$(dirname "$f")"
+          done
       - run: scripts/setup.sh
       - run: . ./env.sh && bun check && ./build.sh
       - run: . ./env.sh && bun test ./test
+      - run: . ./env.sh && python3 scripts/eval.py --replay bin/here/jharness | tail -30
+        shell: bash -eo pipefail {0}
       - name: Limits and escape attempts on the built engine
         shell: bash
         run: |

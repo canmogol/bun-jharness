@@ -51,7 +51,8 @@ describe.if(LINUX)("ReadsDescriptorsTest", () => {
     fds.close();
     fds.close();
     expect(() => fds.bind(d)).toThrow("closed");
-    expect(held()).toBe(before);
+    // Fewer when one that an earlier test file left was closed meanwhile.
+    expect(held()).toBeLessThanOrEqual(before);
   });
 
   test("anOldBubblewrapIsNamed", () => {

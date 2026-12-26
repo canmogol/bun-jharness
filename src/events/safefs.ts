@@ -8,7 +8,7 @@
 //   macOS: openat and its relatives, through src/events/libc.ts, as there is no /proc.
 import * as fs from "node:fs";
 import { reason } from "./files.ts";
-import { macAt } from "./libc.ts";
+import { linuxParts, macAt } from "./libc.ts";
 
 const MAC = process.platform === "darwin";
 
@@ -195,6 +195,16 @@ export class Folder implements Disposable {
     if (name === undefined) return ofDescriptor(this.#still());
     this.#one(name);
     return tried(name, () => attributesOf(at.stat(this.fd, name)));
+  }
+
+  /** Every name in it, read at once; one that isn't valid text is given with U+FFFD in it, and opens nothing. */
+  names(): string[] { return tried(".", () => at.list(this.#still())).map(String); }
+  /** The same a part at a time, about a thousand, for a folder that may hold any number: its reader may stop or pause after each. */
+  *parts(): Generator<string[]> {
+    const own = tried(".", () => MAC ? macAt.open(this.#still(), ".", O.DIRECTORY | ALWAYS)
+      : fs.openSync(`/proc/self/fd/${this.#still()}`, O.DIRECTORY | ALWAYS));
+    try { yield* MAC ? macAt.parts(own) : linuxParts(own); }
+    catch (e) { throw failed(".", e); }
   }
 
   /** A new file, for writing; refused when anything has the name. The umask may narrow its `permissions`. */

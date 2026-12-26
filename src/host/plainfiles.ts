@@ -14,7 +14,10 @@ import { type Attributes, code, FileError, Folder, lookAt, NotAFile, NotTheFileC
 import { PathError } from "../security/workspace.ts";
 
 /** A path that isn't plain any more: a folder became a link, a file or a FIFO, or a new file appeared. */
-export class NotPlain extends Error {}
+export class NotPlain extends Error {
+  /** @param wrote whether the file's old text is gone from its place by this very write, so that only a copy still has it */
+  constructor(message: string, readonly wrote = false) { super(message); }
+}
 
 /**
  * For tests, called at each stage: `mkdir` right before a missing folder is made and `made` right after, `folder` right before each folder on the way is
@@ -88,7 +91,7 @@ function made(dir: Folder, parent: string, name: string, path: string, at: Hook)
   try { dir.createFolder(name); }
   catch (e) {
     // Someone made it meanwhile; opening it below checks what it is.
-    if (code(e) !== "EEXIST") throw e;
+    if (code(e) !== "EEXIST") throw code(e) === "EACCES" ? new FileError("EACCES", path) : e;
   }
   at("made");
   if (!leadsTo(parent, key)) throw new NotPlain(`${parent} changed while its folder ${name} was made`);
@@ -179,7 +182,9 @@ function replace(dir: Folder, name: string, file: string, data: Uint8Array, rest
     // And after the rename, the name must be that file: anything else was swapped in, so it is taken back.
     if (!ours(dir, name, key)) {
       const why = putOldBack(dir, name, old ?? data, permissions);
-      throw new NotPlain(`${file} was swapped while the edit was written; ${why === null ? "its old text was put back" : `its old text couldn't be put back (${why})`}`);
+      const text = old ? "its old text" : "the text written", back = old ? "put back" : "put there again";
+      throw new NotPlain(`${file} was swapped while the edit was written; ${text} ${why === null ? "was " + back : `couldn't be ${back} (${why})`}`, !old
+        || why !== null);
     }
     return before.links > 1;
   } finally {
@@ -317,3 +322,18 @@ export const remove = (root: string, file: string, otherNames: boolean): void =>
 });
 /** Deletes the empty folder. */
 export const removeFolder = (root: string, folder: string): void => inFolder(root, folder, false, noHook, (dir, name) => dir.deleteFolder(name));
+/**
+ * What lies in the folder: every name with its attributes, until `enough` of an entry says that no more is needed. Neither the folder nor one on the way is
+ * followed if it is a link.
+ */
+export function* entries(root: string, folder: string, enough: (a: Attributes) => boolean): Generator<void, [name: string, a: Attributes][]> {
+  using dir = inFolder(root, folder, false, noHook, (d, name) => d.folder(name));
+  const out: [string, Attributes][] = [];
+  for (const [i, name] of dir.names().entries()) {
+    if (i % 64 === 63) yield;
+    const a = dir.attributes(name);
+    out.push([name, a]);
+    if (enough(a)) break;
+  }
+  return out;
+}

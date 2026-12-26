@@ -12,6 +12,7 @@ import type { Fields } from "../events/json.ts";
 import { pipe } from "../events/libc.ts";
 import * as P from "../events/paths.ts";
 import { Cancel, Interrupted } from "./cancel.ts";
+import { stillChecked } from "./checked.ts";
 import type { ChildSandbox, Launch } from "./childsandbox.ts";
 import type { Executable } from "./executables.ts";
 import { hides } from "./hiding.ts";
@@ -291,14 +292,15 @@ const lastOf = (s: string, n: number): string => s.length > n ? s.slice(s.length
 // ---- What a caller may pass ----
 
 /** Argument limits (spec 015, AC-07); Linux caps one argument at 128 KiB. */
-const MAX_ARGS = 4096, MAX_ARG_BYTES = 131_072, MAX_TOTAL_BYTES = 1 << 20;
+export const MAX_ARGS = 4096;
+const MAX_ARG_BYTES = 131_072, MAX_TOTAL_BYTES = 1 << 20;
 /**
  * The only variables a caller may add to the clean base of PATH, HOME, LANG, LC_ALL and the sandbox's TMPDIR (spec 015, AC-06),
  * besides those a tool definition may set.
  */
 const ENV_NAMES: ReadonlySet<string> = new Set([
   "PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_WORK_TREE", "GIT_ASKPASS",
-  "GIT_CONFIG_COUNT", "npm_config_offline", "npm_config_proxy", "npm_config_https_proxy", "npm_config_update_notifier", "npm_config_fund",
+  "GIT_ALLOW_PROTOCOL", "GIT_CONFIG_COUNT", "GIT_NO_LAZY_FETCH", "GIT_REFLOG_ACTION", "npm_config_offline", "npm_config_proxy", "npm_config_https_proxy", "npm_config_update_notifier", "npm_config_fund",
   "npm_config_audit", "npm_config_color", "npm_config_progress", "YARN_HTTP_PROXY", "YARN_HTTPS_PROXY", "pnpm_config_proxy", "pnpm_config_https_proxy",
   "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
 ]);
@@ -341,6 +343,8 @@ export function proxyRefused(output: string, port: number): boolean {
 }
 
 // ---- The runner ----
+
+const interrupted = (name: string): Interrupted => new Interrupted("interrupted while running " + name);
 
 export interface RunOptions {
   /** Extra environment variables on top of the clean base. */
@@ -420,6 +424,11 @@ export class ProcessRunner {
       refused(e);
       throw e;
     }
+    // The sandbox took a while: a call that was cancelled meanwhile starts nothing, and says nothing of a process.
+    if (Cancel.cancelled()) {
+      launch[Symbol.dispose]();
+      throw interrupted(exe.name);
+    }
     this.#publish("process.started", {
       executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
       ...more, args: [...args],
@@ -433,18 +442,22 @@ export class ProcessRunner {
       using launch = run.launch;
       this.beforeStart();
       if (this.#ended) throw new Error("the session is ending");
+      if (Cancel.cancelled()) throw interrupted(run.exe.name);
+      // Again, as the sandbox took a while, and every process in the workspace goes on meanwhile. No wait from here to the start.
+      if (run.grants.checked) stillChecked(run.grants.checked);
+      run.exe.verify();
       const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
       this.#running.add(c);
       void c.ended.then(() => this.#running.delete(c));
       return c;
     } catch (e) {
       // Spec 163: a child that could not start (its folder deleted under the agent, say) still ends its process.started, saying why.
-      const why = `cannot start ${run.exe.name}: ${(e as Error).message}`;
+      const stopped = e instanceof Interrupted, why = stopped ? e.message : `cannot start ${run.exe.name}: ${(e as Error).message}`;
       this.#publish("process.completed", {
-        ...background === undefined ? {} : { process: background }, executable: run.exe.name, exitCode: -1, durationMs: 0, timedOut: false, output: "",
-        outputTruncated: false, error: why,
+        ...background === undefined ? {} : { process: background }, executable: run.exe.name, exitCode: -1, durationMs: 0, timedOut: false,
+        ...stopped && { cancelled: true }, output: "", outputTruncated: false, error: why,
       });
-      throw new Error(why, { cause: e });
+      throw stopped ? e : new Error(why, { cause: e });
     }
   }
 
@@ -466,7 +479,7 @@ export class ProcessRunner {
       if (c.alive) await c.killTree(this.#wraps);
       if (signal?.aborted) {
         stopped();
-        throw new Interrupted("interrupted while running " + name);
+        throw interrupted(name);
       }
       return !inTime;
     } finally { signal?.removeEventListener("abort", stop); }

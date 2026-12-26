@@ -1,6 +1,7 @@
 // One agent's engine: the limits of its sandbox profile, the events of each run, and what every block of the agent starts with.
 import type { HostType } from "../events/eventtypes.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
+import { SYSTEM, within } from "../events/clock.ts";
 import type { Fields } from "../events/json.ts";
 import { Engine, type Host, type Limits, type Options, type Result } from "./engine.ts";
 import type { Source } from "./wire.ts";
@@ -33,6 +34,9 @@ export function forModel(r: RunResult): string {
   return said + (r.status === "ok" ? `Result: ${r.value ?? "undefined"}` : `Error${r.line > 0 ? ` at line ${r.line}` : ""}: ${r.error}`);
 }
 
+/** How long a stopped run waits for the call that was under way. Calls end by themselves when their run does; this is for one that doesn't notice. */
+const CALL_END_MS = 2000;
+
 export class AgentEngine {
   /** A custom agent's helpers.js, run before every block. */
   helpers: string | null = null;
@@ -49,7 +53,13 @@ export class AgentEngine {
   /** Runs one block in a process of its own. Never throws for what the script does. */
   async run(code: string, host: Host): Promise<RunResult> {
     this.#publish("sandbox.run_started", { profile: this.profile.name, agent: this.agent });
-    const t = await this.#engine.run({ code, helpers: this.helpers, functions: listed(this.functions), skillHelpers: listed(this.skillHelpers) }, host);
+    let call: Promise<string> | null = null;
+    const t = await this.#engine.run({ code, helpers: this.helpers, functions: listed(this.functions), skillHelpers: listed(this.skillHelpers) }, (...a) => {
+      const answer = host(...a);
+      return answer instanceof Promise ? call = answer : answer;
+    });
+    // What the last call did is in the log before the run's end, and nothing of it reaches into the next run.
+    if (call) await within(SYSTEM, CALL_END_MS, call);
     const bad = t.status !== "ok";
     const r: RunResult = {
       status: t.status, value: bad ? null : t.value, error: bad ? this.#message(t) : null, line: bad ? t.line : 0, limit: t.limit || null,
@@ -74,6 +84,9 @@ export class AgentEngine {
   }
   /** Esc: ends the running block, if any, which then returns `cancelled`. */
   cancel(): void { this.#engine.cancel(); }
+  /** Between two turns no process waits for the next block. */
+  rest(): void { this.#engine.rest(); }
+  wake(): void { this.#engine.wake(); }
   close(): void { this.#engine.close(); }
 }
 

@@ -55,17 +55,20 @@ export function plain(v: Exact): unknown {
   return v instanceof Map ? Object.fromEntries(Array.from(v, ([k, x]) => [k, plain(x)])) : v;
 }
 /** As `plain`, with pauses. */
-function* plainly(v: Exact): Generator<void, unknown> {
+export function* plainly(v: Exact): Generator<void, unknown> {
   let steps = 0;
   function* of(x: Exact): Generator<void, unknown> {
-    const list = Array.isArray(x), out: unknown[] = [];
-    if (!list && !(x instanceof Map)) return plain(x);
+    if (!Array.isArray(x) && !(x instanceof Map)) return plain(x);
+    const list: unknown[] = [], object: Fields = {};
     for (const [k, y] of x.entries()) {
       if (++steps % STEP === 0) yield;
       const z = Array.isArray(y) || y instanceof Map ? yield* of(y) : plain(y);
-      out.push(list ? z : [k, z]);
+      if (Array.isArray(x)) list.push(z);
+      // Assigned, it would be the object's prototype.
+      else if (k === "__proto__") Object.defineProperty(object, k, { value: z, enumerable: true, configurable: true, writable: true });
+      else object[k as string] = z;
     }
-    return list ? out : Object.fromEntries(out as [string, unknown][]);
+    return Array.isArray(x) ? list : object;
   }
   return yield* of(v);
 }
@@ -94,8 +97,18 @@ export function double(v: number): string {
 const number = (v: number): string => Number.isInteger(v) && Math.abs(v) < 1e21 ? String(v) : double(v);
 
 const SHORT: Record<string, string> = { "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
-const quote = (s: string): string => s.isWellFormed() && !/[\0-\x07\x0b\x0e-\x1f]/.test(s) ? JSON.stringify(s)
-  : `"${s.replace(/["\\\0-\x1f]/g, c => SHORT[c] ?? "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))}"`;
+/** The control characters that JSON.stringify writes with a letter, which it takes from abcdef and Jackson from ABCDEF; found again in its text after an even number of `\\`. */
+const LETTERS = [0x0b, 0x0e, 0x0f, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f].map(c => {
+  const hex = c.toString(16).padStart(4, "0");
+  return { char: String.fromCharCode(c), written: new RegExp(`(?<!\\\\)((?:\\\\\\\\)*\\\\u)${hex}`, "g"), as: "$1" + hex.toUpperCase() };
+});
+function quote(s: string): string {
+  if (!s.isWellFormed()) return `"${s.replace(/["\\\0-\x1f]/g, c => SHORT[c] ?? "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))}"`;
+  let text = JSON.stringify(s);
+  // Without a function for each: a reply may hold millions of them.
+  if (/[\x0b\x0e\x0f\x1a-\x1f]/.test(s)) for (const { char, written, as } of LETTERS) if (s.includes(char)) text = text.replace(written, as);
+  return text;
+}
 
 /** JSON text; a field that is undefined is left out. */
 export function write(v: unknown): string {
@@ -159,6 +172,10 @@ export const utf8 = (s: string): Buffer => Buffer.from(s.isWellFormed() ? s : s.
 const VALUES = "(JSON String, Number, Array, Object or token 'null', 'true' or 'false')";
 /** As Character.isJavaIdentifierStart and isJavaIdentifierPart, for one UTF-16 unit. */
 const START = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}]$/u, PART = /^[\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Mn}\p{Mc}\p{Nd}\p{Cf}\0-\x08\x0e-\x1b\x7f-\x9f]$/u;
+/** What next() passes over; a pattern takes a tenth of the time of a loop where megabytes of it come. */
+const SPACE = /[ \n\r\t]*/y;
+/** The longest name that is read character by character, as one with escaped surrogates is, in one go; Jackson reads none over 50,000. */
+const MAX_SLOW_NAME = 80_000;
 const NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
 
 /** The first JSON value in a text, by Jackson's rules and with its messages (ReaderBasedJsonParser 2.23). */
@@ -188,7 +205,10 @@ export function* parsing(text: string): Generator<void, Exact> {
       const c = text[i++];
       if (c === undefined) return "";
       if (c > " ") return c === "/" ? odd(c, "maybe a (non-standard) comment? (not recognized as one since Feature 'ALLOW_COMMENTS' not enabled for parser)") : c;
-      if (c !== " " && c !== "\n" && c !== "\r" && c !== "\t")
+      if (c === " " || c === "\n" || c === "\r" || c === "\t") {
+        const after = text[i];
+        if (after !== undefined && after <= " ") { SPACE.lastIndex = i; SPACE.exec(text); i = SPACE.lastIndex; }
+      } else
         fail(`Illegal character (${show(c)}): only regular white space (\\r, \\n, \\t) is allowed between tokens${
           c === "\x1e" ? " (consider enabling `JsonReadFeature.ALLOW_RS_CONTROL_CHAR` to allow use of Record Separators (\\u001E))" : ""}`);
     }
@@ -265,6 +285,7 @@ export function* parsing(text: string): Generator<void, Exact> {
         }
       }
       out += c;
+      if (name && out.length > MAX_SLOW_NAME) fail(`a name with escaped surrogates is over ${MAX_SLOW_NAME} characters`);
     }
   }
   function escape(): string {

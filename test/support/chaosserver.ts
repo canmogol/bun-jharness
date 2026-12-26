@@ -111,9 +111,9 @@ export class ChaosServer {
       case "garbage": s.end(Buffer.from(f.bytes, "latin1")); return;
       case "flood": {
         s.write(streamHead(f.type));
-        const chunk = Buffer.alloc(64 * 1024, f.fill, "latin1");
+        const chunk = Buffer.alloc(64 * 1024, f.fill, "latin1"), gone = once(s, "close").catch(() => {});
         for (let left = f.bytes; left > 0 && !s.destroyed; left -= chunk.length)
-          if (!s.write(chunk.subarray(0, Math.min(chunk.length, left)))) await Promise.race([once(s, "drain"), once(s, "close"), this.#closed.promise]).catch(() => {});
+          if (!s.write(chunk.subarray(0, Math.min(chunk.length, left)))) await Promise.race([once(s, "drain"), gone, this.#closed.promise]).catch(() => {});
         s.end();
       }
     }

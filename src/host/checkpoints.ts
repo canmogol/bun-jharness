@@ -226,8 +226,8 @@ export class Checkpoints {
         if (saved === null) throw new Error(display + " is gone");
         permissions = saved.permissions;
         const dir = this.#privateDir(join(this.root, String(turn), "blobs"));
-        blob = String(++this.#blobs);
-        writePrivate(join(dir, blob), saved.data);
+        // Another program that has the session, such as 0.0.4, may have a copy by the next number.
+        for (blob = null; blob === null;) if (writeNew(join(dir, String(++this.#blobs)), saved.data)) blob = String(this.#blobs);
       }
       t.set(file, { display, path: file, existed, blob, after: null, tooLarge, hidden, permissions, afterPermissions: null, mixed: false });
       this.#writeManifest(turn);
@@ -503,6 +503,16 @@ export class Checkpoints {
     }
     return out;
   }
+}
+/** Writes a file only the user can read, unless one has the name: false then. */
+function writeNew(path: string, data: Uint8Array): boolean {
+  let fd: number;
+  try { fd = fs.openSync(path, "wx", 0o600); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return false; throw e; }
+  try { fs.writeFileSync(fd, data); }
+  catch (e) { fs.rmSync(path, { force: true }); throw e; }
+  finally { fs.closeSync(fd); }
+  return true;
 }
 /** Writes a file only the user can read: a new one, which then takes the name, whatever has it. */
 function writePrivate(path: string, data: string | Uint8Array): void {

@@ -55,7 +55,10 @@ export function relativize(from: string, to: string): string {
 }
 /** Java's white space: not a no-break space or a byte order mark, unlike for trim(). */
 const WHITE = "[\\t-\\r\\x1c-\\x20\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000]";
-const BLANK = new RegExp(`^${WHITE}*$`), LEADING = new RegExp(`^${WHITE}+`), WHITE_ONE = new RegExp(WHITE);
+const BLANK = new RegExp(`^${WHITE}*$`), LEADING = new RegExp(`^${WHITE}+`);
+/** One UTF-16 unit of it, by number: megabytes of white space may be at a text's end. */
+const isWhite = (c: number): boolean => c <= 0x20 ? c >= 0x1c || c >= 9 && c <= 13
+  : c >= 0x1680 && (c === 0x1680 || c >= 0x2000 && c <= 0x200a && c !== 0x2007 || c === 0x2028 || c === 0x2029 || c === 0x205f || c === 0x3000);
 /** As String.isBlank. */
 export const isBlank = (s: string): boolean => BLANK.test(s);
 /** As String.stripLeading. */
@@ -64,7 +67,7 @@ export const stripLeading = (s: string): string => s.replace(LEADING, "");
 export function strip(s: string): string {
   let end = s.length;
   // A pattern for the end would try every run of white space in the middle too.
-  while (end > 0 && WHITE_ONE.test(s[end - 1]!)) end--;
+  while (end > 0 && isWhite(s.charCodeAt(end - 1))) end--;
   return stripLeading(s.slice(0, end));
 }
 /** Without the slashes at its end, however many. Not by a pattern: one takes the square of the length of a run elsewhere. */

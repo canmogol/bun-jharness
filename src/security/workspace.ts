@@ -8,6 +8,13 @@ import * as RealPath from "../events/realpath.ts";
 
 /** A path the agent gave was refused. */
 export class PathError extends Error {}
+/** The longest path that a system takes, in bytes; the original's answers for a longer one come from the system. */
+const MAX_PATH = 4096;
+/** Refuses a path that names nothing on any system before anything is worked out of it: agent code can make it megabytes long. */
+export function checkLength(path: string): void {
+  const bytes = Buffer.byteLength(path);
+  if (bytes > MAX_PATH) throw new PathError(`the path has ${bytes} bytes; the longest path there is has ${MAX_PATH}`);
+}
 
 export class Workspace {
   readonly root: string;
@@ -22,6 +29,7 @@ export class Workspace {
 
   /** Resolves a guest path (src/App.java, ./x, or an absolute path inside the workspace) to a real path inside it. */
   resolve(path: string): string {
+    checkLength(path);
     if (P.isBlank(path)) throw new PathError("path is empty");
     if (path.includes("\0")) throw new PathError("path contains a NUL character");
     let p: string;
@@ -30,9 +38,7 @@ export class Workspace {
     if (RealPath.reserved(p)) throw new PathError(path + " starts with a name macOS keeps for itself; use the plain path");
     if (!P.startsWith(p, this.root)) p = RealPath.shorter(p);
     if (!P.startsWith(p, this.root)) throw new PathError(path + " is outside the workspace");
-    let existing: string | null = p;
-    while (existing !== null && !F.isThere(existing)) existing = P.parent(existing);
-    if (existing === null) throw new PathError(path + " is outside the workspace");
+    const existing = F.existing(p);
     let real: string;
     try { real = RealPath.within(this.root, existing); }
     catch (e) {
