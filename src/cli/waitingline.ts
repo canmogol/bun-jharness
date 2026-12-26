@@ -9,7 +9,8 @@ import { asBool, asInt, asText } from "../net/jsonfields.ts";
 import { elapsed } from "./statusstate.ts";
 
 export const FRAME_MS = 125, FRAMES = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const ASCII_FRAMES = [..."|/-\\"], CODE = "running code";
+export const ASCII_FRAMES = [..."|/-\\"];
+const CODE = "running code";
 
 export class WaitingLine {
   clock: () => number = Date.now;

@@ -122,7 +122,8 @@ export class Tui {
   /** The program ends. */
   ending = false;
   #debug = false;
-  #keyName = "Ctrl+G";
+  /** The dictation key's name. */
+  keyName = "Ctrl+G";
   readonly #change = new Bell();
   /** What starts turns runs in the context the UI was made in, not in that of an event's publisher. */
   readonly #own = AsyncLocalStorage.snapshot();
@@ -161,7 +162,7 @@ export class Tui {
   wrap(text: string): string { return wrapText(text, this.terminal.columns); }
   /** What must stay one line, whatever is in it. */
   oneLine(text: string): string { return escape(text); }
-  help(): string { return wrapHelp(HELP.replace("  Ctrl+G  ", `  ${this.#keyName}  `), this.terminal.columns); }
+  help(): string { return wrapHelp(HELP.replace("  Ctrl+G  ", `  ${this.keyName}  `), this.terminal.columns); }
   /** Writes the clipboard by OSC 52, which the user's own terminal takes, over SSH too (spec 068). */
   toClipboard(text: string): void { this.terminal.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`); }
   /** The thin line across the screen, one column short, so that it never wraps (specs 067 and 112). */
@@ -270,7 +271,7 @@ export class Tui {
     if (key) {
       // The old key only beeps then: one that once dictated shouldn't drop what is typed.
       if (key.sequence !== ctrl("G")) { this.reader.keys.bind("beep", ctrl("G")); this.reader.keys.bind("jharness-dictate", key.sequence); }
-      this.#keyName = key.name;
+      this.keyName = key.name;
     }
     prompter.onWaiting = op => {
       s.publish("question.waiting", { api: op.api, summary: op.summary });

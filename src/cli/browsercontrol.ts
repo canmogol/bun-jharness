@@ -22,6 +22,7 @@ import { EventFeed } from "../web/eventfeed.ts";
 import { QrCode } from "../web/qrcode.ts";
 import { SessionViewer } from "../web/viewer.ts";
 import { Speaker } from "./abovewriter.ts";
+import { forSession, type BrowserDictation } from "./browserdictation.ts";
 import { MODES, TODO_ACTIONS } from "./completion.ts";
 import { follow } from "./livefeed.ts";
 import { word } from "./prompter.ts";
@@ -79,12 +80,16 @@ export class BrowserControl implements Control {
   #closed = false;
   #lists: { readonly commands: CommandRunner | null; readonly agents: ReadonlyMap<string, string> } = { commands: null, agents: new Map() };
   #reading: Promise<void> | null = null;
-  constructor(private readonly tui: Tui, private readonly s: Session) {}
+  readonly #dictation: BrowserDictation;
+  constructor(private readonly tui: Tui, private readonly s: Session) { this.#dictation = forSession(s); }
   /** The viewer ended: what still runs for it is told nowhere. */
-  close(): void { this.#closed = true; }
+  close(): void {
+    this.#closed = true;
+    this.#dictation.close();
+  }
 
   /** A dim line that says what the browser did. */
-  #note(text: string): void { if (!this.#closed) Speaker.as("browser", () => this.tui.line(this.tui.styler.dim(escape("▸ from the browser: " + text)))); }
+  #note(text: string): void { if (!this.#closed) Speaker.as("browser", () => this.tui.screen.browserNote(text)); }
   #logged(action: string, outcome: string): void { this.s.publish("web.control", { action, outcome }); }
 
   /** Spec 100: a browser tried to pair. */
@@ -138,6 +143,9 @@ export class BrowserControl implements Control {
   }
 
   // ---- What it may do
+
+  dictation = (op: string, id: string | null, reason: string | null): string | Promise<string> => outside(() => this.#dictation.handle(op, id, reason));
+  dictationChunk = (id: string, seq: number, pcm: Uint8Array): string => outside(() => this.#dictation.chunk(id, seq, pcm));
 
   send = (given: string): string => outside(() => {
     const t = short(P.strip(given), "The message is");
