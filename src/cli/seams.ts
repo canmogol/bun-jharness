@@ -4,7 +4,10 @@ import type { Session } from "../agent/session.ts";
 import type { KeyMap } from "./keys.ts";
 import type { Tui } from "./tui.ts";
 
-/** Specs 111 and 147. It writes what was said into the prompt with `Tui.insertText`, notices with `Screen.notice`, and calls `Screen.redraw` when its rows change. */
+/**
+ * Specs 111 and 147. It writes what was said into the prompt with `Tui.insertText`, notices with `Screen.notice`, and calls `Screen.redraw` when its rows
+ * change.
+ */
 export interface Dictation {
   /** Its key: starts or stops recording. */
   toggle(): void;

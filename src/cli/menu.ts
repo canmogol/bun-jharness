@@ -10,7 +10,8 @@ export interface Lines { readonly lines: readonly string[]; readonly perColumn: 
 export function menuRows(all: readonly Candidate[], chosen: Candidate | null, word: string, columns: number, g: Grouping): Lines {
   // Names of files and descriptions come from the project.
   const cells = all.map(c => ({ c, name: escape(c.value), about: c.description ? escape(c.description) : null }));
-  const each = cells.map(({ name, about }) => width(name, g) + (about === null ? 0 : width(about, g) + 3)), wide = Math.max(1, Math.min(columns, Math.max(0, ...each)));
+  const each = cells.map(({ name, about }) => width(name, g) + (about === null ? 0 : width(about, g) + 3)),
+    wide = Math.max(1, Math.min(columns, Math.max(0, ...each)));
   let across = Math.max(1, Math.floor(columns / wide));
   while (across > 1 && across * wide + (across - 1) * GAP >= columns) across--;
   const perColumn = Math.max(1, Math.ceil(cells.length / across)), used = Math.max(1, Math.ceil(cells.length / perColumn)), lines: string[] = [];
@@ -20,7 +21,8 @@ export function menuRows(all: readonly Candidate[], chosen: Candidate | null, wo
     for (let j = 0; j < used; j++) {
       const cell = cells[j * perColumn + i];
       if (!cell) continue;
-      const { c, name } = cell, more = cells[(j + 1) * perColumn + i] !== undefined && j < used - 1, w = width(name, g), starts = name.startsWith(word) ? word.length : 0;
+      const { c, name } = cell, more = cells[(j + 1) * perColumn + i] !== undefined && j < used - 1, w = width(name, g),
+        starts = name.startsWith(word) ? word.length : 0;
       let about = cell.about;
       if (about !== null) { const room = wide - w - 3; about = `(${width(about, g) > room ? cutTo(about, Math.max(0, room - 1), g) + "…" : about})`; }
       const space = " ".repeat(Math.max(0, wide - w - (about === null ? 0 : width(about, g))));

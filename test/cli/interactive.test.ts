@@ -1,4 +1,5 @@
-// The interactive program: what it asks before a session, and the built one on a terminal of its own: signals, Ctrl-Z, a closed window, input that is no terminal.
+// The interactive program: what it asks before a session, and the built one on a terminal of its own: signals, Ctrl-Z, a closed window, input that is no
+// terminal.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,7 +38,8 @@ describe("ToolsFlowTest", () => {
   const GO = '{"executable":"go","proxy":"env","operations":{"build":{"args":["build","./..."]},"vet":{"args":["vet"]}}}';
   const project = (): Cli => { const c = new Cli(); file(join(c.ws, ".jharness/tools/go.json"), GO); return c; };
   /** The tools of the last session, with whose they are. */
-  const tools = (c: Cli): string[] => (c.logged("tools.loaded").sort((a, b) => String(a["ts"]) < String(b["ts"]) ? -1 : 1).at(-1)!["tools"] as Fields[]).map(t => `${t["name"]}:${t["source"]}`);
+  const tools = (c: Cli): string[] => (c.logged("tools.loaded").sort((a, b) => String(a["ts"]) < String(b["ts"]) ? -1 : 1).at(-1)!["tools"] as Fields[]).map(
+    t => `${t["name"]}:${t["source"]}`);
   test("inTheHomeFolderTheUsersToolsStayTheirs", async () => {
     const c = new Cli(), other = join(c.tmp, "link");
     seed(c.home);
@@ -61,7 +63,8 @@ describe("ToolsFlowTest", () => {
   });
   test("theTrustQuestionListsTheProjectsToolsAndRecordsThem", async () => {
     const c = project(), sc = await lines(c, "y\n/exit\n");
-    for (const s of ["It also lets JHarness run the tools the project defines in .jharness/tools/:", "  go: runs go (build, vet)", "Project tools: go: runs go (build, vet)"]) expect(sc).toContain(s);
+    for (const s of ["It also lets JHarness run the tools the project defines in .jharness/tools/:", "  go: runs go (build, vet)",
+      "Project tools: go: runs go (build, vet)"]) expect(sc).toContain(s);
     expect(TrustStore.load(c.home).confirmedTools(c.ws)).toEqual(await projectHashes(c.home, c.ws));
     expect(tools(c)).toContain("go:project");
     expect(existsSync(join(c.home, ".jharness/tools/maven.json")), "the shipped tools were seeded").toBe(true);
@@ -73,7 +76,8 @@ describe("ToolsFlowTest", () => {
     file(join(c.ws, ".jharness/tools/go.json"), GO.replace('"vet"', '"lint"'));
     file(join(c.ws, ".jharness/tools/rg2.json"), GO.replace('"go"', '"rg"'));
     const sc = await lines(c, "n\n/exit\n");
-    for (const s of ["This project's tools are new or changed since you last confirmed them", "  go: runs go (build, lint)", "  rg2: runs rg (build, vet)"]) expect(sc).toContain(s);
+    for (const s of ["This project's tools are new or changed since you last confirmed them", "  go: runs go (build, lint)",
+      "  rg2: runs rg (build, vet)"]) expect(sc).toContain(s);
     expect(tools(c).filter(t => t.endsWith(":project")), "only the user's tools").toEqual([]);
     expect(confirmed()).not.toEqual(await projectHashes(c.home, c.ws));
     expect(c.logged("tools.project_ignored")).toMatchObject([{ reason: "the user didn't confirm the changed project tools", tools: ["go", "rg2"] }]);
@@ -95,7 +99,8 @@ describe("ToolsFlowTest", () => {
   });
   test("textTableColumnsAreAsWideAsTheirLongestValue", () => {
     expect(textTable(["NAME", "STATUS", "OPERATIONS"], ["go", "not found on PATH", "build, test"], ["maven", "ok", "compile"], ["e\x1bvil", "ok", "x"]))
-      .toEqual(["NAME    STATUS             OPERATIONS", "go      not found on PATH  build, test", "maven   ok                 compile", "e\\evil  ok                 x"]);
+      .toEqual(["NAME    STATUS             OPERATIONS", "go      not found on PATH  build, test", "maven   ok                 compile",
+        "e\\evil  ok                 x"]);
   });
 });
 
@@ -106,7 +111,8 @@ describe("the questions before a session", () => {
     const c = new Cli(), hooks = dir(c.ws, ".jharness/hooks");
     chmodSync(hooks, 0);
     try {
-      expect(await lines(c, "y\n/exit\n")).toContain("Its .jharness/hooks/ can't be listed, so nothing in there loads now, and JHarness asks again at the next start.");
+      expect(await lines(c, "y\n/exit\n")).toContain(
+        "Its .jharness/hooks/ can't be listed, so nothing in there loads now, and JHarness asks again at the next start.");
       expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
       await lines(c, "n\n/exit\n");
       expect(TrustStore.load(c.home).trusted(c.ws), "a no is").toBe(false);
@@ -139,7 +145,8 @@ describe("HelpLayoutTest", () => {
 
 /** One stream, a log from before there were levels, shows the same events in the terminal and on the page (spec 176, D-212). */
 describe("EventLevelParityTest", () => {
-  const fixture = readFileSync(join(import.meta.dir, "golden/event-levels.jsonl"), "utf8").split("\n").filter(l => l.trim() !== "").map(l => JSON.parse(l) as Fields);
+  const fixture = readFileSync(join(import.meta.dir, "golden/event-levels.jsonl"), "utf8").split("\n").filter(l => l.trim() !== "").map(l =>
+    JSON.parse(l) as Fields);
   const terminal = fixture.map((e): Event => {
     const body = Object.fromEntries(Object.entries(e).filter(([k]) => !(ENVELOPE as readonly string[]).includes(k)));
     return { ...e, level: levelOf(String(e["agent"]), e["type"] as Event["type"], body), body } as unknown as Event;
@@ -150,7 +157,8 @@ describe("EventLevelParityTest", () => {
     feed.attach(l => { out.push(JSON.parse(l) as Fields); });
     return out;
   })();
-  const page = new Function(/\nfunction jharnessShows\([^]*?\n}\n/.exec(readFileSync(join(import.meta.dir, "../../assets/web/app.js"), "utf8"))![0] + "return jharnessShows;")() as (choice: string, level: unknown) => boolean;
+  const page = new Function(/\nfunction jharnessShows\([^]*?\n}\n/.exec(readFileSync(join(import.meta.dir, "../../assets/web/app.js"), "utf8"))![0] +
+    "return jharnessShows;")() as (choice: string, level: unknown) => boolean;
   test("theTerminalAndTheBrowserShowTheSameEventsAtEachLevel", () => {
     const sizes = LEVELS.map(choice => {
       const here = terminal.filter(e => shows(choice, e.level)).map(e => e.id);
@@ -199,7 +207,8 @@ describe("ViewTest", () => {
 
 describe("UsageTest", () => {
   test("aLogAddsUpByAgent", async () => {
-    const price = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6, tiers: [] }, reply = (text: string): Fields => ({ reply: text, inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 });
+    const price = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6, tiers: [] },
+      reply = (text: string): Fields => ({ reply: text, inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 });
     const o = await open({ replies: [reply("One."), reply("Two.")], claims: { price, contextWindow: 10_000_000 } });
     for (const p of ["go 0", "go 1"]) expect((await o.turn(p)).stopReason).toBe("done");
     await o.close();
@@ -234,7 +243,8 @@ class Pty implements AsyncDisposable {
   constructor(argv: readonly string[], env: Record<string, string> = {}, readonly cols = 100, readonly rows = 30) {
     this.terminal = new Bun.Terminal({ cols, rows, data: (_, b) => { this.text += this.#decoder.decode(b, { stream: true }); } });
     this.modes = this.#now;
-    this.process = Bun.spawn([...OWN, ...argv], { terminal: this.terminal, env: { PATH: process.env["PATH"]!, TERM: "xterm-256color", LANG: "C.UTF-8", ...process.env["TMPDIR"] && { TMPDIR: process.env["TMPDIR"] }, ...env } });
+    this.process = Bun.spawn([...OWN, ...argv], { terminal: this.terminal, env: { PATH: process.env["PATH"]!, TERM: "xterm-256color", LANG: "C.UTF-8",
+      ...process.env["TMPDIR"] && { TMPDIR: process.env["TMPDIR"] }, ...env } });
   }
   get #now(): number[] { const { inputFlags, outputFlags, localFlags } = this.terminal; return [inputFlags, outputFlags, localFlags]; }
   get raw(): boolean { return (this.terminal.localFlags & (ICANON | ECHO)) === 0; }
@@ -242,8 +252,10 @@ class Pty implements AsyncDisposable {
   get restored(): boolean { return this.#now.join() === this.modes.join(); }
   type(s: string): void { this.terminal.write(s); }
   get vt(): Vt { return Vt.play(this.cols, this.rows, this.text); }
-  shows(s: string, ms = 15_000): Promise<void> { return until(`${JSON.stringify(s)} on the screen; it wrote: ${plain(this.text).slice(-800)}`, () => plain(this.text).includes(s), ms); }
-  async code(ms = 15_000): Promise<number> { await until("the end: " + plain(this.text).slice(-800), () => this.process.exitCode !== null || this.process.signalCode !== null, ms); return this.process.exitCode ?? -1; }
+  shows(s: string, ms = 15_000): Promise<void> { return until(`${JSON.stringify(s)} on the screen; it wrote: ${plain(this.text).slice(-800)}`,
+    () => plain(this.text).includes(s), ms); }
+  async code(ms = 15_000): Promise<number> { await until("the end: " + plain(this.text).slice(-800),
+    () => this.process.exitCode !== null || this.process.signalCode !== null, ms); return this.process.exitCode ?? -1; }
   async [Symbol.asyncDispose](): Promise<void> { this.process.kill("SIGKILL"); await this.process.exited; this.terminal.close(); }
 }
 describe("the built program on a terminal", () => {
@@ -255,7 +267,8 @@ describe("the built program on a terminal", () => {
   };
   const temp = (c: Cli): string => /^(.*)\/tmp$/.exec(String(c.logged("sandbox.os").at(-1)?.["tmp"]))?.[1] ?? "";
   test("every ending gives the terminal back, ends what ran, and says how it ended", async () => {
-    const endings: Record<string, [(p: Pty) => void, number]> = { "Ctrl-D": [p => p.type("\x04"), 0], SIGTERM: [p => p.process.kill("SIGTERM"), 143], SIGHUP: [p => p.process.kill("SIGHUP"), 129] };
+    const endings: Record<string, [(p: Pty) => void, number]> = { "Ctrl-D": [p => p.type("\x04"), 0], SIGTERM: [p => p.process.kill("SIGTERM"), 143],
+      SIGHUP: [p => p.process.kill("SIGHUP"), 129] };
     for (const [how, [end, code]] of Object.entries(endings)) {
       const { c, argv } = made(SPIN);
       await using p = new Pty(argv);
@@ -338,7 +351,8 @@ describe("the built program on a terminal", () => {
     expect(await p.code()).toBe(0);
   }, 30_000);
   test("without a terminal it reads lines and writes text", async () => {
-    const { argv } = made("Hello."), p = Bun.spawn(argv, { stdin: new Blob(["say hello\n/usage\n"]), stdout: "pipe", stderr: "pipe", env: { PATH: process.env["PATH"]!, TERM: "xterm-256color" } });
+    const { argv } = made("Hello."), p = Bun.spawn(argv, { stdin: new Blob(["say hello\n/usage\n"]), stdout: "pipe", stderr: "pipe",
+      env: { PATH: process.env["PATH"]!, TERM: "xterm-256color" } });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
     expect(await p.exited).toBe(0);
     expect(err).toBe("");

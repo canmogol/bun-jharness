@@ -151,12 +151,15 @@ export class StatusState {
   snapshot(items: readonly string[]): Fields {
     return {
       profile: this.profile, provider: this.provider, model: this.model,
-      context: { tokens: this.contextTokens, window: this.contextWindow, percent: this.contextWindow > 0 ? this.#percent : 0, estimated: this.contextEstimated, compactAt: this.compactAt,
+      context: { tokens: this.contextTokens, window: this.contextWindow, percent: this.contextWindow > 0 ? this.#percent : 0, estimated: this.contextEstimated,
+      compactAt: this.compactAt,
         priceTier: this.priceTier > 0 ? this.priceTier : null },
       mode: this.mode, plan: this.plan, agent: this.agent, agents: { ...this.#counts(), names: [...this.#agents.keys()] },
       cache: { readTokens: this.#cacheRead, writeTokens: this.#cacheWrite, inputTokens: this.#inputTokens, readTotal: this.#cacheReadTotal },
-      costUsd: this.priced ? millionths(this.cost) : null, turn: this.turn, busy: this.busy, waiting: this.busy && this.#waitingSince !== 0, busySeconds: this.busy ?
-        this.#seconds(this.#busySince) : 0, workspace: this.workspace, branch: this.branch, detached: this.branch !== null && this.detached, line: this.line(items),
+      costUsd: this.priced ? millionths(this.cost) : null, turn: this.turn, busy: this.busy, waiting: this.busy && this.#waitingSince !== 0,
+      busySeconds: this.busy ?
+        this.#seconds(this.#busySince) : 0, workspace: this.workspace, branch: this.branch, detached: this.branch !== null && this.detached,
+        line: this.line(items),
     };
   }
   /**
@@ -187,17 +190,20 @@ export class StatusState {
       case "context": return this.contextWindow <= 0 ? null : `${this.contextEstimated ? "~" : ""}${this.#percent}% of ${kilo(this.contextWindow)}`;
       case "agent": return this.agentLabel !== null && this.agent !== "main" ? this.agentLabel : this.agent;
       case "mode": return this.plan ? "plan" : this.mode;
-      case "agents": { const { running, held } = this.#counts(); return [...running > 0 ? [running + " running"] : [], ...held > 0 ? [held + " held"] : []].join(", "); }
+      case "agents": { const { running, held } = this.#counts();
+        return [...running > 0 ? [running + " running"] : [], ...held > 0 ? [held + " held"] : []].join(", "); }
       case "cache": return this.#cacheRead > 0 ? `cache ${kilo(this.#cacheRead)} read` : null;
       case "cost": return this.priced ? cost(this.cost) : null;
       case "turn": return [...this.turn > 0 ? ["turn " + this.turn] : [], ...this.busy ? [this.#doing()] : []].join(" · ");
-      case "workspace": return this.workspace === "" ? null : this.branch === null || this.branch === "" ? this.workspace : `${this.workspace} (${cutBranch(this.branch)})`;
+      case "workspace": return this.workspace === "" ? null : this.branch === null || this.branch === "" ? this.workspace :
+        `${this.workspace} (${cutBranch(this.branch)})`;
       default: return null;
     }
   }
   /** Spec 078: what the turn waits for, or how long it has worked. */
   #doing(): string {
-    return this.#waitingSince !== 0 ? "waiting for the model " + elapsed(this.#seconds(this.#waitingSince)) : "working " + elapsed(this.#seconds(this.#busySince));
+    return this.#waitingSince !== 0 ? "waiting for the model " + elapsed(this.#seconds(this.#waitingSince)) : "working " +
+      elapsed(this.#seconds(this.#busySince));
   }
   #seconds(since: number): number { return since <= 0 ? 0 : Math.max(0, Math.trunc((this.clock() - since) / 1000)); }
 }

@@ -64,8 +64,8 @@ export class KeyInput {
     return k;
   }
   /**
-   * What is pasted, up to its end mark, which is taken too. A paste comes in pieces: it is taken whole even when the read is to end meanwhile, as what is left of
-   * it would be read as keys, by a question perhaps; `interrupted` then says so. One whose end doesn't come within `gap` is over.
+   * What is pasted, up to its end mark, which is taken too. A paste comes in pieces: it is taken whole even when the read is to end meanwhile, as what is left
+   * of it would be read as keys, by a question perhaps; `interrupted` then says so. One whose end doesn't come within `gap` is over.
    */
   async pasted(gap: number | null = null): Promise<{ text: string; interrupted: boolean }> {
     const ks = this.#keys, mark = Array.from(PASTE_END, c => c.codePointAt(0)!);
@@ -146,7 +146,8 @@ export async function readBinding(input: KeyInput, keys: KeyMap, local: KeyMap |
     }
     seq += String.fromCodePoint(k);
     for (;;) {
-      const widget = local?.bound(seq) ?? keys.bound(seq), open = (local?.goesOn(seq) ?? false) || keys.goesOn(seq) || SEQUENCE_PART.test(seq) && seq.length < LONGEST;
+      const widget = local?.bound(seq) ?? keys.bound(seq), open = (local?.goesOn(seq) ?? false) || keys.goesOn(seq) || SEQUENCE_PART.test(seq) &&
+        seq.length < LONGEST;
       if (open) {
         // Longer sequences start so: this one is meant when nothing follows.
         if (widget === null) break;

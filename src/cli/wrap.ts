@@ -24,7 +24,8 @@ const lines = (text: string, columns: number, wrap: (line: string, wide: number)
 export const wrapText = (text: string, columns: number): string => lines(text, columns, (l, wide) => fill(words(strip(l)), indentOf(l), indentOf(l), wide));
 /** /help: a description goes on under itself; one that starts past half the window is wrapped as a whole, two spaces further in. */
 export const wrapHelp = (text: string, columns: number): string => lines(text, columns, (l, wide) => {
-  const indent = indentOf(l), row = /^( {2}\S.*?\s{2,})(\S.*)$/.exec(l), [head, body] = row && row[1]!.length <= wide / 2 ? [row[1]!, row[2]!] : [indent, stripLeading(l)];
+  const indent = indentOf(l), row = /^( {2}\S.*?\s{2,})(\S.*)$/.exec(l), [head, body] = row && row[1]!.length <= wide / 2 ? [row[1]!, row[2]!] : [indent,
+    stripLeading(l)];
   return fill(words(body), head, " ".repeat(head.length > indent.length ? head.length : indent.length + 2), wide).map(x => x.trimEnd());
 });
 
@@ -40,7 +41,8 @@ export function wrapColored(line: string, columns: number): string {
     else now = m[0] === RESET || m[0] === "\x1b[m" ? "" : now + m[0];
   }
   const plain = withoutColors(line), indent = /^ */.exec(plain)![0], out: string[] = [];
-  const row = (from: number, to: number): void => { out.push(indent + colors[from]! + line.slice(at[from], at[to - 1]! + 1) + (colors[to - 1] === "" ? "" : RESET)); };
+  const row = (from: number, to: number): void => { out.push(indent + colors[from]! + line.slice(at[from], at[to - 1]! + 1) +
+    (colors[to - 1] === "" ? "" : RESET)); };
   let start = -1, last = -1, used = indent.length;
   for (const { 0: word, index } of plain.matchAll(/[^ ]+/g)) {
     const w = width(word, GROUPED);

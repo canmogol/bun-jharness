@@ -1,5 +1,5 @@
-// The slash commands. `run` finds one and runs it; each prints what it has to say. Everything that comes from outside (names, paths, messages) is made safe where
-// it is printed: `say` keeps line ends, `one` makes a text stay one line.
+// The slash commands. `run` finds one and runs it; each prints what it has to say. Everything that comes from outside (names, paths, messages) is made safe
+// where it is printed: `say` keeps line ends, `one` makes a text stay one line.
 import { FolderInstructions, TOTAL_CHARS } from "../agent/folderinstructions.ts";
 import { extension, extensions, extensionNames } from "../agent/extensionlist.ts";
 import { done, pending, type ExtensionChange } from "../agent/extensionchange.ts";
@@ -39,38 +39,46 @@ import { Usage, usageNotes, usageTable } from "./usage.ts";
 
 /** The most that /copy sends; terminals have a limit of their own. */
 const COPY_MAX_BYTES = 1_000_000;
-const NO_CHECKS = 'No checks are set. Add "checks" to ~/.jharness/settings.json, such as "checks": {"beforeDone": [{"tool": "maven", "op": "test"}]} (user guide: Checks).';
+const NO_CHECKS = 'No checks are set. Add "checks" to ~/.jharness/settings.json, such as "checks": {"beforeDone": [{"tool": "maven", "op": "test"}]} (user ' +
+  'guide: Checks).';
 /** Spec 081: how each kind of extension is used, its table's headers, and what to do when there is none. */
 const KINDS: Readonly<Record<string, { title: string; one: string; use: string; headers: readonly string[]; none: string }>> = {
-  agents: { title: "Custom agents", one: "custom agent", use: "start one with jharness --agent NAME, or /a-NAME TASK", headers: ["Agent", "Description", "Model", "Where"],
+  agents: { title: "Custom agents", one: "custom agent", use: "start one with jharness --agent NAME, or /a-NAME TASK",
+    headers: ["Agent", "Description", "Model", "Where"],
     none: "none: add .jharness/agents/NAME/ or ~/.jharness/agents/NAME/ with an agent.json, or ask the agent to write one" },
   commands: { title: "Commands", one: "command", use: "type /c-NAME", headers: ["Command", "Description", "Where"],
     none: "none: add NAME.md (a prompt; $ARGUMENTS is what you type after it) or NAME.js (run(args)) to ~/.jharness/commands/, or ask the agent to write one" },
   functions: { title: "Functions", one: "function", use: "the agent's code calls fn.NAME", headers: ["Function", "Description", "File"],
     none: "none: ask the agent to save code it will reuse, or add NAME.js to ~/.jharness/functions/" },
-  skills: { title: "Skills", one: "skill", use: "the agent reads one with api.skill when a task matches; /s-NAME asks it to", headers: ["Skill", "Description", "Where"],
+  skills: { title: "Skills", one: "skill", use: "the agent reads one with api.skill when a task matches; /s-NAME asks it to",
+  headers: ["Skill", "Description", "Where"],
     none: "none: add .jharness/skills/NAME/ or ~/.jharness/skills/NAME/ with a SKILL.md, or ask the agent to write one" },
   hooks: { title: "Hooks", one: "hook", use: "run before and after each api call, and when a turn ends", headers: ["Hook", "Runs on", "Where"],
     none: "none: put NAME.js files with preTool, postTool or stop functions in ~/.jharness/hooks/" },
-  plugins: { title: "Plugins", one: "plugin", use: "react to events and show rows under the input; /plugins lists them", headers: ["Plugin", "Description", "Where"],
+  plugins: { title: "Plugins", one: "plugin", use: "react to events and show rows under the input; /plugins lists them",
+  headers: ["Plugin", "Description", "Where"],
     none: "none: add .jharness/plugins/NAME/ or ~/.jharness/plugins/NAME/ with plugin.json and plugin.js" },
   mcp: { title: "MCP servers", one: "MCP server", use: "the agent calls their tools with api.mcp", headers: ["Server", "Tools", "Kind"],
     none: 'none: add them to "mcp": {"servers": {...}} in ~/.jharness/settings.json' },
   // Spec 134: keys and the secrets' names, never tokens.
-  git: { title: "Git tokens", one: "git token", use: "git.credentials, read at start; the most specific key for a remote wins", headers: ["Key", "Secret", "Sent to"],
-    none: 'none: add "git": {"credentials": {"github.com": "GITHUB_TOKEN"}} (or github.com/OWNER, github.com/OWNER/REPO) to ~/.jharness/settings.json, put GITHUB_TOKEN in ' +
+  git: { title: "Git tokens", one: "git token", use: "git.credentials, read at start; the most specific key for a remote wins",
+    headers: ["Key", "Secret", "Sent to"],
+    none: 'none: add "git": {"credentials": {"github.com": "GITHUB_TOKEN"}} (or github.com/OWNER, github.com/OWNER/REPO) to ~/.jharness/settings.json, put ' +
+      'GITHUB_TOKEN in ' +
       "~/.jharness/secrets (0600) or the environment, and restart" },
 };
 const SAVED_IN: Readonly<Record<Scope, string>> = { project: ".jharness/settings.json", user: "~/.jharness/settings.json", session: "this session only" };
 const words = (s: string): string[] => s === "" ? [] : s.split(/[ \t\n\x0b\f\r]+/);
 /** The first word, and the rest. */
 const split = (s: string): [string, string] => { const [, a = "", b = ""] = /^([^ \t\n\x0b\f\r]*)[ \t\n\x0b\f\r]*([^]*)$/.exec(s)!; return [a, b]; };
-const duration = (ms: number): string => { const s = Math.trunc(ms / 1000), m = Math.trunc(s / 60); return s < 60 ? `${s}s` : s < 3600 ? `${m}m ${s % 60}s` : `${Math.trunc(s / 3600)}h ${m % 60}m`; };
+const duration = (ms: number): string => { const s = Math.trunc(ms / 1000), m = Math.trunc(s / 60);
+  return s < 60 ? `${s}s` : s < 3600 ? `${m}m ${s % 60}s` : `${Math.trunc(s / 3600)}h ${m % 60}m`; };
 const message = (e: unknown): string => e instanceof Error ? e.message : String(e);
 export const modelName = (s: Session): string => s.profile ?? s.loop.provider.provider;
 /** A row of /model; a profile that caches prompts shows for how long (spec 205). */
 export const profileLine = (name: string, p: ModelProfile, current: boolean): string =>
-  `${current ? "* " : "  "}${name}  ${p.provider}  ${p.model}${cacheTtl(p) !== null ? "  prompt cache " + cacheTtl(p) : ""}${p.logBodies ? "  bodies logged" : ""}`;
+  `${current ? "* " : "  "}${name}  ${p.provider}  ${p.model}${cacheTtl(p) !== null ? "  prompt cache " + cacheTtl(p) : ""}${p.logBodies ? "  bodies " +
+    "logged" : ""}`;
 /** /context's line on the instruction files (spec 144). */
 export const instructionsInfo = ({ files, missing, refused }: Loaded): string => `Instructions: ${files.map(f => f.name).join(", ") || "none"}` +
   (missing.length > 0 ? ` (missing: ${missing.join(", ")})` : "") + (refused.length > 0 ? ` (not read: ${refused.map(r => r.path).join(", ")})` : "");
@@ -78,7 +86,8 @@ export const instructionsInfo = ({ files, missing, refused }: Loaded): string =>
 export function folderInstructionsInfo(f: FolderInstructions | null, agent: string): string {
   if (!f?.enabled) return 'Folder instructions: off ("folderInstructions": false)';
   const all = f.loaded(agent);
-  return `Folder instructions (${agent}): ` + (all.length === 0 ? "none yet; a subfolder's AGENTS.md and JHARNESS.md (the bare names in \"instructions\") load once when the agent first works in it"
+  return `Folder instructions (${agent}): ` +
+    (all.length === 0 ? "none yet; a subfolder's AGENTS.md and JHARNESS.md (the bare names in \"instructions\") load once when the agent first works in it"
     : `${all.map(l => l.path).join(", ")} · ${grouped(f.used(agent))} of ${grouped(TOTAL_CHARS)} chars`);
 }
 const lowContrast = (t: Theme): string => t.textContrast < AA ? ` · text ${t.textContrast.toFixed(1)}:1 on its background, under WCAG AA's 4.5:1` : "";
@@ -97,7 +106,8 @@ export class Commands {
   async run(s: Session, typed: string): Promise<boolean> {
     const { tui } = this, [given, arg] = split(typed), cmd = ALIASES.get(given) ?? given, all = s.subagents?.list() ?? [];
     // A foreground subagent works inside the main agent's turn, so watching it doesn't wait for that (spec 141).
-    const now = running(s), watches = cmd === "/follow" && foregroundRunning(s, arg === "" ? now.length === 1 ? now[0]! : "" : subagentFor(all, arg, () => {}) ?? "");
+    const now = running(s), watches = cmd === "/follow" && foregroundRunning(s, arg === "" ? now.length === 1 ? now[0]! : "" : subagentFor(all, arg,
+      () => {}) ?? "");
     if (!watches && tui.waitsForTurn(cmd, arg)) return true;
     switch (cmd) {
       case "/exit": return false;
@@ -106,13 +116,15 @@ export class Commands {
       case "/clear": {
         const n = await s.clear();
         if (n === 0) tui.dim("The conversation is already empty.");
-        else tui.step(`Cleared ${count(n, "message")} from the conversation; the model starts fresh. Your files are unchanged, the session log keeps everything (jharness log), and ` +
+        else tui.step(`Cleared ${count(n, "message")} from the conversation; the model starts fresh. Your files are unchanged, the session log keeps ` +
+          `everything (jharness log), and ` +
           "/undo and /rewind stop here.");
         if (tui.talking !== null) tui.dim(`That was the main agent's conversation; ${tui.talking} keeps its own.`);
         break;
       }
       case "/compact": if (!this.#waitsForSubagents(s, cmd)) await tui.stoppable(() => tui.compact(s)); break;
-      case "/diff": { const d = await s.loop.lastTurnDiff(); if (d === "") tui.dim("No file changes in the last turn."); else tui.raw(tui.styler.diff(d)); break; }
+      case "/diff": { const d = await s.loop.lastTurnDiff(); if (d === "") tui.dim("No file changes in the last turn.");
+        else tui.raw(tui.styler.diff(d)); break; }
       case "/undo": if (!this.#waitsForSubagents(s, cmd)) tui.print(Style.restore(tui.styler, await s.loop.undo(typed.includes("--force")))); break;
       case "/rewind": {
         if (this.#waitsForSubagents(s, cmd)) break;
@@ -209,17 +221,21 @@ export class Commands {
     tui.raw(Style.help(st, tui.help()));
     const own = (title: string, all: Iterable<readonly [string, string]>): void => {
       const rows = [...all];
-      if (rows.length > 0) tui.print([st.heading(title), ...rows.map(([name, about]) => Style.helpLine(st, escape(`  ${name.padEnd(15)} ${about}`)))].join("\n"));
+      if (rows.length > 0) tui.print([st.heading(title),
+        ...rows.map(([name, about]) => Style.helpLine(st, escape(`  ${name.padEnd(15)} ${about}`)))].join("\n"));
     };
-    own("Your commands:", [...(await s.commands()).commands.values()].map(c => ["/c-" + c.name, `${c.description || `(${c.kind})`}${c.source === "project" ? " (project)" : ""}`] as const));
+    own("Your commands:", [...(await s.commands()).commands.values()].map(c => ["/c-" + c.name,
+      `${c.description || `(${c.kind})`}${c.source === "project" ? " (project)" : ""}`] as const));
     own("Your agents (/a-NAME TASK starts one in the background):", [...await s.customAgents()].map(([n, about]) => ["/a-" + n, about] as const));
-    own("Your skills (/s-NAME [ARGS] asks the agent to use one):", [...(await s.skills.read()).found.values()].map(k => ["/s-" + k.name, k.description] as const));
+    own("Your skills (/s-NAME [ARGS] asks the agent to use one):",
+      [...(await s.skills.read()).found.values()].map(k => ["/s-" + k.name, k.description] as const));
   }
   #context(s: Session): void {
     const { tui } = this, { styler: st } = tui, c = s.loop.context();
     tui.print(Style.context(st, c));
     if (c.compactedThrough > 0) tui.dim(`Turns up to ${c.compactedThrough} are kept as a summary.`);
-    for (const l of [instructionsInfo(s.instructions), folderInstructionsInfo(s.folders, "main"), ...tui.talking !== null ? [folderInstructionsInfo(s.folders, tui.talking)] : []])
+    for (const l of [instructionsInfo(s.instructions), folderInstructionsInfo(s.folders, "main"),
+      ...tui.talking !== null ? [folderInstructionsInfo(s.folders, tui.talking)] : []])
       tui.print(Style.labeled(st, escape(l)));
   }
   /** Going back would race what the background subagents write (spec 027). */
@@ -243,7 +259,8 @@ export class Commands {
   }
   async #mode(s: Session, name: string): Promise<void> {
     const { tui } = this;
-    if (name === "") { tui.print(Style.field(tui.styler, "Mode:", s.mode, " (ask, accept-edits, plan or auto; Shift+Tab cycles ask, accept-edits and plan)")); return; }
+    if (name === "") { tui.print(Style.field(tui.styler, "Mode:", s.mode, " (ask, accept-edits, plan or auto; Shift+Tab cycles ask, accept-edits and plan)"));
+      return; }
     if (!MODES.includes(name)) { tui.warn("Usage: /mode [ask|accept-edits|plan|auto]"); return; }
     // What is typed already doesn't turn it on.
     if (name === "auto" && s.mode !== "auto") {
@@ -256,7 +273,8 @@ export class Commands {
   }
   #events(s: Session, level: string): void {
     const { tui } = this, notes: Readonly<Record<string, string>> = { none: " (replies and questions: no code blocks the agent runs, no steps)",
-      details: " (steps, and each api call, permission decision and process)", all: " (every event)" }, field = (note: string): void => tui.print(Style.field(tui.styler, "Events:", tui.events, note));
+      details: " (steps, and each api call, permission decision and process)", all: " (every event)" },
+      field = (note: string): void => tui.print(Style.field(tui.styler, "Events:", tui.events, note));
     if (level === "") field(` (${EVENT_LEVELS.join(", ")}). Session log: ${escape(s.logPath)}`);
     else if ((EVENT_LEVELS as readonly string[]).includes(level)) { tui.setEvents(level); field(notes[level] ?? ""); }
     else tui.warn(`Usage: /events [${EVENT_LEVELS.join("|")}]`);
@@ -292,7 +310,8 @@ export class Commands {
   async #reviewer(s: Session): Promise<void> {
     const { tui } = this;
     if (s.reviewerLine === null) {
-      tui.say('The action reviewer is off. Turn it on in ~/.jharness/settings.json, such as "reviewer": {"enabled": true, "model": "local"} (user guide: MCP servers and the reviewer).');
+      tui.say('The action reviewer is off. Turn it on in ~/.jharness/settings.json, such as "reviewer": {"enabled": true, "model": "local"} (user guide: ' +
+        'MCP servers and the reviewer).');
       return;
     }
     let status = new ReviewerStatus();
@@ -309,12 +328,14 @@ export class Commands {
   // ---- What the session may reach
 
   #network(s: Session, arg: string): void {
-    const { tui } = this, { proxy } = s, { general, project, trusted, automatic = [] } = proxy.rules, a = words(arg), [sub = "list"] = a, own = a.includes("--project"),
+    const { tui } = this, { proxy } = s, { general, project, trusted, automatic = [] } = proxy.rules, a = words(arg), [sub = "list"] = a,
+      own = a.includes("--project"),
       targets = a.slice(1).filter(x => x !== "--project");
     switch (sub) {
       case "list": {
         this.#rules("General rules", general, "");
-        this.#rules("Project rules", project, trusted ? "" : link(project.path) !== null ? " (is a link: only deny lines and a stricter default count)" : " (project not trusted: only deny lines count)");
+        this.#rules("Project rules", project, trusted ? "" : link(project.path) !== null ? " (is a link: only deny lines and a stricter default count)" :
+          " (project not trusted: only deny lines count)");
         const allowed = [...proxy.sessionAllows];
         this.#one("Model endpoints, allowed automatically: " + (automatic.map(r => ruleLine(r).slice("allow ".length)).join(", ") || "none"));
         this.#one("Built-in denies (unless an allow names the address): " + BUILT_IN_DENY.join(", "));
@@ -371,7 +392,8 @@ export class Commands {
     const { tui } = this, [sub, id] = split(arg);
     if (sub === "stop") {
       if (id === "") tui.say("Usage: /processes stop ID|all");
-      else if (id === "all") { const gone = await s.builds.stopAll(); tui.say(gone.length === 0 ? "No background process is running." : `Stopped ${gone.join(", ")}.`); }
+      else if (id === "all") { const gone = await s.builds.stopAll();
+        tui.say(gone.length === 0 ? "No background process is running." : `Stopped ${gone.join(", ")}.`); }
       else try { await s.builds.stopProcess(id); this.#one(`Stopped ${id}.`); } catch (e) { this.#one("/processes: " + message(e)); }
       return;
     }
@@ -391,14 +413,16 @@ export class Commands {
     if (rule === "" || /^[0-9]{1,4}$/.test(rule)) {
       const all = await instructionRules(s), r = all[Number(rule) - 1];
       if (rule === "") {
-        if (all.length === 0) { say(`No rules found in ${escape(s.instructions.files.map(f => f.name).join(", ")) || "the instruction files"} or ~/.jharness/JHARNESS.md. Give one: /hook-from-rule never push to main`); return; }
+        if (all.length === 0) { say(`No rules found in ${escape(s.instructions.files.map(f => f.name).join(", ")) || "the instruction files"} or ` +
+          `~/.jharness/JHARNESS.md. Give one: /hook-from-rule never push to main`); return; }
         say("Rules in your instruction files; /hook-from-rule N drafts a hook for rule N (--project saves it in this project):");
         for (const [i, r] of all.entries()) say(`${String(i + 1).padStart(3)}. ${escape(r.text)} (${escape(r.file)})`);
         if (all.length === MAX_RULES) tui.say(`Only the first ${all.length} are listed; /hook-from-rule TEXT takes any rule.`);
         return;
       }
       if (!r) {
-        tui.say(all.length === 0 ? "No rules found in the instruction files; give one as text: /hook-from-rule never push to main" : `No rule ${Number(rule)}; /hook-from-rule lists ${all.length}.`);
+        tui.say(all.length === 0 ? "No rules found in the instruction files; give one as text: /hook-from-rule never push to main" :
+          `No rule ${Number(rule)}; /hook-from-rule lists ${all.length}.`);
         return;
       }
       ({ text: rule, file } = r);
@@ -413,7 +437,8 @@ export class Commands {
       const { themes, problems } = Themes.list(s.home);
       this.#one(`Theme: ${current.name}. /theme NAME switches and saves it. Your themes go in ${Themes.dir(s.home)}/NAME.json.`);
       for (const t of themes) {
-        const now = t.name === current.name, l = `${now ? "* " : "  "}${t.name.padEnd(22)} ${(t.builtIn ? "built-in" : "yours").padEnd(8)} ${t.kind}${lowContrast(t)}`;
+        const now = t.name === current.name,
+          l = `${now ? "* " : "  "}${t.name.padEnd(22)} ${(t.builtIn ? "built-in" : "yours").padEnd(8)} ${t.kind}${lowContrast(t)}`;
         tui.print(now ? styler.heading(l) : escape(l));
       }
       for (const [f, why] of problems) this.#error(`Can't use ${f}: ${why}`);
@@ -433,14 +458,17 @@ export class Commands {
   }
   /** What is on disk but doesn't run (spec 175). */
   #notes(all: readonly ExtensionChange[]): void { for (const c of all) this.#error("  " + pending(c)); }
-  #did(all: readonly ExtensionChange[]): void { for (const c of all) { const l = "▸ " + done(c); if (trouble(c)) this.#error(l); else this.tui.step(escape(l)); } }
+  #did(all: readonly ExtensionChange[]): void { for (const c of all) { const l = "▸ " + done(c); if (trouble(c)) this.#error(l);
+    else this.tui.step(escape(l)); } }
   async #extensions(s: Session, arg: string): Promise<void> {
     const { tui } = this, { styler: st } = tui, [kind, name] = split(arg);
     if (kind === "reload" && name === "") { await this.#reload(s); return; }
-    if (kind !== "" && !EXTENSIONS_IN_ORDER.includes(kind)) { tui.say("Usage: /extensions [agents|commands|functions|skills|hooks|plugins|mcp|git] [NAME] | reload"); return; }
+    if (kind !== "" && !EXTENSIONS_IN_ORDER.includes(kind)) {
+      tui.say("Usage: /extensions [agents|commands|functions|skills|hooks|plugins|mcp|git] [NAME] | reload"); return; }
     if (name !== "") { await this.#extension(s, kind, name); return; }
     for (const k of kind === "" ? EXTENSIONS_IN_ORDER : [kind]) {
-      const { title, use, none, headers } = KINDS[k]!, { rows, errors } = await extensions(s, k), notes = (RELOADED_KINDS as readonly string[]).includes(k) ? await extensionChanges(s, k) : [];
+      const { title, use, none, headers } = KINDS[k]!, { rows, errors } = await extensions(s, k),
+        notes = (RELOADED_KINDS as readonly string[]).includes(k) ? await extensionChanges(s, k) : [];
       tui.print("\n" + st.heading(title) + st.dim(" · " + use));
       if (rows.length === 0 && errors.length === 0 && notes.length === 0) tui.dim("  " + none);
       if (rows.length > 0) this.#table(headers, rows);
@@ -448,7 +476,8 @@ export class Commands {
       this.#notes(notes);
     }
     if (kind !== "") return;
-    const script = tui.screen.scriptChange(s), rest = [...await extensionChanges(s, "tools"), ...await extensionChanges(s, "instructions"), ...script ? [script] : []];
+    const script = tui.screen.scriptChange(s), rest = [...await extensionChanges(s, "tools"), ...await extensionChanges(s, "instructions"),
+      ...script ? [script] : []];
     if (rest.length === 0) return;
     tui.print("\n" + st.heading("Changed since start") + st.dim(" · tools, instruction files and the status line script"));
     this.#notes(rest);
@@ -472,21 +501,25 @@ export class Commands {
   }
   /** Spec 175: plugins and the status line's script now; the rest once nobody uses it, told when it is done. */
   async #reload(s: Session): Promise<void> {
-    const { tui } = this, { now, waitsFor } = await reloadExtensions(s, "terminal"), script = await tui.screen.reloadScript(s), others = waitsFor.filter(a => a !== "main");
+    const { tui } = this, { now, waitsFor } = await reloadExtensions(s, "terminal"), script = await tui.screen.reloadScript(s),
+      others = waitsFor.filter(a => a !== "main");
     this.#did([...now, ...script ? [script] : []]);
     if (now.length === 0 && script === null) tui.say("Plugins, hooks and the status line script: nothing changed since they loaded.");
-    const until = [...waitsFor.includes("main") ? ["this turn ends"] : [], ...others.length > 0 ? [`${others.join(", ")} ${others.length === 1 ? "ends its step" : "end their steps"}`] : []].join(" and ");
+    const until = [...waitsFor.includes("main") ? ["this turn ends"] : [],
+      ...others.length > 0 ? [`${others.join(", ")} ${others.length === 1 ? "ends its step" : "end their steps"}`] : []].join(" and ");
     this.#one(until === "" ? "MCP servers, tools and instruction files: reloading; a line says what changed."
       : `MCP servers, tools and instruction files reload when ${until}; a line says what changed.`);
   }
   async #plugins(s: Session, arg: string): Promise<void> {
-    const { tui } = this, [first, second, ...more] = words(arg), all = s.plugins?.list() ?? [], names = (): string => s.plugins!.list().map(p => p.name).join(", ");
+    const { tui } = this, [first, second, ...more] = words(arg), all = s.plugins?.list() ?? [],
+      names = (): string => s.plugins!.list().map(p => p.name).join(", ");
     try {
       if (first === undefined) { await this.#pluginList(s, all); return; }
       if (first === "reload" && second === undefined) {
         const did = await reloadPlugins(s, "terminal"), n = s.plugins!.list().length;
         this.#did(did);
-        this.#one(did.length === 0 ? `Plugins: nothing changed since they loaded; ${n} ${n === 1 ? "runs" : "run"}.` : `${n} ${n === 1 ? "plugin runs" : "plugins run"} now${n === 0 ? "" : ": " + names()}.`);
+        this.#one(did.length === 0 ? `Plugins: nothing changed since they loaded; ${n} ${n === 1 ? "runs" : "run"}.` :
+          `${n} ${n === 1 ? "plugin runs" : "plugins run"} now${n === 0 ? "" : ": " + names()}.`);
         return;
       }
       if (first === "off" || first === "on") {
@@ -513,7 +546,8 @@ export class Commands {
     const notes = await extensionChanges(s, "plugins"), errors = [...s.plugins?.errors ?? []];
     if (all.length === 0) this.#one(s.pluginsOff !== null ? `No plugins: ${s.pluginsOff}.` : notes.length > 0 || errors.length > 0 ? "No plugins loaded."
       : "No plugins. Add .jharness/plugins/NAME/ or ~/.jharness/plugins/NAME/ with plugin.json and plugin.js, then /plugins reload.");
-    else this.#table(["Plugin", "Where", "Status", "Tools", "Runs", "Calls ok/asked/refused"], all.map(p => [p.name, p.scope, p.status + (p.waiting === "" ? "" : ", asking"), p.tools.join(", ") || "none",
+    else this.#table(["Plugin", "Where", "Status", "Tools", "Runs", "Calls ok/asked/refused"],
+      all.map(p => [p.name, p.scope, p.status + (p.waiting === "" ? "" : ", asking"), p.tools.join(", ") || "none",
       String(p.runs), `${p.allowed}/${p.asked}/${p.refused}`]));
     for (const p of all) {
       if (p.waiting !== "") this.#error(`  ${p.name} is waiting for you: ${p.waiting} (/answer plugin-${p.name})`);
@@ -531,7 +565,8 @@ export class Commands {
     for (const r of p.rows) this.#one("    " + asText(at(r, "text")));
     if (p.error !== "") this.#error("  last error: " + p.error);
     if (p.waiting !== "") this.#error(`  waiting for you: ${p.waiting} (/answer plugin-${p.name})`);
-    for (const a of p.actions) this.#one(`  /plugins ${p.name} ${asText(at(a, "id"))}   ${asText(at(a, "label"))}${at(a, "kind") === "send" ? " (fills your input)" : ""}`);
+    for (const a of p.actions) this.#one(
+      `  /plugins ${p.name} ${asText(at(a, "id"))}   ${asText(at(a, "label"))}${at(a, "kind") === "send" ? " (fills your input)" : ""}`);
     this.#one(`  api: ${p.tools.join(", ") || "none"}; events: ${p.events.join(", ")}`);
     if (p.calls.length > 0) tui.say("  recent calls:");
     for (const c of p.calls) this.#one("    " + this.#call(c));
@@ -540,12 +575,14 @@ export class Commands {
   // ---- Agents
 
   #todos(s: Session, all: readonly SubagentInfo[], arg: string): void {
-    const { tui } = this, [first, after] = split(arg), names = first !== "" && !TODO_ACTIONS.includes(first), usage = "Usage: /todos [AGENT] [add TEXT | done N | remove N]";
+    const { tui } = this, [first, after] = split(arg), names = first !== "" && !TODO_ACTIONS.includes(first),
+      usage = "Usage: /todos [AGENT] [add TEXT | done N | remove N]";
     const who = names ? subagentFor(all, first, l => tui.warn(l)) : tui.talking ?? "main", rest = names ? after : arg;
     if (who === null) return;
     if (rest !== "") {
       const [action, text] = split(rest);
-      try { tui.step(escape(`Changed ${who}'s todo list: ${s.changeTodos(who, action, text === "" ? null : text)}. ${who === "main" ? "The agent" : who} is told.`)); }
+      try { tui.step(escape(`Changed ${who}'s todo list: ${s.changeTodos(who, action, text === "" ? null : text)}. ${who === "main" ? "The agent" : who} is ` +
+        `told.`)); }
       catch (e) { tui.warn(escape(`/todos: ${message(e)}. ${usage}`)); return; }
     } else if (who !== "main" && !all.some(a => a.name === who)) { tui.warn(escape(`/todos: no agent ${who} in this session. ${usage}`)); return; }
     const items = s.plans.list(who);
@@ -556,15 +593,18 @@ export class Commands {
     const { tui } = this;
     if (name === "") {
       if (all.length === 0) { tui.say("No subagents in this session."); return; }
-      const row = (...c: string[]): string => [8, 11, 6, -5, 12, 12, 12, -6].map((w, i) => w < 0 ? c[i]!.padStart(-w) : c[i]!.padEnd(w)).join("  ") + "  " + c[8]!;
+      const row = (...c: string[]): string => [8, 11, 6, -5, 12, 12, 12, -6].map((w, i) => w < 0 ? c[i]!.padStart(-w) : c[i]!.padEnd(w)).join("  ") +
+        "  " + c[8]!;
       const short = (t: string, max: number): string => { const o = escape(oneLine(strip(t))); return o.length <= max ? o : o.slice(0, max - 1) + "…"; };
       tui.print(row("NAME", "STATUS", "OPEN", "STEPS", "MODE", "AGENT", "MODEL", "TIME", "TASK"));
-      for (const a of all) tui.print(row(a.name, a.status + (a.background ? "" : "*"), openLabel(a), String(a.steps), a.mode, short(a.customAgent, 12), short(a.model, 12),
+      for (const a of all) tui.print(row(a.name, a.status + (a.background ? "" : "*"), openLabel(a), String(a.steps), a.mode, short(a.customAgent, 12),
+        short(a.model, 12),
         Math.trunc(a.durationMs / 1000) + "s", short(a.task, 60)));
       tui.say("* ran in the foreground. /agents NAME shows one's events, /follow NAME watches one live, /stop NAME stops one, /close NAME closes an idle one.");
       return;
     }
-    if (!all.some(a => a.name === name)) { this.#one(`No subagent ${name} in this session.${all.length === 0 ? "" : ` Subagents: ${all.map(a => a.name).join(", ")}.`}`); return; }
+    if (!all.some(a => a.name === name)) {
+      this.#one(`No subagent ${name} in this session.${all.length === 0 ? "" : ` Subagents: ${all.map(a => a.name).join(", ")}.`}`); return; }
     const last: Fields[] = [];
     let n = 0;
     try { await eachEvent(s.logPath, e => { if (e["agent"] === name) { n++; last.push(e); if (last.length > 20) last.shift(); } }); }
@@ -576,14 +616,16 @@ export class Commands {
   async #stop(s: Session, name: string): Promise<void> {
     const { tui } = this, now = (): string => (s.subagents?.running() ?? []).join(", ") || "none";
     if (name === "") tui.warn("Usage: /stop NAME|all. Running: " + now());
-    else if (name === "all") { const gone = await s.subagents?.stopAll() ?? []; if (gone.length === 0) tui.dim("No subagents are running."); else tui.step(`Stopped ${gone.join(", ")}.`); }
+    else if (name === "all") { const gone = await s.subagents?.stopAll() ?? []; if (gone.length === 0) tui.dim("No subagents are running.");
+      else tui.step(`Stopped ${gone.join(", ")}.`); }
     else if (await s.subagents?.stop(name)) tui.step(`Stopped ${name}.`);
     else tui.warn(escape(`${name} isn't running. Running: ${now()}`));
   }
   #close(s: Session, all: readonly SubagentInfo[], name: string): void {
     const { tui } = this;
     if (name === "") tui.warn("Usage: /close NAME|idle. Idle: " + (all.filter(a => openLabel(a) === "idle").map(a => a.name).join(", ") || "none"));
-    else if (name === "idle") { const gone = s.subagents?.closeIdleByUser("/close idle") ?? []; if (gone.length === 0) tui.dim("No idle subagents to close."); else tui.step(`Closed ${gone.join(", ")}.`); }
+    else if (name === "idle") { const gone = s.subagents?.closeIdleByUser("/close idle") ?? []; if (gone.length === 0) tui.dim("No idle subagents to close.");
+      else tui.step(`Closed ${gone.join(", ")}.`); }
     else try {
       if (s.subagents === null) throw new Error(`no subagent ${name} in this session`);
       const said = escape(s.subagents.closeByUser(name, "/close"));
@@ -600,7 +642,8 @@ export class Commands {
       if (!tui.extras.viewer) { tui.say("The browser view isn't in this version yet."); return; }
       try { tui.viewer = await tui.extras.viewer(tui, s, tui.live); }
       catch (e) {
-        this.#error((e as { code?: string }).code === "EADDRINUSE" ? `Can't start the viewer: port ${port} (web.port) is in use, maybe by another jharness. Give each project its own web.port in ` +
+        this.#error((e as { code?: string }).code === "EADDRINUSE" ?
+          `Can't start the viewer: port ${port} (web.port) is in use, maybe by another jharness. Give each project its own web.port in ` +
           "its .jharness/settings.json." : "Can't start the viewer: " + message(e));
         return;
       }

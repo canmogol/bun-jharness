@@ -24,8 +24,10 @@ export async function askTrust(tui: Tui, workspace: string, { tools, hooks, skil
   }
   if (hooks.length > 0) say("It also runs the project's hooks on every api call (.jharness/hooks/): " + hooks.join(", "));
   if (skills.length > 0) say("It also gives the agent the project's skills, instructions it may follow (.jharness/skills/): " + skills.join(", "));
-  if (plugins.length > 0) say("It also runs the project's plugins on the session's events (.jharness/plugins/); their api calls follow your mode: " + plugins.join("; "));
-  if (unlisted.length > 0) say(`Its ${unlisted.map(k => `.jharness/${k}/`).join(", ")} can't be listed, so nothing in there loads now, and JHarness asks again at the next start.`);
+  if (plugins.length > 0) say("It also runs the project's plugins on the session's events (.jharness/plugins/); their api calls follow your mode: " +
+    plugins.join("; "));
+  if (unlisted.length > 0) say(`Its ${unlisted.map(k => `.jharness/${k}/`).join(", ")} can't be listed, so nothing in there loads now, and JHarness asks ` +
+    `again at the next start.`);
   say("Untrusted projects can only make JHarness stricter.");
   return await tui.prompter.choose("[y] trust  [n] don't trust: ", yesNo, "Please answer y or n.") ?? false;
 }

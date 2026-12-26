@@ -160,7 +160,8 @@ const COOKED = "\x1b[?1l\x1b>\x1b[?2004l\x1b[>4m";
 export async function open(): Promise<Tty> {
   const stdin = process.stdin as ReadStream, fd = process.stdout.isTTY ? 1 : process.stderr.isTTY ? 2 : null, type = Environment.get("TERM") ?? "";
   const input = new KeyInput(), decoder = new TextDecoder(), locale = Environment.get("LC_ALL") || Environment.get("LC_CTYPE") || Environment.get("LANG") || "";
-  const live = stdin.isTTY && fd !== null, dumb = !live || type.startsWith("dumb"), unicode = /utf-?8/i.test(locale) || locale === "" && process.platform === "darwin";
+  const live = stdin.isTTY && fd !== null, dumb = !live || type.startsWith("dumb"),
+    unicode = /utf-?8/i.test(locale) || locale === "" && process.platform === "darwin";
   let out: number;
   if (fd === null) out = 1;
   else {

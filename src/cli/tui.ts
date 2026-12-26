@@ -56,7 +56,8 @@ export const cut = (s: string, max: number): string => cutTo(oneLine(P.strip(s))
 export const historyFile = (home: string, workspace: string): string => P.resolve(home, `.jharness/projects/${projectFolder(workspace)}/history`);
 /** Spec 069: the mode after `m` for Shift+Tab; auto goes back to ask. */
 export const nextMode = (m: string): string => m === "ask" ? "accept-edits" : m === "accept-edits" ? "plan" : "ask";
-export const notDuringTurn = (cmd: string, stop: string): string => `${cmd} can't run during the main agent's turn; send it again when the turn ends, or ${stop}.`;
+export const notDuringTurn = (cmd: string,
+  stop: string): string => `${cmd} can't run during the main agent's turn; send it again when the turn ends, or ${stop}.`;
 /** Spec 206: the line that names the log of the models' requests and responses. */
 export const bodiesLine = (path: string): string => "▸ model request and response bodies are logged to " + path;
 /**
@@ -140,7 +141,8 @@ export class Tui {
     this.prompter = new TerminalPrompter(this.reader, this.styler, this.#out);
     this.prompter.typedAhead = keys => this.typedAhead(keys);
     this.screen = new Screen(this);
-    this.reader.completer = words => complete(words, { session: this.session, mainHeld: this.prompter.holding, blocks: this.styler.blocks.map(b => b.number).reverse() });
+    this.reader.completer = words => complete(words, { session: this.session, mainHeld: this.prompter.holding,
+      blocks: this.styler.blocks.map(b => b.number).reverse() });
     this.#bindKeys();
     terminal.onStop(() => this.#suspend());
     terminal.input.onEscape = () => { this.#escaped = this.busy && this.session ? this.session.loop.turnGeneration : null; };
@@ -255,8 +257,8 @@ export class Tui {
   #kept: Event[] | null = null;
   readonly #onEvent = (e: Event): void => {
     if (this.#kept !== null) { this.#kept.push(e); return; }
-    // The main agent's events come from its turn or from who caused them; the others speak for themselves.
-    if (e.agent === "main") this.printer.onEvent(e); else Speaker.as(e.agent, () => this.printer.onEvent(e));
+    // Subagents and plugins speak for themselves; the rest comes from the main agent's turn, or from the command that caused it.
+    if (/^(?:sub|plugin)-/.test(e.agent)) Speaker.as(e.agent, () => this.printer.onEvent(e)); else this.printer.onEvent(e);
     this.#change.ring();
   };
   /** Ends at the next event, question or end, or after a moment. */
@@ -315,7 +317,8 @@ export class Tui {
   }
   #banner(s: Session): void {
     const ttl = s.loop.provider.cacheTtl;
-    this.print(escape(`JHarness in ${s.workspace} · model ${modelName(s)}${ttl !== null ? ` (prompt cache ${ttl})` : ""}${s.agent !== null ? " · agent " + s.agent.name : ""}` +
+    this.print(escape(`JHarness in ${s.workspace} · model ${modelName(s)}${ttl !== null ? ` (prompt cache ${ttl})` : ""}${s.agent !== null ? " · agent " +
+      "" + s.agent.name : ""}` +
       `${s.offline ? " · offline" : ""} · /help for commands`));
     this.dim(escape("Session log: " + s.logPath));
     if (s.bodyLogPath !== null) this.dim(escape(bodiesLine(s.bodyLogPath)));
@@ -673,7 +676,8 @@ export class Tui {
   }
   /** Whether a command that changes the conversation or takes the prompt can't run, as a turn does; it says so then. */
   waitsForTurn(cmd: string, arg: string): boolean {
-    const waits = ["/clear", "/compact", "/diff", "/undo", "/rewind"].includes(cmd) || cmd === "/follow" && arg !== ALL && arg !== "main" || cmd === "/switch" && arg !== "" && arg !== "main";
+    const waits = ["/clear", "/compact", "/diff", "/undo", "/rewind"].includes(cmd) || cmd === "/follow" && arg !== ALL && arg !== "main" ||
+      cmd === "/switch" && arg !== "" && arg !== "main";
     if (!waits || !this.busy) return false;
     this.warn(notDuringTurn(cmd, "Esc stops the turn now"));
     return true;
@@ -729,14 +733,16 @@ export class Tui {
     const r = await this.#turn(s, Hook.prompt(rule, file));
     await this.#ended(s, r, null, true);
     if (r.stopReason !== "done") { this.say("No hook: the turn didn't finish. Nothing was written."); return; }
-    const d = await draftHook(s, rule, file, r.reply, project), say = (text: string): void => this.say(this.wrap(text)), error = (text: string): void => this.error(this.wrap(escape(text)));
+    const d = await draftHook(s, rule, file, r.reply, project), say = (text: string): void => this.say(this.wrap(text)),
+      error = (text: string): void => this.error(this.wrap(escape(text)));
     if (d.cannot !== null) { say(`This rule can't become a hook: ${escape(d.cannot)}${d.cannot.endsWith(".") ? "" : "."} Nothing was written.`); return; }
     if (d.name === null) { error(`No hook: ${d.problem}. Nothing was written; /hook-from-rule tries again.`); return; }
     const n = d.results.length;
     say(`Hook ${d.name}: ${n === 0 ? "not tested" : `${Hook.passed(d)} of ${n} cases passed`} in the hook sandbox.`);
     for (const c of d.results) { const l = this.wrap(escape("  " + Hook.line(c))); if (c.passed) this.step(l); else this.error(l); }
     if (!Hook.ready(d)) { error(`Not saved: ${d.problem}. Nothing was written; /hook-from-rule tries again.`); return; }
-    say(`It would be saved to ${escape(d.shown!)}${d.scope === "user" ? " (your hooks, for every project)" : " (this project's hooks)"}; it loads at the next start.`);
+    say(`It would be saved to ${escape(d.shown!)}${d.scope === "user" ? " (your hooks, for every project)" : " (this project's hooks)"}; it loads at the ` +
+      `next start.`);
     this.prompter.enter();
     let yes: boolean;
     try { yes = (await this.prompter.ask(hookQuestion(d))).answer === "once"; }

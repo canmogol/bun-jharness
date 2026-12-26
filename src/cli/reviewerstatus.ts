@@ -89,16 +89,21 @@ export class ReviewerStatus {
   lines(): string[] {
     const r = this.#ready;
     if (r === null) return ["The action reviewer is off."];
-    const timeout = number(r["timeoutMs"]), out = [`Action reviewer: ${this.#which(r)}`, `  ${thresholds(r)} · rule checks ${asBool(r["checks"], true) ? "on" : "off"}`,
+    const timeout = number(r["timeoutMs"]), out = [`Action reviewer: ${this.#which(r)}`,
+      `  ${thresholds(r)} · rule checks ${asBool(r["checks"], true) ? "on" : "off"}`,
       `  timeoutMs ${timeout} · onError ${asText(r["onError"], "ask")}`];
     if (this.#helper !== null && this.#helper !== "missing") out.push("  Input: " + this.#input());
     if (this.#lastStop !== null && this.#helper === "ready") out.push(`  Last stop: ${this.#lastStop}; it started again`);
     if (this.#restarts > 0) out.push(`  Restarted ${this.#restarts} ${plural(this.#restarts, "time")} after a review timed out`);
-    const extras = (this.#checks > 0 ? ` · ${this.#checks} ${plural(this.#checks, "rule check")}` : "") + (this.#skipped > 0 ? ` · ${this.#skipped} skipped` : "");
+    const extras = (this.#checks > 0 ? ` · ${this.#checks} ${plural(this.#checks, "rule check")}` : "") +
+      (this.#skipped > 0 ? ` · ${this.#skipped} skipped` : "");
     out.push(this.#reviews === 0 ? "Reviews: none yet" + extras
-      : `Reviews: ${this.#reviews} (${this.#allowed} allowed, ${this.#asked} asked, ${this.#refused} refused) · ${this.#failed} failed${this.#failedOutcome()}${extras}`);
+      : `Reviews: ${this.#reviews} (${this.#allowed} allowed, ${this.#asked} asked, ${this.#refused} refused) · ` +
+        `${this.#failed} failed${this.#failedOutcome()}${extras}`);
     if (this.#durations.length > 0 || this.#timedOut > 0) out.push("  Time: " + [
-      ...this.#durations.length > 0 ? [`median ${seconds(this.medianMs)}, slowest ${seconds(this.#slowest)}${this.#slowestChars < 0 ? "" : ` (${grouped(this.#slowestChars)} characters)`}`] : [],
+      ...this.#durations.length > 0 ?
+      [`median ${seconds(this.medianMs)}, slowest ${seconds(this.#slowest)}${this.#slowestChars < 0 ? "" : ` (${grouped(this.#slowestChars)} characters)`}`] :
+      [],
       ...this.#timedOut > 0 ? [`${this.#timedOut} timed out at ${seconds(timeout)}`] : [],
       ...this.#longestWait > 0 ? [`waited up to ${seconds(this.#longestWait)} for the model to load or an earlier review`] : []].join(" · "));
     if (this.#lastError !== null) out.push("  Last failure: " + this.#lastError);
@@ -109,22 +114,27 @@ export class ReviewerStatus {
   #failedOutcome(): string {
     const f = this.#failed, refused = this.#failedRefused;
     if (f === 0) return "";
-    return refused === 0 ? " and asked you" : refused < f ? ` (${f - refused} asked you, ${refused} refused)` : f === 1 ? " and was refused" : " and were refused";
+    return refused === 0 ? " and asked you" : refused < f ? ` (${f - refused} asked you, ${refused} refused)` : f === 1 ? " and was refused" :
+      " and were refused";
   }
   /** How much of a request's text the local model gets, from its calibration. */
   #input(): string {
     const c = this.#calibrated;
     if (c === null) return "200 characters of request per review until the model is calibrated";
-    const n = grouped(asCount(c["inputBudgetChars"])), target = seconds(number(c["targetMs"], 3000)), short = "shortMs" in c ? seconds(number(c["shortMs"])) : null;
+    const n = grouped(asCount(c["inputBudgetChars"])), target = seconds(number(c["targetMs"], 3000)),
+      short = "shortMs" in c ? seconds(number(c["shortMs"])) : null;
     if ("error" in c) return `${n} characters of request per review, the least: ${asText(c["error"])}`;
-    return asBool(c["reached"]) ? `up to ${n} characters of request per review, for about ${target} here${short === null ? "" : ` (a short review takes ${short})`}`
-      : `${n} characters of request per review, the least; a review takes longer than ${target} here even so${short === null ? "" : ` (a short one takes ${short})`}`;
+    return asBool(c["reached"]) ? `up to ${n} characters of request per review, for about ${target} here${short === null ? "" : ` (a short review takes ` +
+      `${short})`}`
+      : `${n} characters of request per review, the least; a review takes longer than ${target} here even so${short === null ? "" : ` (a short one takes ` +
+        `${short})`}`;
   }
   #which(r: Fields): string {
     const missing = asText(r["missing"]);
     switch (this.#helper) {
       case null: return `${asText(r["model"])} at ${asText(r["url"])}`;
-      case "missing": return "Laya on this machine, " + (missing.startsWith("Laya is not downloaded") ? "not downloaded (run jharness models pull laya)" : "can't run: " + missing);
+      case "missing": return "Laya on this machine, " + (missing.startsWith("Laya is not downloaded") ? "not downloaded (run jharness models pull laya)" :
+        "can't run: " + missing);
       case "ready": {
         const ms = number(this.#started["loadMs"], -1), mb = number(this.#started["rssMb"], -1);
         const how = [...ms >= 0 ? ["loaded in " + seconds(ms)] : [], ...mb >= 0 ? [grouped(mb) + " MB"] : []];

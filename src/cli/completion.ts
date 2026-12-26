@@ -22,7 +22,8 @@ export interface Here {
 }
 
 export async function complete({ word, words, index }: Words, here: Here): Promise<Candidate[]> {
-  const { session: s } = here, plain = (all: readonly string[], complete = true): Candidate[] => all.map((value, place) => ({ value, complete, ...complete && { place } }));
+  const { session: s } = here, plain = (all: readonly string[], complete = true): Candidate[] => all.map((value,
+    place) => ({ value, complete, ...complete && { place } }));
   if (word.startsWith("@")) return s === null ? [] : (await s.completeMention(word)).map(value => ({ value, complete: !value.endsWith("/") }));
   if (index > 0) {
     const cmd = ALIASES.get(words[0]!) ?? words[0]!;
@@ -31,7 +32,8 @@ export async function complete({ word, words, index }: Words, here: Here): Promi
     return plain(await argChoices(cmd, words.slice(1, index), here));
   }
   if (!word.startsWith("/")) return [];
-  const all = (kind: string, names: Iterable<readonly [string, string]>): Candidate[] => [...names].map(([n, description]) => ({ value: kind + n, description, complete: true }));
+  const all = (kind: string, names: Iterable<readonly [string, string]>): Candidate[] => [...names].map(([n, description]) => ({ value: kind + n, description,
+    complete: true }));
   const out = all("", COMMANDS);
   if (s === null) return out;
   out.push(...all("/c-", [...(await s.commands()).commands.values()].map(c => [c.name, c.description] as const)), ...all("/a-", await s.customAgents()),
@@ -41,7 +43,8 @@ export async function complete({ word, words, index }: Words, here: Here): Promi
 
 /** The choices for a command's next argument, in order, after those in `before`. */
 export async function argChoices(cmd: string, before: readonly string[], here: Partial<Here>): Promise<string[]> {
-  const { session: s = null, mainHeld = false, blocks = [] } = here, n = before.length, first = before[0] ?? "", agents = (): string[] => s === null ? [] : subagentChoices(s.subagents?.list() ?? []);
+  const { session: s = null, mainHeld = false, blocks = [] } = here, n = before.length, first = before[0] ?? "",
+    agents = (): string[] => s === null ? [] : subagentChoices(s.subagents?.list() ?? []);
   const once = (...all: readonly string[]): string[] => n === 0 ? [...all] : [];
   switch (cmd) {
     case "/events": return once(...EVENT_LEVELS);
@@ -59,7 +62,8 @@ export async function argChoices(cmd: string, before: readonly string[], here: P
     case "/copy": return once("code", ...blocks.map(String));
     case "/mode": return once(...MODES);
     case "/checks": case "/lsp": return once("off", "on");
-    case "/processes": return n === 0 ? ["stop"] : n === 1 && first === "stop" && s !== null ? [...s.processes.filter(p => p.process.alive).map(p => p.id), "all"] : [];
+    case "/processes": return n === 0 ? ["stop"] : n === 1 && first === "stop" && s !== null ? [...s.processes.filter(p => p.process.alive).map(p => p.id),
+      "all"] : [];
     case "/plugins": {
       const all = s?.plugins?.list() ?? [], names = all.map(p => p.name);
       if (s === null || n > 1) return [];
@@ -68,7 +72,8 @@ export async function argChoices(cmd: string, before: readonly string[], here: P
     }
     case "/todos": return n === 0 ? ["main", ...agents(), ...TODO_ACTIONS] : n === 1 && !TODO_ACTIONS.includes(first) ? TODO_ACTIONS : [];
     case "/unmount": return n > 0 || s === null ? [] : (await s.mounts.list()).map(m => m.path);
-    case "/extensions": return n === 0 ? [...EXTENSIONS_IN_ORDER, "reload"] : n === 1 && s !== null && (EXTENSIONS as readonly string[]).includes(first) ? extensionNames(s, first) : [];
+    case "/extensions": return n === 0 ? [...EXTENSIONS_IN_ORDER, "reload"] : n === 1 && s !== null && (EXTENSIONS as readonly string[]).includes(first) ?
+      extensionNames(s, first) : [];
     case "/hook-from-rule": {
       if (s === null || n > 1) return [];
       const numbers = (await instructionRules(s)).map((_, i) => String(i + 1));

@@ -1,5 +1,5 @@
-// The line being edited: its text, the cursor, what was killed, and what can be undone. It knows nothing of keys or the terminal. Each command does what JLine's
-// widget of that name does, for `count` times where that means something, and says whether it did anything (else the terminal beeps).
+// The line being edited: its text, the cursor, what was killed, and what can be undone. It knows nothing of keys or the terminal. Each command does what
+// JLine's widget of that name does, for `count` times where that means something, and says whether it did anything (else the terminal beeps).
 import { isFlag, wcwidth, type Grouping } from "./width.ts";
 
 /** What makes up a word besides letters and digits (spec 070): JLine's own without "/", so that deleting a word of a path goes one folder at a time. */
@@ -73,7 +73,8 @@ export class EditBuffer {
 
   /** The character that starts at `i`, or that ends there; "" past an end. */
   #at(i: number): string { const c = i < 0 ? undefined : this.text.codePointAt(i); return c === undefined ? "" : String.fromCodePoint(c); }
-  #before(i: number): string { return i <= 0 ? "" : this.#at(i > 1 && /[\udc00-\udfff]/.test(this.text[i - 1]!) && /[\ud800-\udbff]/.test(this.text[i - 2]!) ? i - 2 : i - 1); }
+  #before(i: number): string { return i <= 0 ? "" : this.#at(i > 1 && /[\udc00-\udfff]/.test(this.text[i - 1]!) && /[\ud800-\udbff]/.test(this.text[i - 2]!) ?
+    i - 2 : i - 1); }
   get next(): string { return this.#at(this.cursor); }
   get previous(): string { return this.#before(this.cursor); }
   /** `n` characters on, or back when it is negative. */
@@ -85,7 +86,8 @@ export class EditBuffer {
   /** The end of the cluster at `i`, or with `back` the start of the one before it, on a terminal that draws clusters. */
   #cluster(i: number, back: boolean, g: Grouping): number {
     if (g === null) return this.#over(i, back ? -1 : 1);
-    const joins = (c: string): boolean => c >= " " && c !== "\u200d" && wcwidth(c.codePointAt(0)!) === 0, flag = (c: string): boolean => c !== "" && isFlag(c.codePointAt(0)!);
+    const joins = (c: string): boolean => c >= " " && c !== "\u200d" && wcwidth(c.codePointAt(0)!) === 0,
+      flag = (c: string): boolean => c !== "" && isFlag(c.codePointAt(0)!);
     if (!back) {
       if (i >= this.text.length) return i;
       const first = this.#at(i);
@@ -266,7 +268,8 @@ export class EditBuffer {
     return true;
   }
   transposeWords(): boolean {
-    const from = this.#lineStart, to = this.#lineEnd, line = this.text.slice(from, to), words = [...line.matchAll(/[\p{L}\p{Nd}]+/gu)].map(m => ({ start: from + m.index,
+    const from = this.#lineStart, to = this.#lineEnd, line = this.text.slice(from, to),
+      words = [...line.matchAll(/[\p{L}\p{Nd}]+/gu)].map(m => ({ start: from + m.index,
       end: from + m.index + m[0].length }));
     if (words.length < 2) return false;
     const back = this.count < 0;
@@ -276,7 +279,8 @@ export class EditBuffer {
       while (start1 > from && !isDelimiter(this.#before(start1))) start1 -= this.#before(start1).length;
       let end1 = start1;
       do end1 += this.#at(end1).length; while (end1 < to && !isDelimiter(this.#at(end1)));
-      const all = this.#words(from, to), after = all.find(w => w.start >= end1), before = all.findLast(w => w.end <= start1), other = back ? before ?? after : after ?? before;
+      const all = this.#words(from, to), after = all.find(w => w.start >= end1), before = all.findLast(w => w.end <= start1),
+        other = back ? before ?? after : after ?? before;
       if (!other) return true;
       const [a, b] = start1 < other.start ? [{ start: start1, end: end1 }, other] : [other, { start: start1, end: end1 }], t = this.text;
       this.text = t.slice(0, a.start) + t.slice(b.start, b.end) + t.slice(a.end, b.start) + t.slice(a.start, a.end) + t.slice(b.end);

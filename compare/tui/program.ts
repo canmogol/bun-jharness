@@ -5,36 +5,50 @@ import { basename, dirname, join } from "node:path";
 import type { Gen } from "../../test/support/gen.ts";
 
 export type Step = { type: string } | { keys: string } | { size: [number, number] };
-export interface Case { cols: number; rows: number; env: Record<string, string>; settings: Record<string, unknown>; trusted: boolean; args: string[]; replies: Record<string, unknown>[]; steps: Step[] }
+export interface Case { cols: number; rows: number; env: Record<string, string>; settings: Record<string, unknown>; trusted: boolean; args: string[];
+  replies: Record<string, unknown>[]; steps: Step[] }
 /** What tmux showed after a step: the rows with their colors and without, and the cursor. */
 export interface Rest { readonly lines: string; readonly plain: string; readonly cursor: string }
 
 const js = (code: string): string => "```js\n" + code + "\n```";
 const TEXTS = [
   "The answer is **42**, as `answer()` says.", "# Plan\n\n1. Read the code\n2. Change it\n\n- one **bold** item\n- two with `code`\n\nDone.",
-  "A longer paragraph that goes on for a while, so that a narrow window has to wrap it somewhere in the middle of a word or not, depending on its size and on where the words end.",
-  "```java\nclass A {\n  int x = 1; // a comment\n  String s = \"text\";\n}\n```\nThat is all.", "```diff\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n```", "Wide: 日本語のテキスト and emoji-free text — with a dash…",
-  "~~~\nno language\n~~~\n\n> a quote\n\n| a | b |\n|---|---|\n| 1 | 2 |", "One line.\n\n\nAnother after blank ones.\n", "Escapes: \u001b[31mred\u001b[0m and \u0007 bell, a tab\there.",
+  "A longer paragraph that goes on for a while, so that a narrow window has to wrap it somewhere in the middle of a word or not, depending on its size and " +
+    "on where the words end.",
+  "```java\nclass A {\n  int x = 1; // a comment\n  String s = \"text\";\n}\n```\nThat is all.", "```diff\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n```",
+  "Wide: 日本語のテキスト and emoji-free text — with a dash…",
+  "~~~\nno language\n~~~\n\n> a quote\n\n| a | b |\n|---|---|\n| 1 | 2 |", "One line.\n\n\nAnother after blank ones.\n",
+  "Escapes: \u001b[31mred\u001b[0m and \u0007 bell, a tab\there.",
   "```python\ndef f(x):\n    \"\"\"doc\"\"\"\n    return x + 1\n```", "", "   indented\n\ttabbed",
 ];
 const CODE = [
-  "api.readFile('a.txt')", "1 + 1", "api.listFiles('**')", "throw new Error('a mistake')", "const a = [1, 2, 3];\na.map(x => x * 2)", "api.todos([{text: 'read', status: 'done'}, {text: 'write', status: 'in_progress'}, 'test'])",
+  "api.readFile('a.txt')", "1 + 1", "api.listFiles('**')", "throw new Error('a mistake')", "const a = [1, 2, 3];\na.map(x => x * 2)",
+  "api.todos([{text: 'read', status: 'done'}, {text: 'write', status: 'in_progress'}, 'test'])",
   "JSON.parse(api.spawnAgent('look around')).reply", "api.stat('b.txt')",
 ];
-const WRITES = ["api.writeFile('a.txt', 'changed\\nlines\\n')", "api.editFile('src/App.java', 'return 41', 'return 42')", "api.deleteFile('b.txt')", "api.writeFile('new.md', '# New\\n')"];
+const WRITES = ["api.writeFile('a.txt', 'changed\\nlines\\n')", "api.editFile('src/App.java', 'return 41', 'return 42')", "api.deleteFile('b.txt')",
+  "api.writeFile('new.md', '# New\\n')"];
 /** Commands that show the same in both, whatever the machine. */
 const COMMANDS = [
-  "/help", "/context", "/diff", "/undo", "/clear", "/model", "/model claude", "/model nope", "/mode", "/mode plan", "/mode ask", "/mode accept-edits", "/mode x", "/events", "/events all", "/events none", "/events details",
-  "/events steps", "/events loud", "/thinking", "/todos", "/todos add write more", "/todos done 1", "/todos remove 9", "/todos sub-7", "/agents", "/agents sub-1", "/stop", "/stop all", "/close", "/close idle", "/follow", "/follow all",
-  "/follow main", "/follow sub-9", "/switch", "/switch main", "/switch sub-9", "/answer", "/answer x", "/network", "/network allow example.com", "/network deny *.ads.example", "/network remove example.com", "/network frob",
-  "/network reload", "/plugins", "/plugins nope", "/plugins off", "/extensions", "/extensions commands", "/extensions agents", "/extensions skills review", "/extensions commands greet", "/extensions nope", "/processes",
-  "/processes stop p1", "/copy", "/copy 1", "/copy code", "/copy 99", "/theme", "/theme dracula", "/theme nope", "/theme default", "/theme github-light", "/usage", "/reviewer", "/checks", "/checks on", "/lsp", "/lsp off", "/lsp x",
-  "/mount", "/mount relative", "/unmount", "/rewind", "/rewind 0", "/rewind 77", "/hook-from-rule", "/hook-from-rule 9", "/compact", "/c-greet Bob", "/c-count a b", "/c-none", "/s-nope", "/a-nope", "/a-tester", "/unknown", "/", "/exten x",
+  "/help", "/context", "/diff", "/undo", "/clear", "/model", "/model claude", "/model nope", "/mode", "/mode plan", "/mode ask", "/mode accept-edits",
+  "/mode x", "/events", "/events all", "/events none", "/events details",
+  "/events steps", "/events loud", "/thinking", "/todos", "/todos add write more", "/todos done 1", "/todos remove 9", "/todos sub-7", "/agents",
+  "/agents sub-1", "/stop", "/stop all", "/close", "/close idle", "/follow", "/follow all",
+  "/follow main", "/follow sub-9", "/switch", "/switch main", "/switch sub-9", "/answer", "/answer x", "/network", "/network allow example.com",
+  "/network deny *.ads.example", "/network remove example.com", "/network frob",
+  "/network reload", "/plugins", "/plugins nope", "/plugins off", "/extensions", "/extensions commands", "/extensions agents", "/extensions skills review",
+  "/extensions commands greet", "/extensions nope", "/processes",
+  "/processes stop p1", "/copy", "/copy 1", "/copy code", "/copy 99", "/theme", "/theme dracula", "/theme nope", "/theme default", "/theme github-light",
+  "/usage", "/reviewer", "/checks", "/checks on", "/lsp", "/lsp off", "/lsp x",
+  "/mount", "/mount relative", "/unmount", "/rewind", "/rewind 0", "/rewind 77", "/hook-from-rule", "/hook-from-rule 9", "/compact", "/c-greet Bob",
+  "/c-count a b", "/c-none", "/s-nope", "/a-nope", "/a-tester", "/unknown", "/", "/exten x",
 ];
 const LINES = ["fix it", "hello there", "Explain @a.txt please", "two words", "read @gone.txt", "日本 text", "a \\ backslash", "what about\ta tab"];
 /** What is typed and taken away again, or completed: the prompt at rest. */
-const EDITS = ["\x1bOA", "\x1bOA\x1bOA", "\x1bOB", "abc\x1bOD\x1bODX", "some words here\x17", "one\x1b\rtwo\x1b\rthree", "/mo\t", "/events \t", "/events \t\t", "@a\t", "/", "/\t", "\x1b[Z", "\x12fix", "text\x01begin ", "/ext\t \t", "x".repeat(130),
-  "\x1b[200~pasted\nlines\n\x1b[201~", "/theme dr\t", "\x0c", "long line of words that goes on and on until the narrow window has to wrap it, and then some more words"];
+const EDITS = ["\x1bOA", "\x1bOA\x1bOA", "\x1bOB", "abc\x1bOD\x1bODX", "some words here\x17", "one\x1b\rtwo\x1b\rthree", "/mo\t", "/events \t", "/events \t\t",
+  "@a\t", "/", "/\t", "\x1b[Z", "\x12fix", "text\x01begin ", "/ext\t \t", "x".repeat(130),
+  "\x1b[200~pasted\nlines\n\x1b[201~", "/theme dr\t", "\x0c",
+  "long line of words that goes on and on until the narrow window has to wrap it, and then some more words"];
 
 /** Where nothing listens. No case may name a real server: the original takes its secrets from the user's own home whatever --home says, and would use them. */
 const NOWHERE = "http://127.0.0.1:1";
@@ -43,7 +57,8 @@ function harmless(c: Case): void {
     if (!String(m["baseUrl"]).startsWith(NOWHERE) || m["apiKeyEnv"] !== "JHC_NO_SUCH_KEY") throw new Error("a case may only name models that nothing serves");
 }
 export function made(g: Gen): Case {
-  const cols = g.of([40, 50, 60, 79, 80, 82, 100, 120, 200]), rows = g.of([12, 16, 24, 30, 45]), env: Record<string, string> = g.below(3) > 0 ? { COLORTERM: "truecolor" } : g.below(4) === 0 ? { NO_COLOR: "1" } : {};
+  const cols = g.of([40, 50, 60, 79, 80, 82, 100, 120, 200]), rows = g.of([12, 16, 24, 30, 45]),
+    env: Record<string, string> = g.below(3) > 0 ? { COLORTERM: "truecolor" } : g.below(4) === 0 ? { NO_COLOR: "1" } : {};
   const ui: Record<string, unknown> = {}, settings: Record<string, unknown> = { ui, agent: { autoTurns: 0 }, models: {
     claude: { provider: "anthropic", baseUrl: NOWHERE, apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "claude-sonnet-5-5" },
     local: { provider: "openai-compatible", baseUrl: NOWHERE + "/v1", apiKeyEnv: "JHC_NO_SUCH_KEY", retries: 0, model: "q" } } };
@@ -63,7 +78,8 @@ export function made(g: Gen): Case {
       const thinking = g.below(4) === 0 ? { thinking: "Let me think.\nAbout this.\n" } : {}, lead = g.of(["", "Looking.\n", "Let me see:\n\n"]);
       const code = g.below(3);
       if (code === 1) replies.push({ reply: lead + js(g.of(CODE)), ...thinking }, { reply: g.of(TEXTS) });
-      else if (code === 2) { replies.push({ reply: lead + js(g.of(WRITES)), ...thinking }, { reply: g.of(TEXTS) }); steps.push({ keys: g.of(["y\r", "n\r", "what\ry\r", "a\r"]) }); }
+      else if (code === 2) { replies.push({ reply: lead + js(g.of(WRITES)), ...thinking }, { reply: g.of(TEXTS) });
+        steps.push({ keys: g.of(["y\r", "n\r", "what\ry\r", "a\r"]) }); }
       else replies.push({ reply: g.of(TEXTS), ...thinking });
       break;
     }
@@ -75,7 +91,8 @@ export function made(g: Gen): Case {
 }
 
 const tmux = async (socket: string, ...args: string[]): Promise<string> => {
-  const p = Bun.spawn(["tmux", "-u", "-L", socket, "-f", "/dev/null", ...args], { stdout: "pipe", stderr: "pipe", env: { PATH: process.env["PATH"]!, HOME: process.env["HOME"]!, LANG: "C.UTF-8", TERM: "xterm-256color",
+  const p = Bun.spawn(["tmux", "-u", "-L", socket, "-f", "/dev/null", ...args], { stdout: "pipe", stderr: "pipe",
+    env: { PATH: process.env["PATH"]!, HOME: process.env["HOME"]!, LANG: "C.UTF-8", TERM: "xterm-256color",
     // Where the engine's memory limit comes from.
     ...Object.fromEntries(["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])) } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -90,7 +107,8 @@ const masked = (s: string, what: string): string => what === "" ? s
 const normal = (s: string, names: readonly string[]): string => names.reduce(masked, s)
   // The original draws a rule with the terminal's own line characters, which tmux gives as letters between two controls (left out below).
   .replace(/q{10,}/g, m => "─".repeat(m.length))
-  .replace(/(\d+m )?\b\d+(\.\d+)? (?:ms|s)\b/g, "N s").replace(/\b(\d+m )?\d+s\b/g, "Ns").replace(/(durationMs|loadMs|waitedMs|contextTokens|pid|tokens)(\\?"):\d+/g, "$1$2:N").replace(/~?\d+% of/g, "N% of")
+  .replace(/(\d+m )?\b\d+(\.\d+)? (?:ms|s)\b/g, "N s").replace(/\b(\d+m )?\d+s\b/g,
+    "Ns").replace(/(durationMs|loadMs|waitedMs|contextTokens|pid|tokens)(\\?"):\d+/g, "$1$2:N").replace(/~?\d+% of/g, "N% of")
   .replace(/about [\d,]+ of/g, "about N of").replace(/[ \t]+$/gm, "")
   // Of a name whose beginning is off the screen.
   .replace(/^(⟨[^⟩]*⟩)?[\w#/-]*\.jsonl/, "$1#.jsonl");
@@ -123,11 +141,14 @@ function painted(ansi: string): string {
 export interface Side { readonly name: "o" | "p"; readonly program: string }
 export class Runs {
   constructor(private readonly socket: string) {}
-  async start(): Promise<void> { await tmux(this.socket, "new-session", "-d", "-s", "base", "-x", "80", "-y", "24", "sleep 100000"); await tmux(this.socket, "set-option", "-g", "remain-on-exit", "on"); }
+  async start(): Promise<void> { await tmux(this.socket, "new-session", "-d", "-s", "base", "-x", "80", "-y", "24", "sleep 100000");
+    await tmux(this.socket, "set-option", "-g", "remain-on-exit", "on"); }
   async stop(): Promise<void> { await tmux(this.socket, "kill-server").catch(() => {}); }
   async run(c: Case, id: string, side: Side, wait: (n: number) => Promise<void> = async () => {}): Promise<Rest[]> {
     harmless(c);
-    const at = `/tmp/jhc-${id}-${side.name}`, home = join(at, "home"), ws = join(at, "ws"), put = (f: string, text: string, mode = 0o600): void => { mkdirSync(dirname(join(at, f)), { recursive: true }); writeFileSync(join(at, f), text, { mode }); };
+    const at = `/tmp/jhc-${id}-${side.name}`, home = join(at, "home"), ws = join(at, "ws"),
+      put = (f: string, text: string, mode = 0o600): void => { mkdirSync(dirname(join(at, f)), { recursive: true });
+      writeFileSync(join(at, f), text, { mode }); };
     rmSync(at, { recursive: true, force: true });
     try {
       mkdirSync(join(home, ".jharness/sessions"), { recursive: true, mode: 0o700 });
@@ -142,7 +163,9 @@ export class Runs {
       put("home/.jharness/agents/tester/agent.json", '{"description":"tests things"}');
       if (c.trusted) put("home/.jharness/trusted.json", JSON.stringify({ projects: { [ws]: { trusted: true, tools: {} } } }));
       put("r.jsonl", [...c.replies, { reply: "No more." }, { reply: "No more." }].map(r => JSON.stringify(r) + "\n").join(""));
-      const s = `${id}-${side.name}`, run = [side.program, ...side.name === "o" ? ["-Duser.home=" + home] : [], "--home", home, "--cwd", ws, "--replay", join(at, "r.jsonl"), ...c.args].map(quoted).join(" ");
+      const s = `${id}-${side.name}`,
+        run = [side.program, ...side.name === "o" ? ["-Duser.home=" + home] : [], "--home", home, "--cwd", ws, "--replay", join(at, "r.jsonl"),
+        ...c.args].map(quoted).join(" ");
       const env = Object.entries({ TERM: "xterm-256color", LANG: "C.UTF-8", ...c.env }).map(([k, v]) => `${k}=${v}`).join(" ");
       await tmux(this.socket, "new-session", "-d", "-s", s, "-x", String(c.cols), "-y", String(c.rows), `env -u COLORTERM -u NO_COLOR ${env} ${run}`);
       const rests: Rest[] = [];
@@ -166,13 +189,16 @@ export class Runs {
   async #rest(s: string, home: string, first = false): Promise<Rest> {
     let last = "", since = performance.now();
     for (const end = since + 12_000; ;) {
-      const [ansi, cursor] = await Promise.all([tmux(this.socket, "capture-pane", "-p", "-e", "-t", s).then(t => t.replace(/[\x0e\x0f]/g, "")), tmux(this.socket, "display-message", "-p", "-t", s, "#{cursor_x},#{cursor_y} #{pane_dead}")]), now = ansi + cursor;
+      const [ansi, cursor] = await Promise.all([tmux(this.socket, "capture-pane", "-p", "-e", "-t", s).then(t => t.replace(/[\x0e\x0f]/g, "")),
+        tmux(this.socket, "display-message", "-p", "-t", s, "#{cursor_x},#{cursor_y} #{pane_dead}")]), now = ansi + cursor;
       if (now !== last) { last = now; since = performance.now(); }
       // eslint-disable-next-line no-control-regex
-      const plain = ansi.replace(/\x1b\[[0-9;:]*m/g, "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ""), asks = /\[n\] no[^\n]*: ?$/.test(plain.trimEnd().split("\n").findLast(l => l.includes("[n] no")) ?? "");
+      const plain = ansi.replace(/\x1b\[[0-9;:]*m/g, "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ""),
+        asks = /\[n\] no[^\n]*: ?$/.test(plain.trimEnd().split("\n").findLast(l => l.includes("[n] no")) ?? "");
       const busy = !asks && /working \d|waiting for the model|Esc stops$/m.test(plain) || first && plain.trim() === "" || /don't trust: (y|n)$/m.test(plain);
       if (!busy && performance.now() - since > 350 || performance.now() > end) {
-        const [log = ""] = [...new Bun.Glob("*/s-*.jsonl").scanSync({ cwd: join(home, ".jharness/sessions"), onlyFiles: true })], [folder = "", file = ""] = log.split("/");
+        const [log = ""] = [...new Bun.Glob("*/s-*.jsonl").scanSync({ cwd: join(home, ".jharness/sessions"), onlyFiles: true })],
+          [folder = "", file = ""] = log.split("/");
         const names = [file.replace(/(\.bodies)?\.jsonl$/, ""), folder, basename(dirname(home))];
         return { lines: normal(painted(ansi), names), plain: normal(plain, names), cursor: cursor.trim() };
       }
@@ -181,8 +207,8 @@ export class Runs {
   }
 }
 /**
- * Whether two rests are alike. Where the waiting line came and went, or the window got another size, empty rows and the rests of old rules may lie elsewhere: only
- * what is written counts then.
+ * Whether two rests are alike. Where the waiting line came and went, or the window got another size, empty rows and the rests of old rules may lie elsewhere:
+ * only what is written counts then.
  */
 export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefined): boolean {
   if (!a || !b) return false;
@@ -191,11 +217,13 @@ export function alike(c: Case, n: number, a: Rest | undefined, b: Rest | undefin
   const asked = (r: Rest): string => r.plain.replace(/(▸ (?:mode [a-z-]+|plan mode on)\n)(?:─+\n>|\[y\][^\n]*(?:\n[^\n]*no:)?)/g, "$1>");
   if (asked(a) !== a.plain && asked(a).trim().slice(-300) === asked(b).trim().slice(-300)) return true;
   let at = 0, resized = false;
-  for (const s of c.steps) { if (at >= n) break; if ("size" in s) { resized = true; at++; } else at += 1 + [...("type" in s ? s.type : s.keys)].filter(k => k === "\r").length; }
+  for (const s of c.steps) { if (at >= n) break; if ("size" in s) { resized = true; at++;
+    } else at += 1 + [...("type" in s ? s.type : s.keys)].filter(k => k === "\r").length; }
   // Durations in the lines of events have more or fewer digits, which moves the ends of the rows.
   const flat = (r: Rest): string => r.lines.replace(/\n/g, "").replace(/\d+/g, "N").replace(/⟨[^⟩]*⟩|─+|\s+/g, "");
   if (a.plain.includes("· [main]") && flat(a).slice(-600) === flat(b).slice(-600)) return true;
-  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false, text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("").replace(/\s+/g, "");
+  const waited = (c.settings["ui"] as Record<string, unknown>)["waitingLine"] !== false,
+    text = (r: Rest): string => r.plain.split("\n").map(l => l.replace(/[─q]{2,}$|─$/, "")).filter(l => !/^[\s─q]*$/.test(l)).join("").replace(/\s+/g, "");
   if (!resized && !waited) return false;
   // Text that was wrapped by the terminal there is wrapped anew, and by the original isn't. The taller one's first rows may have gone off the other's top.
   const [x, y] = [text(a), text(b)];

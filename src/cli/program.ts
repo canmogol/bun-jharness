@@ -126,7 +126,8 @@ class Main {
   /** What is wrong with the options themselves, or null. */
   #wrong(): string | null {
     const { output, prompt, maxCost, mode, resume, fork } = this.o;
-    if (output !== undefined && !(OUTPUTS as readonly string[]).includes(output)) return `--output must be text, json or stream-json, not ${Safe.escape(output)}`;
+    if (output !== undefined && !(OUTPUTS as readonly string[]).includes(
+      output)) return `--output must be text, json or stream-json, not ${Safe.escape(output)}`;
     if (output !== undefined && prompt === undefined) return "--output works with -p";
     if (maxCost !== undefined && prompt === undefined) return "--max-cost works with -p";
     if (maxCost !== undefined && !(maxCost > 0 && Number.isFinite(maxCost))) return "--max-cost must be a positive number of US dollars";
@@ -204,7 +205,8 @@ class Main {
   }
   /** The terminal UI: what must be asked before a session opens, the session, and its end; the terminal is given back in every case. */
   async #interactive(workspace: string, ending: Ending | null): Promise<number> {
-    const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home), terminal = p.terminal ?? await openTerminal();
+    const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home),
+      terminal = p.terminal ?? await openTerminal();
     this.#columns = terminal.dumb ? 0 : terminal.columns;
     const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), { viewer: openViewer, dictation, dictationKey, ...p.tui }), interrupted = (): void => {
       // Between two reads the terminal makes a signal of Ctrl-C: it ends what a command does, or an opening that takes long.
@@ -216,8 +218,10 @@ class Main {
       let trusted = saved ?? false, projectTools = true;
       if (saved === null) {
         // What can't be listed is only named, by its kind.
-        const cant = await unlisted(home, workspace), names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
-        const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks), names("skills", projectSkills), names("plugins", projectPlugins)]);
+        const cant = await unlisted(home, workspace),
+          names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
+        const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks),
+          names("skills", projectSkills), names("plugins", projectPlugins)]);
         trusted = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
         // A signal is no answer, and what nobody could show isn't trusted for good.
         if (tui.ending) throw new Ended();
@@ -230,14 +234,16 @@ class Main {
       }
       const { agent, layered: { settings, ignored, reason } } = await this.#settings(workspace, trusted), price = priceOf(settings);
       const s = await openSession({
-        home, workspace, settings, trusted, agent, resume, projectTools: trusted && projectTools ? hashes : null, opening: this.#opening, prompter: op => tui.prompter.ask(op),
+        home, workspace, settings, trusted, agent, resume, projectTools: trusted && projectTools ? hashes : null, opening: this.#opening,
+          prompter: op => tui.prompter.ask(op),
         interactive: true, plugins: !o.noPlugins, ...o.replay !== undefined && { provider: this.#replay(o.replay, price) }, ...p.session,
       });
       this.#session = s;
       try {
         const publish = (type: HostType, body: Fields): void => { s.bus.publish(ofMain(0), type, body); };
         if (ignored.length > 0) publish("settings.ignored", { keys: ignored, reason });
-        if (!projectTools) publish("tools.project_ignored", { reason: "the user didn't confirm the changed project tools", tools: changedTools(hashes, confirmed) });
+        if (!projectTools) publish("tools.project_ignored", { reason: "the user didn't confirm the changed project tools",
+          tools: changedTools(hashes, confirmed) });
         if (saved === null) publish("project.trusted", { trusted });
         if (o.debug) tui.debug();
         try {
@@ -279,7 +285,8 @@ class Main {
       try { return ReplayProvider.load(file, bus, origin).claim(price === null ? {} : { price }); }
       catch (e) {
         if (F.isNotFound(e)) throw new Error(`--replay ${file}: no such file`, { cause: e });
-        if (e instanceof RangeError || e instanceof JsonError) throw new Error(`--replay ${file}: not a recording: each line is a JSON object with "reply" or "error"`, { cause: e });
+        if (e instanceof RangeError ||
+          e instanceof JsonError) throw new Error(`--replay ${file}: not a recording: each line is a JSON object with "reply" or "error"`, { cause: e });
         throw e;
       }
     };

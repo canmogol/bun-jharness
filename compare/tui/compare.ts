@@ -11,7 +11,8 @@ const { load, plant, program } = await planted(out);
 
 /** The original's side: a line of JSON for each question, and one for each answer. */
 function original(main: string): { ask(q: unknown): Promise<unknown>; end(): void } {
-  const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes, "dev.jharness.cli." + main],
+  const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes,
+    "dev.jharness.cli." + main],
     { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, main + ".err")), env: process.env as Record<string, string> });
   const lines = (async function* () {
     let kept: string[] = [];
@@ -38,25 +39,31 @@ let asked = 0, wrong = 0;
 const report = (what: string, theirs: string, ours: string, of: unknown): void => {
   if (++wrong > Number(process.env["SHOW"] ?? 5)) return;
   writeFileSync(join(out, `failed-${wrong}.json`), JSON.stringify(of));
-  console.log(`\n--- ${what} [failed-${wrong}.json]\noriginal:\n${theirs}\nhere:\n${ours}\ncase: ${JSON.stringify(of).slice(0, Number(process.env["CUT"] ?? 900))}`);
+  console.log(`\n--- ${what} [failed-${wrong}.json]\noriginal:\n${theirs}\nhere:\n${ours}\ncase: ` +
+    `${JSON.stringify(of).slice(0, Number(process.env["CUT"] ?? 900))}`);
 };
 
 if (only === "" || only === "editor") {
-  const g = new Gen(Number(seed)), java = original("Editor"), port = { ...await load("linereader"), ...await load("history"), ...await load("keys") } as unknown as Editor.Port;
+  const g = new Gen(Number(seed)), java = original("Editor"),
+    port = { ...await load("linereader"), ...await load("history"), ...await load("keys") } as unknown as Editor.Port;
   let steps = 0, checked = 0;
   for (let i = 0; i < 400 * Number(size); i++) {
-    const c = Editor.made(g), theirs = await java.ask(c) as { steps: { text: string; cursor: number; bytes: string }[]; ends: string[]; history: string[] }, ours = await Editor.port(c, port);
+    const c = Editor.made(g), theirs = await java.ask(c) as { steps: { text: string; cursor: number; bytes: string }[]; ends: string[]; history: string[] },
+      ours = await Editor.port(c, port);
     asked++;
     const a = Editor.screens(c, theirs.steps.map(s => Buffer.from(s.bytes, "base64").toString())), b = Editor.screens(c, ours.bytes);
     // What a read that ran out of keys does last is the driver's.
     for (let n = 0; n <= c.steps.length; n++) {
       steps++;
-      const t = theirs.steps[n], o = ours.steps[n], last = JSON.stringify(c.steps[n - 1] ?? "the start"), at = `case ${i}, after step ${n - 1} (${last}) of ${JSON.stringify(c.steps.slice(0, n))}`;
-      if (Editor.shownAs(c, t) !== Editor.shownAs(c, o)) { report("text, " + at, `${JSON.stringify(t?.text)} at ${t?.cursor}`, `${JSON.stringify(o?.text)} at ${o?.cursor}`, c); break; }
+      const t = theirs.steps[n], o = ours.steps[n], last = JSON.stringify(c.steps[n - 1] ?? "the start"),
+        at = `case ${i}, after step ${n - 1} (${last}) of ${JSON.stringify(c.steps.slice(0, n))}`;
+      if (Editor.shownAs(c, t) !== Editor.shownAs(c, o)) { report("text, " + at, `${JSON.stringify(t?.text)} at ${t?.cursor}`,
+        `${JSON.stringify(o?.text)} at ${o?.cursor}`, c); break; }
       if (!c.odd && a[n] !== b[n]) { report("screen, " + at, a[n] ?? "", b[n] ?? "", c); break; }
       checked++;
     }
-    const lines = (d: { ends: string[]; history: string[] }): string => { const s = JSON.stringify([d.ends, d.history]); return c.odd ? s.replace(/\\u[ef][0-9a-f]{3}|[\ud800-\udfff?]/g, "") : s; };
+    const lines = (d: { ends: string[]; history: string[] }): string => { const s = JSON.stringify([d.ends, d.history]);
+      return c.odd ? s.replace(/\\u[ef][0-9a-f]{3}|[\ud800-\udfff?]/g, "") : s; };
     const end = lines(theirs), own = lines(ours);
     if (end !== own) report("lines", end, own, c);
   }
@@ -66,21 +73,24 @@ if (only === "" || only === "editor") {
 if (only === "" || only === "program") {
   // The original as its release was built (scripts/build-jharness.sh).
   const theirs = join(import.meta.dir, "../../tools/jharness/jharness"), ours = await program(), one = process.env["CASE"], g = new Gen(Number(seed));
-  const cases = one ? [JSON.parse(readFileSync(one, "utf8")) as Program.Case] : Array.from({ length: 30 * Number(size) }, () => Program.made(g)), id = `${process.pid.toString(36)}`;
+  const cases = one ? [JSON.parse(readFileSync(one, "utf8")) as Program.Case] : Array.from({ length: 30 * Number(size) }, () => Program.made(g)),
+    id = `${process.pid.toString(36)}`;
   const runs = new Program.Runs(`jhc-${id}`);
   let next = 0, rests = 0, alike = 0;
   await runs.start();
   try {
     await Promise.all(Array.from({ length: 3 }, async () => {
       for (let i = next++; i < cases.length; i = next++) {
-        const c = cases[i]!, [a, b] = await Promise.all([runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "o", program: theirs }), runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "p", program: ours })]);
+        const c = cases[i]!, [a, b] = await Promise.all([runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "o", program: theirs }),
+          runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "p", program: ours })]);
         asked++;
         for (let n = 0; n < Math.max(a.length, b.length); n++) {
           const x = a[n], y = b[n];
           rests++;
           if (Program.alike(c, n, x, y)) { alike++; continue; }
           const same = x?.plain === y?.plain;
-          report(`case ${i}, rest ${n}${same ? x?.cursor === y?.cursor ? " (colors)" : ` (the cursor: ${x?.cursor} and ${y?.cursor})` : ""}`, (same ? x?.lines : x?.plain) ?? "", (same ? y?.lines : y?.plain) ?? "", c);
+          report(`case ${i}, rest ${n}${same ? x?.cursor === y?.cursor ? " (colors)" : ` (the cursor: ${x?.cursor} and ${y?.cursor})` : ""}`,
+            (same ? x?.lines : x?.plain) ?? "", (same ? y?.lines : y?.plain) ?? "", c);
           break;
         }
       }

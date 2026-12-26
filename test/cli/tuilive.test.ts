@@ -35,8 +35,8 @@ function live(script: Script, o: UiOptions = {}): Ui {
 const running = (u: Ui) => (): boolean => u.tui.busy;
 
 describe("TuiFramesGoldenTest", () => {
-  // Ctrl-L clears the screen before the turn and before /help, and the screen is tall enough that nothing scrolls off. Each frame is taken once the screen shows
-  // its text and stays the same for a while; it starts at the first line of its own state, and is made of the lines before the terminal wrapped them.
+  // Ctrl-L clears the screen before the turn and before /help, and the screen is tall enough that nothing scrolls off. Each frame is taken once the screen
+  // shows its text and stays the same for a while; it starts at the first line of its own state, and is made of the lines before the terminal wrapped them.
   test("framesMatchTheirGoldenFiles", async () => {
     const COLUMNS = 80, ROWS = 120, frames = new Map<string, string>();
     let paths: Golden.Placeholders = [];
@@ -47,13 +47,16 @@ describe("TuiFramesGoldenTest", () => {
         if (!now.includes(text) || !now.includes(from)) return false;
         if (now !== last) { [last, since] = [now, performance.now()]; return false; }
         if (performance.now() - since < 400) return false;
-        const lines = vt.logicalLines.map(l => Golden.text(l, paths).replace(/(?<=sessions\/)[^/\s]+(?=\/)/g, "<project>").replace(/working \d+s/g, "working <n>s"));
+        const lines = vt.logicalLines.map(l => Golden.text(l, paths).replace(/(?<=sessions\/)[^/\s]+(?=\/)/g, "<project>").replace(/working \d+s/g,
+          "working <n>s"));
         frames.set(name, lines.slice(lines.findIndex(l => l.includes(from))).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n");
         return true;
       };
     };
-    const u = live((u, settled) => [() => u.tui.reader.reading, frame(u, "start", "", "JHarness in"), "\f", "copy a.txt to b.txt\r", frame(u, "question", "Allow writeFile", "> copy a.txt"), "y\r", settled,
-      frame(u, "turn", "Copied it", "Copying it."), "\f", "/help\r", settled, frame(u, "help", "Ctrl+G", "Commands:"), "/exit\r"], { columns: COLUMNS, rows: ROWS });
+    const u = live((u, settled) => [() => u.tui.reader.reading, frame(u, "start", "", "JHarness in"), "\f", "copy a.txt to b.txt\r",
+      frame(u, "question", "Allow writeFile", "> copy a.txt"), "y\r", settled,
+      frame(u, "turn", "Copied it", "Copying it."), "\f", "/help\r", settled, frame(u, "help", "Ctrl+G", "Commands:"), "/exit\r"],
+      { columns: COLUMNS, rows: ROWS });
     await u.run({ replies: ["Copying it.\n" + js("api.writeFile('b.txt', api.readFile('a.txt'))"), "Copied it: b.txt says one."],
       before: ({ home, root, tmp }) => { file(join(root, "a.txt"), "one\n"); paths = Golden.paths([[root, "<ws>"], [home, "<home>"], [tmp, "<tmp>"]]); } });
     expect(readFileSync(join(u.opened.root, "b.txt"), "utf8"), "the turn ran").toBe("one\n");
@@ -67,7 +70,8 @@ describe("TuiLiveTest", () => {
   const SLOW = js(spin(700) + "\n'slept'"), LONG = js(spin(20_000) + "\n'slept'"), WRITES = js(`${spin(400)}\napi.writeFile('a.txt', 'new')`), exit = "/exit\r";
   const asked = (u: Ui): Key[] => [u.shows("[y] once"), wait(100)];
   test("aMessageDuringATurnIsQueued", async () => {
-    const u = live((u, settled) => ["first\r", running(u), "second\r", "third\r", u.shows("Second and third done."), settled, exit]), sc = await u.run({ replies: [SLOW, "First done.", "Second and third done."] });
+    const u = live((u, settled) => ["first\r", running(u), "second\r", "third\r", u.shows("Second and third done."), settled, exit]),
+      sc = await u.run({ replies: [SLOW, "First done.", "Second and third done."] });
     expect(sc).toContain("▸ queued: second (it goes to the main agent when this turn ends; Esc stops the turn)");
     expect(sc).toContain("▸ queued: third");
     expect(sc.indexOf("▸ queued: second"), "queued while the first turn ran").toBeLessThan(sc.indexOf("First done."));
@@ -84,14 +88,16 @@ describe("TuiLiveTest", () => {
     expect(u.vt.text.slice(0, u.vt.text.indexOf("First done."))).not.toContain("> second");
   });
   test("escStopsTheTurnAndTheQueueGoesNext", async () => {
-    const u = live((u, settled) => ["go\r", u.shows("running 2 lines"), "instead do this\r", u.shows("▸ queued"), "\x1b", u.shows("Done instead."), settled, exit]), sc = await u.run({ replies: [LONG, "Done instead."] });
+    const u = live((u, settled) => ["go\r", u.shows("running 2 lines"), "instead do this\r", u.shows("▸ queued"), "\x1b", u.shows("Done instead."), settled,
+      exit]), sc = await u.run({ replies: [LONG, "Done instead."] });
     for (const s of ["Stopped step 1 while its code ran.", "No files changed."]) expect(sc).toContain(s);
     expect(sc).not.toContain("[interrupted]");
     expect(sc.indexOf("Done instead.")).toBeGreaterThan(sc.indexOf("Stopped step 1"));
     expect(prompts(u.opened)).toEqual(["go", "instead do this"]);
   });
   test("aMainQuestionShowsAtOnceAndTheTypingComesBack", async () => {
-    const u = live((u, settled) => ["write it\r", running(u), "draft", ...asked(u), "y\r", u.shows("Written."), settled2(u), " two\r", u.shows("Second."), settled, exit]);
+    const u = live((u, settled) => ["write it\r", running(u), "draft", ...asked(u), "y\r", u.shows("Written."), settled2(u), " two\r", u.shows("Second."),
+      settled, exit]);
     const sc = await u.run({ replies: [WRITES, "Written.", "Second."] }), { lines } = u.tui.reader.history;
     expect(sc, "no notice on the main chat").not.toContain("/answer main to answer");
     expect(sc).toContain("The main agent asks:");
@@ -112,7 +118,8 @@ describe("TuiLiveTest", () => {
   test("keysTypedAsAQuestionTakesThePromptComeBack", async () => {
     // The question starts to ask only once "aft" is typed, after the prompt's read ended.
     const typed = Promise.withResolvers<void>();
-    const u = live((u, settled) => ["write it\r", running(u), "dr", u.shows("The main agent asks:"), "aft", () => { typed.resolve(); return true; }, ...asked(u), "y\r", u.shows("Written."), settled2(u), " two\r",
+    const u = live((u, settled) => ["write it\r", running(u), "dr", u.shows("The main agent asks:"), "aft", () => { typed.resolve(); return true; },
+      ...asked(u), "y\r", u.shows("Written."), settled2(u), " two\r",
       u.shows("Second."), settled, exit]);
     u.tui.prompter.beforeAsk = () => typed.promise;
     await u.run({ replies: [WRITES, "Written.", "Second."] });
@@ -121,29 +128,35 @@ describe("TuiLiveTest", () => {
   });
   test("keysTypedRightAfterTheAnswerReachThePrompt", async () => {
     let before = -1;
-    const u = live((u, settled) => ["write it\r", running(u), "draft", ...asked(u), "y\r two\r", () => u.plain.includes(TYPED_AHEAD) && u.plain.includes("> draft two"), wait(300),
+    const u = live((u, settled) => ["write it\r", running(u), "draft", ...asked(u), "y\r two\r",
+      () => u.plain.includes(TYPED_AHEAD) && u.plain.includes("> draft two"), wait(300),
       () => { before = prompts(u.opened).length; return true; }, "\r", u.shows("Second."), settled, exit]);
     await u.run({ replies: [WRITES, "Written.", "Second."] });
     expect(before, "the typed-ahead Enter sent nothing").toBe(1);
     expect(prompts(u.opened)).toEqual(["write it", "draft two"]);
   });
-  const SPAWNS = js(`api.spawnAgent({task: 'save c', background: true});\n${spinUntil("JSON.parse(api.agents())[0].status === 'waiting'")}\n'ok'`), SAVE = js("api.writeFile('c.txt', 'saved')");
+  const SPAWNS = js(`api.spawnAgent({task: 'save c', background: true});\n${spinUntil("JSON.parse(api.agents())[0].status === 'waiting'")}\n'ok'`),
+    SAVE = js("api.writeFile('c.txt', 'saved')");
   test("anEnterTypedAheadDuringASwitchedTurnSendsNothing", async () => {
     let before = -1;
-    const u = live((u, settled) => ["go\r", u.shows("Started it."), settled, "/switch sub-1\r", ...asked(u), "y\r", wait(200), "now fix the tests\r", u.shows("Sub done."),
-      () => u.plain.includes(TYPED_AHEAD) && u.plain.includes("> now fix the tests"), wait(300), () => { before = prompts(u.opened, "sub-1").length; return true; }, "\r", u.shows("Fixed."), settled, "/switch main\r", exit]);
+    const u = live((u, settled) => ["go\r", u.shows("Started it."), settled, "/switch sub-1\r", ...asked(u), "y\r", wait(200), "now fix the tests\r",
+      u.shows("Sub done."),
+      () => u.plain.includes(TYPED_AHEAD) && u.plain.includes("> now fix the tests"), wait(300),
+      () => { before = prompts(u.opened, "sub-1").length; return true; }, "\r", u.shows("Fixed."), settled, "/switch main\r", exit]);
     await u.run({ settings: NO_AUTO, interactive: true, replies: [SPAWNS, SAVE, "Started it.", SLOW, "Sub done.", "Fixed."] });
     expect(before, "the typed-ahead Enter sent nothing to sub-1").toBe(1);
     expect(prompts(u.opened, "sub-1").length, "sent once").toBe(2);
     expect(prompts(u.opened, "sub-1")[1]).toEndWith("They say:\n\nnow fix the tests");
   });
   test("typedAheadKeysBecomeOneLineOfText", () => {
-    for (const [keys, text] of [["now fix the tests\r", "now fix the tests"], ["fix it\rand then the docs\r\r", "fix it and then the docs"], ["/quit\r", "/quit"], ["abc\x7fd", "abd"], [" two\n", " two"], ["a\tb", "a b"],
+    for (const [keys, text] of [["now fix the tests\r", "now fix the tests"], ["fix it\rand then the docs\r\r", "fix it and then the docs"],
+      ["/quit\r", "/quit"], ["abc\x7fd", "abd"], [" two\n", " two"], ["a\tb", "a b"],
       ["\r", ""]] as const) expect(typedAheadText(keys)).toBe(text);
   });
   test("keysTypedWhileASwitchedSubagentRunsReachItsPrompt", async () => {
     const typed = Promise.withResolvers<void>();
-    const u = live((u, settled) => ["go\r", u.shows("Started it."), settled, "/switch sub-1\r", u.shows("Talking to sub-1"), "hel", () => { typed.resolve(); return true; }, ...asked(u), "y\rlo", u.shows("Saved c.txt."),
+    const u = live((u, settled) => ["go\r", u.shows("Started it."), settled, "/switch sub-1\r", u.shows("Talking to sub-1"), "hel",
+      () => { typed.resolve(); return true; }, ...asked(u), "y\rlo", u.shows("Saved c.txt."),
       () => u.plain.includes("sub-1> hello"), "\r", u.shows("Hi."), settled, "/switch main\r", exit]);
     u.tui.prompter.beforeAsk = () => typed.promise;
     await u.run({ settings: NO_AUTO, interactive: true, replies: [SPAWNS, SAVE, "Started it.", "Saved c.txt.", "Hi."] });
@@ -152,14 +165,16 @@ describe("TuiLiveTest", () => {
   });
   test("theWaitingLineHidesWhileAQuestionWaits", async () => {
     let shown = true;
-    const u = live((u, settled) => ["write it\r", u.shows("[y] once"), wait(300), () => { shown = u.tui.screen.waiting?.active ?? true; return true; }, "y\r", u.shows("Written."), settled, exit]);
+    const u = live((u, settled) => ["write it\r", u.shows("[y] once"), wait(300), () => { shown = u.tui.screen.waiting?.active ?? true; return true; }, "y\r",
+      u.shows("Written."), settled, exit]);
     await u.run({ replies: [js("api.writeFile('a.txt', 'new')"), "Written."] });
     expect(shown).toBe(false);
   });
   test("aQuestionWakesAPromptThatStartsLate", async () => {
     let reads = 0;
     // The read after "write it": the loop has passed its check, the question is held, and the read starts later.
-    const beforeRead = async (): Promise<void> => { if (++reads === 2) { await until("the question to be held", () => u.tui.prompter.holding); await Bun.sleep(300); } };
+    const beforeRead = async (): Promise<void> => { if (++reads === 2) { await until("the question to be held", () => u.tui.prompter.holding);
+      await Bun.sleep(300); } };
     const u: Ui = live((u, settled) => ["write it\r", u.shows("Allow writeFile"), wait(100), "y\r", u.shows("Written."), settled, exit], { beforeRead });
     const sc = await u.run({ replies: [js("api.writeFile('a.txt', 'new')"), "Written."] });
     expect(sc).toContain("The main agent asks:");
@@ -173,24 +188,29 @@ describe("TuiLiveTest", () => {
   });
   test("aTallerWindowClearsNoRowAboveTheNewStatusArea", async () => {
     let mark = -1;
-    const u = live((u, settled) => ["hello\r", u.shows("Hi there."), settled, () => { mark = u.term.text.length; u.term.resize(200, 60); return true; }, wait(300), exit]);
+    const u = live((u, settled) => ["hello\r", u.shows("Hi there."), settled, () => { mark = u.term.text.length; u.term.resize(200, 60); return true; },
+      wait(300), exit]);
     await u.run({ replies: ["Hi there."] });
     expect(mark).toBeGreaterThan(0);
     // Only the new status row may be cleared by its number; what is below the prompt is erased from the cursor.
     for (const [, row] of u.term.text.slice(mark).matchAll(/\x1b\[(\d+);1H\x1b\[K/g)) expect(Number(row)).toBeGreaterThanOrEqual(60);
   });
   test("commandsDuringATurn", async () => {
-    const u = live(u => ["go\r", running(u), "/undo\r", "/clear\r", "/model other\r", "/switch sub-1\r", "/usage\r", u.shows("/switch can't run"), exit]), start = performance.now();
+    const u = live(u => ["go\r", running(u), "/undo\r", "/clear\r", "/model other\r", "/switch sub-1\r", "/usage\r", u.shows("/switch can't run"), exit]),
+      start = performance.now();
     const sc = await u.run({ replies: [LONG, "unused"] });
     expect(performance.now() - start, "/exit didn't wait for the 20 s turn").toBeLessThan(15_000);
-    for (const s of ["/undo can't run during the main agent's turn; send it again when the turn ends, or Esc stops the turn now.", "/clear can't run during the main agent's turn", "/switch can't run during",
+    for (const s of ["/undo can't run during the main agent's turn; send it again when the turn ends, or Esc stops the turn now.",
+      "/clear can't run during the main agent's turn", "/switch can't run during",
       "Stopping the main agent's turn."]) expect(sc).toContain(s);
     expect(sc, "an unknown profile isn't queued").not.toContain("/model other will apply");
     expect(sc, "/usage works meanwhile").toMatch(/Usage this session:|No model requests yet\./);
   });
   test("anAutomaticTurnRunsBehindTheLivePrompt", async () => {
     const u = live((u, settled) => ["go\r", u.shows("All three done."), settled, exit]);
-    const sc = await u.run({ replies: [js(`api.spawnAgent({task: 'count TODOs', background: true});\n${spinUntil("JSON.parse(api.agents())[0].status !== 'running'")}\n'started'`), "Found 3 TODOs.", "Started it.",
+    const sc = await u.run({ replies: [
+      js(`api.spawnAgent({task: 'count TODOs', background: true});\n${spinUntil("JSON.parse(api.agents())[0].status !== 'running'")}\n'started'`),
+      "Found 3 TODOs.", "Started it.",
       "All three done."] });
     expect(sc).toContain("▸ the main agent goes on with the finished subagents' replies (Esc stops it)");
   });
@@ -202,7 +222,8 @@ const settled2 = (u: Ui) => (): boolean => u.tui.reader.reading && !u.tui.busy &
 describe("NoticeDuringReplyTest", () => {
   const during = async (settings: string, thinking: boolean, notice: Key[], shown: string): Promise<Ui> => {
     let model!: HalfwayModel;
-    const u = live((u, settled) => ["go\r", () => model?.stopped, ...notice, u.shows(shown), wait(150), () => { model.rest.resolve(); return true; }, u.shows("The end."), settled, "/exit\r"]);
+    const u = live((u, settled) => ["go\r", () => model?.stopped, ...notice, u.shows(shown), wait(150), () => { model.rest.resolve(); return true; },
+      u.shows("The end."), settled, "/exit\r"]);
     await u.run({ settings, trusted: true, provider: (bus, origin) => model = new HalfwayModel(bus, origin, thinking) });
     const whole = HalfwayModel.BEFORE + HalfwayModel.AFTER, at = u.plain.indexOf(whole);
     expect(at, "the line is whole").toBeGreaterThan(0);
@@ -223,17 +244,24 @@ describe("NoticeDuringReplyTest", () => {
 });
 
 describe("TuiHookFromRuleTest", () => {
-  const REPLY = 'A hook for it:\n```hook\nfunction preTool(call) {\n  if ((call.api === "writeFile" || call.api === "editFile") && /(^|\\/)package-lock\\.json$/.test(call.detail.path || "")) {\n' +
-    '    return {block: "package-lock.json is written by npm; change package.json and run npm install"};\n  }\n  return null;\n}\n```\n```json\n{"name": "no-lock-edits", "cases": [\n' +
-    '  {"expect": "block", "call": {"api": "writeFile", "detail": {"path": "package-lock.json"}}},\n  {"expect": "allow", "call": {"api": "writeFile", "detail": {"path": "package.json"}}}\n]}\n```\n';
-  const run = async (input: string, trusted: boolean, reply: string, before: (o: Opened) => unknown = () => {}): Promise<{ sc: string; events: unknown[]; home: string; root: string }> => {
-    const u = new Ui({ input }), sc = await u.run({ trusted, replies: [reply], before: ({ root }) => file(join(root, "AGENTS.md"), "# Rules\n\n- Never edit package-lock.json by hand.\n- Use clear names.\n") }, { before });
+  const REPLY = 'A hook for it:\n```hook\nfunction preTool(call) {\n  if ((call.api === "writeFile" || call.api === "editFile") && ' +
+    '/(^|\\/)package-lock\\.json$/.test(call.detail.path || "")) {\n' +
+    '    return {block: "package-lock.json is written by npm; change package.json and run npm install"};\n  }\n  return null;\n}\n```\n```json\n{"name": ' +
+      '"no-lock-edits", "cases": [\n' +
+    '  {"expect": "block", "call": {"api": "writeFile", "detail": {"path": "package-lock.json"}}},\n  {"expect": "allow", "call": {"api": "writeFile", ' +
+      '"detail": {"path": "package.json"}}}\n]}\n```\n';
+  const run = async (input: string, trusted: boolean, reply: string, before: (o: Opened) => unknown = () => {}): Promise<{ sc: string; events: unknown[];
+    home: string; root: string }> => {
+    const u = new Ui({ input }), sc = await u.run({ trusted, replies: [reply],
+      before: ({ root }) => file(join(root, "AGENTS.md"), "# Rules\n\n- Never edit package-lock.json by hand.\n- Use clear names.\n") }, { before });
     return { sc, events: logged(u.opened).map(e => e["type"]).filter(t => String(t).startsWith("hook.")), home: u.opened.home, root: u.opened.root };
   };
   test("listsTheRulesDraftsTestsAsksAndSavesAfterAYes", async () => {
     const { sc, events, home } = await run("/hook-from-rule\n/hook-from-rule 1\ny\n/exit\n", false, REPLY);
-    for (const s of ["Rules in your instruction files; /hook-from-rule N drafts a hook for rule N", "  1. Never edit package-lock.json by hand. (AGENTS.md)", "/hook-from-rule → Never edit package-lock.json by hand.",
-      "Hook no-lock-edits: 2 of 2 cases passed in the hook sandbox.", '✓ should block: writeFile {"path":"package-lock.json"} — blocked: package-lock.json is written by npm',
+    for (const s of ["Rules in your instruction files; /hook-from-rule N drafts a hook for rule N", "  1. Never edit package-lock.json by hand. (AGENTS.md)",
+      "/hook-from-rule → Never edit package-lock.json by hand.",
+      "Hook no-lock-edits: 2 of 2 cases passed in the hook sandbox.",
+      '✓ should block: writeFile {"path":"package-lock.json"} — blocked: package-lock.json is written by npm',
       '✓ should allow: writeFile {"path":"package.json"} — allowed', "It would be saved to ~/.jharness/hooks/no-lock-edits.js (your hooks, for every project)",
       "Allow saveHook: save hook no-lock-edits to ~/.jharness/hooks/no-lock-edits.js?", "[y] yes  [n] no: ",
       "Saved ~/.jharness/hooks/no-lock-edits.js. Hooks load only at start, so restart jharness to use it."]) expect(sc).toContain(s);
@@ -260,7 +288,8 @@ describe("TuiHookFromRuleTest", () => {
     expect(existsSync(join(root, ".jharness/hooks/no-lock-edits.js"))).toBe(true);
   });
   test("aRuleThatCantBeAHookGetsAPlainAnswer", async () => {
-    const { sc, events } = await run("/hook-from-rule use clear names\n/exit\n", false, '```json\n{"cannot": "Clear names are a matter of taste; no call shows them."}\n```');
+    const { sc, events } = await run("/hook-from-rule use clear names\n/exit\n", false,
+      '```json\n{"cannot": "Clear names are a matter of taste; no call shows them."}\n```');
     expect(sc).toContain("This rule can't become a hook: Clear names are a matter of taste; no call shows them. Nothing was written.");
     expect(sc).not.toContain("Allow saveHook");
     expect(events).toEqual(["hook.proposed", "hook.declined"]);
@@ -276,7 +305,8 @@ describe("TuiHookFromRuleTest", () => {
 });
 
 const chunk = (delta: Fields, finish: string | null, more: Fields = {}): string =>
-  `data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", created: 1_700_000_000, model: "m-1", choices: [{ index: 0, delta, finish_reason: finish }], ...more })}\n\n`;
+  `data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", created: 1_700_000_000, model: "m-1",
+    choices: [{ index: 0, delta, finish_reason: finish }], ...more })}\n\n`;
 const answers = (text: string): string => chunk({ content: text }, null) + chunk({}, "stop") + "data: [DONE]\n\n";
 
 /** The terminal when the model fails: the error shows, and the prompt comes back (spec 163). */
@@ -284,17 +314,21 @@ describe("TuiChaosTest", () => {
   const run = async (server: ChaosServer, input: string, extra: string, during: Parameters<Ui["run"]>[1] = {}): Promise<[string, Ui]> => {
     const u = new Ui({ input });
     try {
-      return [await u.run({ provider: null, settings: `{"model":"o","permissions":{"mode":"auto"},"models":{"o":{"provider":"openai-compatible","baseUrl":"${server.url}/v1","model":"m"${extra}}}}` }, during), u];
+      return [await u.run({ provider: null,
+        settings: `{"model":"o","permissions":{"mode":"auto"},"models":{"o":{"provider":"openai-compatible",` +
+          `"baseUrl":"${server.url}/v1","model":"m"${extra}}}}` }, during), u];
     } finally { await server.close(); }
   };
   test("aRetriedServerErrorShowsTheRetryAndTheReply", async () => {
-    const [sc] = await run((await ChaosServer.start()).enqueue(json(503, '{"error":{"message":"overloaded"}}'), sse(answers("Recovered."))), "hi\n/exit\n", ',"retries":1');
+    const [sc] = await run((await ChaosServer.start()).enqueue(json(503, '{"error":{"message":"overloaded"}}'), sse(answers("Recovered."))), "hi\n/exit\n",
+      ',"retries":1');
     expect(sc).toContain("isn't answering properly (HTTP 503); trying again in 1 s (attempt 2 of 2)");
     expect(sc).toContain("Recovered.");
   }, 30_000);
   test("aFailedTurnShowsTheErrorAndThePromptComesBack", async () => {
     const stall = { kind: "stall", type: "text/event-stream", prefix: chunk({ content: "thinking" }, null), ms: 120_000 } as const;
-    const [sc, u] = await run((await ChaosServer.start()).enqueue(stall, sse(answers("Recovered."))), "hi\nagain\n/exit\n", ',"retries":0,"responseTimeout":"5s"');
+    const [sc, u] = await run((await ChaosServer.start()).enqueue(stall, sse(answers("Recovered."))), "hi\nagain\n/exit\n",
+      ',"retries":0,"responseTimeout":"5s"');
     expect(sc).toContain("✗ o at 127.0.0.1:");
     expect(sc.replace(/\s+/g, " ")).toContain("stopped sending for longer than responseTimeout (stream stalled)");
     expect(sc.indexOf("Recovered."), "the next message got its reply").toBeGreaterThan(sc.indexOf("✗ o at "));
@@ -303,7 +337,8 @@ describe("TuiChaosTest", () => {
   test("aLogOrStateThatCannotBeWrittenIsShown", async () => {
     const [sc] = await run((await ChaosServer.start()).enqueue(sse(answers("Recovered."))), "hi\n/exit\n", "", { before: ({ session: s, home, root }) => {
       dir(pathFor(home, root, s.id), "blocker");
-      s.bus.subscribe(e => { if (e.type === "model.request") setImmediate(() => s.publish("session.log_notice", { notice: "cannot write the session log x.jsonl: No space left on device" })); });
+      s.bus.subscribe(e => { if (e.type === "model.request") setImmediate(() => s.publish("session.log_notice",
+        { notice: "cannot write the session log x.jsonl: No space left on device" })); });
     } });
     expect(sc).toContain("▸ cannot write the session log x.jsonl: No space left on device");
     expect(sc).toContain("▸ cannot save the session for --resume: ");
@@ -311,13 +346,14 @@ describe("TuiChaosTest", () => {
 });
 
 /**
- * Against a server that answers HTTP 502 (spec 171, D-207). The session runs on a simulated clock, so that a retry's wait ends only when the test moves time, and
- * what the screen says doesn't depend on how fast the machine draws it.
+ * Against a server that answers HTTP 502 (spec 171, D-207). The session runs on a simulated clock, so that a retry's wait ends only when the test moves time,
+ * and what the screen says doesn't depend on how fast the machine draws it.
  */
 describe("TuiModelErrorsTest", () => {
   type Failing = "502" | "wait" | "slow";
   interface Bad { readonly url: string; readonly failed: () => number; readonly clock: SimClock; readonly address: string }
-  const against = async (failing: Failing, retries: number, retryMaxWait: string, script: (u: Ui, b: Bad) => Key[], check: (u: Ui, b: Bad) => unknown): Promise<string> => {
+  const against = async (failing: Failing, retries: number, retryMaxWait: string, script: (u: Ui, b: Bad) => Key[],
+    check: (u: Ui, b: Bad) => unknown): Promise<string> => {
     let failed = 0;
     const done = Promise.withResolvers<void>(), server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(r) {
       const { pathname } = new URL(r.url);
@@ -329,19 +365,23 @@ describe("TuiModelErrorsTest", () => {
       return new Response("<html>502 Bad Gateway</html>", { status: 502, headers: failing === "wait" ? { "retry-after": "30" } : {} });
     } });
     const b: Bad = { url: `http://127.0.0.1:${server.port}`, failed: () => failed, clock: new SimClock(), address: "127.0.0.1:" + server.port };
-    const profile = (path: string, model: string, more: Fields = {}): Fields => ({ provider: "openai-compatible", baseUrl: `${b.url}/${path}/v1`, model, contextWindow: 32_768, ...more });
+    const profile = (path: string, model: string, more: Fields = {}): Fields => ({ provider: "openai-compatible", baseUrl: `${b.url}/${path}/v1`, model,
+      contextWindow: 32_768, ...more });
     const u = live(u => script(u, b), { columns: 160, rows: 40 });
     try {
-      const setup: Setup = { provider: null, profile: "local", clock: b.clock, settings: JSON.stringify({ model: "local", models: { local: profile("bad", "q", { retries, retryMaxWait }), good: profile("good", "g") } }) };
+      const setup: Setup = { provider: null, profile: "local", clock: b.clock,
+        settings: JSON.stringify({ model: "local", models: { local: profile("bad", "q", { retries, retryMaxWait }), good: profile("good", "g") } }) };
       await u.run(setup, { after: () => check(u, b) });
     } finally { done.resolve(); await server.stop(true); }
     return u.plain;
   };
   const atPrompt = (u: Ui) => (): boolean => !u.tui.busy && u.tui.reader.reading;
   test("retriesShowInPlaceThenTheFailureSaysWhatToDoAndKeepsTheMessage", async () => {
-    const past = (u: Ui, { clock }: Bad, n: number) => (): boolean => { if (!u.plain.includes(`retry ${n} of 3 in`) || clock.parked === 0) return false; clock.advance(1000); return true; };
+    const past = (u: Ui, { clock }: Bad, n: number) => (): boolean => { if (!u.plain.includes(`retry ${n} of 3 in`) || clock.parked === 0) return false;
+      clock.advance(1000); return true; };
     let where = "";
-    const sc = await against("502", 2, "1s", (u, b) => ["What is the status?\r", u.shows("retry 2 of 3 in 1s"), "typed meanwhile", past(u, b, 2), past(u, b, 3), u.shows("after 3 attempts"), atPrompt(u), "\x15/exit\r"],
+    const sc = await against("502", 2, "1s", (u, b) => ["What is the status?\r", u.shows("retry 2 of 3 in 1s"), "typed meanwhile", past(u, b, 2), past(u, b, 3),
+      u.shows("after 3 attempts"), atPrompt(u), "\x15/exit\r"],
       (u, b) => {
         where = b.address;
         expect(u.session.loop.conversation, "the message left the conversation").toEqual([]);
@@ -357,7 +397,8 @@ describe("TuiModelErrorsTest", () => {
     expect(sc).not.toContain("[error");
   });
   test("modelDuringARetryWaitSwitchesAtOnce", async () => {
-    const sc = await against("wait", 4, "60s", u => ["hi\r", u.shows("retry 2 of 5 in"), "/model good\r", u.shows("From the good model."), atPrompt(u), "/exit\r"], (u, b) => {
+    const sc = await against("wait", 4, "60s", u => ["hi\r", u.shows("retry 2 of 5 in"), "/model good\r", u.shows("From the good model."), atPrompt(u),
+      "/exit\r"], (u, b) => {
       expect(u.session.profile).toBe("good");
       expect(u.session.loop.conversation.length, "one message, one answer").toBe(2);
       expect(b.clock.elapsed, "the 30 s wait ended by the switch alone").toBe(0);
@@ -367,15 +408,18 @@ describe("TuiModelErrorsTest", () => {
     expect(sc, "the server's 30 s, with no second gone").toContain("retry 2 of 5 in 30s");
   });
   test("aQueuedModelAppliesAfterEsc", async () => {
-    const sc = await against("slow", 4, "60s", u => ["hi\r", u.shows("local is thinking"), "/model good\r", u.shows("will apply when this turn ends"), "\x1b", u.shows("Now using good."), atPrompt(u), "/exit\r"], u => {
+    const sc = await against("slow", 4, "60s", u => ["hi\r", u.shows("local is thinking"), "/model good\r", u.shows("will apply when this turn ends"), "\x1b",
+      u.shows("Now using good."), atPrompt(u), "/exit\r"], u => {
       expect(u.session.profile).toBe("good");
       expect(u.session.loop.conversation).toEqual([]);
     });
-    for (const s of ["/model good will apply when this turn ends; Esc stops the turn now.", "Stopped while waiting for local to answer. Now using good.", KEPT]) expect(sc).toContain(s);
+    for (const s of ["/model good will apply when this turn ends; Esc stops the turn now.", "Stopped while waiting for local to answer. Now using good.",
+      KEPT]) expect(sc).toContain(s);
     expect(sc).not.toContain("[interrupted]");
   });
   test("aBadNameIsSaidAtOnceAndNothingIsQueued", async () => {
-    const sc = await against("slow", 4, "60s", u => ["hi\r", u.shows("local is thinking"), "/model nope\r", u.shows('"nope"'), "\x1b", u.shows("Stopped while"), atPrompt(u), "/exit\r"],
+    const sc = await against("slow", 4, "60s", u => ["hi\r", u.shows("local is thinking"), "/model nope\r", u.shows('"nope"'), "\x1b", u.shows("Stopped while"),
+      atPrompt(u), "/exit\r"],
       u => expect(u.session.profile).toBe("local"));
     for (const s of ["will apply", "Now using"]) expect(sc).not.toContain(s);
   });
@@ -386,12 +430,15 @@ describe("TuiEventLevelsTest", () => {
   test("eventsTakesTheFourLevels", async () => {
     const u = new Ui({ input: "/events\n/events details\n/events loud\n/events all\n/events none\n/events steps\n/help\n/exit\n" }), sc = await u.run();
     expect(sc.replace(/\s+/g, " ")).toContain("Events: steps (none, steps, details, all). Session log: " + u.session.logPath);
-    for (const s of ["Events: details (steps, and each api call, permission decision and process)", "Usage: /events [none|steps|details|all]", "Events: all (every event)",
-      "Events: none (replies and questions: no code blocks the agent runs, no steps)", "/events LEVEL   none (replies and questions), steps, details (also api calls, permissions, processes) or all",
+    for (const s of ["Events: details (steps, and each api call, permission decision and process)", "Usage: /events [none|steps|details|all]",
+      "Events: all (every event)",
+      "Events: none (replies and questions: no code blocks the agent runs, no steps)",
+      "/events LEVEL   none (replies and questions), steps, details (also api calls, permissions, processes) or all",
       "/follow all     watch main and every subagent in one stream"]) expect(sc).toContain(s);
   });
   test("tabOffersTheSameChoicesAsTheBrowser", async () => {
-    const u = new Ui({ input: "go\n/exit\n" }), of = (o: Opened, cmd: string, ...before: string[]): Promise<string[]> => argChoices(cmd, before, { session: o.session, mainHeld: false, blocks: [] });
+    const u = new Ui({ input: "go\n/exit\n" }), of = (o: Opened, cmd: string, ...before: string[]): Promise<string[]> => argChoices(cmd, before,
+      { session: o.session, mainHeld: false, blocks: [] });
     await u.run({ replies: [js("api.spawnAgent({task: 'a'})"), "Sub done.", "Main done."] }, {
       before: async o => {
         expect(await of(o, "/events")).toEqual(["none", "steps", "details", "all"]);
@@ -405,7 +452,8 @@ describe("TuiEventLevelsTest", () => {
   test("detailsShowsApiCallsAndPermissions", async () => {
     for (const level of ["steps", "details", "all"]) {
       const sc = await new Ui({ input: `/events ${level}\ngo\n/exit\n` }).run({ settings: EDITS, replies: [WRITE, "Wrote it."] }), details = level !== "steps";
-      expect(["▸ step 1: ok", "▸ api writeFile", "▸ allowed: ", "· [main] model.request"].map(s => sc.includes(s)), level).toEqual([true, details, details, level === "all"]);
+      expect(["▸ step 1: ok", "▸ api writeFile", "▸ allowed: ", "· [main] model.request"].map(s => sc.includes(s)), level).toEqual([true, details, details,
+        level === "all"]);
     }
   });
   test("noneShowsRepliesOnly", async () => {
@@ -414,16 +462,21 @@ describe("TuiEventLevelsTest", () => {
     for (const s of ["▸ step 1", "▸ api "]) expect(sc).not.toContain(s);
   });
   test("followAllShowsEveryAgentTagged", async () => {
-    const u = live((u, settled) => ["go\r", u.shows("[sub-1] started"), "/follow all\r", u.shows("Following all agents"), u.shows("▸ [sub-1] done after"), u.shows("Started it."), settled, "\x1b",
+    const u = live((u, settled) => ["go\r", u.shows("[sub-1] started"), "/follow all\r", u.shows("Following all agents"), u.shows("▸ [sub-1] done after"),
+      u.shows("Started it."), settled, "\x1b",
       u.shows("Stopped following all agents"), "/follow main\r", wait(100), "/exit\r"]);
     // Main's step waits until the subagent has ended, so that its reply comes last.
-    await u.run({ settings: NO_AUTO, replies: [js(`api.spawnAgent({task: 'count to two', background: true});\nconst sub = () => JSON.parse(api.agents())[0];\n${spinUntil("sub().steps >= 1 && sub().status !== 'running'")}\n'ok'`),
+    await u.run({ settings: NO_AUTO,
+      replies: [js(`api.spawnAgent({task: 'count to two', background: true});\nconst sub = () => JSON.parse(api.agents())[0];\n${spinUntil("sub().steps >= " +
+        "1 && sub().status !== 'running'")}\n'ok'`),
       js(spin(1000) + "\n'slept'"), "Sub says hi.\nAll done.", "Started it."] });
-    const sc = u.plain, from = sc.indexOf("Following all agents: main and each subagent, live"), watched = sc.slice(from, sc.indexOf("Stopped following all agents"));
+    const sc = u.plain, from = sc.indexOf("Following all agents: main and each subagent, live"),
+      watched = sc.slice(from, sc.indexOf("Stopped following all agents"));
     expect(from).toBeGreaterThan(0);
     for (const s of ["▸ [sub-1] step 1: ok", "[sub-1] Sub says hi.", "[sub-1] All done.", "Started it."]) expect(watched).toContain(s);
     expect(watched, "main's lines are untagged").not.toContain("[main]");
-    for (const s of ["Esc or /follow main goes back to the main view.", "Stopped following all agents; back to the main view (/follow all to watch them again).",
+    for (const s of ["Esc or /follow main goes back to the main view.",
+      "Stopped following all agents; back to the main view (/follow all to watch them again).",
       "Showing the main view (/follow all shows every agent)."]) expect(sc).toContain(s);
     for (const s of ["Started it.Started it.", "can't run during the main agent's turn"]) expect(sc).not.toContain(s);
   });
@@ -471,7 +524,8 @@ describe("TerminalPrompterWebTest", () => {
   test("theReviewersReasonIsStyledAndEscaped", async () => {
     const u = new Ui(), { tui } = u;
     tui.prompter.enter();
-    const asked = tui.prompter.ask(op("tool", "build", "maven native", { review: { reason: "the action reviewer failed (no answer within 10000 ms)\x1b[31m, so you are asked" } }));
+    const asked = tui.prompter.ask(op("tool", "build", "maven native",
+      { review: { reason: "the action reviewer failed (no answer within 10000 ms)\x1b[31m, so you are asked" } }));
     await until("the question", () => tui.reader.reading);
     u.term.input.type("n\r");
     expect((await asked).answer).toBe("deny");
@@ -489,17 +543,20 @@ describe("SecretsShortLineTest", () => {
 describe("LogBodiesTest", () => {
   test("modelRowAndStartLine", async () => {
     expect(bodiesLine("/h/s.bodies.jsonl")).toBe("▸ model request and response bodies are logged to /h/s.bodies.jsonl");
-    const sc = await new Ui({ input: "/model\n/exit\n" }).run({ settings: '{"models":{"x":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q","logBodies":true}}}' });
+    const sc = await new Ui({ input: "/model\n/exit\n" }).run({
+      settings: '{"models":{"x":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q","logBodies":true}}}' });
     expect(sc).toContain("  x  openai-compatible  q  bodies logged");
   });
 });
 
 describe("Esc and Ctrl-C", () => {
-  const spins = ({ home }: { home: string }): void => { file(join(home, ".jharness/commands/spin.js"), "// spins\nfunction run(args) { if (args === 'on') while (true) {} return {print: 'ran'}; }\n"); };
+  const spins = ({ home }: { home: string }): void => { file(join(home, ".jharness/commands/spin.js"),
+    "// spins\nfunction run(args) { if (args === 'on') while (true) {} return {print: 'ran'}; }\n"); };
   test("end a command of the user's own that doesn't end by itself", async () => {
     for (const [name, key] of [["Esc", "\x1b"], ["Ctrl-C", "\x03"]] as const) {
       let ran = 0;
-      const u = live((u, settled) => ["/c-spin on\r", () => ++ran > 40 && u.tui.prompter.watcher !== null, key, settled, "/c-spin\r", u.shows("ran"), "/exit\r"]), start = performance.now();
+      const u = live((u, settled) => ["/c-spin on\r", () => ++ran > 40 && u.tui.prompter.watcher !== null, key, settled, "/c-spin\r", u.shows("ran"),
+        "/exit\r"]), start = performance.now();
       await u.run({ before: spins });
       expect(performance.now() - start, name).toBeLessThan(8000);
       expect(u.term.held, "nobody holds the terminal any more").toBe(0);
@@ -509,27 +566,33 @@ describe("Esc and Ctrl-C", () => {
     let model!: GatedModel;
     const u = live((u, settled) => ["first\r", () => model?.calls("main") === 1, "second\r", u.shows("▸ queued"),
       // A lone Esc is known as one only after a moment; by then the queued message's turn runs.
-      () => { u.term.input.type("\x1b"); model.reply("main", "First done."); return true; }, () => model.calls("main") === 2, wait(300), () => { model.reply("main", "Second done."); return true; }, u.shows("Second done."), settled, "/exit\r"]);
+      () => { u.term.input.type("\x1b"); model.reply("main", "First done."); return true; }, () => model.calls("main") === 2, wait(300),
+        () => { model.reply("main", "Second done."); return true; }, u.shows("Second done."), settled, "/exit\r"]);
     const sc = await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) });
     expect(logged(u.opened, "turn.completed").map(e => e["stopReason"])).toEqual(["done", "done"]);
     expect(sc).not.toContain("Stopped while");
   });
   test("the message of a turn that got no answer is kept for the arrow up", async () => {
     let model!: GatedModel;
-    const u = live((u, settled) => ["keep me\r", () => model?.calls("main") === 1, "\x1b", u.shows(KEPT), settled, "\x1b[A", () => u.tui.reader.buffer.text === "keep me", "\x15/exit\r"]);
+    const u = live((u, settled) => ["keep me\r", () => model?.calls("main") === 1, "\x1b", u.shows(KEPT), settled, "\x1b[A",
+      () => u.tui.reader.buffer.text === "keep me", "\x15/exit\r"]);
     await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) }, { after: ({ session }) => expect(session.loop.conversation).toEqual([]) });
   });
 });
 describe("what is pasted", () => {
   test("in pieces answers no question that comes up in between", async () => {
-    const u = live((u, settled) => ["write it\r", running(u), "\x1b[200~one\r", () => u.tui.prompter.holding, "y\r", wait(50), "two\x1b[201~", u.shows("[y] once"), wait(200),
-      () => u.tui.prompter.waiting().length === 1, "n\r", u.shows("Not written."), () => u.tui.reader.buffer.text === "one\ny\ntwo", "\x15\x0b\x15\x0b\x15\x0b\x03", settled, "/exit\r"]);
+    const u = live((u, settled) => ["write it\r", running(u), "\x1b[200~one\r", () => u.tui.prompter.holding, "y\r", wait(50), "two\x1b[201~",
+      u.shows("[y] once"), wait(200),
+      () => u.tui.prompter.waiting().length === 1, "n\r", u.shows("Not written."), () => u.tui.reader.buffer.text === "one\ny\ntwo",
+      "\x15\x0b\x15\x0b\x15\x0b\x03", settled, "/exit\r"]);
     await u.run({ replies: [js(`${spin(300)}\ntry { api.writeFile('a.txt', 'new') } catch (e) { 'denied' }`), "Not written."] });
     expect(existsSync(join(u.opened.root, "a.txt"))).toBe(false);
     expect(prompts(u.opened)).toEqual(["write it"]);
   });
   test("is text: its line ends send nothing, and its escape sequences reach neither the terminal nor the keys", async () => {
-    const evil = "rm -rf x\r\ny\r/exit\r\x1b[2J\x1b]0;title\x07\x03\x04", u = live((u, settled) => [`\x1b[200~${evil}\x1b[201~`, () => u.tui.reader.buffer.text.includes("title"), wait(100), "\r", u.shows("Got it."), settled, "/exit\r"]);
+    const evil = "rm -rf x\r\ny\r/exit\r\x1b[2J\x1b]0;title\x07\x03\x04",
+      u = live((u, settled) => [`\x1b[200~${evil}\x1b[201~`, () => u.tui.reader.buffer.text.includes("title"), wait(100), "\r", u.shows("Got it."), settled,
+      "/exit\r"]);
     await u.run({ replies: ["Got it."] });
     const [sent, ...more] = prompts(u.opened);
     expect(more).toEqual([]);
@@ -540,13 +603,16 @@ describe("what is pasted", () => {
 });
 
 describe("the prompt stays live", () => {
-  const holds = async (u: Ui, setup: Setup = {}): Promise<void> => { const { longest, took } = await longestWait(() => u.run(setup)); expect(longest).toBeLessThan(fair(took)); };
+  const holds = async (u: Ui, setup: Setup = {}): Promise<void> => { const { longest, took } = await longestWait(() => u.run(setup));
+    expect(longest).toBeLessThan(fair(took)); };
   test("while a long reply is shown", async () => {
-    const reply = "```ts\n" + "const x = f(1, 'two'); // three\n".repeat(5000) + "```\n" + "Some **bold** text with `code` and more words that go on.\n".repeat(5000) + "The last line.";
+    const reply = "```ts\n" + "const x = f(1, 'two'); // three\n".repeat(5000) + "```\n" +
+      "Some **bold** text with `code` and more words that go on.\n".repeat(5000) + "The last line.";
     await holds(live((u, settled) => ["go\r", u.shows("The last line."), settled, "/exit\r"]), { replies: [reply] });
   }, 30_000);
   test("while a run of keys comes in at once, as from a terminal that doesn't mark what is pasted", async () => {
-    const u = live((u, settled) => [() => u.tui.reader.reading, "y".repeat(60_000), () => u.tui.reader.buffer.text.length === 60_000, "\x03", settled, "/exit\r"]), start = performance.now();
+    const u = live((u, settled) => [() => u.tui.reader.reading, "y".repeat(60_000), () => u.tui.reader.buffer.text.length === 60_000, "\x03", settled,
+      "/exit\r"]), start = performance.now();
     await holds(u);
     expect(performance.now() - start, "each key isn't drawn by itself").toBeLessThan(8000);
   }, 30_000);
@@ -560,20 +626,23 @@ describe("a terminal that lies", () => {
   const session: Setup = { settings: '{"permissions":{"mode":"ask"}}', replies: ["Some **text**\n\n" + js("api.writeFile('a.txt', 'new\\n')"), "Done."] };
   test("about its size, however small or large, still gets its question asked and answered", async () => {
     for (const [columns, rows] of [[0, 0], [1, 1], [2, 3], [5, 2], [20, 4], [3000, 3000], [-1, -5]] as const) {
-      const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", () => existsSync(join(u.opened.root, "a.txt")), settled, "/help\r", settled, "/exit\r"], { columns, rows });
+      const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r",
+        () => existsSync(join(u.opened.root, "a.txt")), settled, "/help\r", settled, "/exit\r"], { columns, rows });
       await u.run(session);
       expect(readFileSync(join(u.opened.root, "a.txt"), "utf8"), `${columns} by ${rows}`).toBe("new\n");
     }
   }, 60_000);
   test("and changes it all the time", async () => {
     let n = 0;
-    const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", u.shows("Done."), settled, "/exit\r"]);
+    const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", u.shows("Done."), settled,
+      "/exit\r"]);
     const shake = setInterval(() => { n++; u.term.resize(n * 37 % 150 + 1, n * 13 % 50 + 1); }, 3);
     try { await u.run(session); } finally { clearInterval(shake); }
     expect(readFileSync(join(u.opened.root, "a.txt"), "utf8")).toBe("new\n");
   }, 30_000);
   test("about where its cursor is, or answers what wasn't asked, types nothing", async () => {
-    const u = live((u, settled) => [() => u.term.text.includes("\x1b[6n"), "\x1b[999;999R\x1b[?62;1;4c\x1b[5;1R\x1b[?2027;2$y", settled, "hello\r", u.shows("Hi."), settled, "/exit\r"]);
+    const u = live((u, settled) => [() => u.term.text.includes("\x1b[6n"), "\x1b[999;999R\x1b[?62;1;4c\x1b[5;1R\x1b[?2027;2$y", settled, "hello\r",
+      u.shows("Hi."), settled, "/exit\r"]);
     await u.run({ replies: ["Hi."] });
     expect(prompts(u.opened)).toEqual(["hello"]);
   });

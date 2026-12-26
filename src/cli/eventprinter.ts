@@ -56,7 +56,8 @@ export function codeLine(type: string, b: Fields): string {
         (left === 0 ? "" : `; the old name is still in ${count(left, "other file")}`);
     }
     case "code.command": {
-      const ok = b["outcome"] === "ok", how = ok ? "ok, " + count(asInt(b["applyEdits"]), "edit") : "failed" + (b["error"] == null ? "" : ": " + asText(b["error"]));
+      const ok = b["outcome"] === "ok",
+        how = ok ? "ok, " + count(asInt(b["applyEdits"]), "edit") : "failed" + (b["error"] == null ? "" : ": " + asText(b["error"]));
       return `code command ${asText(b["command"])} (${server}): ${how} (${secs(asCount(b["durationMs"]))})`;
     }
     default: return `code refused ${server === "" ? "a server" : server}'s ${b["via"] === "applyEdit" ? "applyEdit" : "edit"}: ${asText(b["reason"])}`;
@@ -77,8 +78,10 @@ export function folderInstructionsLine(b: Fields): string | null {
 }
 /** Whether an event tells of a failure, for its color. */
 export function failed(type: string, b: Fields): boolean {
-  return /(?:\.error|_failed|\.failed|\.blocked)$/.test(type) || type === "git.credentials_needed" || ["error", "denied", "blocked"].includes(asText(b["status"])) ||
-    ["deny", "block", "error", "timeout"].includes(asText(b["outcome"])) || b["stopReason"] === "error" || type === "permission.decided" && "allowed" in b && !asBool(b["allowed"], true);
+  return /(?:\.error|_failed|\.failed|\.blocked)$/.test(type) || type === "git.credentials_needed" ||
+    ["error", "denied", "blocked"].includes(asText(b["status"])) ||
+    ["deny", "block", "error", "timeout"].includes(asText(b["outcome"])) || b["stopReason"] === "error" || type === "permission.decided" && "allowed" in b &&
+    !asBool(b["allowed"], true);
 }
 /** Specs 068 and 073: an event as a line of /events all: its agent, type and fields. Thinking shows only as its length. */
 export function eventLine(e: Event, codes: Styler["codes"] = null): string {
@@ -122,7 +125,8 @@ export class EventPrinter {
       return;
     }
     if (type === "model.thinking_delta") { if (!tagged && tui.showThinking) tui.thinking(asText(b["text"])); return; }
-    // Something of another speaker (a command typed meanwhile, the browser) is no part of the reply: it prints by itself, and the reply's line waits for its end.
+    // Something of another speaker (a command typed meanwhile, the browser) is no part of the reply: it prints by itself, and the reply's line waits for its
+    // end.
     const beside = tui.besideReply();
     if (!beside) tui.closeThinking();
     if (type === "model.delta") return;
@@ -147,9 +151,11 @@ export class EventPrinter {
   #asLine(e: Event): string { const { styler: s } = this.tui; return s.color ? eventLine(e, s.codes) : s.dim(eventLine(e)); }
 
   #print({ type, agent, body: b }: Event, who: string, flushed: boolean): void {
-    const { tui } = this, { styler: s } = tui, text = (k: string): string => asText(b[k]), say = (l: string): void => tui.print(l), gap = (): void => tui.print("");
+    const { tui } = this, { styler: s } = tui, text = (k: string): string => asText(b[k]), say = (l: string): void => tui.print(l),
+      gap = (): void => tui.print("");
     // One line: names and summaries may hold line ends.
-    const step = (l: string): void => say(s.step(escape(l))), error = (l: string): void => say(s.error(escape(l))), dim = (l: string): void => say(s.dim(escape(l)));
+    const step = (l: string): void => say(s.step(escape(l))), error = (l: string): void => say(s.error(escape(l))),
+      dim = (l: string): void => say(s.dim(escape(l)));
     const wrapped = (l: string): void => say(s.error(tui.wrap(safe(l))));
     switch (type) {
       case "subagent.started": {
@@ -177,14 +183,16 @@ export class EventPrinter {
       }
       case "permission.decided": {
         const allowed = asBool(b["allowed"]), reason = text("reason");
-        const l = `▸ ${who}${allowed ? "allowed: " : "denied: "}${cutLine(asText(b["summary"], text("api")), 200)}${reason === "" ? "" : ` (${cutLine(reason, 100)})`}`;
+        const l = `▸ ${who}${allowed ? "allowed: " : "denied: " +
+          ""}${cutLine(asText(b["summary"], text("api")), 200)}${reason === "" ? "" : ` (${cutLine(reason, 100)})`}`;
         if (allowed) dim(l); else error(l);
         break;
       }
       case "subagent.waiting": case "subagent.wait_ended": { const l = this.#held(type, agent, b, who); if (l !== null) say(l); break; }
       // On the main chat the question itself shows at once; this is for when the prompt talks to a subagent and no row says it.
       case "question.waiting":
-        if (tui.talking !== null && !tui.screen.on) error(`▸ the main agent is waiting for you: ${text("summary")} (/answer main to answer; Esc stops the turn)`);
+        if (tui.talking !== null && !tui.screen.on) error(
+        `▸ the main agent is waiting for you: ${text("summary")} (/answer main to answer; Esc stops the turn)`);
         break;
       case "question.wait_ended": if (b["outcome"] === "stopped") error("▸ that question was denied"); break;
       // Spec 083: the model is asked once to send its code in a js block.
@@ -193,7 +201,8 @@ export class EventPrinter {
       case "loop.result": {
         const status = text("status"), l = `▸ ${who}step ${asInt(b["step"])}: ${status}${"limit" in b ? ` (${text("limit")})` : ""}`, line = asInt(b["line"]);
         if (status === "ok") step(l); else error(l);
-        if ("error" in b && !(status === "cancelled" && STOPPED_WORDS.includes(text("error")))) wrapped(`  ${line > 0 ? `line ${line}: ` : ""}${text("error")}`);
+        if ("error" in b && !(status === "cancelled" &&
+          STOPPED_WORDS.includes(text("error")))) wrapped(`  ${line > 0 ? `line ${line}: ` : ""}${text("error")}`);
         break;
       }
       case "instructions.loaded": {
@@ -232,7 +241,8 @@ export class EventPrinter {
         // One in the background (spec 092); others show as their step. Where the user opens what it serves (spec 093).
         if (!asBool(b["background"])) break;
         gap();
-        step(`▸ ${who}started ${text("process")} in the background: ${text("executable")} ${texts(b["args"]).join(" ")}${"serves" in b ? " · open " + url(asInt(b["serves"])) : ""}`);
+        step(`▸ ${who}started ${text("process")} in the background: ${text("executable")} ${texts(b["args"]).join(" ")}${"serves" in b ? " · open " +
+          "" + url(asInt(b["serves"])) : ""}`);
         break;
       case "process.completed": this.#completed(agent, b, who); break;
       case "todo.updated": {
@@ -300,18 +310,21 @@ export class EventPrinter {
     }
   }
   #refused(b: Fields, head: string): void {
-    for (const r of items(b["refused"])) this.tui.print(this.tui.styler.error(escape(head + refusedLine({ path: asText(at(r, "path")), reason: asText(at(r, "reason")) }))));
+    for (const r of items(b["refused"])) this.tui.print(this.tui.styler.error(escape(head + refusedLine({ path: asText(at(r, "path")),
+      reason: asText(at(r, "reason")) }))));
   }
   #completed(agent: string, b: Fields, who: string): void {
     const { tui } = this, { styler: s } = tui, code = asInt(b["exitCode"]);
     if ("process" in b) {
-      const stopped = asBool(b["stopped"]), l = escape(`▸ ${who}${asText(b["process"])} (${asText(b["executable"])}) ${stopped ? "stopped" : `ended with exit code ${code}`}`);
+      const stopped = asBool(b["stopped"]),
+        l = escape(`▸ ${who}${asText(b["process"])} (${asText(b["executable"])}) ${stopped ? "stopped" : `ended with exit code ${code}`}`);
       tui.print("");
       tui.print(stopped || code === 0 ? s.step(l) : s.error(l));
       return;
     }
     // Exit 1 with no output is an answer, nothing found (git's own checks, rg), and no failure (specs 126 and 186).
-    const late = asBool(b["timedOut"]), none = !late && code === 1 && isBlank(asText(b["output"])), ms = asCount(b["durationMs"]), name = this.#started.get(agent) ?? asText(b["executable"]);
+    const late = asBool(b["timedOut"]), none = !late && code === 1 && isBlank(asText(b["output"])), ms = asCount(b["durationMs"]),
+      name = this.#started.get(agent) ?? asText(b["executable"]);
     this.#started.delete(agent);
     const l = escape(`▸ ${who}${name}${none ? `: nothing found in ${ms} ms` : ` exited ${code} in ${ms} ms${late ? " (timed out)" : ""}`}`);
     tui.print(none || !late && code === 0 ? s.dim(l) : s.error(l));
@@ -328,12 +341,13 @@ export class EventPrinter {
   /** A todo list with its marks: done, in progress and to do (spec 036). */
   todoLines(all: readonly { readonly status: string; readonly text: string }[]): string[] {
     const { styler: s } = this.tui;
-    return all.map(({ status, text }) => status === "done" ? s.dim(escape(`  ✓ ${text}`)) : status === "in_progress" ? s.step(escape(`  ▸ ${text}`)) : escape(`  ☐ ${text}`));
+    return all.map(({ status, text }) => status === "done" ? s.dim(escape(`  ✓ ${text}`)) : status === "in_progress" ? s.step(escape(`  ▸ ${text}`)) :
+      escape(`  ☐ ${text}`));
   }
 
   /**
-   * Spec 141: an event of a subagent that isn't followed. Only its start, the end of one that the user started (its reply is theirs), its questions and a missing
-   * git token show; the rest is in /follow, /agents NAME and the log.
+   * Spec 141: an event of a subagent that isn't followed. Only its start, the end of one that the user started (its reply is theirs), its questions and a
+   * missing git token show; the rest is in /follow, /agents NAME and the log.
    */
   #onMain(e: Event): void {
     const { tui } = this, { styler: s } = tui, { type, agent, body: b } = e, who = `[${agent}] `, steps = shows(tui.events, e.level);
@@ -342,14 +356,17 @@ export class EventPrinter {
       case "subagent.started": {
         // One with a name goes by it; the hint still says sub-N (spec 152).
         const custom = asText(b["customAgent"], "default"), named = nameOf(custom);
-        if (steps) tui.line(s.step(escape(`▸ ${named !== null ? `[${named}] ` : who}started${where}${custom === "default" || named !== null ? "" : " as " + custom}: ${cutLine(asText(b["task"]), 100)}${watch}`)));
+        if (steps) tui.line(s.step(escape(
+          `▸ ${named !== null ? `[${named}] ` : who}started${where}${custom === "default" || named !== null ? "" : " as " + custom}: ` +
+            `${cutLine(asText(b["task"]), 100)}${watch}`)));
         return;
       }
       case "subagent.continued": if (steps) tui.line(s.step(escape(`▸ ${who}continued${where}: ${cutLine(asText(b["message"]), 100)}${watch}`))); return;
       case "subagent.completed": {
         this.background.delete(agent);
         if (!this.userStarted.delete(agent)) return;
-        const stop = asText(b["stopReason"]), named = nameIn(tui.session, agent), l = escape(`▸ ${named !== null ? `[${named}] ` : who}${stop} after ${count(asInt(b["steps"]), "step")} (/agents ${agent} shows its events)`);
+        const stop = asText(b["stopReason"]), named = nameIn(tui.session, agent),
+          l = escape(`▸ ${named !== null ? `[${named}] ` : who}${stop} after ${count(asInt(b["steps"]), "step")} (/agents ${agent} shows its events)`);
         tui.line((stop === "done" ? s.step(l) : s.error(l)) + "\n" + this.#reply(agent));
         return;
       }
@@ -376,7 +393,8 @@ export class EventPrinter {
     let l: string | null = null;
     if (type === "subagent.waiting" || type === "subagent.wait_ended") l = this.#held(type, agent, b, `[${agent}] `);
     else if (type === "plugins.failed") l = s.error(escape(`▸ plugin ${name} failed (${asText(b["entry"])}): ${cutLine(asText(b["error"]), 200)}`));
-    else if (type === "plugins.toggled" && !asBool(b["on"]) && b["by"] === "host") l = s.error(escape(`▸ plugin ${name} is off: ${cutLine(asText(b["reason"]), 200)}`));
+    else if (type === "plugins.toggled" && !asBool(b["on"]) &&
+      b["by"] === "host") l = s.error(escape(`▸ plugin ${name} is off: ${cutLine(asText(b["reason"]), 200)}`));
     else if (type === "plugins.limited") l = s.dim(escape(`▸ plugin ${name} reached plugins.${asText(b["limit"])}`));
     this.#beside(e, l);
   }
@@ -390,7 +408,8 @@ export class EventPrinter {
     const { styler: s } = this.tui;
     if (b["error"] != null) return [s.error(escape("▸ reload failed: " + cutLine(asText(b["error"]), 200)))];
     const out = items(b["changes"]).map(c => {
-      const text = (k: string): string => asText(at(c, k)), x = { kind: text("kind"), name: text("name"), scope: text("scope"), what: text("what"), detail: text("detail") } as ExtensionChange;
+      const text = (k: string): string => asText(at(c, k)), x = { kind: text("kind"), name: text("name"), scope: text("scope"), what: text("what"),
+        detail: text("detail") } as ExtensionChange;
       const l = escape("▸ " + cutLine(done(x), 300));
       return trouble(x) ? s.error(l) : s.step(l);
     });

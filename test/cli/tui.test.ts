@@ -38,10 +38,13 @@ const NO_TRUST = { tools: [], hooks: [], skills: [], plugins: [], unlisted: [] }
 describe("TuiTest", () => {
   test("sessionWithStepsApprovalsModelsAndHistory", async () => {
     // A task; the approval asks once, gets "maybe" (asked again), then "y".
-    const tmp = temp(), history = join(tmp, "home/.jharness/history"), u = new Ui({ input: "fix a.txt\nmaybe\ny\n/diff\n/undo\n/model\n/help\n/unknown\n/exit\n", history });
-    const sc = await u.run({ tmp, before: ({ root }) => file(join(root, "a.txt"), "old"), settings: '{"models":{"local":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q"},' +
+    const tmp = temp(), history = join(tmp, "home/.jharness/history"),
+      u = new Ui({ input: "fix a.txt\nmaybe\ny\n/diff\n/undo\n/model\n/help\n/unknown\n/exit\n", history });
+    const sc = await u.run({ tmp, before: ({ root }) => file(join(root, "a.txt"), "old"),
+      settings: '{"models":{"local":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q"},' +
       '"claude":{"provider":"anthropic","model":"c"}}}', replies: ["Writing it.\n" + js("api.writeFile('a.txt', 'new')"), "Done: a.txt says new."] });
-    for (const s of ["Writing it.", "▸ step 1: running 1 line", "Allow writeFile: write a.txt", "Please answer y, a or n.", "▸ step 1: ok", "Done: a.txt says new.", "  local  openai-compatible  q",
+    for (const s of ["Writing it.", "▸ step 1: running 1 line", "Allow writeFile: write a.txt", "Please answer y, a or n.", "▸ step 1: ok",
+      "Done: a.txt says new.", "  local  openai-compatible  q",
       "  claude  anthropic  c", "/model NAME", "Unknown command /unknown", "-old", "+new", "Restored a.txt."]) expect(sc).toContain(s);
     expect(sc).not.toContain("running 1 lines");
     expect(readFileSync(join(u.opened.root, "a.txt"), "utf8"), "/undo restored the file").toBe("old");
@@ -67,8 +70,10 @@ describe("TuiTest", () => {
   test("aCommandChangeShowsTheFile", async () => {
     const u = new Ui({ input: "a\ny\n" });
     u.tui.prompter.enter();
-    expect(await asked(u, op("saveCommand", "config", "save /c-review (.jharness/commands/review.md)", { path: ".jharness/commands/review.md", text: "Review $ARGUMENTS.\n" }))).toBe("once");
-    for (const s of ["Review $ARGUMENTS.", "Allow saveCommand: save /c-review (.jharness/commands/review.md)?", "[y] yes  [n] no: ", "Please answer y or n."]) expect(u.screen).toContain(s);
+    expect(await asked(u, op("saveCommand", "config", "save /c-review (.jharness/commands/review.md)", { path: ".jharness/commands/review.md",
+      text: "Review $ARGUMENTS.\n" }))).toBe("once");
+    for (const s of ["Review $ARGUMENTS.", "Allow saveCommand: save /c-review (.jharness/commands/review.md)?", "[y] yes  [n] no: ",
+      "Please answer y or n."]) expect(u.screen).toContain(s);
     expect(u.screen).not.toContain("always for this project");
   });
   test("trustQuestion", async () => {
@@ -93,7 +98,8 @@ describe("TuiTest", () => {
     expect(plain(sc), "the dropped line is marked").toContain("> draft words ^C");
   });
   test("stepErrorsAndTheLogPathAreShown", async () => {
-    const u = new Ui({ input: "go\n/events\n/events loud\n/exit\n" }), sc = await u.run({ replies: [js("const a = 1;\nnull.x;"), "Sorry."] }), log = u.session.logPath;
+    const u = new Ui({ input: "go\n/events\n/events loud\n/exit\n" }), sc = await u.run({ replies: [js("const a = 1;\nnull.x;"), "Sorry."] }),
+      log = u.session.logPath;
     for (const s of ["Session log: " + log, "▸ step 1: error", "  line 2: ", "null", "Usage: /events [none|steps|details|all]"]) expect(sc).toContain(s);
     // Command output wraps at words, so a long log path starts a line of its own.
     expect(sc.replace(/\s+/g, " ")).toContain("Events: steps (none, steps, details, all). Session log: " + log);
@@ -139,8 +145,10 @@ describe("TuiTest", () => {
   });
   test("aMissingGitTokenShowsANotice", () => {
     const u = new Ui({ input: "" });
-    u.event("main", "git.credentials_needed", { op: "push", target: "github.com/acme/x", refused: false, notice: 'git push to github.com/acme/x needs a token: add "git": {"credentials": ' +
-      '{"github.com/acme/x": "GITHUB_TOKEN"}} to ~/.jharness/settings.json, put GITHUB_TOKEN in ~/.jharness/secrets (0600) or the environment, and restart JHarness' });
+    u.event("main", "git.credentials_needed", { op: "push", target: "github.com/acme/x", refused: false,
+      notice: 'git push to github.com/acme/x needs a token: add "git": {"credentials": ' +
+      '{"github.com/acme/x": "GITHUB_TOKEN"}} to ~/.jharness/settings.json, put GITHUB_TOKEN in ~/.jharness/secrets (0600) or the environment, and restart ' +
+        'JHarness' });
     const sc = u.screen.replace(/\s+/g, " ");
     expect(sc).toContain("▸ git push to github.com/acme/x needs a token");
     expect(sc).toContain("restart JHarness");
@@ -184,13 +192,15 @@ describe("TuiTest", () => {
     expect(u.screen).toContain("```\nThe push worked.");
   });
   test("noBlankLineAfterAReplyWithoutANewline", async () => {
-    const sc = await new Ui({ input: "one\ntwo\n/events none\nthree\n/exit\n" }).run({ replies: ["The answer is here.", "Look:\n\n" + js("1 + 1"), "Two it is.", js("2 + 2"), "Four."] });
+    const sc = await new Ui({ input: "one\ntwo\n/events none\nthree\n/exit\n" }).run({ replies: ["The answer is here.", "Look:\n\n" + js("1 + 1"), "Two it is.",
+      js("2 + 2"), "Four."] });
     for (const s of ["The answer is here.\n\n", "```\n\n▸", "Two it is.\n\n", "Four.\n\n", "```Four."]) expect(sc).not.toContain(s);
     expect(sc).toContain("The answer is here.\n");
     expect(sc).toContain("Four.");
   });
   test("aLiveTerminalStartsOnAClearedScreen", async () => {
-    const sc = await live([]).run({ root: join(temp(), "clearws") }), clear = "\x1b[H\x1b[2J", [before, after] = [sc.slice(0, sc.indexOf(clear)), sc.slice(sc.indexOf(clear) + clear.length)];
+    const sc = await live([]).run({ root: join(temp(), "clearws") }), clear = "\x1b[H\x1b[2J", [before, after] = [sc.slice(0, sc.indexOf(clear)),
+      sc.slice(sc.indexOf(clear) + clear.length)];
     expect(sc, "the screen was cleared").toContain(clear);
     expect(before, "before the banner").not.toContain("JHarness in ");
     const banner = after.indexOf("JHarness in ");
@@ -203,7 +213,8 @@ describe("TuiTest", () => {
   test("followShowsABackgroundSubagentLive", async () => {
     // Main waits until the subagent's first step runs, so that it takes its reply before main's next.
     const sc = await new Ui({ input: "go\n/follow sub-9\n/follow\n/follow sub-1\n/agents\n/exit\n" }).run({ settings: NO_AUTO, replies: [
-      js(`api.spawnAgent({task: 'count to two', background: true});\n${spinUntil(agents + "[0].steps >= 1")}\n'ok'`), js(spin(2000) + "\n'slept'"), "Started it.", "Sub says hi.\nAll done."] });
+      js(`api.spawnAgent({task: 'count to two', background: true});\n${spinUntil(agents + "[0].steps >= 1")}\n'ok'`), js(spin(2000) + "\n'slept'"),
+      "Started it.", "Sub says hi.\nAll done."] });
     expect(sc).toContain("No subagent sub-9 in this session. Running: sub-1.");
     const at = sc.indexOf("Following sub-1 (count to two, 1 step so far)."), watched = sc.slice(at);
     expect(at).toBeGreaterThan(0);
@@ -224,14 +235,19 @@ describe("TuiTest", () => {
     expect(readFileSync(join(u.opened.root, "a.txt"), "utf8")).toBe("from sub\n");
   });
   test("switchTalksToASubagent", async () => {
-    const u = new Ui({ input: "go\n/switch sub-9\n/switch sub-1\nblue\ny\n/agents\n/switch main\n/exit\n" }), sc = await u.run({ settings: NO_AUTO, interactive: true, replies: [
-      js(`api.spawnAgent({task: 'pick a color', background: true});\n${spinUntil(agents + "[0].status !== 'running'")}\n'started'`), "Which color?", "It asks which color.",
+    const u = new Ui({ input: "go\n/switch sub-9\n/switch sub-1\nblue\ny\n/agents\n/switch main\n/exit\n" }),
+      sc = await u.run({ settings: NO_AUTO, interactive: true, replies: [
+      js(`api.spawnAgent({task: 'pick a color', background: true});\n${spinUntil(agents + "[0].status !== 'running'")}\n'started'`), "Which color?",
+      "It asks which color.",
       js("api.writeFile('c.txt', 'blue')"), "Saved blue."] });
-    for (const s of ["No subagent sub-9 in this session. Subagents: sub-1.", "Talking to sub-1 (pick a color). Your messages go to it and its questions come to you", "sub-1> blue",
-      "Allow writeFile: write c.txt", "▸ [sub-1] step 1: ok", "Saved blue.", "Back to the main agent; sub-1 keeps its conversation (/switch sub-1 to go on)."]) expect(sc).toContain(s);
+    for (const s of ["No subagent sub-9 in this session. Subagents: sub-1.",
+      "Talking to sub-1 (pick a color). Your messages go to it and its questions come to you", "sub-1> blue",
+      "Allow writeFile: write c.txt", "▸ [sub-1] step 1: ok", "Saved blue.",
+      "Back to the main agent; sub-1 keeps its conversation (/switch sub-1 to go on)."]) expect(sc).toContain(s);
     expect(readFileSync(join(u.opened.root, "c.txt"), "utf8")).toBe("blue");
   });
-  const SAVES = { settings: NO_AUTO, interactive: true, replies: [js(`api.spawnAgent({task: 'save c', background: true});\n${spinUntil(agents + "[0].status === 'waiting'")}\n${agents}[0].status`),
+  const SAVES = { settings: NO_AUTO, interactive: true,
+    replies: [js(`api.spawnAgent({task: 'save c', background: true});\n${spinUntil(agents + "[0].status === 'waiting'")}\n${agents}[0].status`),
     js("api.writeFile('c.txt', 'saved')"), "Started it.", "Saved c.txt."] };
   test("aHeldQuestionIsAnsweredThroughSwitch", async () => {
     const u = new Ui({ input: "go\n/agents\n/switch sub-1\ny\n/switch main\n/exit\n" }), sc = await u.run(SAVES);
@@ -243,13 +259,15 @@ describe("TuiTest", () => {
   test("answerAsksAHeldQuestionInPlace", async () => {
     const u = new Ui({ input: "go\n/answer sub-9\n/answer\ny\n/agents\n/answer\n/exit\n" });
     const sc = await u.run(SAVES, { after: ({ root }) => until("the subagent's write of c.txt", () => existsSync(join(root, "c.txt"))) });
-    for (const s of ["▸ [sub-1] is waiting for you: write c.txt (5 bytes) (/answer sub-1 to answer)", "sub-9 isn't waiting for an answer. Waiting: sub-1.", "sub-1 asks:\n",
+    for (const s of ["▸ [sub-1] is waiting for you: write c.txt (5 bytes) (/answer sub-1 to answer)", "sub-9 isn't waiting for an answer. Waiting: sub-1.",
+      "sub-1 asks:\n",
       "Allow writeFile: write c.txt (5 bytes)?", "Back to the main chat.", "No question is waiting for an answer."]) expect(sc).toContain(s);
     expect(sc, "the prompt stays the main one").not.toContain("sub-1> ");
     expect(readFileSync(join(u.opened.root, "c.txt"), "utf8")).toBe("saved");
   });
   test("aFinishedSubagentStartsAMainTurn", async () => {
-    const u = new Ui({ input: "go\n" }), sc = await u.run({ replies: [js(`api.spawnAgent({task: 'count TODOs', background: true});\n${spinUntil(agents + "[0].status !== 'running'")}\n'started'`),
+    const u = new Ui({ input: "go\n" }),
+      sc = await u.run({ replies: [js(`api.spawnAgent({task: 'count TODOs', background: true});\n${spinUntil(agents + "[0].status !== 'running'")}\n'started'`),
       "Found 3 TODOs.", "Started it.", "sub-1 found 3 TODOs."] });
     const notice = sc.indexOf("▸ the main agent goes on with the finished subagents' replies (Esc stops it)");
     expect(notice).toBeGreaterThan(sc.indexOf("Started it."));
@@ -261,7 +279,8 @@ describe("TuiTest", () => {
   test("aFinishWakesAnIdlePrompt", async () => {
     // The prompt waits for the user until the subagent wakes it.
     const w = new Ui({ input: "", open: true });
-    const sc = await w.run({ replies: [js(`api.spawnAgent({task: 'slow job', background: true});\n${spinUntil(`${agents}[0].steps >= 1 || ${agents}[0].status !== 'running'`)}\n'started'`),
+    const sc = await w.run({ replies: [
+      js(`api.spawnAgent({task: 'slow job', background: true});\n${spinUntil(`${agents}[0].steps >= 1 || ${agents}[0].status !== 'running'`)}\n'started'`),
       js(spin(1500) + "\n'slept'"), "Started it.", "The slow job is done.", "It finished."] }, { also: async () => {
       w.term.input.type("go\n");
       await until('"It finished." on the screen', () => w.screen.includes("It finished."));
@@ -271,8 +290,10 @@ describe("TuiTest", () => {
     expect(sc).not.toContain("[interrupted]");
   });
   test("automaticTurnsStopAtTheLimit", async () => {
-    const spawn = js(`api.spawnAgent({task: 'job', background: true});\n${spinUntil(`!${agents}.some(a => a.status === 'running')`)}\n'started'`), u = new Ui({ input: "go\nthanks\n" });
-    const sc = await u.run({ settings: '{"agent": {"autoTurns": 1}}', replies: [spawn, "first job done", "Started one.", spawn, "second job done", "Started another.", "Both are done."] });
+    const spawn = js(`api.spawnAgent({task: 'job', background: true});\n${spinUntil(`!${agents}.some(a => a.status === 'running')`)}\n'started'`),
+      u = new Ui({ input: "go\nthanks\n" });
+    const sc = await u.run({ settings: '{"agent": {"autoTurns": 1}}', replies: [spawn, "first job done", "Started one.", spawn, "second job done",
+      "Started another.", "Both are done."] });
     expect(times(sc, "the main agent goes on with"), "one automatic turn").toBe(1);
     expect(sc).toContain("▸ the main agent went on by itself 1 time in a row (agent.autoTurns); the next replies wait for your message");
     expect(sc).toContain("Both are done.");
@@ -305,7 +326,8 @@ describe("TuiTest", () => {
     }
   });
   test("aFolderDeleteAsksAndIsShown", async () => {
-    const u = new Ui({ input: "clean\ny\n/exit\n" }), sc = await u.run({ before: ({ root }) => file(join(root, "build/out.txt")), settings: '{"permissions": {"mode": "accept-edits"}}',
+    const u = new Ui({ input: "clean\ny\n/exit\n" }),
+      sc = await u.run({ before: ({ root }) => file(join(root, "build/out.txt")), settings: '{"permissions": {"mode": "accept-edits"}}',
       replies: [js("api.deleteFolder('build')"), "Cleaned."] });
     expect(sc).toContain("Allow deleteFolder: delete folder build/ and its 1 file (1 bytes): build/out.txt?");
     expect(sc).toContain("▸ deleted folder build/ (1 file)");
@@ -313,11 +335,14 @@ describe("TuiTest", () => {
   });
   test("planModeAndTodos", async () => {
     const u = new Ui({ input: "/todos\n/mode plan\nplan the change\ny\n/todos\n/plan\n/exit\n" });
-    const sc = await u.run({ replies: [js("api.todos([{text: 'read the code', status: 'done'}, {text: 'write the plan', status: 'in_progress'}, 'carry it out']);\n" +
+    const sc = await u.run({ replies: [
+      js("api.todos([{text: 'read the code', status: 'done'}, {text: 'write the plan', status: 'in_progress'}, 'carry it out']);\n" +
       "JSON.parse(api.proposePlan('1. **Edit** a.txt\\n2. Run the tests')).approved"), "Approved, carrying it out."] }, { after: ({ session }) =>
       expect(session.mode, "the approved plan turned plan mode off").not.toBe("plan") });
-    for (const s of ["No todo list yet.", "▸ plan mode on", "\n> plan the change", "Unknown command /plan", "▸ todos (1/3 done)", "✓ read the code", "▸ write the plan", "☐ carry it out", "▸ Plan:",
-      "1. **Edit** a.txt", "2. Run the tests", "Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: y", "▸ plan mode off: the plan was approved",
+    for (const s of ["No todo list yet.", "▸ plan mode on", "\n> plan the change", "Unknown command /plan", "▸ todos (1/3 done)", "✓ read the code",
+      "▸ write the plan", "☐ carry it out", "▸ Plan:",
+      "1. **Edit** a.txt", "2. Run the tests", "Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: y",
+      "▸ plan mode off: the plan was approved",
       "Approved, carrying it out."]) expect(sc).toContain(s);
     expect(sc).not.toContain("[plan]");
   });
@@ -334,19 +359,22 @@ describe("TuiTest", () => {
     at("plugins.toggled", { plugin: "p", on: false, by: "host", reason: "3 runs failed" });
     at("plugins.limited", { plugin: "p", limit: "apiCallsPerRun" });
     expect(u.screen).not.toContain("secret-step");
-    for (const s of ["▸ plugin p failed (onEvents): boom", "▸ plugin p is off: 3 runs failed", "▸ plugin p reached plugins.apiCallsPerRun"]) expect(u.screen).toContain(s);
+    for (const s of ["▸ plugin p failed (onEvents): boom", "▸ plugin p is off: 3 runs failed",
+      "▸ plugin p reached plugins.apiCallsPerRun"]) expect(u.screen).toContain(s);
   });
   test("modelRetriesShowAsSteps", () => {
     const u = new Ui({ input: "" }), who = { provider: "anthropic", model: "m", profile: "sonnet", server: "api.anthropic.com", attempts: 5 };
     u.event("main", "model.retry", { ...who, attempt: 2, waitMs: 6500, reason: "HTTP 429", fromServer: true });
     u.event("main", "model.retry", { ...who, attempt: 3, waitMs: 1200, reason: "HTTP 503" });
-    expect(u.screen).toContain("▸ sonnet at api.anthropic.com is rate limiting requests (HTTP 429); trying again in 7 s, as it asks (attempt 2 of 5) · Esc stops, /model NAME switches");
+    expect(u.screen).toContain("▸ sonnet at api.anthropic.com is rate limiting requests (HTTP 429); trying again in 7 s, as it asks (attempt 2 of 5) · Esc " +
+      "stops, /model NAME switches");
     expect(u.screen).toContain("▸ sonnet at api.anthropic.com isn't answering properly (HTTP 503); trying again in 2 s (attempt 3 of 5)\n");
     expect(u.screen).not.toContain("from anthropic");
   });
   test("eventLevels", async () => {
     const u = new Ui({ input: "one\n/events none\ntwo\n/exit\n" });
-    const sc = await u.run({ settings: '{"ui":{"events":"all"}}', replies: [js("const shown = 1;"), "first done", "Running it.\n\n" + js("const hidden = 2;\nthrow new Error('hidden boom');") + "\n",
+    const sc = await u.run({ settings: '{"ui":{"events":"all"}}', replies: [js("const shown = 1;"), "first done",
+      "Running it.\n\n" + js("const hidden = 2;\nthrow new Error('hidden boom');") + "\n",
       "second done\n\n```json\n{\"kept\": true}\n```"] });
     expect(u.tui.styler.blocks.length, "hidden blocks are still kept for /copy").toBe(3);
     const at = sc.indexOf("Events: none"), all = sc.slice(0, at), none = sc.slice(at);
@@ -372,7 +400,8 @@ describe("TuiTest", () => {
     expect(cut).toEndWith("the end [0m");
   });
   test("eventLinesNameTheAgent", () => {
-    const codes = new Styler(true, false).codes, done = event("sub-1", "model.completed", { provider: "p", model: "m", stopReason: "stop", text: "hi", thinkingChars: 9, thinking: "The user " });
+    const codes = new Styler(true, false).codes, done = event("sub-1", "model.completed", { provider: "p", model: "m", stopReason: "stop", text: "hi",
+      thinkingChars: 9, thinking: "The user " });
     const body = '{"provider":"p","model":"m","stopReason":"stop","text":"hi","thinkingChars":9}';
     expect(eventLine(done)).toBe("· [sub-1] model.completed " + body);
     expect(done.body, "the event itself keeps the text").toHaveProperty("thinking");
@@ -414,7 +443,8 @@ describe("TuiTest", () => {
     expect(sc, "the scroll region was reset").toMatch(/\x1b\[r|\x1b\[1;50r/);
     expect(await new Ui({ input: "hello\n/exit\n" }).run({ root, replies }), "never on a dumb terminal").not.toContain("· shopws");
     expect(await live(say).run({ root, replies, settings: '{"ui":{"statusLine":false}}' })).not.toContain("· shopws");
-    const scripted = await live(say).run({ root, replies, before: ({ home }) => file(join(home, ".jharness/statusline.js"), "function status(s) { return 'custom turn ' + s.turn + ' in ' + s.workspace; }") });
+    const scripted = await live(say).run({ root, replies,
+      before: ({ home }) => file(join(home, ".jharness/statusline.js"), "function status(s) { return 'custom turn ' + s.turn + ' in ' + s.workspace; }") });
     expect(scripted, "the script's line").toContain("custom turn 0 in shopws");
   });
   test("aBrokenStatusScriptFallsBack", async () => {
@@ -427,7 +457,8 @@ describe("TuiTest", () => {
   test("resumeShowsWhereItLeftOff", async () => {
     const tmp = temp(), first = new Ui({ input: "plan the shop\n" });
     await first.run({ tmp, replies: ["Planned the shop."] });
-    const saved = await find(join(tmp, "home"), join(tmp, "ws"), null), sc = await new Ui({ input: "/rewind 0\n/exit\n" }).run({ tmp, resume: { state: saved, fork: false } });
+    const saved = await find(join(tmp, "home"), join(tmp, "ws"), null),
+      sc = await new Ui({ input: "/rewind 0\n/exit\n" }).run({ tmp, resume: { state: saved, fork: false } });
     expect(sc).toContain(`Resumed ${saved.session}: 1 turn, 2 messages; it began with "plan the shop".`);
     expect(sc).toContain("Last reply: Planned the shop.");
     expect(sc).toContain("before the session was resumed");
@@ -442,14 +473,16 @@ describe("TuiTest", () => {
       const tab = await complete(split("/s-", 3), { session, mainHeld: false, blocks: [] });
       expect(tab.find(c => c.value === "/s-review")?.description, "Tab offers it").toBe("review the uncommitted changes");
     } });
-    for (const s of ["project's skills, instructions it may follow (.jharness/skills/): deploy", '/s-review → Use the skill "review"', "Skills · the agent reads one with api.skill", "Look for bugs.",
+    for (const s of ["project's skills, instructions it may follow (.jharness/skills/): deploy", '/s-review → Use the skill "review"',
+      "Skills · the agent reads one with api.skill", "Look for bugs.",
       "Your skills (/s-NAME [ARGS] asks the agent to use one):", "Unknown command /s-nope"]) expect(sc).toContain(s);
     expect(u.opened.replay.requests[0]!.messages[0]!.content).toBe('Use the skill "review": call api.skill("review") and follow it.\n\nsrc only');
     expect(sc).toMatch(/\| \/s-review +\| review the uncommitted changes +\| ~\/.jharness\/skills\/review\/ +\|/);
     expect(sc).toMatch(/\/s-review +review the uncommitted changes/);
   });
   test("thinkingShownDimOrHidden", async () => {
-    const sc = await new Ui({ input: "one\n/thinking\ntwo\n/exit\n" }).run({ settings: '{"ui":{"thinking":"show"}}', replies: [{ thinking: "first idea\n", reply: "Answer one." },
+    const sc = await new Ui({ input: "one\n/thinking\ntwo\n/exit\n" }).run({ settings: '{"ui":{"thinking":"show"}}',
+      replies: [{ thinking: "first idea\n", reply: "Answer one." },
       { thinking: "second idea\n", reply: "Answer two." }] });
     expect(sc.indexOf("first idea")).toBeGreaterThan(0);
     expect(sc.indexOf("first idea")).toBeLessThan(sc.indexOf("Answer one."));
@@ -470,7 +503,8 @@ describe("TuiTest", () => {
       expect(wrapped.trim().split(/\s+/), "the same words in the same order").toEqual(HELP.trim().split(/\s+/));
       expect(lines.filter(l => l !== "" && !l.startsWith(" ") && !l.endsWith(":")), "continuations are indented").toEqual([]);
     }
-    expect(wrapHelp(HELP, 100)).toContain("/answer [NAME]  answer a held question (main, or a background subagent's) and stay in the main\n                  chat");
+    expect(wrapHelp(HELP, 100)).toContain(
+      "/answer [NAME]  answer a held question (main, or a background subagent's) and stay in the main\n                  chat");
     expect(wrapHelp(HELP, 0), "a dumb terminal gets it as it is").toBe(HELP);
     expect(wrapHelp(HELP, 400)).toBe(HELP);
   });
@@ -534,8 +568,10 @@ describe("TuiTest", () => {
     expect(wrapColored(link, 10), "other escapes are left alone").toBe(link);
   });
   test("commandsComeFromTheHelp", () => {
-    expect([...COMMANDS.keys()]).toEqual(["/agents", "/answer", "/checks", "/clear", "/close", "/compact", "/context", "/copy", "/diff", "/events", "/exit", "/extensions", "/follow", "/help",
-      "/hook-from-rule", "/lsp", "/mode", "/model", "/mount", "/network", "/plugins", "/processes", "/reviewer", "/rewind", "/stop", "/switch", "/theme", "/thinking", "/todos", "/undo", "/unmount",
+    expect([...COMMANDS.keys()]).toEqual(["/agents", "/answer", "/checks", "/clear", "/close", "/compact", "/context", "/copy", "/diff", "/events", "/exit",
+      "/extensions", "/follow", "/help",
+      "/hook-from-rule", "/lsp", "/mode", "/model", "/mount", "/network", "/plugins", "/processes", "/reviewer", "/rewind", "/stop", "/switch", "/theme",
+      "/thinking", "/todos", "/undo", "/unmount",
       "/usage", "/view"]);
     expect([...COMMANDS.keys()].sort()).toEqual([...COMMANDS.keys()]);
     expect(HELP.indexOf("Keys:")).toBeGreaterThan(HELP.indexOf("/view"));

@@ -69,7 +69,8 @@ export const numbers = (t: Tally): string[] => [...[t.requests, t.input, t.outpu
 /** A row for each key, and one for all of them when there are several. */
 export function usageTable(first: string, rows: ReadonlyMap<string, Tally>, total: Tally): string[] {
   const row = (name: string, t: Tally): string[] => [name, ...numbers(t)];
-  return textTable([first, "REQUESTS", "INPUT", "OUTPUT", "CACHE-READ", "CACHE-WRITE", "COST"], ...[...rows].map(([k, t]) => row(k, t)), ...rows.size > 1 ? [row("total", total)] : []);
+  return textTable([first, "REQUESTS", "INPUT", "OUTPUT", "CACHE-READ", "CACHE-WRITE", "COST"], ...[...rows].map(([k, t]) => row(k, t)),
+    ...rows.size > 1 ? [row("total", total)] : []);
 }
 /** What INPUT counts, and how to give requests a price. */
 export const usageNotes = ({ unpriced }: Tally): string[] => ["INPUT is the whole prompt, cached tokens included.", ...unpriced === 0 ? [] : [unpriced === 1
