@@ -6,7 +6,7 @@ import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { inSlices, pacer } from "../events/slices.ts";
-import { HIDDEN, HIDDEN_LINE, mentions, tokens, type Git, type HidesPath } from "./gitoutputfilter.ts";
+import { HIDDEN, HIDDEN_LINE, hides, mentions, tokens, type Git, type HidesPath } from "./gitoutputfilter.ts";
 import { MAX_LOOKS, NameChecks, NOT_SHOWN } from "./namechecks.ts";
 import { OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
@@ -55,6 +55,8 @@ export interface RestoreLimits {
   changedSince(file: string): boolean | Promise<boolean>;
 }
 
+/** The most characters of git's words that a refusal repeats. */
+export const MESSAGE_CHARS = 30_000;
 const RAW = /^:[0-7]{6} [0-7]{6} [0-9a-f]+ [0-9a-f]+ [A-Z][0-9]*$/;
 /** The most repositories inside this one that an add leaves to be looked at one by one. */
 const MAX_NESTED = 500;
@@ -304,12 +306,26 @@ export class GitWorkFiles {
   async #list(what: string, args: readonly string[]): Promise<Buffer[]> {
     const r = await this.#git.run(true, args);
     if (r.exitCode !== 0 || r.timedOut) throw new Unlisted(what
-      + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.#withoutHidden(r.stderr))));
+      + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.message(r.stderr))));
     if (r.stdoutCut) throw tooMany(what);
     return tokens(r.stdout, false, what);
   }
+  /**
+   * The end of git's words, as a refusal may repeat them: without the names git had listed, each of which ends in NUL, and without a line that names a hidden
+   * file. No line is cut.
+   *
+   * @param cutStart whether the text starts inside a line
+   */
+  async message(text: string, cutStart = false): Promise<string> {
+    let from = Math.max(0, text.length - MESSAGE_CHARS), cut = from === 0 ? cutStart : text[from - 1] !== "\n";
+    const listed = text.lastIndexOf("\0") + 1;
+    if (listed > from) [from, cut] = [listed, false];
+    const shown = await this.#withoutHidden(text.slice(from), cut, text.length >= FULL_OUTPUT_CHARS);
+    // What stands for a line can be longer than the line.
+    return shown.length <= MESSAGE_CHARS ? shown : shown.slice(shown.indexOf("\n", shown.length - MESSAGE_CHARS - 1) + 1);
+  }
   /** git's messages with each line that names a hidden file, or can't be checked, replaced. */
-  async #withoutHidden(text: string): Promise<string> {
+  async #withoutHidden(text: string, cutStart = false, cutEnd = text.length >= FULL_OUTPUT_CHARS): Promise<string> {
     if (P.isBlank(text)) return text;
     let top: string | null = null;
     try {
@@ -317,13 +333,14 @@ export class GitWorkFiles {
       // 128: no repository, so a name can only be the workspace's.
       if (!r.timedOut) top = r.exitCode === 0 ? P.strip(r.stdout.toString()) : r.exitCode === 128 ? "" : null;
     } catch (e) { if (!(e instanceof OperationException)) throw e; } // out of time: without the workspace's place no name can be told
-    // git's messages name a path from the repository's top or from the workspace.
-    const hides = (p: string): boolean =>
-      !p.startsWith("/") && (this.#hidden(p) || top !== null && top !== "" && p.startsWith(top) && p !== top && this.#hidden(p.slice(top.length)));
-    const checks = new NameChecks(hides, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
+    // git's messages name a path from the repository's top, from the workspace or as an absolute one.
+    const hidden = (p: string): boolean => p.startsWith("/") ? hides(p, this.#root, this.#hidden)
+      : this.#hidden(p) || top !== null && top !== "" && p.startsWith(top) && p !== top && this.#hidden(p.slice(top.length));
+    const checks = new NameChecks(hidden, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
     const lines = text.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
-    return inSlices(checks.lines(lines.map(l => l + "\n").join(""), false, text.length >= FULL_OUTPUT_CHARS,
+    const all = lines.map(l => l + "\n").join("");
+    return inSlices(checks.lines(cutEnd && !text.endsWith("\n") ? all.slice(0, -1) : all, cutStart, cutEnd,
       function* (l) { return !checks.fits(l) || (yield* mentions(l, p => checks.hides(p))) ? HIDDEN_LINE : l; }));
   }
 }

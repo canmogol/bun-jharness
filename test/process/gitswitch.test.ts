@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { isFile } from "../../src/events/files.ts";
 import { kind, type GitOperations } from "../../src/process/gitoperations.ts";
+import { HIDDEN_LINE } from "../../src/process/gitoutputfilter.ts";
+import { MESSAGE_CHARS } from "../../src/process/gitworkfiles.ts";
+import { NOT_SHOWN } from "../../src/process/namechecks.ts";
 import { MAX } from "../../src/process/nestedrepositories.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import type { ProcessResult } from "../../src/process/runner.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { argvs, boxOf, commitFile, gitIn, identity, ok, refusal, repository, sh, stub, tryGit, type Setup } from "../support/git.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
+import { failure } from "../support/sandbox.ts";
 
 afterEach(cleanUp);
 setDefaultTimeout(180_000);
@@ -397,6 +401,147 @@ describe("GitSwitchChecksTest", () => {
     here("config", "checkout.defaultRemote", "second");
     await ok(await git(), both);
     expect(here("for-each-ref", "--format=%(upstream)", "refs/heads/both")).toBe("refs/remotes/second/both");
+  });
+
+  // ---- Hidden names (spec 233) ----
+
+  /** What the file policy hides here: all of `vault`, and files with "secret" in their name. */
+  const hides = (p: string): boolean => p === "vault" || p.startsWith("vault/") || p.includes("secret");
+  async function refusalWithoutNames(g: GitOperations, req: Fields, what: string): Promise<string> {
+    const said = await refusal(g, req, hides);
+    expect(said, what).not.toMatch(/vault|secret/);
+    return said;
+  }
+  /** What a call answers, a refusal too, once nothing hidden is in it. */
+  async function answerWithoutNames(g: GitOperations, req: Fields, what: string): Promise<string> {
+    let said: string;
+    try { said = (await g.run(req, hides)).full; }
+    catch (e) { if (!(e instanceof OperationException)) throw e; said = e.message; }
+    expect(said, what).not.toMatch(/vault|secret/);
+    return said;
+  }
+  const RESTORE = { op: "restore", paths: ["."] };
+
+  test("aRefusalNamesAProjectFileOnlyWhenTheAgentMaySeeIt", async () => {
+    for (const [n, f] of ["vault/.jharness/settings.json", "sub/.jharness/secret.txt",
+      // git ends each name with a NUL: a line of this one alone would look like a file the agent may see.
+      "vault/.a\n.jharness/x.json"].entries()) {
+      commitFile(ws, f, "{}\n");
+      here("switch", "-q", "-c", "other" + n);
+      commitFile(ws, f, "{\"other\": 1}\n");
+      here("switch", "-q", "main");
+      expect(await refusalWithoutNames(await git(), { op: "switch", branch: "other" + n }, f)).toContain("would change .jharness/ (a file hidden from the agent)");
+      file(`${ws}/${f}`, "{\"mine\": 1}\n");
+      expect(await refusalWithoutNames(await git(), RESTORE, f)).toContain("would change .jharness/ (a file hidden from the agent)");
+      here("restore", ".");
+    }
+    changedElsewhere();
+    expect(await refusalWithoutNames(await git(), SWITCH, "one it may see")).toContain("would change .jharness/ (sub/.jharness/settings.json)");
+  });
+
+  test("aRefusalNamesANestedRepositoryOnlyWhenTheAgentMaySeeIt", async () => {
+    for (const at of ["vault/repo", "dir/nested"]) {
+      const s = record(at), hidden = at.startsWith("vault");
+      other(at, FILE, at);
+      const said = hidden ? await refusalWithoutNames(await git(), SWITCH, at) : await refusal(await git(), SWITCH, hides);
+      expect(said).toContain((hidden ? "the place of a folder hidden from the agent" : "dir/nested/") + ", a repository of its own");
+      kept(s, at);
+    }
+  });
+
+  /** Makes `plain` differ from main by one file, with a repository in both. */
+  function plainBeside(at: string): string {
+    const s = record(at);
+    here("branch", "-f", "plain");
+    here("switch", "-q", "plain");
+    commitFile(ws, "Plain.java", "class Plain {}\n");
+    return s;
+  }
+  // git's own words about a check that failed may name any file, and the names it had listed come before them.
+  test("aFailedChecksMessageNamesNoHiddenFile", async () => {
+    changedElsewhere();
+    const fails = "printf 'vault/.jharness/x\\000.secret\\000'; echo 'error: open(\"vault/x\"): Permission denied' >&2; echo 'fatal: broken' >&2; exit 1";
+    plainBeside("dir/nested");
+    here("switch", "-q", "main");
+    for (const command of ["diff --name-only -z --relative", "ls-files -s", "diff --cached", "ls-files -v"]) {
+      const said = await refusalWithoutNames(await stubbed(command, fails), PLAIN, command);
+      for (const part of [UNCHECKED, "fatal: broken"]) expect(said, command).toContain(part);
+    }
+    const said = await refusalWithoutNames(await stubbed("diff --name-only -z --relative", fails), RESTORE, "restore");
+    for (const part of [UNCHECKED, "fatal: broken"]) expect(said).toContain(part);
+  });
+
+  // Whatever JHarness asks git before a call, a failure's words go through the file policy.
+  test("aFailedLookupsMessageNamesNoHiddenFile", async () => {
+    changedElsewhere();
+    plainBeside("dir/nested");
+    other("dir/nested", FILE, "dir/nested");
+    here("switch", "-q", "main");
+    here("branch", "behind");
+    follows("behind", "plain");
+    const behind = update("behind");
+    for (const [req, command] of [[PLAIN, "rev-parse --verify"], [SWITCH, "rev-parse --show-toplevel"], [RESTORE, "rev-parse --git-dir"], [PLAIN, "config --show-scope"], [GUESS, "remote"],
+      [behind, "for-each-ref"], [behind, "rev-list --count"], [behind, "symbolic-ref --quiet HEAD"], [behind, "worktree list --porcelain"], [behind, "update-ref"], [behind, "config --show-scope"],
+      [{ op: "log" }, "log"], [{ op: "branch" }, "for-each-ref"], [{ op: "status" }, "rev-parse --show-toplevel"], [{ op: "prList" }, "remote get-url"]] as const)
+      for (const f of [".git/../vault/gitconfig", ws + "/vault/gitconfig", ".git/modules/vault/repo/config"]) {
+        const g = await stubbed(command, `echo 'fatal: bad config line 1 in file ${f}' >&2; echo 'fatal: broken' >&2; exit 128`), what = `${JSON.stringify(req)} ${command} ${f}`;
+        const said = req.op === "prList" ? (await failure(() => g.pullTarget(req, hides))).message : await answerWithoutNames(g, req, what);
+        expect(said, what).not.toContain("vault");
+        for (const part of ["fatal: broken", HIDDEN_LINE]) expect(said, what).toContain(part);
+      }
+  });
+
+  // The settings of a repository may lie in a file of the user's that is hidden.
+  test("brokenSettingsNameNoHiddenFile", async () => {
+    here("branch", "plain");
+    const config = ws + "/.git/config", own = readFileSync(config, "utf8");
+    file(ws + "/vault/gitconfig", "[bad\n");
+    for (const path of ["../vault/gitconfig", ws + "/vault/gitconfig"]) {
+      file(config, `${own}[include]\n\tpath = ${path}\n`);
+      for (const req of [PLAIN, RESTORE, UPDATE, { op: "status" }, { op: "log" }, { op: "branch" }, { op: "diff" }, { op: "commit", message: "m" }, { op: "add", paths: ["A.java"] }])
+        expect(await answerWithoutNames(await git(), req, JSON.stringify(req)), JSON.stringify(req)).toMatch(/hidden from the agent|exit code/);
+    }
+    // The repository's own file is no secret.
+    file(config, own + "[bad\n");
+    for (const req of [PLAIN, RESTORE]) expect(await answerWithoutNames(await git(), req, JSON.stringify(req))).toContain(".git/config");
+  });
+
+  // git looks into a repository inside this one, and names its folder when that is broken, wherever it is kept.
+  test("aBrokenHiddenRepositoryIsntNamed", async () => {
+    here("branch", "plain");
+    const s = plainBeside("vault/repo"), config = s + "/.git/config", own = readFileSync(config, "utf8"), all = [PLAIN, RESTORE, { op: "switch", branch: "main" }];
+    here("switch", "-q", "main");
+    file(config, own + "[bad\n");
+    for (const req of all) await answerWithoutNames(await git(), req, "in it: " + JSON.stringify(req));
+    file(config, own + "[core]\n\tworktree = ../../../../vault/repo\n[bad\n");
+    dir(ws, ".git/modules/vault");
+    renameSync(s + "/.git", ws + "/.git/modules/vault/repo");
+    file(s + "/.git", "gitdir: ../../.git/modules/vault/repo\n");
+    for (const req of all) await answerWithoutNames(await git(), req, "in .git/modules: " + JSON.stringify(req));
+  });
+
+  // Only the end of what git said is repeated, in whole lines, also when what stands for a line is longer than it.
+  test("aFailuresMessageStaysShort", async () => {
+    changedElsewhere();
+    for (const line of ["warning: a line about nothing much", "a.secret"]) {
+      const said = await refusalWithoutNames(await stubbed("diff --name-only -z --relative", `yes '${line}' | head -n 20000 >&2; echo 'fatal: broken' >&2; exit 1`), SWITCH, line);
+      const words = said.slice(said.indexOf("go on: ") + "go on: ".length);
+      expect(words.length).toBeLessThanOrEqual(MESSAGE_CHARS);
+      expect(words.length).toBeGreaterThan(20_000);
+      expect(words).toEndWith("fatal: broken");
+      for (const l of new Set(words.split("\n"))) expect([line, HIDDEN_LINE, "fatal: broken"].includes(l) || l.endsWith(NOT_SHOWN + ")"), l).toBeTrue();
+    }
+  });
+
+  // New here, as the original doesn't look at git's own folder: whoever made the link chose where it leads.
+  test("a link in git's folder is refused without the hidden place it leads to", async () => {
+    file(ws + "/vault/notes.txt", "x\n");
+    file(ws + "/notes.txt", "x\n");
+    for (const [to, says] of [["../vault/notes.txt", "a place hidden from the agent"], ["../notes.txt", "../notes.txt"]] as const) {
+      rmSync(ws + "/.git/FETCH_HEAD", { force: true });
+      symlinkSync(to, ws + "/.git/FETCH_HEAD");
+      expect(await refusalWithoutNames(await git(), { op: "add", paths: ["notes.txt"] }, to)).toContain(`.git/FETCH_HEAD is a link to ${says}, and git`);
+    }
   });
 });
 

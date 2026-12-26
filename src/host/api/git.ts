@@ -67,8 +67,8 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     c.live();
     files[kind !== "git-write" ? "read" : stages ? "stage" : "write"](asText(p, "null"));
   }
-  if (op === "pr") return pullRequest(c, git, a, kind);
-  if (Git.pullRead(a)) return pullRead(c, git, a, kind);
+  if (op === "pr") return pullRequest(c, git, a, kind, hidden);
+  if (Git.pullRead(a)) return pullRead(c, git, a, kind, hidden);
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
@@ -105,9 +105,9 @@ function credentialsNeeded(c: Call, h: { op: string; target: string; key?: strin
  * Spec 114: opens a pull request. It asks as a git write, and what is posted is the very request the question was made from. Spec 135: the result
  * has `exitCode` 0 and an `output` line, as other git results do; a refusal throws. Spec 172: the remote's host picks the adapter.
  */
-async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
+async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
   let p: Git.PullRequest;
-  try { p = await c.outside(() => git.pullRequest(a)); }
+  try { p = await c.outside(() => git.pullRequest(a, hidden)); }
   catch (e) {
     const u = e instanceof OperationException ? unmapped(message(e)) : null;
     if (u) {
@@ -149,8 +149,8 @@ const to = (c: Call, git: Git.GitOperations, a: Fields, { forge, repo }: { forge
  * Spec 200: prList and prView read pull requests through the API of the remote's host with the git host's token (none if the user mapped none). Git reads: they
  * don't ask, and plan mode allows them; offline mode refuses them.
  */
-async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
-  const p = await c.outside(() => git.pullTarget(a)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
+async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
+  const p = await c.outside(() => git.pullTarget(a, hidden)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
   if (!http) throw new ApiError("reading pull requests needs network access, which this session doesn't have");
   return c.run(kind, Git.pullTargetText(p), a, async () => {
     const token = git.token(repo), asked = to(c, git, a, p, token);

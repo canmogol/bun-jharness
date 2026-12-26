@@ -285,3 +285,22 @@ describe("WorkspaceEditsTest", () => {
     expect(performance.now() - t0).toBeLessThan(500);
   });
 });
+
+// Spec 220: the server chose the file, not the agent. The canary suite tries the same through a whole session.
+test("a hidden file that the server's edit names is neither read nor named", async () => {
+  file(join(ws, "k.secret"), "two\n");
+  let asked = 0;
+  const why2 = (json: string): Promise<string> => why(planning(parseExact(json.replaceAll("{ws}", uri(ws).slice(0, -1))),
+    { workspace: ws, sent: () => null, limits, deadline: performance.now() + 60_000, hidden: p => { asked++; return p.endsWith(".secret"); } }));
+  const u = '"uri": "{ws}/k.secret"';
+  for (const json of [changes("k.secret", ONE), documents(on("a.txt", null, ONE), on("k.secret", null, ONE)), documents(`{"kind": "create", ${u}}`),
+    documents(`{"kind": "delete", ${u}}`), documents('{"kind": "rename", "oldUri": "{ws}/k.secret", "newUri": "{ws}/c.txt"}'),
+    documents('{"kind": "rename", "oldUri": "{ws}/a.txt", "newUri": "{ws}/k.secret"}'), documents(on("k.secret", 0, ONE)), changes("none/../k.secret", ONE)]) {
+    expect(await why2(json), json).toBe("the server's edit changes a file hidden from the agent; api.code doesn't apply that");
+  }
+  // One file in many changes is asked about once.
+  asked = 0;
+  await planning(parseExact(documents(...Array.from({ length: 50 }, () => on("b.txt", null))).replaceAll("{ws}", uri(ws).slice(0, -1))),
+    { workspace: ws, sent: () => null, limits, deadline: performance.now() + 60_000, hidden: () => { asked++; return false; } });
+  expect(asked).toBe(1);
+});

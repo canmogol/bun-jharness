@@ -15,11 +15,12 @@
 //   ls-tree, without the hidden entries. A blob or tree by its hash is refused: its path is unknown.
 import { utf8 as bytes } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import { MAX_LOOKS, NameChecks } from "./namechecks.ts";
 import { OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
-import type { ProcessResult, Separate } from "./runner.ts";
+import { FULL_OUTPUT_CHARS, type ProcessResult, type Separate } from "./runner.ts";
 
 /** The most hidden paths one call leaves out; more would make the argument list too long. */
 export const MAX_EXCLUDED = 1000;
@@ -115,7 +116,12 @@ export class GitOutputFilter {
     const r = await this.#git.run(true, ["rev-parse", "--show-toplevel", "--show-prefix"]);
     if (r.exitCode !== 0 || r.stdoutCut || r.timedOut) {
       this.#outside = r.exitCode === 128 && !r.timedOut;
-      return answer(r.exitCode === 0 ? 128 : r.exitCode, (P.strip(r.stderr) || "git found no repository") + "\n", r.timedOut);
+      // Without a repository the names in git's message can only be the workspace's.
+      if (this.#outside) [this.#top, this.#prefix] = [this.#root, ""];
+      const checks = new NameChecks(p => this.hides(p), this.#git.deadline, this.#outside ? MAX_LOOKS : 0);
+      const said = P.strip(await inSlices(checks.lines(P.strip(r.stderr), false, r.stderr.length >= FULL_OUTPUT_CHARS,
+        function* (l) { return !checks.fits(l) || (yield* mentions(l, p => checks.hides(p))) ? HIDDEN_LINE : l; })));
+      return answer(r.exitCode === 0 ? 128 : r.exitCode, (said || "git found no repository") + "\n", r.timedOut);
     }
     const [top = "", prefix] = r.stdout.toString().split("\n", 2);
     try {
@@ -133,13 +139,9 @@ export class GitOutputFilter {
     let abs: string;
     try { abs = P.normalize(P.resolve(this.#top, rel)); }
     catch { return true; }
-    if (P.startsWith(abs, this.#root)) {
-      const w = P.relativize(this.#root, abs).replaceAll("\\", "/");
-      return w !== "" && this.#hidden(w);
-    }
     // Outside the workspace (the repository holds it): as an absolute path, and by its path in the repository, so a deny-list path
     // glob still counts.
-    return this.#hidden(abs) || this.#hidden(rel);
+    return hides(abs, this.#root, this.#hidden) || !P.startsWith(abs, this.#root) && !P.startsWith(this.#root, abs) && this.#hidden(rel);
   }
 
   // ---- status ----
@@ -210,10 +212,8 @@ export class GitOutputFilter {
       if (!(e instanceof OperationException)) throw e;
       found = false; // out of time
     }
-    if (!found && this.#outside) {
-      // No repository: git's message, whose names can only be the workspace's.
-      [this.#top, this.#prefix, found] = [this.#root, "", true];
-    }
+    // No repository: git's message, whose names can only be the workspace's.
+    if (this.#outside) found = true;
     const checks = new NameChecks(p => this.hides(p), this.#git.deadline, found ? MAX_LOOKS : 0), all = r.full;
     const same = !r.truncated && r.output === all, at = all.length - r.output.length;
     const whole = !r.truncated || !r.fullTruncated && at > 0 && all.endsWith(r.output) && all[at - 1] === "\n";
@@ -393,6 +393,20 @@ export class GitOutputFilter {
   }
 }
 
+/**
+ * Whether an absolute path in one of git's messages is hidden: as git names it, and where it really is, as the workspace's folder may be named in
+ * another way. The workspace and the folders above it aren't.
+ */
+export function hides(abs: string, root: string, hidden: HidesPath): boolean {
+  if (P.startsWith(root, abs)) return false;
+  const asked = (p: string): boolean => hidden(P.startsWith(p, root) ? P.relativize(root, p) : p);
+  if (asked(abs)) return true;
+  let real: string;
+  try { real = RealPath.orAbsolute(abs); }
+  catch { return false; }
+  return real !== abs && !P.startsWith(root, real) && asked(real);
+}
+
 /** The NUL-terminated tokens of -z output; refuses text after the last NUL unless the output was cut. */
 export function tokens(b: Buffer, cut: boolean, what: string): Buffer[] {
   const out: Buffer[] = [];
@@ -499,13 +513,10 @@ const BEFORE_A_NAME = " \t'\"(,:{=>", AFTER_A_NAME = " \t'\"),:;}";
 /**
  * Whether one of git's messages names a hidden file. git words them in many ways (`modified:   .env`, `open(".env")`, `file '.env' would
  * be`), so every stretch of the line that could be a name is tried, spaces inside it included. git's own folder doesn't count: "not a git
- * repository" and a lock file's message name it.
+ * repository" and a lock file's message name it. The folder it is in does, and so does the repository whose git folder is kept in .git/modules.
  */
 export function* mentions(line: string, hides: HidesPath): Generator<void, boolean> {
-  const hidden = (p: string): boolean => {
-    const s = P.withoutSlashes(p);
-    return !P.isBlank(s) && s !== ".git" && !s.startsWith(".git/") && !s.includes("/.git/") && !s.endsWith("/.git") && hides(s);
-  };
+  const hidden = (p: string): boolean => filesNamed(p).some(hides);
   for (const q of cQuoted(line)) {
     yield;
     if (hidden(unescaped(q))) return true;
@@ -526,6 +537,22 @@ export function* mentions(line: string, hides: HidesPath): Generator<void, boole
     }
   }
   return false;
+}
+/** What a name in a message says of the user's files: itself, or for one in git's own folder what is around that. */
+export function filesNamed(name: string): string[] {
+  if (P.isBlank(name)) return [];
+  const parts: string[] = [];
+  for (const part of name.split("/")) {
+    if (part === ".." && parts.length > 0 && parts.at(-1) !== "..") parts.pop();
+    else if (part !== "" && part !== ".") parts.push(part);
+  }
+  const git = parts.indexOf(".git"), files = [(name.startsWith("/") ? "/" : "") + (git < 0 ? parts : parts.slice(0, git)).join("/")];
+  if (git >= 0 && parts[git + 1] === "modules") {
+    // A repository in another has its folder in the other's modules/.
+    const inside = parts.slice(git + 2);
+    files.push(inside.join("/"), inside.filter(x => x !== "modules").join("/"));
+  }
+  return files.filter(f => !P.isBlank(f) && f !== "/");
 }
 /** What stands between double quotes in a line, where a backslash takes the next character with it. In one pass, from the end. */
 function cQuoted(line: string): string[] {

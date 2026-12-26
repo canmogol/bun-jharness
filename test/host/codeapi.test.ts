@@ -31,6 +31,7 @@ class Kit {
       settings: settings({ fake: { command: "python3", args: ["-I", script, "--extra", extra, ...args], files: ["*.fake"], settle: "200ms", wait: "10s",
         ...entry } }),
       runner: fx.runner, workspace: fx.root, home: fx.home, trusted: true, bus: fx.bus, origin: fx.origin, readable: p => fx.files.readsPlain(p),
+      hidden: p => fx.files.hiddenAt(p),
     });
     const kit = new Kit(fx, lsp, fx.checkpoints(), extra, walks);
     kits.push(kit);
@@ -109,7 +110,10 @@ describe("HostApiCodeTest", () => {
     for (const target of [".env", ".git/config", ".jharness/settings.json"]) {
       if (target !== ".env") k.write(target, "{}\n");
       edits(target);
-      expect(await k.fails(k.rename("a.fake")), target).toMatch(/^refused the language server's edit: [^]*(deny list|JHarness project configuration)/);
+      const project = target.startsWith(".jharness"), said = await k.fails(k.rename("a.fake"));
+      expect(said).toStartWith("refused the language server's edit: ");
+      expect(said, target).toContain(project ? "JHarness project configuration" : "a file hidden from the agent");
+      expect(said.includes(target), "a hidden file that the server chose isn't named: " + said).toBe(project);
     }
     // Spec 228: another spelling of the project's folder, which macOS takes for the same one. Where the two are one folder, the path isn't the file's own name.
     k.write(".JHARNESS/hooks/h.fake", "{}\n");

@@ -6,7 +6,7 @@ import { utf8, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
 import { Breath } from "../../events/slices.ts";
 import { Failed, type CommandResult, type Edit, type Uses } from "../../lsp/codeedits.ts";
-import { isCreated, read, Refused, type FileChange, type Plan } from "../../lsp/workspaceedits.ts";
+import { HIDDEN, isCreated, read, Refused, type FileChange, type Plan } from "../../lsp/workspaceedits.ts";
 import { MAX, type Matches } from "../../process/search.ts";
 import type { Json } from "../../process/serverjson.ts";
 import type { Target } from "../../security/filepolicy.ts";
@@ -105,6 +105,8 @@ async function checkPlan(c: Call, plan: Plan): Promise<Checked[]> {
   const rels = new Map<string, string>(), breath = new Breath();
   for (const f of plan.changes) {
     await breath.take();
+    // The server chose the file, not the agent.
+    if ([f.path, f.movedFrom].some(p => p !== null && c.s.files.hiddenAt(p))) throw new PathError(`the edit changes ${HIDDEN}; api.code doesn't apply that`);
     const t = allowed(c, f);
     if (!t) throw new PathError(f.path + " goes through a link; api.code edits only plain workspace paths");
     if (f.before !== null && Buffer.byteLength(f.before) > MAX_BYTES)

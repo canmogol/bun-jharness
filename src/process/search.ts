@@ -43,14 +43,23 @@ export interface Search {
   grepOutside(pattern: string, folders: Iterable<string>, max?: number): Promise<Matches>;
 }
 
+/** What the file policy hides, for rg: it reads the deny list in ways of its own, so it prints some of what the caller then leaves out. */
+export interface Hides {
+  /** What else in the workspace is hidden, by absolute path, asked for at each search: rg gets it as exclusions too. */
+  readonly places: () => readonly string[];
+  /** Whether a result's path is hidden: the event of rg's run then leaves the result out. */
+  readonly hidden: (path: string) => boolean;
+}
+const NOTHING_ELSE: Hides = { places: () => [], hidden: () => false };
+
 /**
  * @param deny files left out of results
  * @param mounts the mounted folders at the time of a search, where the deny list's paths count from in them
  */
 export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () =>
-  []): Search {
+  [], hides?: Hides): Search {
   const rg = resolve("rg", ws.root);
-  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny) : new WalkSearch(ws, timeouts.rg, deny, mounts);
+  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny, hides) : new WalkSearch(ws, timeouts.rg, deny, mounts);
 }
 
 /**
@@ -94,6 +103,7 @@ function checked(a: string[]): string[] {
   return a;
 }
 const globs = (all: readonly string[]): string[] => all.flatMap(g => ["-g", g]);
+/** A path as results have it: without the ./ of a search from the workspace's top. */
 const plain = (path: string): string => path.startsWith("./") ? path.slice(2) : path;
 
 /** Search through `rg`: its --json output, the pattern after -e, globs after -g, paths after --, and no config file. */
@@ -104,34 +114,39 @@ export class RipgrepSearch implements Search {
   readonly #ws: Workspace;
   readonly #timeoutMs: number;
   readonly #deny: DenyList;
+  readonly #hides: Hides;
   /** Whether a search's folder is at or in a build folder; tests replace it to check a folder swapped after. */
   inBuildFolder: (dir: string) => boolean;
 
-  constructor(runner: ProcessRunner, rg: Executable, ws: Workspace, timeoutMs: number, deny: DenyList) {
+  constructor(runner: ProcessRunner, rg: Executable, ws: Workspace, timeoutMs: number, deny: DenyList, hides = NOTHING_ELSE) {
     if (rg.name !== "rg") throw new RangeError("not rg: " + rg.name);
     [this.#runner, this.#rg, this.#ws, this.#timeoutMs, this.#deny] = [runner, rg, ws, timeoutMs, deny];
+    this.#hides = hides;
     this.inBuildFolder = dir => inBuildFolder(ws, deny, dir);
   }
 
   /** @param open whether it is a search in a build folder, decided once for its arguments and its grants alike */
-  #args(first: readonly string[], glob: string | null, open: boolean, last: readonly string[]): string[] {
-    return checked([...first, ...glob === null ? [] : globs([glob]), ...open ? [] : globs(this.#deny.ripgrepGlobs().map(g => "!" + g)), ...last]);
+  #args(first: readonly string[], glob: string | null, dir: string, open: boolean, last: readonly string[]): string[] {
+    const places = this.#hides.places().map(p => "!/" + this.#ws.relative(p).replace(/[\\*?[\]{}!]/g, "\\$&"));
+    return checked([...first, ...glob === null ? [] : globs([glob]), ...globs(places),
+      ...open ? [] : globs(this.#deny.ripgrepGlobs(!P.startsWith(dir, this.#ws.root)).map(g => "!" + g)), ...last]);
   }
   grepArgs(pattern: string, at: string, { glob = null, ignoreCase = false }: GrepOptions = {}, open = this.inBuildFolder(at),
     without: readonly string[] = []): string[] {
     const first = ["--json", "--no-config", "--sort=path", "--no-messages", ...ignoreCase ? ["-i"] : []];
-    return this.#args(first, glob, open, [...globs(without.map(f => `!${f}/`)), "-e", pattern, "--", display(this.#ws, at)]);
+    return this.#args(first, glob, at, open, [...globs(without.map(f => `!${f}/`)), "-e", pattern, "--", display(this.#ws, at)]);
   }
   /**
    * Each path ends in NUL (a name may hold a newline), and rg prints no message about a file or folder it can't read or an ignore file it can't parse, so the
    * only text left is a fatal error.
    */
   listArgs(dir: string, glob: string | null = null, open = this.inBuildFolder(dir)): string[] {
-    return this.#args(["--files", "--no-config", "--sort=path", "--null", "--no-messages", "--no-ignore-messages"], glob, open, ["--", display(this.#ws, dir)]);
+    return this.#args(["--files", "--no-config", "--sort=path", "--null", "--no-messages", "--no-ignore-messages"], glob, dir, open, ["--", display(this.#ws, dir)]);
   }
 
-  async #run(args: readonly string[], open: boolean): Promise<ProcessResult> {
-    const r = await this.#runner.run(this.#rg, args, this.#ws.root, this.#timeoutMs, { grants: grantsFor(open) });
+  /** @param event what the event of the run may hold */
+  async #run(args: readonly string[], open: boolean, event: (r: ProcessResult) => Generator<void, string>): Promise<ProcessResult> {
+    const r = await this.#runner.run(this.#rg, args, this.#ws.root, this.#timeoutMs, { grants: grantsFor(open), shown: r => inSlices(event(r)) });
     if (r.timedOut) throw new OperationException(`rg timed out after ${Math.floor(this.#timeoutMs / 1000)} s`);
     return r;
   }
@@ -143,7 +158,7 @@ export class RipgrepSearch implements Search {
     return this.#grep(this.grepArgs(pattern, this.#ws.root, {}, false, [...new Set(folders)].sort()), max, false);
   }
   async #grep(args: readonly string[], max: number, open: boolean): Promise<Matches> {
-    const r = await this.#run(args, open);
+    const r = await this.#run(args, open, r => shownMatches(r, this.#hides.hidden));
     if (r.exitCode === 2 && !r.full.includes("\"type\":\"match\"")) throw new OperationException("rg failed: " + clip(r.output));
     return inSlices(found(r, max));
   }
@@ -152,7 +167,7 @@ export class RipgrepSearch implements Search {
     const shown = display(this.#ws, dir);
     // With --no-messages rg says nothing about a folder that isn't there.
     if (!F.isDirectory(dir)) throw new OperationException("rg failed: no such folder: " + shown);
-    const open = givenInBuildFolder && this.inBuildFolder(dir), r = await this.#run(this.listArgs(dir, glob, open), open);
+    const open = givenInBuildFolder && this.inBuildFolder(dir), r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", this.#hides.hidden));
     // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk)
     // leaves the rest listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the
     // cut-off end of output too long to keep.
@@ -160,6 +175,52 @@ export class RipgrepSearch implements Search {
     if (r.exitCode === 2 && !P.isBlank(tail) && !r.fullTruncated) throw new OperationException("rg failed: " + clip(tail));
     return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2));
   }
+}
+
+/** The most files an event tells of: asking the file policy about one takes some 0.1 ms, and the call waits for it. */
+export const EVENT_FILES = 1000;
+export const MORE = `(rg found more; an event holds the first ${EVENT_FILES} files at most)\n`;
+/** Whether rg ended by itself with an error, which it prints before any result. */
+const failed = (r: ProcessResult): boolean => !r.timedOut && r.exitCode === 2;
+/**
+ * What the event of a search may hold: the lines about files the file policy shows, and the count at the end. rg escapes line breaks, so a line is one record.
+ * One that can't be read (cut off, or a path that isn't UTF-8) is left out.
+ */
+function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<void, string> {
+  const lines = r.full.split("\n"), asked = new Map<string, boolean>();
+  if (failed(r) && !lines.some(l => l.startsWith("{"))) return r.full;
+  let out = "";
+  for (const line of lines) {
+    yield;
+    let j: any;
+    try { j = parse(line); }
+    catch { continue; }
+    const path: unknown = j?.data?.path?.text;
+    if (typeof path !== "string") {
+      if (j?.type === "summary") out += line + "\n";
+      continue;
+    }
+    let hides = asked.get(path);
+    if (hides === undefined) {
+      if (asked.size === EVENT_FILES) return out + MORE;
+      asked.set(path, hides = hidden(plain(path)));
+    }
+    if (!hides) out += line + "\n";
+  }
+  return out;
+}
+/** The same for a listing, each of whose paths starts with `prefix` and ends in NUL. */
+function* shownPaths(r: ProcessResult, prefix: string, hidden: Hides["hidden"]): Generator<void, string> {
+  const { full } = r, end = full.lastIndexOf("\0") + 1;
+  if (end === 0 && failed(r)) return full;
+  const paths = full.slice(0, end).split("\0").slice(0, -1);
+  let out = "";
+  for (const p of paths.slice(0, EVENT_FILES)) {
+    yield;
+    // A name that isn't UTF-8 comes with U+FFFD, so it isn't the file's.
+    if (p.startsWith(prefix) && !p.includes("\ufffd") && !hidden(plain(p))) out += p + "\0";
+  }
+  return out + (paths.length > EVENT_FILES ? MORE : "");
 }
 function* found(r: ProcessResult, max: number): Generator<void, Matches> {
   const matches: Match[] = [], { full } = r;

@@ -363,8 +363,12 @@ export interface RunOptions {
    * variables (spec 193); the proxy password never does.
    */
   readonly secrets?: readonly string[];
+  /** What `process.completed` may hold of run()'s output, which the caller gets whole: for a program that prints what the file policy hides. */
+  readonly shown?: (r: ProcessResult) => Promise<string>;
 }
-export interface BackgroundOptions extends Omit<RunOptions, "secrets"> {
+/** What the event holds; nothing when that can't be told. */
+const forEvent = (r: ProcessResult, shown: RunOptions["shown"]): Promise<string> | string => shown ? shown(r).catch(() => "") : r.full;
+export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "shown"> {
   /** Characters of output kept, the latest. */
   readonly keepChars: number;
   /** Runs once when it ended, by itself or stopped. */
@@ -475,7 +479,7 @@ export class ProcessRunner {
   }
 
   /** Waits for its end; true when it had to be killed for taking too long. A cancelled call kills it and calls `stopped`. */
-  async #wait(c: Child, name: string, timeoutMs: number, stopped: () => void): Promise<boolean> {
+  async #wait(c: Child, name: string, timeoutMs: number, stopped: () => void | Promise<void>): Promise<boolean> {
     const signal = Cancel.current();
     let stop = (): void => {};
     const cancelled = new Promise<void>(done => { stop = done; });
@@ -485,7 +489,7 @@ export class ProcessRunner {
       const inTime = await within(Promise.race([c.ended, cancelled]), timeoutMs);
       if (c.alive) await c.killTree(this.#wraps);
       if (signal?.aborted) {
-        stopped();
+        await stopped();
         throw interrupted(name);
       }
       return !inTime;
@@ -494,23 +498,23 @@ export class ProcessRunner {
 
   /** Runs a program to its end, with stdout and stderr together. */
   async run(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
-    const { env = {}, grants = NO_GRANTS, secrets } = o;
+    const { env = {}, grants = NO_GRANTS, secrets, shown } = o;
     const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {});
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
     const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
     const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
     // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
-    const timedOut = await this.#wait(c, exe.name, timeoutMs, () => {
+    const timedOut = await this.#wait(c, exe.name, timeoutMs, async () => {
       reader.stop();
-      const r = capture.result(-1, false, ms());
+      const r = capture.result(-1, false, ms()), output = await forEvent(r, shown);
       this.#publish("process.completed", {
-        executable: exe.name, exitCode: -1, durationMs: r.durationMs, timedOut: false, cancelled: true, output: r.full, outputTruncated: r.fullTruncated,
+        executable: exe.name, exitCode: -1, durationMs: r.durationMs, timedOut: false, cancelled: true, output, outputTruncated: r.fullTruncated,
       });
     });
     await finished(reader);
-    const r = capture.result(timedOut ? -1 : c.exitCode, timedOut, ms());
+    const r = capture.result(timedOut ? -1 : c.exitCode, timedOut, ms()), output = await forEvent(r, shown);
     this.#publish("process.completed", {
-      executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output: r.full, outputTruncated: r.fullTruncated,
+      executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output, outputTruncated: r.fullTruncated,
     });
     return r.exitCode === 0 || timedOut ? r : { ...r, unlisted: this.#unlisted(run, r.full) };
   }
@@ -570,7 +574,7 @@ export class ProcessRunner {
   }
 
   /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
-  async start(exe: Executable, args: readonly string[], cwd: string, o: RunOptions = {}): Promise<Live> {
+  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "shown"> = {}): Promise<Live> {
     const { env = {}, grants = NO_GRANTS, secrets } = o;
     const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {}, undefined, true);
     return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {

@@ -326,7 +326,7 @@ export class CodeEdits {
   async #plan(srv: LspServer, workspaceEdit: Json): Promise<Plan> {
     const { edits, name } = srv.config;
     try {
-      const p = await plan(workspaceEdit, { workspace: this.#workspace, sent: f => srv.sent(f), mayBeOld: f => srv.mayHoldOldText(f), limits: edits,
+      const p = await plan(workspaceEdit, { workspace: this.#workspace, sent: f => srv.sent(f), mayBeOld: f => srv.mayHoldOldText(f), hidden: f => this.#servers.hidden(f), limits: edits,
         deadline: performance.now() + edits.request });
       // At another name its sandbox would no longer hide the file.
       for (const c of p.changes) for (const f of [c.path, c.movedFrom]) if (f !== null && srv.hides(f))

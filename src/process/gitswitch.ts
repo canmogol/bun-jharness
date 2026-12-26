@@ -6,11 +6,11 @@ import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import * as Spelling from "../security/spelling.ts";
 import type { Workspace } from "../security/workspace.ts";
-import { type HidesPath } from "./gitoutputfilter.ts";
+import { HIDDEN, type HidesPath } from "./gitoutputfilter.ts";
 import { HARDENING_MAGIC, KEEP_IGNORED } from "./gitrequest.ts";
 import { answered, saidNo, unchecked, type GitRuns } from "./gitruns.ts";
 import { MAX, NestedRepositories } from "./nestedrepositories.ts";
-import { OperationException } from "./operationexception.ts";
+import { GitSaid, OperationException } from "./operationexception.ts";
 import { MAX_AT_RISK, OtherSpellings, type Lost } from "./otherspellings.ts";
 import type { ProcessResult } from "./runner.ts";
 
@@ -34,21 +34,29 @@ export const prefixed = (r: ProcessResult, line: string): ProcessResult => ({ ..
  */
 const PROJECT_CANDIDATES = [".*", "[^ -~]*", "*/.*", "*/[^ -~]*"];
 /**
- * The first path of a -z list that lies in a .jharness/, at any depth and in any spelling, or null when none does. A line break ends a name
- * too, as git's warnings come in the same output.
+ * The first path of a -z list that lies in a .jharness/, at any depth and in any spelling, or null when none does; HIDDEN_FILE for a hidden
+ * one. A line break ends a name too, as git's warnings come in the same output.
  */
-function* projectFile(names: string): Generator<void, string | null> {
-  for (const n of names.split(/[\0\n]/)) {
+function* projectFile(names: string, hidden: HidesPath | null): Generator<void, string | null> {
+  for (const entry of names.split("\0")) for (const n of entry.split("\n")) {
     yield;
-    if (Spelling.inAnyProjectFolder(n)) return n;
+    if (Spelling.inAnyProjectFolder(n)) return hidden !== null && hidesNameIn(entry, hidden) ? HIDDEN_FILE : n;
   }
   return null;
 }
+const HIDDEN_FILE = "a file " + HIDDEN;
+/** Whether the name that ends this entry is hidden; it may start behind any line break, where a warning ends. */
+function hidesNameIn(entry: string, hidden: HidesPath): boolean {
+  for (let at = 0; ; at = entry.indexOf("\n", at) + 1) {
+    if (hidden(entry.slice(at))) return true;
+    if (!entry.includes("\n", at)) return false;
+  }
+}
 /**
- * The first changed file under a .jharness/, relative to the workspace, a rename as both its names; null when there is none. An answer too long
- * to have been kept whole is refused rather than half checked.
+ * The first changed file under a .jharness/, relative to the workspace, a rename as both its names; null when there is none, HIDDEN_FILE for a hidden one. An
+ * answer too long to have been kept whole is refused rather than half checked.
  */
-export async function changedProjectFile(g: GitRuns, between: readonly string[]): Promise<string | null> {
+export async function changedProjectFile(g: GitRuns, between: readonly string[], hidden: HidesPath | null): Promise<string | null> {
   // Patterns, so without --literal-pathspecs; they are fixed, and nothing of the request is among the paths.
   // Filters are off, and git doesn't look into the folders of other repositories, whose own configuration names programs too.
   const r = answered(await g.run([...HARDENING_MAGIC, ...await g.filtersOff(g.checkTime), "diff", "--name-only", "-z", "--relative", "--no-renames",
@@ -56,7 +64,7 @@ export async function changedProjectFile(g: GitRuns, between: readonly string[])
     ...between.length === 0 ? ["--ignore-submodules=dirty"] : [], ...between,
     "--",
     ...PROJECT_CANDIDATES], g.checkTime));
-  const f = await inSlices(projectFile(r.full));
+  const f = await inSlices(projectFile(r.full, hidden));
   if (f === null && r.fullTruncated) throw new OperationException("too many changed files to check that .jharness/ stays as it is; ask the user to do it");
   return f;
 }
@@ -102,11 +110,11 @@ export class GitSwitch {
    * this one or of what that holds, or of what this disk takes for the same name. Null when it may; a check that gets no answer throws.
    */
   async #refusal(rev: string, doing: string, verb: string): Promise<string | null> {
-    const changed = await changedProjectFile(this.#g, ["--ignore-submodules=none", await this.#headOrEmpty(), rev]);
+    const changed = await changedProjectFile(this.#g, ["--ignore-submodules=none", await this.#headOrEmpty(), rev], this.#hidden);
     if (changed !== null) return configMessage(doing, changed, verb);
     const nested = await this.#replacedRepository(rev);
     if (nested !== null)
-      return `${doing} would put files in the place of ${nested}/, a repository of its own, or of what it holds, which git may delete and /undo can't bring back; ask the user to ${verb}`;
+      return `${doing} would put files in the place of ${this.#hidesFromTop(nested, await this.#g.topFolder()) ? "a folder " + HIDDEN : nested + "/"}, a repository of its own, or of what it holds, which git may delete and /undo can't bring back; ask the user to ${verb}`;
     const lost = await this.#lostToAnotherSpelling(rev);
     if (lost === null) return null;
     const top = await this.#g.topFolder(), named = this.#shownFromTop(lost.entry, top);
@@ -114,12 +122,13 @@ export class GitSwitch {
       lost.project ? `delete ${named}, JHarness project configuration, which the agent can't change` : "lose the uncommitted changes in " + named}; ask the user to ${verb}`;
   }
   /** A path from the repository's top as a message may name it. */
-  #shownFromTop(path: string, top: string): string {
-    if (this.#hidden === null) return path;
+  #shownFromTop(path: string, top: string): string { return this.#hidesFromTop(path, top) ? HIDDEN_FILE : path; }
+  #hidesFromTop(path: string, top: string): boolean {
+    if (this.#hidden === null) return false;
     let p: string;
     try { p = P.resolve(RealPath.orAbsolute(top), path); }
     catch { p = P.resolve(top, path); }
-    return this.#hidden(P.startsWith(p, this.#workspace.root) ? this.#workspace.relative(p) : p) ? "a file hidden from the agent" : path;
+    return this.#hidden(P.startsWith(p, this.#workspace.root) ? this.#workspace.relative(p) : p);
   }
   /** The current commit, or without one the empty tree, whose name depends on the repository's hash: everything compared with it is new. */
   async #headOrEmpty(): Promise<string> {
@@ -187,7 +196,7 @@ export class GitSwitch {
   async #count(range: string): Promise<number> {
     const r = await this.#g.asked("rev-list", "--count", range), n = P.strip(r.full);
     if (r.exitCode === 0 && /^[0-9]{1,9}$/.test(n)) return Number(n);
-    throw new OperationException(`git rev-list failed (exit ${r.exitCode}): ${P.strip(r.output)}`);
+    throw new GitSaid(`git rev-list failed (exit ${r.exitCode}): `, r.exitCode, r.output, r.truncated);
   }
 
   // ---- Switching ----
@@ -223,7 +232,7 @@ export class GitSwitch {
       if (remotes.length > 0) {
         from = `refs/remotes/${remotes.length === 1 ? remotes[0]! : await this.#defaultRemote(branch, remotes)}/${branch}`;
         target = await g.commitOf(from);
-        if (target === null) throw unchecked(false, 0, from + " is gone");
+        if (target === null) throw unchecked(from + " is gone");
       }
     }
     const no = target === null ? null : await this.#refusal(target, "switching to " + branch, "switch");
@@ -272,7 +281,7 @@ export class GitSwitch {
     if (answered(await g.asked("worktree", "list", "--porcelain")).full.split("\n").includes("branch " + local))
       throw new OperationException(branch + " is checked out in another worktree; \"update\" won't move it there. Ask the user");
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
-    if (u.exitCode !== 0) throw new OperationException(`${branch} changed while it was being fast-forwarded; nothing was switched (${P.strip(u.output)})`);
+    if (u.exitCode !== 0) throw new GitSaid(branch + " changed while it was being fast-forwarded; nothing was switched (", u.exitCode, u.output, u.truncated, ")");
     const s = await this.#go(["--no-guess", branch], branch, to, false, timeoutMs);
     if (s.exitCode === 0) return prefixed(s, moved);
     const back = await g.asked("update-ref", "-m", "jharness: switch --update failed", local, from, to);

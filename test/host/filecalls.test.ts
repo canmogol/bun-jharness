@@ -2,6 +2,10 @@ import { longestWait } from "../support/holds.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { FileError } from "../../src/events/safefs.ts";
+import { Clock } from "../../src/engine/engine.ts";
+import { Call } from "../../src/host/api/call.ts";
+import { NotPlain } from "../../src/host/plainfiles.ts";
 import { atOnce, inSlices } from "../../src/events/slices.ts";
 import { find, instant } from "../../src/host/api/files.ts";
 import type { Checkpoints } from "../../src/host/checkpoints.ts";
@@ -118,6 +122,7 @@ describe("DeleteTest", () => {
     fx.write("conf/.env", "SECRET=2\n");
     dir(fx.root, "linked");
     symlinkSync(fx.tmp, fx.path("linked/out"));
+    symlinkSync(fx.tmp, join(dir(fx.root, "links"), "a.key"));
     for (let i = 0; i <= 1000; i++) fx.write("many/f" + i, "");
     file(fx.path("big/blob.bin"), "");
     writeFileSync(fx.path("big/blob.bin"), Buffer.alloc((10 << 20) + 1));
@@ -127,7 +132,8 @@ describe("DeleteTest", () => {
       [`deleteFolder('${fx.tmp}')`, "outside the workspace"],
       ["deleteFile('../x')", "outside the workspace"], ["deleteFolder('.git')", "deny list"], ["deleteFile('.git/config')", "deny list"],
         ["deleteFolder('.jharness')", "project configuration"],
-      ["deleteFile('.env')", "deny list"], ["deleteFolder('conf')", "conf holds conf/.env, which is off limits; the folder can't be deleted"],
+      ["deleteFile('.env')", "deny list"], ["deleteFolder('conf')", "conf holds something hidden from the agent, which is off limits; the folder can't be deleted"],
+        ["deleteFolder('links')", "links holds something hidden from the agent, which is off limits; the folder can't be deleted"],
       ["deleteFolder('linked')", "linked holds the link linked/out; delete it with api.deleteFile first"],
         ["deleteFolder('many')", "many has more than 1000 files; delete smaller folders"],
       ["deleteFolder('big')", "big/blob.bin is 10485761 bytes; a folder can be deleted only if"],
@@ -218,4 +224,19 @@ describe("texts and times", () => {
       [1_000_000_010n, "1970-01-01T00:00:01.000000010Z"], [-1n, "1969-12-31T23:59:59.999999999Z"],
         [100_000_000n, "1970-01-01T00:00:00.100Z"]] as const) expect(instant(ns)).toBe(want);
   });
+});
+
+// Spec 220: the agent may not have named the file that an error of the system's is about.
+test("an error's path is left out when it is a hidden file's", () => {
+  const c = new Call(api(), "stat", new Clock(), new AbortController().signal), at = (p: string): string => fx.path(p);
+  const system = (code: string, path: string, dest?: string): Error => Object.assign(new Error("x"), { code, path, dest });
+  const HIDDEN = "a file hidden from the agent";
+  for (const [e, says] of [
+    [system("EACCES", at("a b/.env")), "AccessDeniedException: " + HIDDEN], [system("ENOENT", "x/k.key"), "no such file: " + HIDDEN],
+    [system("EACCES", at("a.txt")), "AccessDeniedException: " + at("a.txt")], [new FileError("EACCES", at("a b/.env")), "AccessDeniedException: " + HIDDEN],
+    [new FileError("EIO", at("my k.key") + ": Input/output error"), `FileSystemException: ${HIDDEN}: Input/output error`],
+    [new NotPlain(at("c d.key") + "'s new text was swapped"), `NotPlain: ${HIDDEN}'s new text was swapped`],
+    [new NotPlain(at("c d.txt") + " is gone"), `NotPlain: ${at("c d.txt")} is gone`],
+    [new Error("cannot list " + at(".git/x"), { cause: system("EACCES", at(".git/x")) }), "UncheckedIOException: cannot list " + HIDDEN],
+  ] as const) expect(c.said(e)).toBe(says);
 });

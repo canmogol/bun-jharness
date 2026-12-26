@@ -216,7 +216,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   // Spec 212 (D-248): the session's home too, so that its .jharness is out of reach as the user's is.
   const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, home });
   builds.useDenyList(files.denyList);
-  const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts);
+  const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(),
+    hidden: p => files.hidden(p) });
 
   // ---- Who decides. A custom agent's mode only makes the session stricter (spec 069).
   const startMode = stricter(modeOf(settings.permissions.mode), agent?.mode ? modeOf(agent.mode) : undefined);
@@ -238,7 +239,8 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const mcp = await opening.during(McpServers.start(settings.mcp, { runner, workspace, home, secrets: lookup }, bus, origin), late => late.close());
   opening.keep(() => mcp.close());
   // Spec 166 (D-202): they check the files that the agents change, and start only in a trusted project.
-  const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p) });
+  const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p),
+    hidden: p => files.hiddenAt(p) });
   opening.keep(() => lsp.close());
   const definitions = { ...at, deny: files.denyList }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
     folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
