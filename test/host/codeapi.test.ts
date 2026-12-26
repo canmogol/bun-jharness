@@ -69,6 +69,16 @@ class Kit {
     await this.lsp.afterStep(this.fx.origin(), 1);
     this.fx.events.length = 0;
   }
+  /** Writes a file as the agent. */
+  async agentWrites(rel: string, s: string): Promise<void> {
+    const call = hostApi(this.fx.services(this.asked, { checkpoints: this.checkpoints }))("writeFile", [rel, s], new Clock(), new AbortController().signal);
+    expect(JSON.parse(await call)).toHaveProperty("value");
+  }
+  /** /undo changes nothing and names just this file. */
+  async undoNames(rel: string): Promise<void> {
+    const undo = await this.checkpoints.restore(0, false);
+    expect([undo.done, undo.conflicts], message(undo)).toEqual([false, [rel]]);
+  }
   get writes(): number { return this.asked.kinds.filter(k => k === "write").length; }
 }
 const kits: Kit[] = [];
@@ -480,5 +490,54 @@ describe("HostApiCodeTest", () => {
       for (const f of others) expect(k.read(f), f).toBe("bar()\n");
       expect(r.note).toBeUndefined();
     }
+  });
+  /** Spec 231: what the user added to a file before a rename moved it is named under the new name, and stays. */
+  test("aRenamedFileTheUserChangedBeforeIsNamedByUndo", async () => {
+    const k = await Kit.start({ args: ["--rename-files"] });
+    await k.agentWrites("Widget.fake", "def Widget\n");
+    const w = k.write("Widget.fake", "def Widget\nmine\n");
+    await k.ok(k.bySymbol("Widget.fake", "Widget", "Gadget"));
+    await k.undoNames("Gadget.fake");
+    expect([k.read("Gadget.fake"), existsSync(w)]).toEqual(["def Gadget\nmine\n", false]);
+  });
+  /**
+   * Spec 231: a rename that fails after its file moved. Put back, only the old name holds the user's text and is named; when it can't be put back, the new name
+   * holds it and is named.
+   */
+  test("aFailedRenameNamesTheFileThatHoldsTheUsersText", async () => {
+    for (const stuck of [false, true]) {
+      const k = await Kit.start({ args: ["--rename-files"] }), src = k.fx.path("src"), outside = dir(k.fx.tmp, "outside");
+      await k.agentWrites("src/Widget.fake", "def Widget\n");
+      k.write("src/Widget.fake", "def Widget\nmine\n");
+      k.write("sub/keep.txt", "k\n");
+      k.creates("sub/x.fake");
+      k.onSaved("sub/x.fake", () => { k.toLink("sub", outside); if (stuck) chmod(src, 0o555); });
+      let error: string;
+      try { error = await k.fails(k.bySymbol("src/Widget.fake", "Widget", "Gadget")); }
+      finally { chmod(src, 0o755); }
+      expect(error).toContain(stuck ? "couldn't be put back" : "were put back");
+      const [there, gone] = stuck ? ["src/Gadget.fake", "src/Widget.fake"] as const : ["src/Widget.fake", "src/Gadget.fake"] as const;
+      await k.undoNames(there);
+      expect(k.read(there)).toContain("mine");
+      expect(existsSync(k.fx.path(gone))).toBe(false);
+    }
+  });
+  /** Spec 231: a rename put back under the old name while the new file can't be removed: both hold the user's text. */
+  test("aRenameHalfPutBackLeavesTheTextInBothFiles", async () => {
+    const k = await Kit.start(), out = k.fx.path("out"), outside = dir(k.fx.tmp, "outside");
+    await k.agentWrites("w.fake", "def Widget\n");
+    const w = k.write("w.fake", "def Widget\nmine\n");
+    k.write("out/keep.txt", "k\n");
+    k.write("sub/keep.txt", "k\n");
+    writeFileSync(k.extra, JSON.stringify([{ kind: "rename", oldUri: "{root}w.fake", newUri: "{root}out/w.fake" }, { kind: "create", uri: "{root}sub/x.fake" }]));
+    k.onSaved("sub/x.fake", () => { k.toLink("sub", outside); chmod(out, 0o555); });
+    let error: string;
+    try { error = await k.fails(k.bySymbol("w.fake", "Widget", "Gadget")); }
+    finally { chmod(out, 0o755); }
+    expect(error).toContain("these couldn't be put back: out/w.fake");
+    expect(k.read("w.fake")).toBe("def Widget\nmine\n");
+    rmSync(w);
+    await k.undoNames("out/w.fake");
+    expect(k.read("out/w.fake")).toBe("def Gadget\nmine\n");
   });
 });
