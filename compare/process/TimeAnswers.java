@@ -106,7 +106,8 @@ public final class TimeAnswers {
         Path lock = root.resolve(".git/index.lock");
         out.add(Files.deleteIfExists(lock));
         out.add(Files.exists(root.resolve(".git/HEAD.lock")));
-        for (String f : new String[] {".git/HEAD", "a.txt", "z.slow"}) {
+        out.add(Files.readString(root.resolve(".git/HEAD")).replaceFirst("^[0-9a-f]{40}", "a commit"));
+        for (String f : new String[] {"a.txt", "z.slow"}) {
             out.add(Files.exists(root.resolve(f)) ? Files.readString(root.resolve(f)) : "none");
         }
         out.add(git(root, "status", "--porcelain"));

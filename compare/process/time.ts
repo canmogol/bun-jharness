@@ -125,7 +125,9 @@ for (let n = 0; n < 220 * k; n++) {
 function left(at: string): unknown[] {
   const lock = existsSync(at + "/.git/index.lock");
   rmSync(at + "/.git/index.lock", { force: true });
-  return [lock, existsSync(at + "/.git/HEAD.lock"), ...[".git/HEAD", "a.txt", "z.slow"].map(f => existsSync(`${at}/${f}`) ? readFileSync(`${at}/${f}`, "utf8") : "none"),
+  // A commit made on no branch has its time in its hash.
+  return [lock, existsSync(at + "/.git/HEAD.lock"), readFileSync(at + "/.git/HEAD", "utf8").replace(/^[0-9a-f]{40}/, "a commit"),
+    ...["a.txt", "z.slow"].map(f => existsSync(`${at}/${f}`) ? readFileSync(`${at}/${f}`, "utf8") : "none"),
     ...[["status", "--porcelain"], ["for-each-ref", "--format=%(refname) %(tree)"], ["log", "-1", "--format=%T %s"]].map(a => tryGit(at, a).text)];
 }
 
