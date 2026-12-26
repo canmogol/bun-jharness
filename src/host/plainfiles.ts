@@ -91,7 +91,7 @@ function made(dir: Folder, parent: string, name: string, path: string, at: Hook)
   try { dir.createFolder(name); }
   catch (e) {
     // Someone made it meanwhile; opening it below checks what it is.
-    if (code(e) !== "EEXIST") throw e;
+    if (code(e) !== "EEXIST") throw code(e) === "EACCES" ? new FileError("EACCES", path) : e;
   }
   at("made");
   if (!leadsTo(parent, key)) throw new NotPlain(`${parent} changed while its folder ${name} was made`);

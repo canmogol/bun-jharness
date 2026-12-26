@@ -1,6 +1,6 @@
 // A run that ends while its call is under way: nothing goes on in its name, no file is half changed, and /undo has what was done and nothing else.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices, Subagents } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FOLDERS } from "../../src/host/api/files.ts";
@@ -193,6 +193,12 @@ describe("a file swapped right after it was written", () => {
     expect((await cp.restore(0, true)).restored).toEqual(["k.txt"]);
     expect(read("k.txt")).toBe("PRECIOUS");
   });
+});
+
+test("a folder that can't be made is named with its path, as in the original", async () => {
+  mkdirSync(fx.path("ro"));
+  chmodSync(fx.path("ro"), 0o500);
+  expect((await call(fx.services(), new AbortController(), "writeFile", "ro/er/c.js", "x")).error).toBe(`AccessDeniedException: ${fx.path("ro/er")}`);
 });
 
 test("a text over 10 MB is refused before anyone is asked", async () => {
