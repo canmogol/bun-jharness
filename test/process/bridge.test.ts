@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { statSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type NetConnectOpts, type Server, type Socket } from "node:net";
 import { authHeader, forward, MAX_HEAD, run, selfBridgeCommand, withAuth } from "../../src/process/bridge.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
@@ -198,4 +199,16 @@ describe("PortForwardTest", () => {
     f.close();
     await checkFree(port);
   });
+});
+
+// Device and number of the folder and the program that JHarness checked.
+test.skipIf(!LINUX)("the bridge starts nothing in another folder, nor another program", async () => {
+  const key = (p: string): string => { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; };
+  const ran = (folder: string, program: string): { code: number | null; out: string } => {
+    const p = Bun.spawnSync([...selfBridgeCommand(), "-", "0", "--checked", folder, program, "--", "/bin/pwd"], { cwd: tmp, env: { PATH: "/usr/bin:/bin" } });
+    return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
+  };
+  for (const program of [key("/bin/pwd"), "-"]) expect(ran(key(tmp), program)).toEqual({ code: 0, out: tmp + "\n" });
+  expect(ran(key("/"), "-")).toEqual({ code: 127, out: "jharness: the folder of this run changed after it was checked; nothing was run\n" });
+  expect(ran(key(tmp), key("/bin/sh"))).toEqual({ code: 127, out: "jharness: the program of this run changed after it was checked; nothing was run\n" });
 });

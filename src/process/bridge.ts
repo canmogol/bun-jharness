@@ -10,15 +10,18 @@
 // Spec 093 (D-126): with --serve, it also listens on that Unix socket, which the host's PortForward connects to, and connects
 // each connection to the server's port inside the sandbox.
 //
+// With --checked, it makes sure that it is in the folder, and has the program, that JHarness checked, by device and number: a name in the workspace may
+// lead elsewhere by the time bubblewrap gets to it. The folder can't change under it after that, whatever becomes of its name.
+//
 // The program's main module hands its arguments to `run` when the first is FLAG, before it does anything else. This file imports
 // nothing of JHarness, so that it starts fast and, run from its source,
 // needs only this folder in the sandbox.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { connect, createServer, type ListenOptions, type Server, type Socket } from "node:net";
 import { constants } from "node:os";
 
-export const FLAG = "__proxy-bridge", SERVE = "--serve", AUTH = "--auth";
-const USAGE = `jharness: usage: ${FLAG} <socket> <port> [${AUTH} <file>] [${SERVE} <socket> <port>] -- <command...>`;
+export const FLAG = "__proxy-bridge", SERVE = "--serve", AUTH = "--auth", CHECKED = "--checked";
+const USAGE = `jharness: usage: ${FLAG} <socket> <port> [${AUTH} <file>] [${SERVE} <socket> <port>] [${CHECKED} <folder> <program>] -- <command...>`;
 /** The longest request head the bridge reads to add credentials; a longer one passes as it is (the proxy refuses it). */
 export const MAX_HEAD = 16 * 1024;
 /** Exit codes when the bridge itself fails, and when the tool can't be started. */
@@ -116,19 +119,31 @@ function toServer(client: Socket, port: number, hosts = ["127.0.0.1", "::1"]): v
 const ownEnvironment = (): Record<string, string> => Object.fromEntries(readFileSync("/proc/self/environ", "utf8").split("\0")
   .filter(v => v.indexOf("=") > 0).map(v => [v.slice(0, v.indexOf("=")), v.slice(v.indexOf("=") + 1)]));
 
+/** Which file it is; null when there is none. */
+function keyOf(path: string): string | null {
+  try {
+    const s = statSync(path, { bigint: true });
+    return `${s.dev}:${s.ino}`;
+  } catch { return null; }
+}
+
 /** The tool's exit code, or 125 when the bridge itself fails. */
 export async function run(args: readonly string[]): Promise<number> {
   const fail = (why: string, code = FAILED): number => {
     process.stderr.write(why + "\n");
     return code;
   };
-  let at = 2, authFile: string | null = null, served: readonly [socket: string, port: string] | null = null;
+  let at = 2, authFile: string | null = null, served: readonly [socket: string, port: string] | null = null, checked: readonly [folder: string,
+    program: string] | null = null;
   for (; at < args.length && args[at] !== "--";) {
     if (args[at] === AUTH && at + 1 < args.length && authFile === null) {
       authFile = args[at + 1]!;
       at += 2;
     } else if (args[at] === SERVE && at + 2 < args.length && served === null) {
       served = [args[at + 1]!, args[at + 2]!];
+      at += 3;
+    } else if (args[at] === CHECKED && at + 2 < args.length && checked === null) {
+      checked = [args[at + 1]!, args[at + 2]!];
       at += 3;
     } else return fail(USAGE);
   }
@@ -145,7 +160,11 @@ export async function run(args: readonly string[]): Promise<number> {
   try { if (served !== null) await listen({ path: served[0] }, c => toServer(c, servePort)); }
   catch (e) { return fail(`jharness: bridge cannot listen on ${served![0]}: ${(e as Error).message}`); }
   try {
-    const p = Bun.spawn(argv, { stdio: ["inherit", "inherit", "inherit"], env: ownEnvironment() });
+    for (const [what, path, key] of [["folder", ".", checked?.[0]], ["program", argv[0]!, checked?.[1]]] as const)
+      if (key !== undefined && key !== "-"
+        && keyOf(path) !== key) return fail(`jharness: the ${what} of this run changed after it was checked; nothing was run`, NOT_STARTED);
+    // The folder it is in, not the name that Bun would go to again.
+    const p = Bun.spawn(argv, { cwd: "/proc/self/cwd", stdio: ["inherit", "inherit", "inherit"], env: ownEnvironment() });
     await p.exited;
     return p.exitCode ?? 128 + constants.signals[p.signalCode as NodeJS.Signals];
   } catch (e) { return fail(`jharness: cannot start ${argv[0]}: ${(e as Error).message}`, NOT_STARTED); }

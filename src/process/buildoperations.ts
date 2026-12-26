@@ -14,6 +14,7 @@ import * as Spelling from "../security/spelling.ts";
 import { PathError, type Workspace } from "../security/workspace.ts";
 import { callTimeout, TIMEOUT_FIELD } from "./calltimeout.ts";
 import { Cancel } from "./cancel.ts";
+import { checked } from "./checked.ts";
 import type { Mechanism } from "./childsandbox.ts";
 import { Executable, resolve } from "./executables.ts";
 import { isExecutable } from "./hostpaths.ts";
@@ -509,12 +510,13 @@ export class BuildOperations {
     this.afterPrepare();
     this.#stillDefined(d, agreed);
     // The program and the folder are asked for again: the last look was before a wait. The network, the environment and the folders it may write come from the
-    // definition alone.
+    // definition alone, the port from it and the request.
     const now = this.dir(d, req), found = this.executable(d, now);
     for (const x of [p, ...agreed ? [agreed] : []])
-      if (x.dir !== now || x.exe.path !== found.path || x.exe.launchPath !== found.launchPath || x.port !== p.port || x.argv.join("\0") !== p.argv.join("\0"))
+      if (x.dir !== now || x.exe.path !== found.path || x.exe.launchPath !== found.launchPath || x.argv.join("\0") !== p.argv.join("\0"))
         no(changed(d.name));
-    return r;
+    try { return { ...r, grants: { ...g, checked: checked(this.#root, dir, exe.path) } }; }
+    catch { return no(changed(d.name)); }
   }
   /**
    * Holds the folders of a run whose definition is still the tool's (`#stillDefined`, asked in the same step), so a reload's check counts every run that goes
