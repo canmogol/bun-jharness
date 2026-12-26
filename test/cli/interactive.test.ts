@@ -1,7 +1,7 @@
 // The interactive program: what it asks before a session, and the built one on a terminal of its own: signals, Ctrl-Z, a closed window, input that is no
 // terminal.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventLine } from "../../src/cli/eventprinter.ts";
 import { follow } from "../../src/cli/livefeed.ts";
@@ -195,6 +195,32 @@ describe("ViewTest", () => {
     expect(types.filter(t => t === "turn.completed").length).toBe(2);
     expect(types.indexOf("turn.started")).toBeLessThan(types.indexOf("model.completed"));
   });
+  test("a hundred thousand events are handed over in turns, those that come meanwhile behind them", async () => {
+    const o = await open({ replies: ["One."] }), n = 100_000, own = readFileSync(o.session.logPath, "utf8"),
+      line = (i: number): string => JSON.stringify({ id: "x" + i, type: "api.call", agent: "main", summary: "x".repeat(200) }) + "\n";
+    let more = "";
+    for (let i = 0; i < n; i++) more += line(i);
+    appendFileSync(o.session.logPath, more);
+    let longest = 0, last = performance.now(), told = 0;
+    const lines: string[] = [], tick = setInterval(() => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (lines.length > 0 && lines.length < n) o.session.publish("session.log_notice", { notice: String(told++) });
+    }, 1);
+    last = performance.now();
+    await follow(o.session, l => { lines.push(l); });
+    clearInterval(tick);
+    o.session.publish("session.log_notice", { notice: "after" });
+    expect(longest).toBeLessThan(60);
+    expect(told).toBeGreaterThan(0);
+    const all = lines.map(l => JSON.parse(l) as Fields), notices = all.filter(e => e["type"] === "session.log_notice").map(e => e["notice"]);
+    expect(notices, "in order, each once, the last one too").toEqual([...Array.from({ length: told }, (_, i) => String(i)), "after"]);
+    expect(all.findIndex(e => e["notice"] === "0"), "behind the log").toBeGreaterThan(all.findIndex(e => e["id"] === "x" + (n - 1)));
+    expect(new Set(all.map(e => e["id"])).size).toBe(lines.length);
+    expect(lines.length).toBe(n + own.trim().split("\n").length + told + 1);
+    await o.close();
+  }, 30_000);
   test("theLiveFeedKeepsNothingPerEvent", async () => {
     const lines: string[] = [], o = await open({ replies: ["One.", "Two."] }), f = await follow(o.session, l => { lines.push(l); });
     expect(f.remembered).toBe(0);

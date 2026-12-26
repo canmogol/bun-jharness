@@ -7,6 +7,7 @@ import type { Session } from "../../src/agent/session.ts";
 import { BrowserControl, MAX_MESSAGE, openViewer } from "../../src/cli/browsercontrol.ts";
 import { STOPPED_ALREADY } from "../../src/cli/tui.ts";
 import type { Fields } from "../../src/events/json.ts";
+import { Cancel } from "../../src/process/cancel.ts";
 import { js, logged, type Setup } from "../agent/opened.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
@@ -414,6 +415,72 @@ describe("what the control link refuses", () => {
       expect(q["diff"]).toContain("+x\\u202ey\\e");
       await b.post("answer", { id: q.id, choice: "n" });
       await b.until("the end", s => !s.busy);
+    });
+  }, 30_000);
+  test("every part of a question is shown with what would hide or reorder it, cut, and with who asks", async () => {
+    await steered({ replies: [js("api.spawnAgent({task: 'write b'})"), js("api.writeFile('b.txt', 'x')\n'ok'"), "Sub done.", "Done."] }, async (b, u) => {
+      const bad = "a\u202eb\x1b[2J", { prompter } = u.tui, waiting = prompter.waiting;
+      const shown = async (detail: Fields): Promise<Fields> => {
+        prompter.waiting = () => [{ id: 1, op: { api: "writeFile", kind: "write", summary: "s", detail }, asking: false, who: "main" } as never];
+        try { return await b.question(); } finally { prompter.waiting = waiting; }
+      };
+      const q = await shown({ review: { reason: bad }, always: bad, text: bad, diff: bad });
+      for (const part of ["review", "always", "text", "diff"]) expect(q[part], part).toBe("a\\u202eb\\e[2J");
+      expect(q).not.toHaveProperty("who");
+      const cut = await shown({ text: "x".repeat(200_001), diff: "y".repeat(200_001) });
+      for (const part of ["text", "diff"]) { expect((cut[part] as string).length, part).toBe(200_002); expect(cut[part]).toEndWith("\n…"); }
+      await b.post("send", { text: "go" });
+      const sub = await b.question();
+      expect(sub["who"], "a subagent that works inside main's step").toBe("sub-1");
+      await b.post("answer", { id: sub.id, choice: "n" });
+      await b.until("the end", s => !s.busy);
+    });
+  });
+  test("a request is nobody's call: what /view was started in, and what of it was stopped, doesn't reach it", async () => {
+    await steered({ replies: ["Hello."], before: ({ home }) => { file(join(home, ".jharness/commands/hi.js"), "function run() { return {print: 'hi'}; }"); } },
+      async (b, u, s) => {
+      const c = new BrowserControl(u.tui, s), stopped = AbortSignal.abort(new Error("stopped"));
+      expect(await Cancel.by(stopped, () => c.act("command", { name: "hi" }))).toBe("hi");
+      await Cancel.by(stopped, () => c.send("go"));
+      await b.until("the turn", s => !s.busy && s.turns.length === 1);
+      c.close();
+    });
+  });
+  test("subagents are asked, talked to and rewound only when it's their turn", async () => {
+    await steered({ replies: [js("api.saveFunction({name: 'f', code: 'function f() { return 1; }', description: 'd', scope: 'user'})\n'ok'"), "Jack is done."],
+      before: ({ home }) => { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"writes"}'); } }, async (b, u, session) => {
+const c = new BrowserControl(u.tui, session);
+      // The server's own limit for a request is less.
+      expect(() => c.send("x".repeat(100_001))).toThrow("The message is longer than 100000 characters.");
+      await expect(c.act("agent.start", { agent: "jack", task: "x".repeat(100_001) })).rejects.toThrow("The task is longer than 100000 characters.");
+      c.close();
+      await b.act("agent.start", { agent: "jack", task: "save it" });
+      const q = await b.question();
+      expect(q["choices"]).toEqual(["y", "n"]);
+      expect(await b.act("agent.answer", { name: "sub-1", id: q.id, choice: "a" })).toEqual(no(400, "This question takes y, n."));
+      expect(await b.act("agent.talk", { name: "sub-1", text: "hello" })).toEqual(no(409, "sub-1 is still running its turn."));
+      expect(await b.act("rewind", { turn: 0 })).toEqual(no(409, "/rewind waits for the background subagents to end: sub-1."));
+      expect(await b.act("compact")).toEqual(no(409, "/compact waits for the background subagents to end: sub-1."));
+      await b.act("agent.answer", { name: "sub-1", id: q.id, choice: "n" });
+      await b.until("its end", s => s.agents[0]!["status"] === "done");
+    });
+  });
+  test("the page's stop ends a command that hangs, while it runs and while its file is read", async () => {
+    const at = (home: string): string => join(home, ".jharness/commands/slow.js");
+    await steered({ before: ({ home }) => { file(at(home), "function run() { while (true) {} }"); } }, async (b, u) => {
+      const timed = async (what: string): Promise<void> => {
+        const run = b.act("command", { name: "slow" });
+        await Bun.sleep(400);
+        const from = performance.now();
+        expect(await b.post("stop"), what).toEqual(ok("Stopping the command."));
+        expect(await run, what).toEqual(no(409, "The command was stopped."));
+        expect(performance.now() - from, what).toBeLessThan(1000);
+      };
+      await b.until("the commands", s => (s["commands"] as unknown[]).length === 1);
+      await timed("its run");
+      file(at(u.opened.home), "while (true) {}\nfunction run() {}");
+      await timed("its file");
+      expect(await b.post("stop")).toEqual(no(409, "No turn is running."));
     });
   }, 30_000);
   test("the page is gone with the session, and a page left open gets nothing", async () => {

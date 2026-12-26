@@ -2,11 +2,12 @@
 // live event, streamed chunks too, each once.
 import type { Session } from "../agent/session.ts";
 import { toLine, type Event } from "../events/bus.ts";
+import { Breath } from "../events/slices.ts";
 import { MAX_BACKLOG } from "../web/eventfeed.ts";
 import { eachLine, eventOf } from "./logevents.ts";
 
 /**
- * Calls `sink` with each JSON line, in order, once those of the log have been read. Events that come meanwhile wait, and one that the log had by then is
+ * Calls `sink` with each JSON line, in order, once those of the log have been given. Events that come meanwhile wait, and one that the log had by then is
  * dropped. Nothing is kept for an event after that (spec 169).
  */
 export async function follow(s: Session, sink: (line: string) => void): Promise<{ readonly remembered: number }> {
@@ -26,10 +27,11 @@ export async function follow(s: Session, sink: (line: string) => void): Promise<
       if (lines.length > 2 * MAX_BACKLOG) lines.splice(0, MAX_BACKLOG);
     });
   } finally {
-    const early = held;
+    // In turns, as there may be a hundred thousand; what comes meanwhile waits behind them.
+    const breath = new Breath();
+    for (const l of lines) { sink(l); await breath.take(); }
+    while (held.length > 0) for (const e of held.splice(0)) { if (!ids.has(e.id)) sink(toLine(e)); await breath.take(); }
     held = null;
-    for (const l of lines) sink(l);
-    for (const e of early) if (!ids.has(e.id)) sink(toLine(e));
     ids.clear();
   }
   return { get remembered() { return ids.size; } };

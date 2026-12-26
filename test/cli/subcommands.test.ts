@@ -8,7 +8,7 @@ import { pretty, size } from "../../src/cli/logcommand.ts";
 import { CUT, failed, LogFormat, timeOf } from "../../src/cli/logformat.ts";
 import { help, type Name } from "../../src/cli/options.ts";
 import { StatusState } from "../../src/cli/statusstate.ts";
-import type { Subcommand } from "../../src/cli/subcommand.ts";
+import { say, type Subcommand } from "../../src/cli/subcommand.ts";
 import { usageTable, Tally } from "../../src/cli/usage.ts";
 import type { Event } from "../../src/events/bus.ts";
 import { instant } from "../../src/events/clock.ts";
@@ -604,6 +604,46 @@ describe("HelpLayoutTest", () => {
  * Logs of earlier releases, and one by hand, show as they did (spec 170, D-206): in `jharness log` and on the page, whose script runs on a stand-in for a
  * browser.
  */
+describe("a signal to the program", () => {
+  const started = (home: string, ws: string, ...args: string[]): Bun.Subprocess<"ignore", "pipe", "pipe"> =>
+    Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "../../src/cli/main.ts"), args[0]!, "--home", home, ...args[0] === "view"
+      ? ["--cwd", ws] : [],
+      ...args.slice(1)], { env: { PATH: process.env["PATH"]! }, stdout: "pipe", stderr: "pipe" });
+  test("ends a view, with the port given back", async () => {
+    const c = new Sub();
+    c.hand("s-2026-11-23T100003Z-aaaa", event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "go" }));
+    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+      await using p = started(c.home, c.ws, "view");
+      let said = "";
+      const read = (async () => { for await (const b of p.stdout) said += Buffer.from(b).toString(); })();
+      await until("its address and the log", () => said.includes("turn.started"));
+      const from = performance.now();
+      p.kill(signal);
+      expect(await p.exited, signal).toBe(code);
+      await read;
+      expect(performance.now() - from).toBeLessThan(3000);
+      await expect(fetch(/http:\S+/.exec(said)![0])).rejects.toThrow();
+    }
+  }, 30_000);
+  test("ends a download, and nothing of it is left", async () => {
+    let asked = 0;
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: () => { asked++;
+      return new Response(new ReadableStream({ start(s) { s.enqueue(new Uint8Array(1000)); } })); } });
+    const c = new Sub(), folder = folderOf(c.home), left = (): string[] => existsSync(folder) ? readdirSync(folder) : [];
+    file(join(c.home, ".jharness/network.rules"), "allow 127.0.0.1\n");
+    await using p = started(c.home, c.ws, "models", "pull", "laya", "--yes", "--url", `http://127.0.0.1:${server.port}/x`);
+    await until("the start of the file", () => asked === 1 && left().length === 1);
+    p.kill("SIGTERM");
+    expect(await p.exited).toBe(143);
+    expect(left()).toEqual([]);
+  }, 30_000);
+});
+test("what a subcommand says has no control characters of others", () => {
+  let out = "";
+  say({ gone: false, write: (s: string) => { out += s; } } as never, "a\x1b[2Jb", "c\u202ed");
+  expect(out).toBe("a\\e[2Jb\nc\\u202ed\n");
+});
+
 describe("SessionLogGoldenTest", () => {
   const DIR = join(import.meta.dir, "golden/session-logs"), asset = (name: string): string => readFileSync(join(import.meta.dir, "../../assets/web", name),
     "utf8");

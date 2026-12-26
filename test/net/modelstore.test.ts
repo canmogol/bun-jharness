@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
 import { client } from "../../src/net/httpclient.ts";
 import * as M from "../../src/net/modelstore.ts";
 import { parse } from "../../src/net/networkrules.ts";
 import { temp } from "../support/help.ts";
+import { until } from "../support/until.ts";
 import { proxied } from "../support/proxied.ts";
 import { later, closeAll } from "./help.ts";
 
@@ -54,6 +55,37 @@ describe("ModelStoreTest", () => {
     await expect(pull(model("/file", sha, body.length - 1))).rejects.toThrow("larger than");
     await expect(pull(model("/missing"))).rejects.toThrow("HTTP 404");
     await expect(pull(model("/loop"))).rejects.toThrow("more than 5 redirects");
+    nothingLeft();
+  });
+  test("a download is the user's alone while it comes, follows five redirects, and waits a minute at most for more", async () => {
+    let asked = 0, mode = 0;
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(r) {
+      if (new URL(r.url).pathname !== "/slow") { asked++; return new Response(null, { status: 302, headers: { Location: "/again" } }); }
+      return new Response(new ReadableStream({ async start(c) {
+        c.enqueue(body.subarray(0, 5));
+        await until("the file", () => existsSync(store.folder) && readdirSync(store.folder).length === 1);
+        mode = statSync(join(store.folder, readdirSync(store.folder)[0]!)).mode & 0o777;
+        c.enqueue(body.subarray(5));
+        c.close();
+      } }));
+    } });
+    later(() => server.stop(true));
+    base = "http://127.0.0.1:" + server.port;
+    await pull(model("/slow"));
+    expect(mode).toBe(0o600);
+    store.remove(model("/slow"), bus, main(0));
+    await expect(pull(model("/loop"))).rejects.toThrow("more than 5 redirects");
+    expect(asked).toBe(6);
+    expect(M.WAITS).toEqual({ head: 30_000, more: 60_000 });
+  });
+  test("a server that stalls is left, before its answer and in the middle of the file", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: r => new URL(r.url).pathname === "/head" ? new Promise<Response>(() => {})
+      : new Response(new ReadableStream({ start(c) { c.enqueue(body.subarray(0, 5)); } })) });
+    later(() => server.stop(true));
+    base = "http://127.0.0.1:" + server.port;
+    store = new M.ModelStore(store.folder, { head: 300, more: 300 });
+    await expect(pull(model("/head"))).rejects.toThrow("request timed out");
+    await expect(pull(model("/body"))).rejects.toThrow(`the download stopped at 5 of ${body.length} bytes: nothing came for 0.3 seconds`);
     nothingLeft();
   });
   test("anHttpsDownloadNeverRedirectsToHttp", () => {

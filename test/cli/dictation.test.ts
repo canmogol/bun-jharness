@@ -11,7 +11,7 @@ import { allowed, choose, dictationKey, taken, WIDGET } from "../../src/cli/dict
 import { Microphone } from "../../src/cli/microphone.ts";
 import { ctrl } from "../../src/cli/keys.ts";
 import { cut, LiveTranscriber, speech as heard, TUNING, type Update, type Whisper } from "../../src/cli/livetranscriber.ts";
-import { BYTES_PER_SECOND, DictationError, RATE, RECORD, seconds, wav, type Recorder } from "../../src/cli/recorder.ts";
+import { BYTES_PER_SECOND, DictationError, Kept, RATE, RECORD, seconds, wav, type Recorder } from "../../src/cli/recorder.ts";
 import { write, type Fields } from "../../src/events/json.ts";
 import { Refused } from "../../src/web/control.ts";
 import { WHISPER_BASE_EN } from "../../src/net/modelstore.ts";
@@ -534,6 +534,24 @@ describe("BrowserDictationTest", () => {
     expect(await status(() => d.chunk(id, 0, new Uint8Array(2)))).toBe(404);
     start();
   });
+  test("a recording ends with the viewer, and one that stops takes no more audio", async () => {
+    const id = start();
+    await clock.advance(1000);
+    d.chunk(id, 0, speech(1));
+    const stopped = d.stop(id).then(() => 200, (e: Refused) => e.status);
+    expect(await status(() => d.chunk(id, 1, speech(1)))).toBe(409);
+    expect(() => d.chunk(id, 1, speech(1))).toThrow("This recording is stopping.");
+    expect(await status(() => d.stop(id)), "a second stop").toBe(409);
+    await stopped;
+    const next = start();
+    d.close();
+    expect(d.recording).toBe(false);
+    expect(events.at(-1)).toContain('"reason":"cancelled"');
+    expect(await status(() => d.chunk(next, 0, speech(1)))).toBe(404);
+    const n = events.length;
+    d.close();
+    expect(events).toHaveLength(n);
+  });
   test("missingPiecesAreSaidAtTheStart", () => {
     no = missing(true, false);
     expect(() => d.start()).toThrow("jharness models pull whisper-base-en");
@@ -659,6 +677,9 @@ describe("whisper-cli", () => {
     expect(left).toEqual([]);
     expect(events.length, "its process is in the log").toBeGreaterThanOrEqual(2);
   });
+  test("only the user may read the audio while it is there", async () => {
+    expect((await transcribed(`ls -l "$wav" | cut -c1-10 > "$out.txt"`)).text).toBe("-rw-------");
+  });
   test("one that lies, fails or never ends is an error with a reason", async () => {
     expect((await transcribed("echo 'bad model' >&2; exit 3")).text).toBe("whisper-failed: whisper-cli failed (exit 3): bad model");
     expect((await transcribed("echo nothing")).text).toBe("whisper-failed: whisper-cli wrote no transcript: nothing");
@@ -676,6 +697,13 @@ describe("whisper-cli", () => {
 const ALSA = "/usr/share/alsa/alsa.conf", hasAlsa = !MAC &&
   Bun.spawnSync(["sh", "-c", `test -e ${ALSA} && ls /usr/lib/*/libasound.so.2 /usr/lib/libasound.so.2 /usr/lib64/libasound.so.2`],
     { stderr: "ignore" }).stdout.length > 0;
+test("no more than five minutes are kept, whatever a device gives", () => {
+  const k = new Kept(), minute = Buffer.alloc(60 * BYTES_PER_SECOND);
+  let heard = 0;
+  k.listener = () => { heard++; };
+  for (let i = 0; i < 9; i++) k.add(minute);
+  expect([k.size, k.full, heard]).toEqual([5 * minute.length, true, 5]);
+});
 describe("the recorders", () => {
   const RECORD = `const { forThisSystem } = await import(${JSON.stringify(join(import.meta.dir, "../../src/cli/dictation.ts"))});
     const r = forThisSystem(); let heard = 0; r.listen(b => { heard += b.length; });

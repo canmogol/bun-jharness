@@ -56,7 +56,7 @@ export const folderOf = (home: string): string => join(home, ".cache", "jharness
 export const kernelCache = (home: string): string => join(folderOf(home), "kernels");
 const MAX_REDIRECTS = 5;
 /** How long a server may take to begin its answer, and then, unlike in the original, to send more of it, in milliseconds. */
-const WAITS = { head: 30_000, more: 60_000 };
+export const WAITS = { head: 30_000, more: 60_000 };
 
 export class ModelStore {
   /** Tests give shorter waits. */

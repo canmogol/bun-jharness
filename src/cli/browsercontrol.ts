@@ -15,6 +15,7 @@ import * as P from "../events/paths.ts";
 import { browserMessage } from "../host/checkpoints.ts";
 import { asText, at } from "../net/jsonfields.ts";
 import { statusOf, url } from "../process/buildoperations.ts";
+import { Cancel, Interrupted } from "../process/cancel.ts";
 import { yesNoOnly, type Operation } from "../security/operation.ts";
 import type { Answer } from "../security/permissions.ts";
 import { Refused, type Control } from "../web/control.ts";
@@ -75,8 +76,8 @@ async function saying<T>(body: () => T | Promise<T>, refused: (message: string) 
 export class BrowserControl implements Control {
   /** The subagents that answer a message of the browser's now. */
   readonly #talks = new Set<string>();
-  /** How many of the user's commands run for the browser. */
-  #commands = 0;
+  /** The user's commands that load or run for the browser. */
+  readonly #commands = new Set<AbortController>();
   #closed = false;
   #lists: { readonly commands: CommandRunner | null; readonly agents: ReadonlyMap<string, string> } = { commands: null, agents: new Map() };
   #reading: Promise<void> | null = null;
@@ -168,7 +169,8 @@ export class BrowserControl implements Control {
     const { tui, s } = this, n = tui.queued.length;
     if (!tui.busy) {
       // A command that hangs belongs to no turn, and the terminal's Esc doesn't reach it.
-      if (this.#commands === 0) throw notNow("No turn is running.");
+      if (this.#commands.size === 0) throw notNow("No turn is running.");
+      for (const c of this.#commands) c.abort(new Interrupted("The command was stopped."));
       s.stopCommands();
       return "Stopping the command.";
     }
@@ -345,11 +347,19 @@ export class BrowserControl implements Control {
     },
     command: async args => {
       const { s } = this, name = field(args, "name"), more = short(P.strip(asText(args["args"])), "The arguments are"),
-        runner = await saying(() => s.commands());
-      if (!runner.commands.has(name)) throw bad(`No command /c-${name}.`);
-      this.#commands++;
+        stop = new AbortController();
+      // Loading runs the scripts of the user's that say what they are, which may hang as well as a run.
+      this.#commands.add(stop);
       let x;
-      try { x = await saying(() => runner.run(name, more), notNow); } finally { this.#commands--; }
+      try {
+        x = await Cancel.by(stop.signal, async () => {
+          const runner = await saying(() => s.commands());
+          if (!runner.commands.has(name)) throw bad(`No command /c-${name}.`);
+          return saying(() => runner.run(name, more), notNow);
+        });
+      } catch (e) { throw stop.signal.aborted ? notNow("The command was stopped.") : e; }
+      finally { this.#commands.delete(stop); }
+      if (stop.signal.aborted) throw notNow("The command was stopped.");
       this.#note(`/c-${name}${more === "" ? "" : " " + cut(more, 80)}`);
       if (x.print !== null) return x.print;
       if (x.prompt === null || P.isBlank(x.prompt)) return `/c-${name} did nothing.`;
