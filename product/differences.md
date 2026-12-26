@@ -283,3 +283,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Notices of a queued message and of subagents | Broken by the terminal, inside a word | Broken between words | As other notices (release test, F-07) |
 | `/network allow https://HOST`, also in a rules file | "bad port", or "Invalid IP address literal: https:" | "give the host alone, without https:// and a path" | Release test, F-09 |
 | `jharness -p` with an empty prompt | Sent to the model, whose server refuses it | "the prompt after -p is empty", exit code 2 | A script's unset variable (release test, F-10) |
+| Linux where bubblewrap is missing or can't start | The agent's code runs, and only processes are refused | A notice at the start, on stderr with `-p`, says that no agent code can run and why; each step says it too | The engine is a process in bubblewrap (D-301; release test, F-12) |
+| "cannot save the session" and the session log's notices after a reply | On the reply's last line | On a line of its own | Release test, F-16 |
+| A host that no rule refuses and that has no address, such as without a network | "blocked by the network rules", 403, `network.blocked`; a model's request isn't tried again | 502 "cannot resolve HOST", `network.failed`; a model's request is tried again | No rule did it (release test, F-13) |

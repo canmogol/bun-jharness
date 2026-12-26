@@ -322,7 +322,8 @@ function judge(f) {
       + (f.detailsBox ? "on" : "off") + "; want some, none shown, at least 3 step lines, off");
   }
   // git's config query that finds nothing exits 1 with no output: not a failure to show.
-  for (const b of f.badShown) fails.push("a failure shown for a step that went fine: " + b);
+  // Said on a machine without a systemd user session, such as a container; it is meant to stand out.
+  for (const b of f.badShown) if (!b.includes("no systemd user session")) fails.push("a failure shown for a step that went fine: " + b);
   if (f.keyword !== "int rgb(23, 146, 153)") fails.push("the java block's keyword isn't highlighted in the theme's color (" + f.keyword + ")");
   for (const v of f.csp) fails.push("CSP violation: " + v);
   if (!/\/ws \(viewcheck\) · /.test(f.where)) fails.push("the header doesn't show the branch: " + JSON.stringify(f.where));

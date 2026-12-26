@@ -296,9 +296,9 @@ export class EventPrinter {
       }
       case "secrets.short": wrapped("▸ " + shortSecrets(b)); break;
       // Spec 163: a full disk or a failed write, where --resume and the log would fail unseen. Spec 134: a token that is missing or was refused.
-      case "session.log_notice": wrapped("▸ " + text("notice")); break;
+      case "session.log_notice": if (tui.midLine) gap(); wrapped("▸ " + text("notice")); break;
       case "git.credentials_needed": wrapped(`▸ ${who}${text("notice")}`); break;
-      case "session.state_failed": wrapped("▸ cannot save the session for --resume: " + text("error")); break;
+      case "session.state_failed": if (tui.midLine) gap(); wrapped("▸ cannot save the session for --resume: " + text("error")); break;
       case "review.verdict":
         if (b["outcome"] === "deny") error(`▸ reviewer refused ${text("api")} (confidence ${Number(b["confidence"] ?? 0).toFixed(2)})`);
         break;

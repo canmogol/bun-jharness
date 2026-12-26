@@ -891,8 +891,9 @@ jharness -p "fix the build" --max-cost 2                       # stop once it ha
 
 | Symptom | Cause and fix |
 | --- | --- |
-| "bubblewrap is not installed" or "needs unprivileged user namespaces"; no processes run | Install bubblewrap; on Ubuntu 24.04 also add the AppArmor profile under [Install](#install) |
+| "The agent can't run any code here", "bubblewrap is not installed" or "needs unprivileged user namespaces" | Install bubblewrap; on Ubuntu 24.04 also add the AppArmor profile under [Install](#install) |
 | On Linux a tool fails with "No such file or directory" for a folder that exists, and the log shows `process.unlisted` | The folder isn't in the process's root ([What a process sees](#build-tools)): add it to `processes.readable` in `~/.jharness/settings.json` |
+| With Ollama the agent ignores its instructions or doesn't know its tools; the status line shows more than 100% of a small window | Ollama loads a model with 4,096 tokens unless told otherwise, and cuts longer prompts without a word. JHarness needs about 10,000 before your first message. Start Ollama with a larger context, such as `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`; `contextWindow` in JHarness's settings doesn't change what Ollama loads |
 | Start-up stops with a settings error | Unknown keys and bad values stop start-up; the message names the file, key and allowed values. Check against the [settings reference](#settings-reference) |
 | "secrets don't go in settings files" | Put the key in the environment or `~/.jharness/secrets` and name the variable with `apiKeyEnv` |
 | A build can't download dependencies | The proxy asked and was denied, or `default deny` is set: add the hosts from `examples/network.rules`, or answer "always" |

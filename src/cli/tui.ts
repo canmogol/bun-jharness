@@ -153,7 +153,7 @@ export class Tui {
 
   /** Text as it is, but styled: only what `Styler` made, or text that was made safe. */
   raw(styled: string): void { this.#out.write(styled); }
-  print(styled: string): void { this.#out.write(styled + "\n"); }
+  print(styled: string): void { this.midLine = false; this.#out.write(styled + "\n"); }
   /** A line of plain text, or several. */
   say(text: string): void { this.print(safe(text)); }
   dim(text: string): void { this.print(this.styler.dim(text)); }
@@ -767,6 +767,8 @@ export class Tui {
    * starts on one of its own, and so does a new turn.
    */
   lineOpen = false;
+  /** Whether nothing was printed since the reply's last line, which came without its end: `lineOpen` forgets that at the first event that shows. */
+  midLine = false;
 
   newTurn(): void { this.styler.reset(); this.lineOpen = false; }
   stream(delta: string): void {
@@ -787,7 +789,7 @@ export class Tui {
     const shown = this.styler.replyLine(this.#pending.splice(0).join(""));
     if (shown === null) return false;
     this.raw(shown);
-    this.lineOpen = true;
+    this.lineOpen = this.midLine = true;
     return true;
   }
   thinking(text: string): void {

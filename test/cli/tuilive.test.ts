@@ -189,6 +189,11 @@ describe("TuiLiveTest", () => {
     await u.run({ replies: [SLOW, "First done.", "Second done."] });
     expect(u.plain.replaceAll("\r", "")).toContain("(it goes to the\nmain agent when this turn ends; Esc stops the turn)");
   });
+  test("a state that can't be saved is said on a line of its own", async () => {
+    const u = live((u, settled) => ["go\r", u.shows("cannot save the session"), settled, exit]);
+    await u.run({ replies: ["Answer 1."] }, { before: ({ home, root, session }) => dir(pathFor(home, root, session.id), "blocker") });
+    expect(u.vt.lines).toContain("Answer 1.");
+  });
   test("the waiting line's row is not left empty under the prompt", async () => {
     // Once the turn is over, the row above the status line is the prompt's. The window is small, so that the first turn fills it.
     const above: string[] = [], look = (u: Ui) => (): boolean => {

@@ -202,6 +202,17 @@ describe("EgressProxyTest", () => {
     await c.until("\x16\x03\x01 binary-ish hello\n");
     expect(s.types()).toEqual(["network.allowed"]);
   });
+  test("an allowed host without an address is a failure of the network, not of a rule", async () => {
+    // Such as without a network at all: the user would look at rules that are right, and a model's request wouldn't be tried again.
+    const s = await start("default allow\ndeny gone.test");
+    for (const target of ["CONNECT bad.test:443", "GET http://bad.test/x"]) {
+      const said = await through(s.proxy, `${target} HTTP/1.1\r\nHost: x\r\n${auth(s.proxy.credentials)}\r\n`);
+      expect(said, target).toStartWith("HTTP/1.1 502");
+      expect(said).toContain("cannot resolve bad.test");
+    }
+    expect(reasons(s, "network.failed")).toEqual(["cannot resolve bad.test", "cannot resolve bad.test"]);
+    expect(await through(s.proxy, `CONNECT gone.test:443 HTTP/1.1\r\n${auth(s.proxy.credentials)}\r\n`), "a rule names it").toStartWith("HTTP/1.1 403");
+  });
   test("blockedHostsGet403AndAnEvent", async () => {
     const s = await start("default deny\nallow *.example.com");
     for (const target of ["CONNECT evil.test:443", "GET http://evil.test/x", "CONNECT rebind.example.com:443", "CONNECT bad.test:443", "CONNECT upstream.test:80"])
@@ -446,10 +457,12 @@ describe("addresses and names (new here)", () => {
     for (const h of ["127.0.0.1", "127.1", "2130706433", "0", "[::1]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "localhost", "LOCALHOST"])
       expect(await through(s.proxy, `CONNECT ${h}:${port} HTTP/1.1\r\n${auth(s.proxy.credentials)}\r\n`), h).toStartWith("HTTP/1.1 403");
     expect(clients).toHaveLength(0);
-    for (const answer of [["8.8.8.8", "::ffff:10.0.0.1"], ["::ffff:169.254.169.254"], ["fe80::1"], ["fd00::1"], []]) {
+    for (const answer of [["8.8.8.8", "::ffff:10.0.0.1"], ["::ffff:169.254.169.254"], ["fe80::1"], ["fd00::1"]]) {
       const own = await start("default allow", { resolve: async () => answer.map(literal) });
       expect(await own.proxy.check("x.example.com", 443), answer.join()).toBeNull();
     }
+    const none = await start("default allow", { resolve: async () => [] });
+    expect(await none.proxy.check("x.example.com", 443).catch((e: Error) => e.message), "no answer: nothing to connect to").toBe("cannot resolve x.example.com");
   });
   test("the address that was checked is the one connected to, though the name's answer changes", async () => {
     const up = await upstream("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");

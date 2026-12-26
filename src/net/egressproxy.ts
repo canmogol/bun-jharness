@@ -110,6 +110,10 @@ export const systemResolver: Resolver = async host => {
   return (await lookup(host, { all: true, order: "ipv4first" })).map(a => A.literal(a.address));
 };
 
+class Unresolved extends Error {}
+/** An address of no network (RFC 5737), to judge a host by its name alone. */
+const NOWHERE = A.literal("192.0.2.1");
+
 export class EgressProxy {
   readonly #server: Server;
   readonly #o: Options;
@@ -251,7 +255,8 @@ export class EgressProxy {
   async #connect(client: Conn, authority: string, caller: string, endIsGone: boolean): Promise<void> {
     const to = hostPort(authority);
     if (!to) return this.#refuse(client, caller, 400, "Bad Request", BAD_CONNECT_TARGET, "CONNECT " + authority);
-    const ip = await this.check(to.host, to.port, caller);
+    const ip = await this.#address(client, to, caller);
+    if (ip === undefined) return;
     if (!ip) return respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
     await this.#withUpstream(client, async open => {
       let up: Conn;
@@ -285,7 +290,8 @@ export class EgressProxy {
     if (lengths.length > 1) return bad(TWO_LENGTHS);
     const length = lengths[0] ? contentLength(lengths[0][1]) : 0;
     if (length < 0) return bad(BAD_LENGTH);
-    const to = { host: u.host.replace(/^\[(.*)\]$/, "$1"), port: u.port < 0 ? 80 : u.port }, ip = await this.check(to.host, to.port, caller);
+    const to = { host: u.host.replace(/^\[(.*)\]$/, "$1"), port: u.port < 0 ? 80 : u.port }, ip = await this.#address(client, to, caller);
+    if (ip === undefined) return drain(client, head);
     if (!ip) {
       await respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
       return drain(client, head);
@@ -354,10 +360,14 @@ export class EgressProxy {
 
   // --- Decisions
 
-  /** The checked address to connect to, or null when it is blocked; an event says which. */
+  /** The checked address to connect to, or null when it is blocked; an event says which. Throws Unresolved when the host has none. */
   async check(host: string, port: number, caller = "main"): Promise<A.Address | null> {
     const ips = await this.#resolve(host).catch(() => []), [pinned] = ips;
-    if (!pinned) return this.#blocked(caller, host, port, null, "cannot resolve " + host);
+    if (!pinned) {
+      // Without an address only its name can be judged. One that no rule refuses failed for want of a network or a name server, and the client is told so.
+      if (decide(this.#rules, host, port, NOWHERE).action !== "deny") throw new Unresolved("cannot resolve " + host);
+      return this.#blocked(caller, host, port, null, "cannot resolve " + host);
+    }
     if (ips.length > MAX_ADDRESSES) {
       return this.#blocked(caller, host, port, pinned, `${host} has ${ips.length} addresses, more than the ${MAX_ADDRESSES} that are checked`);
     }
@@ -372,6 +382,16 @@ export class EgressProxy {
     if (reason === null) return null;
     this.#publish(caller, "network.allowed", about(host, port, pinned, reason));
     return pinned;
+  }
+  /** As `check`; a host without an address is logged and answered here, and gives undefined. */
+  async #address(client: Conn, to: ProxyAddress, caller: string): Promise<A.Address | null | undefined> {
+    try { return await this.check(to.host, to.port, caller); }
+    catch (e) {
+      if (!(e instanceof Unresolved)) throw e;
+      this.#failed(caller, to, e);
+      if (!this.#closed && !client.destroyed) await client.write(badGateway(to.host + ":" + to.port, e));
+      return undefined;
+    }
   }
   /** The reason for an allow, or null when the user (or no one) said no. */
   async #ask(host: string, port: number, ip: A.Address, caller: string): Promise<string | null> {

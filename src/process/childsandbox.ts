@@ -63,15 +63,19 @@ interface Parts {
   readonly callers: ((caller: string) => string) | null;
   /** The user's own temp folder on macOS (spec 101, D-134). */
   readonly userTemp: string | null;
+  /** Whether not even an empty sandbox starts, so that the engine, which needs the same system, won't either. */
+  readonly nothingStarts: boolean;
 }
 
 export class ChildSandbox {
   readonly #parts: Parts;
   /** @param reason why the sandbox is unavailable and how to fix it; null when available */
   private constructor(readonly policy: Policy, readonly mechanism: Mechanism, readonly reason: string | null, parts: Partial<Parts> = {}) {
-    this.#parts = { route: null, bridge: [], callers: null, userTemp: null, ...parts };
+    this.#parts = { route: null, bridge: [], callers: null, userTemp: null, nothingStarts: false, ...parts };
   }
   get available(): boolean { return this.reason === null; }
+  /** Why no agent code can run either, or null: on Linux the engine starts through bubblewrap too. */
+  get noEngine(): string | null { return this.mechanism === "bubblewrap" && this.#parts.nothingStarts ? this.reason : null; }
 
   /**
    * Picks the mechanism for this OS and probes it once: /usr/bin/true must run inside it, and /usr/bin/touch on a path outside
@@ -85,14 +89,14 @@ export class ChildSandbox {
       if (e instanceof OperationException) return new ChildSandbox(given, m, e.message);
       throw e;
     }
-    const unavailable = (why: string): ChildSandbox => new ChildSandbox(p, m, why);
+    const unavailable = (why: string, nothingStarts = false): ChildSandbox => new ChildSandbox(p, m, why, { nothingStarts });
     const project = P.resolve(p.workspace, ".jharness");
     if (m === "none") return unavailable(`no OS sandbox for ${os}; JHarness runs no processes here`);
     if (m === "seatbelt") {
       if (!isExecutable(SANDBOX_EXEC)) return unavailable(SANDBOX_EXEC + " is missing");
       const unseen = await notMatched(p);
       if (unseen !== null) return unavailable(`${m} doesn't keep a process out of ${unseen} by that path; use another path to it`);
-    } else if (!isExecutable(BWRAP)) return unavailable("bubblewrap is not installed; install it (for example: sudo apt install bubblewrap)");
+    } else if (!isExecutable(BWRAP)) return unavailable("bubblewrap is not installed; install it (for example: sudo apt install bubblewrap)", true);
     try { if (m === "bubblewrap" || await namesDiffer(p.workspace)) mkdirSync(project, { recursive: true }); }
     catch (e) { return unavailable(`cannot create ${project}: ${message(e)}`); }
     const s = new ChildSandbox(p, m, null, { userTemp: m === "seatbelt" ? await hostUserTemp(p.workspace) : null });
@@ -109,7 +113,7 @@ export class ChildSandbox {
     }
     if (ran.exitCode !== 0) return unavailable(`${m} did not start a process (exit ${ran.exitCode}): ${clip(ran.output)}`
       + (m === "bubblewrap" ? "; bubblewrap needs unprivileged user namespaces. On Ubuntu 24.04 allow them for bwrap only with an AppArmor profile"
-        + " (see the JHarness README), or for every program with: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0" : ""));
+        + " (see the JHarness README), or for every program with: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0" : ""), true);
     // Spec 101: under bubblewrap the session's folder is inside the child's private /tmp, where a write succeeds and vanishes; the
     // workspace's read-only .jharness folder is the write it must refuse there.
     const outside = P.resolve(m === "bubblewrap" ? project : P.parent(p.tmp)!, "jharness-probe-" + crypto.randomUUID());
