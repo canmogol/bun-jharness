@@ -86,7 +86,9 @@ export class Ui {
     return () => {
       const { reader, busy, prompter } = this.tui;
       if (!reader.reading || busy || prompter.holding || reader.buffer.text !== "") { since = 0; return false; }
-      return performance.now() - (since ||= performance.now()) > ms;
+      if (performance.now() - (since ||= performance.now()) <= ms) return false;
+      since = 0;
+      return true;
     };
   }
   shows(text: string, n = 1): () => boolean { return () => times(this.screen, text) >= n || times(this.plain, text) >= n; }
