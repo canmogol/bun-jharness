@@ -85,13 +85,15 @@ async function play(seed: number): Promise<void> {
   const t0 = performance.now(), closing = session.close(), again = session.close();
   await Promise.all([closing, again]);
   expect(performance.now() - t0, `${tag}: the close takes no longer than what it stops`).toBeLessThan(8000);
-  const events = s.events.length, sent = requests;
+  const events = s.events.length, sent = s.of("model.request").length;
   await until(`${tag}: the end of ${did.join(" ")}`, () => over, 8000);
   await all;
   await until(`${tag}: no process is left`, () => left().length === 0, 5000);
   await Bun.sleep(80);
   expect(wrong, `${tag}: ${did.join(" ")}`).toEqual([]);
-  expect([s.events.length, requests, asking], `${tag}: no event, request or question after the close`).toEqual([events, sent, 0]);
+  expect([s.events.length, asking], `${tag}: no event or question after the close`).toEqual([events, 0]);
+  // The server may hear of one a little after it was sent, but each was announced before the close.
+  expect(requests, `${tag}: no request after the close`).toBeLessThanOrEqual(sent);
   validLog(session.logPath);
   const state = pathFor(s.home, s.root, session.id);
   if (existsSync(state)) {
