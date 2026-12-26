@@ -1,5 +1,6 @@
 // The program's first lines. Inside the Linux sandbox it is the proxy's bridge (D-049), which runs with an environment of its own and needs nothing else of
-// JHarness; started as the microphone of its own dictation it only records; everywhere else it first hides what it was started with from other processes (D-262), before anything can start one.
+// JHarness; started as the microphone of its own dictation it only records; everywhere else it first hides what it was started with from other processes
+// (D-262), before anything can start one.
 import { hide } from "../config/processblock.ts";
 import { FLAG, run as bridge } from "../process/bridge.ts";
 import { RECORD } from "./recorder.ts";
