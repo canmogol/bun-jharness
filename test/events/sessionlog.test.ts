@@ -37,6 +37,33 @@ describe("SessionLogTest", () => {
     expect(exists(log.path), "the closed log's file was made again, in a folder being deleted").toBe(false);
     expect(notices, "a closed log isn't a failing one").toEqual([]);
   });
+  test("a slow disk holds up nothing, and is asked once for all that came meanwhile", async () => {
+    const real = SessionLog.force, asked: ((e: Error | null) => void)[] = [];
+    SessionLog.force = (_, done) => { asked.push(done); };
+    try {
+      const t = temp(), bus = new EventBus("s-slow"), notices: string[] = [], log = SessionLog.open(join(t, "home"), dir(t, "ws"), bus.session);
+      log.onNotice(n => notices.push(n));
+      bus.subscribe(log.accept);
+      for (let i = 0; i < 50; i++) turn(bus, 1, "p" + i);
+      expect(read(log.path).length, "each is with the system at once").toBe(50);
+      expect(asked.length).toBe(1);
+      asked[0]!(null);
+      expect(asked.length, "once more, for the 49 after it").toBe(2);
+      asked[1]!(null);
+      expect(asked.length).toBe(2);
+      turn(bus, 1, "a");
+      asked[2]!(new Error("EIO: i/o error, fsync"));
+      turn(bus, 1, "b");
+      asked[3]!(new Error("EIO: i/o error, fsync"));
+      expect(notices, "told once").toEqual([expect.stringContaining("is written, but not forced to the disk: ")]);
+      expect(log.lost).toBe(0);
+      turn(bus, 1, "c");
+      log.close();
+      asked[4]!(new Error("EBADF"));
+      expect([asked.length, notices.length], "nothing after the close").toEqual([5, 1]);
+      expect(read(log.path).length).toBe(53);
+    } finally { SessionLog.force = real; }
+  });
   test("foldersAre0700AndFileIs0600", () => {
     const t = temp(), home = join(t, "home"), log = SessionLog.open(home, dir(t, "ws"), "s-perm");
     log.close();
