@@ -20,3 +20,4 @@
 | `HomeWorkspaceTest.theHandOverToTheScreenLosesNoNotice` | Thirty rounds of a race between threads; taking the kept notices and listening is one step here, which `HomeWorkspaceTest` checks once |
 | `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file, unchanged, and the contract lost no field |
 | `SecuritySuiteTest.idsAreUniqueAndEverySuiteHasCases` | The cases are tests, not a list that a program runs |
+| `GuideTest.theReadmeHasTheSameText` | The README here is about the port and links the guides; the text itself is `assets/guide.md`, the original's |

@@ -8,6 +8,7 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, unlinkSyn
 import { join } from "node:path";
 import { read as readUri, resolve, text } from "../config/uri.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
+import { SYSTEM } from "../events/clock.ts";
 import { isNotFound } from "../events/files.ts";
 import { writeAll } from "../events/sessionlog.ts";
 import { header } from "./conn.ts";
@@ -54,9 +55,12 @@ export const folderOf = (home: string): string => join(home, ".cache", "jharness
 /** Where the model helper unpacks its kernel library: the only folder it may write to (AC-04). */
 export const kernelCache = (home: string): string => join(folderOf(home), "kernels");
 const MAX_REDIRECTS = 5;
+/** How long a server may take to begin its answer, and then, unlike in the original, to send more of it, in milliseconds. */
+const WAITS = { head: 30_000, more: 60_000 };
 
 export class ModelStore {
-  constructor(readonly folder: string) {}
+  /** Tests give shorter waits. */
+  constructor(readonly folder: string, private readonly waits = WAITS) {}
   path(m: LocalModel): string { return join(this.folder, m.file); }
   /** Whether the file is there with the right size; the checksum was checked when it was written. */
   present(m: LocalModel): boolean {
@@ -69,18 +73,22 @@ export class ModelStore {
     const from = performance.now();
     bus.publish(origin, "model.download.started", { model: m.name, url: m.url, bytes: m.bytes });
     let tmp: string | null = null;
+    const wait = new Waiting(signal), { head, more } = this.waits;
     try {
       mkdirSync(this.folder, { recursive: true });
       const part = join(this.folder, `.${m.file}.${randomBytes(8).toString("hex")}.part`), fd = openSync(part, "wx", 0o600), hash = createHash("sha256");
       tmp = part;
       let written = 0;
       try {
-        for await (const b of await open(client, m.url, signal)) {
+        const body = await open(client, m.url, wait, head);
+        wait.atMost(more, `the download stopped at ${written} of ${m.bytes} bytes: nothing came for ${more / 1000} seconds`);
+        for await (const b of body) {
           written += b.length;
           if (written > m.bytes) throw new Error(`the download is larger than ${m.bytes} bytes`);
           hash.update(b);
           writeAll(fd, b);
           progress(written);
+          wait.atMost(more, `the download stopped at ${written} of ${m.bytes} bytes: nothing came for ${more / 1000} seconds`);
         }
       } finally { closeSync(fd); }
       if (written !== m.bytes) throw new Error(`the download stopped at ${written} of ${m.bytes} bytes`);
@@ -93,7 +101,10 @@ export class ModelStore {
     } catch (e) {
       bus.publish(origin, "model.download.failed", { model: m.name, error: (e as Error).message });
       throw e;
-    } finally { if (tmp !== null) rmSync(tmp, { force: true }); }
+    } finally {
+      wait.over();
+      if (tmp !== null) rmSync(tmp, { force: true });
+    }
   }
   /** Deletes the model's file; says whether there was one. */
   remove(m: LocalModel, bus: EventBus, origin: Origin): boolean {
@@ -105,15 +116,29 @@ export class ModelStore {
   }
 }
 
+/** Cuts a request off when the user gives it up, or when its server says nothing for too long. */
+class Waiting {
+  readonly #cut = new AbortController();
+  readonly signal: AbortSignal;
+  #cancel = (): void => {};
+  constructor(readonly user: AbortSignal | undefined) { this.signal = user ? AbortSignal.any([user, this.#cut.signal]) : this.#cut.signal; }
+  /** From now on; what was waited for before has come. */
+  atMost(ms: number, message: string): void {
+    this.#cancel();
+    this.#cancel = SYSTEM.after(ms, () => this.#cut.abort(new Error(message)));
+  }
+  over(): void { this.#cancel(); }
+}
 /** GETs an address, following redirects. */
-async function open(client: HttpClient, from: string, signal?: AbortSignal): Promise<Body> {
+async function open(client: HttpClient, from: string, wait: Waiting, head: number): Promise<Body> {
   let url = from;
   for (let i = 0; i <= MAX_REDIRECTS; i++) {
     const { host } = readUri(url);
     let r;
-    try { r = await client.send({ method: "GET", url, headers: [["User-Agent", "jharness"]] }, signal); }
+    wait.atMost(head, "request timed out");
+    try { r = await client.send({ method: "GET", url, headers: [["User-Agent", "jharness"]] }, wait.signal); }
     catch (e) {
-      if (signal?.aborted) throw new Error("interrupted");
+      if (wait.user?.aborted) throw new Error("interrupted");
       throw new Error(`cannot reach ${host}: ${(e as Error).message || (e as Error).name}`, { cause: e });
     }
     if (r.status === 200) return r.body;

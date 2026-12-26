@@ -356,11 +356,11 @@ describe("MainTest", () => {
     for (const v of ["-V", "-h", "--offline", "-p", "-pq", "--model=x"]) expect(parse(["-p" + v]), v).toMatchObject({ error: `Expected parameter for option '--print' but found '${v}'` });
     for (const v of ["-x", "-", "--nope", "V"]) expect(parse(["-p" + v]), v).toMatchObject({ run: { prompt: v } });
     for (const a of ["--print=-V", "-p=-V"]) expect(parse([a]), a).toMatchObject({ error: "Expected parameter for option '--print' but found '-V'" });
-    expect(parse(["--resume=-V"]), "a value may be left out, so this is --resume and -V").toEqual({ show: "version" });
+    expect(parse(["--resume=-V"]), "a value may be left out, so this is --resume and -V").toEqual({ show: "version", of: "" });
     expect(parse(["--fork=-p", "x"])).toMatchObject({ run: { fork: "last", prompt: "x" } });
     expect(parse(["--resume=-x", "-p", "x"])).toMatchObject({ run: { resume: "-x" } });
     expect(parse(["--offline=", "--debug=", "-p", "x"])).toMatchObject({ run: { offline: true, debug: true, prompt: "x" } });
-    expect(parse(["--help="])).toEqual({ show: "help" });
+    expect(parse(["--help="])).toEqual({ show: "help", of: "" });
   });
   test("what a command prints can't reach the terminal's controls", async () => {
     const c = new Cli();

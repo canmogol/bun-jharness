@@ -1,10 +1,13 @@
 // Token use and cost (spec 049), added up from model.completed events.
 import { double, Num, type Fields } from "../events/json.ts";
 import { grouped } from "../agent/javatext.ts";
-import { asCount, asText } from "../net/jsonfields.ts";
+import { asInt, asText } from "../net/jsonfields.ts";
 import { eachEvent } from "./logevents.ts";
 import { textTable } from "./table.ts";
 
+const LONG = 2 ** 63;
+/** A count of tokens; a log from elsewhere may say anything. */
+const long = (v: unknown): number => typeof v === "number" ? Math.trunc(Math.min(Math.max(v, -LONG), LONG)) : asInt(v);
 /** One agent's numbers, or all of them. */
 export class Tally {
   requests = 0;
@@ -17,22 +20,26 @@ export class Tally {
   unpriced = 0;
   add(b: Fields): void {
     this.requests++;
-    this.input += asCount(b["inputTokens"]);
-    this.output += asCount(b["outputTokens"]);
-    this.cacheRead += asCount(b["cacheReadTokens"]);
-    this.cacheWrite += asCount(b["cacheWriteTokens"]);
-    if (typeof b["costUsd"] === "number") this.cost += b["costUsd"]; else this.unpriced++;
+    this.input += long(b["inputTokens"]);
+    this.output += long(b["outputTokens"]);
+    this.cacheRead += long(b["cacheReadTokens"]);
+    this.cacheWrite += long(b["cacheWriteTokens"]);
+    const cost = b["costUsd"];
+    if (cost === undefined) this.unpriced++; else this.cost += typeof cost === "number" ? cost : Number(asText(cost)) || 0;
   }
+  sum(t: Tally): void { for (const k of ["requests", "input", "output", "cacheRead", "cacheWrite", "cost", "unpriced"] as const) this[k] += t[k]; }
   json(): Fields {
     return { requests: this.requests, inputTokens: this.input, outputTokens: this.output, cacheReadTokens: this.cacheRead, cacheWriteTokens: this.cacheWrite,
       ...this.requests > this.unpriced && { costUsd: new Num(double(millionths(this.cost)), false) }, unpricedRequests: this.unpriced };
   }
 }
 /** Dollars to six places, as they go into JSON. */
-export const millionths = (dollars: number): number => Math.round(dollars * 1e6) / 1e6;
+export const millionths = (dollars: number): number => Math.min(Math.round(dollars * 1e6), LONG) / 1e6;
 
 /** Half up on the shortest digits that give the number, as Java's %.4f: toFixed takes the exact value, which for 0.00015 is just below. */
 function fixed(n: number, places: number): string {
+  if (!Number.isFinite(n)) return String(n);
+  if (n < 0) return "-" + fixed(-n, places);
   const [digits = "", exponent = "0"] = n.toExponential().split("e"), [whole = "", part = ""] = digits.split("."), more = part.length - Number(exponent) - places;
   let units = BigInt(whole + part);
   if (more <= 0) units *= 10n ** BigInt(-more); else { const by = 10n ** BigInt(more); units = (units + by / 2n) / by; }
@@ -58,16 +65,20 @@ export class Usage {
     if (!t) this.agents.set(who, t = new Tally());
     t.add(body);
   }
+  /** One event of a log. */
+  log(e: Fields): void { this.add(asText(e["type"]), asText(e["agent"], "main"), e); }
   /** That of a session's log, or an error when it can't be read. */
   static async ofLog(path: string): Promise<Usage> {
     const u = new Usage();
-    await eachEvent(path, e => u.add(asText(e["type"]), asText(e["agent"], "main"), e));
+    await eachEvent(path, e => u.log(e));
     return u;
   }
 }
+/** The columns with numbers. */
+export const numbers = (t: Tally): string[] => [...[t.requests, t.input, t.output, t.cacheRead, t.cacheWrite].map(grouped), costText(t)];
 /** A row for each key, and one for all of them when there are several. */
 export function usageTable(first: string, rows: ReadonlyMap<string, Tally>, total: Tally): string[] {
-  const row = (name: string, t: Tally): string[] => [name, ...[t.requests, t.input, t.output, t.cacheRead, t.cacheWrite].map(grouped), costText(t)];
+  const row = (name: string, t: Tally): string[] => [name, ...numbers(t)];
   return textTable([first, "REQUESTS", "INPUT", "OUTPUT", "CACHE-READ", "CACHE-WRITE", "COST"], ...[...rows].map(([k, t]) => row(k, t)), ...rows.size > 1 ? [row("total", total)] : []);
 }
 /** What INPUT counts, and how to give requests a price. */
