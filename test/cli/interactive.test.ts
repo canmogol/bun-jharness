@@ -332,8 +332,10 @@ describe("the built program on a terminal", () => {
     p.type("lo\r");
     await p.shows("Hello again.");
     await until("the status line", () => p.vt.lines.at(-1)!.includes("turn 1"));
+    const end = p.text.length;
     p.type("\x04");
-    await until("the shell again", () => plain(p.text.slice(back)).includes("shell$ "));
+    // Its next prompt: the one from before fg may have come after `back`.
+    await until("the shell again", () => plain(p.text.slice(end)).includes("shell$ "));
     p.type("exit\r");
     expect(await p.code()).toBe(0);
   }, 40_000);
