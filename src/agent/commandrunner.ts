@@ -52,7 +52,12 @@ export class CommandRunner {
     const r = new CommandRunner(runs, bus, origin);
     await r.#read("user", home, signal);
     if (trusted && ProjectFolder.loads(home, workspace, "commands")) await r.#read("project", workspace, signal);
-    [r.#commands, r.#errors] = [sorted(r.#commands), sorted(r.#errors)];
+    // Thousands of them take their time to sort, and their event to write.
+    await inSlices((function* () {
+      yield;
+      [r.#commands, r.#errors] = [sorted(r.#commands), sorted(r.#errors)];
+    })());
+    await new Promise<void>(next => { setImmediate(next); });
     bus.publish(origin(), "commands.loaded", {
       commands: [...r.#commands.values()].map(({ name, source, kind }) => ({ name, source, kind })),
         errors: r.#errors.size === 0 ? undefined : Object.fromEntries(r.#errors),

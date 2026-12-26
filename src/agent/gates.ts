@@ -17,6 +17,14 @@ const narrowed = (next: PermissionGate, refusal: (op: Operation) => Decision | n
 export const toolsGate = (next: PermissionGate, agent: string, tools: ReadonlySet<string>): PermissionGate =>
   narrowed(next, op => lists(tools, op) ? null : deny(`agent ${agent} can't use api.${op.api} (its tools: ${named(tools)})`), op => next.decide(op));
 
+/** Refuses every change of a subagent in plan mode, whatever the session's mode: `who` is its custom agent, or its own name. */
+export const planGate = (next: PermissionGate, who: string): PermissionGate =>
+  narrowed(next, op => changesState(op.kind) ? deny(`agent ${who} runs in plan mode: ${op.summary}`) : null, op => next.decide(op));
+const covers = (tools: ReadonlySet<string>, t: string): boolean => tools.has(t) || t.startsWith("tool:") && tools.has("tool");
+/** What two lists of tools both allow; null allows all. */
+export const both = (a: ReadonlySet<string> | null, b: ReadonlySet<string> | null): ReadonlySet<string> | null =>
+  a === null || b === null ? a ?? b : new Set([...[...a].filter(t => covers(b, t)), ...[...b].filter(t => covers(a, t))]);
+
 /** A plugin's limits and question count, kept by its runner. */
 export interface Budget {
   /** Null when the call may go on, else why not; counts the call when it may. */

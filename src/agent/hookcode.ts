@@ -22,8 +22,10 @@ export function defined(probe: RunResult): HookFunction[] {
   return all;
 }
 /** The code that runs `fn(input)` after a hook's file and gives back its result as JSON text (null for none). */
-export const callJs = (code: string, fn: HookFunction, input: Fields): string =>
-  `${code}\n;(function () { const r = ${fn}(JSON.parse(${write(write(input))})); return r === undefined || r === null ? 'null' : JSON.stringify(r); })()`;
+export const callJs = (code: string, fn: HookFunction, input: Fields): string => callWith(code, fn, write(write(input)));
+/** @param literal the input's JSON text, itself written as JSON: a call's detail may hold megabytes, which its caller writes in slices */
+export const callWith = (code: string, fn: HookFunction, literal: string): string =>
+  `${code}\n;(function () { const r = ${fn}(JSON.parse(${literal})); return r === undefined || r === null ? 'null' : JSON.stringify(r); })()`;
 /** What `preTool(call)` gets. */
 export const preToolInput = (agent: string, api: string, kind: string, summary: string, detail: Fields | null): Fields =>
   ({ event: "preTool", agent, api, kind, summary, detail: detail ?? {} });

@@ -32,7 +32,7 @@ export type Resolver = (host: string) => Promise<readonly A.Address[]>;
  * Asks the question for a connection opened with a caller's own credentials (`credentialsFor`): a plugin's is held and takes yes
  * or no; a background subagent's waits for the user.
  */
-export type CallerAsker = (caller: string, op: Operation) => Promise<Reply>;
+export type CallerAsker = (caller: string, op: Operation, settled: () => boolean) => Promise<Reply>;
 export interface Credentials { readonly user: string; readonly password: string }
 export interface ProxyAddress { readonly host: string; readonly port: number }
 export interface Options {
@@ -386,7 +386,7 @@ export class EgressProxy {
         api: "network", kind: "network", summary: `connect ${key}${others ? ` (for ${caller})` : ""}`,
         detail: { host, port, ip: A.text(ip), ...others && { caller }, ...says !== null && { always: says } },
       };
-      const { answer } = await (others ? asker(caller, op) : this.#prompter(op));
+      const { answer } = await (others ? asker(caller, op, () => this.#sessionAllows.has(key)) : this.#prompter(op));
       return this.#answered(answer, always, caller, host, port, ip);
     };
     // Another agent's or a plugin's question goes where its others go. It may be held for a while, so it holds up no one else's.

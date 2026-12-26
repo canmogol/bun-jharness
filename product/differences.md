@@ -183,3 +183,39 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `/checks`: a check's answer whose exit code is text, such as `"0"` | Read as a number | The check failed | Only an agent's helpers could make such an answer |
 | Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |
 | A file whose name holds `\`, such as `secrets\prod.key` | Named with `/` in results and rules, so a file that lies elsewhere | Named as it is; a deny rule covers it when it covers either reading, for processes too | Such files come out of archives made on Windows |
+| Esc between two requests of a turn, or between a reply and its code | The turn goes on until the next wait | It ends there | What the user stopped shouldn't act once more |
+| Esc while files named with `@` are read, or commands load | Waits for the read | Stops it | The same |
+| A turn after a model switch that waited for a compaction | The first request may be sent twice | Sent once | A mistake of the original's |
+| A hooks folder that can't be listed, or has more than 10,000 entries | Nothing is said | The start says so, and no hook of it runs | A guard that is silently off is worse than none |
+| An agents folder that can't be listed | Nothing is said | It is named among the agents that didn't load | The same |
+| Hooks of several agents at the same moment | One after the other in one isolate | Each call in a process of its own, so at once | Each run of agent code has its own process (D-301) |
+| Reloading extensions while agents work | Waits for the main agent's turn | Waits for that and for the blocks that all agents run now, and new blocks wait for the reload. A block whose question is held doesn't count; one that waits for a connection's question does, until its call's time limit. The reload says for whom it waits | No block sees half of the old and half of the new, and neither blocks that overlap nor an unanswered question put it off |
+| A command's file that asks for the commands while they load | Waits for itself | An error that says so | It would never end |
+| Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
+| Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
+| The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |
+| Subagents: a hook that asks something during a background subagent's or a plugin's call | Asked in the terminal at once, as if by main | Held with that agent's own questions, and it names the hook. A no to it doesn't count as one of the three that silence a plugin | Nobody watches those calls; the hook is the user's |
+| Subagents and plugins: the browser's answer to a held question | Names the agent, and answers whatever it asks by then | Names the question too; one that is over is refused: "That question of NAME is over; it asks another one now." | Security: a yes given as one question runs out would go to the next |
+| Subagents and plugins: several connections to one host while the first one's question waits | Each asks | The first yes answers all of the same agent | It is the same question |
+| Plugins: a connection of a process that a removed plugin left behind | Asked in the terminal as main's, with "always" | Refused | Security: nobody owns it |
+| Subagents: a custom main agent's subagent that saves an agent | May give it methods that main itself may not use, after the user's yes | Held to what both main and the subagent may use | No agent has more rights than the one that started it |
+| Subagents: the block that waits for one ends for another reason than Esc, such as its process dying | The subagent goes on | It ends too | Nothing may go on in the name of a run that is over |
+| Subagents: a question about a connection of a background subagent's process, asked after its turn | `/answer` and the browser don't find it, until its time is over | They answer it as any other; it ends when the subagent is closed | Someone has to be able to answer it |
+| Subagents and plugins: two questions of one at the same moment, such as for two connections | The later one takes the place of the first | One after the other, each within its own time | An answer could go to the wrong one |
+| Subagents and plugins: the browser answers while the terminal asks | "Already answered in the terminal." | "NAME's question is being asked in the terminal; answer it there." | It isn't answered yet |
+| Subagents: `http.request` and `http.response` of `api.http` and `api.fetch` in a subagent or a plugin | Carry main's name | Carry its own | The log says who sent it |
+| Subagents: the card's reply line, when the first 64 KB of a reply hold no text | The first line after them | Empty | One thread |
+| Plugins: turned off in the middle of a run | The run goes on, its calls too, and what it returns counts | The run ends and changes nothing | The user said stop |
+| Plugins: a run cut short by a reload or the session's end | `plugins.failed` with "interrupted" | Only `plugins.ran` | It didn't fail |
+| Plugins: events for one run | Up to 200, however long | Up to 200, and no more once they pass 1 MB; the rest go to the next run | One message to the engine has a limit |
+| Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
+| Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
+| The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
+| A turn that background replies started, and that fails in a `-p` run | The raw error | The words that the prompt's own turn has, such as what to check | The user can do something with those |
+| Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
+| Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
+| Command line: a lone `-` | `Unmatched argument` | `Unknown option` | Another parser; both are usage errors |
+| A session that is open in another jharness | Opened again, by `--resume` too: both number their turns, copies and saved states alike, so `/undo` in one can write the other's text and say "restored" | Refused: "session … is open in another jharness", and `--fork` goes on from a copy. 0.0.4 doesn't know the lock, so it can still open a session that this program has. Without locks in the file system there is a notice | Data loss |
+| A session that is resumed | From the state that was read when it was looked for | From the state when it is this program's | Another program may have ended a turn in between |
+| A saved copy for `/undo` whose number is taken | Replaces the one that is there | Takes the next number | The same |
+| A project's `network.rules` of more than 128 KB, about 6,000 lines | Read, however long it takes | Refused with "is larger than 128 KB". The user's own file has no limit | Each start and reload reads it in one go, on the one thread |

@@ -80,6 +80,19 @@ function* folders(source: Scope, base: string, ignored: boolean): Generator<void
   return out;
 }
 
+/** The folders of agents that can't be listed, by shown path, and why: `find` finds nothing in them and can't say so. */
+export const notListed = (home: string, workspace: string, trusted: boolean): Promise<Map<string, string>> => inSlices((function* () {
+  const out = new Map<string, string>();
+  for (const [source, base] of [["user", home], ["project", workspace]] as const) {
+    if (source === "project" && (!trusted || !ProjectFolder.loads(home, workspace, "agents"))) continue;
+    try {
+      using dir = open(source, base, "agents", true);
+      yield* entries(source, base, "agents", dir);
+    } catch (e) { out.set(shown(source, "agents"), "can't be read: " + (e as Error).message); }
+  }
+  return out;
+})());
+
 /** The agent of this name, read and checked; an unknown, ignored or invalid one is a ConfigError, which stops the start. */
 export async function resolve(home: string, workspace: string, trusted: boolean, name: string): Promise<AgentDefinition> {
   const all = await find(home, workspace, trusted), f = all.find(f => f.name === name);

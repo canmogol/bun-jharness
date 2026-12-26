@@ -312,6 +312,7 @@ export class Engine {
   #next: Worker | null = null;
   #halt: ((why: Stop) => void) | null = null;
   #closed = false;
+  #resting = false;
 
   constructor(limits: Limits, o: Options = {}) {
     this.limits = validate(limits);
@@ -339,6 +340,19 @@ export class Engine {
     try { await w.ready; }
     catch { w = this.#next = new Worker(this.limits, this.#o); await w.ready; }
     return { pid: w.pid, pids: w.pids, idleMB: w.idleMB };
+  }
+
+  /** Starts the process of the next run ahead of it, where one is wanted. */
+  #ahead(): void { if (this.#o.spare && !this.#resting && !this.#closed) this.#next ??= this.#worker(); }
+  /** No run comes for a while: ends the process that waits for one, until `wake`. A run meanwhile starts its own. */
+  rest(): void {
+    this.#resting = true;
+    this.#next?.kill();
+    this.#next = null;
+  }
+  wake(): void {
+    this.#resting = false;
+    if (!this.#halt) this.#ahead();
   }
 
   cancel(): void { this.#halt?.("cancel"); }
@@ -455,7 +469,7 @@ export class Engine {
     if (w && this.#o.reuse && done && !why) this.#next = w;
     else {
       w?.kill();
-      if (this.#o.spare && !this.#closed) this.#next = this.#worker();
+      this.#ahead();
     }
     r.ms = performance.now() - t0;
     return r;

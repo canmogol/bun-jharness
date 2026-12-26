@@ -24,6 +24,14 @@ export function pipe(): [read: number, write: number] {
   return [at[0]!, at[1]!];
 }
 
+/** Whether this program was started to ignore a signal, as `nohup` does for a hangup. Asked before Bun is told to listen for it. */
+export function ignored(signal: number): boolean {
+  const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
+  // struct sigaction starts with the handler on both systems, and has at most 152 bytes; SIG_IGN is 1.
+  const now = new BigUint64Array(32);
+  return symbols.sigaction(signal, null, ptr(now)) === 0 && now[0] === 1n;
+}
+
 /**
  * macOS: moves the strings the environment was started with elsewhere and clears them and every argument but the program's
  * name, where the kernel lets any process of the same user read them. `environ` points at the copies from now on.
@@ -50,6 +58,24 @@ export function clearStartBlock(): void {
   strings.forEach(clear);
   const argc = read.i32(got(c._NSGetArgc()), 0), argv = at(got(c._NSGetArgv()), 0);
   for (let i = 1; i < argc; i++) clear(at(argv, i));
+}
+
+let flock: ((fd: number) => number) | null = null;
+/**
+ * Takes the whole file that `fd` is open on for this open descriptor alone, without waiting. The system gives it back when the descriptor closes, so also when
+ * the program is killed. "taken" when another descriptor has it, in this program or another; "unsupported" where the file system has no such locks.
+ */
+export function lock(fd: number): "ours" | "taken" | "unsupported" {
+  if (flock === null) {
+    const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { flock: { args: ["i32", "i32"], returns: "i32" } });
+    flock = own => symbols.flock(own, 6); // LOCK_EX | LOCK_NB
+  }
+  const mac = process.platform === "darwin", { errno } = mac ? macOpen() : linux ??= openLinux();
+  for (;;) {
+    if (flock(fd) === 0) return "ours";
+    const e = read.i32(errno, 0);
+    if (e !== EINTR) return e === (mac ? 35 : 11) ? "taken" : "unsupported"; // EWOULDBLOCK
+  }
 }
 
 /** What a call that takes a folder's descriptor and one name in it failed with: the errors callers tell apart, by number (sys/errno.h). */
@@ -83,6 +109,7 @@ function openMac() {
   });
   return { c, errno: c.__error()! };
 }
+const macOpen = (): ReturnType<typeof openMac> => mac ??= openMac();
 /** A name as C has it. Kept by the caller until the call is over. */
 const cName = (name: string): Buffer => Buffer.from(name + "\0");
 /** Makes the call again while a signal cuts it off, and throws an error with its `code` when it fails. */

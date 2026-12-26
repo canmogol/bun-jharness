@@ -8,6 +8,15 @@ import { Gen } from "../support/gen.ts";
 
 const first = async (reply: string | null): Promise<string | null> => (await find(reply))?.code ?? null;
 describe("JsBlocksTest", () => {
+  test("a run of fence characters one short of the fence that opened the block takes no time", async () => {
+    for (const c of ["`", "~"]) {
+      const n = 300_000, reply = `${c.repeat(n)}js\n${c.repeat(n - 1)}\n${"x".repeat(n)}`, t0 = performance.now();
+      expect(await find(reply), c).toEqual({ code: `${c.repeat(n - 1)}\n${"x".repeat(n)}`, ignored: 0 });
+      expect(await unrun(`${c.repeat(n)}text\n${c.repeat(n - 1)}\n${"x".repeat(n)}`)).toBeNull();
+      expect(performance.now() - t0, c).toBeLessThan(1000);
+    }
+    expect(await find("````js\na\n```\nb\n`````\n```js\nc\n```"), "a longer one closes, a shorter one doesn't").toEqual({ code: "a\n```\nb", ignored: 1 });
+  });
   test("firstJsBlock", async () => {
     expect(await first("Let me look.\n```js\napi.readFile('a')\n```\nthen more")).toBe("api.readFile('a')");
     expect(await first("```javascript\n1\n2\n```")).toBe("1\n2");

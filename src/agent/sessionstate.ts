@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { opendirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isDirectory } from "../events/files.ts";
+import { isDirectory, isNotFound } from "../events/files.ts";
 import { parseInSlices, utf8, write, writing } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import { readText } from "../events/readtext.ts";
@@ -73,6 +73,16 @@ export async function parse(text: string): Promise<SessionState> {
       compactedThrough: asInt(at(o, "compactedThrough")),
     forkedFrom: field("forkedFrom"), updated: asText(at(o, "updated")), firstPrompt: field("firstPrompt"),
   };
+}
+
+/** A session's saved state as it is now, or null when it has none. */
+export async function readState(home: string, workspace: string, session: string): Promise<SessionState | null> {
+  const file = pathFor(home, workspace, session);
+  let text: string;
+  try { text = readText(file, { limit: MAX_BYTES }); }
+  catch (e) { if (isNotFound(e)) return null; throw e; }
+  try { return await parse(text); }
+  catch (e) { throw new Error(`${file} ${(e as Error).message}`, { cause: e }); }
 }
 
 /** The saved sessions of a workspace, newest first. Unreadable files are skipped. */

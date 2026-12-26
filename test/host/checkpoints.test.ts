@@ -531,7 +531,7 @@ describe("Checkpoints", () => {
   });
 
   // Another program of the user's may leave anything there; a FIFO that is opened to be read or written waits for ever.
-  test("a FIFO in the checkpoint folder is refused or replaced, never waited on", async () => {
+  test("a FIFO in the checkpoint folder is refused or passed by, never waited on", async () => {
     await changed("a.txt", "b.txt");
     for (const name of ["1/blobs/1", "1/manifest.json", "1/blobs/3"]) { rmSync(join(root, name), { force: true }); mkfifo(join(root, name)); }
     // In a program of its own, which can be ended when it waits.
@@ -539,9 +539,10 @@ describe("Checkpoints", () => {
       import { mkfifo } from "${import.meta.dir}/../support/files.ts";
       const [root, ws] = process.argv.slice(-2), cp = new Checkpoints(root, ws, new EventBus("s"), () => main(1)), f = ws + "/a.txt";
       await cp.beforeChange(1, f, "a.txt");
-      console.log(JSON.parse(readFileSync(root + "/1/manifest.json", "utf8")).files.length);
+      const { files } = JSON.parse(readFileSync(root + "/1/manifest.json", "utf8")), copy = root + "/1/blobs/" + files[0].blob;
+      console.log(files.length);
       writeFileSync(f, "v2"); await cp.afterChange(1, f);
-      rmSync(root + "/1/blobs/1"); mkfifo(root + "/1/blobs/1");
+      rmSync(copy); mkfifo(copy);
       for (const call of [() => cp.restore(0, false), () => cp.diff(1), () => cp.forgetUnchanged(1, f)]) await call().then(() => console.log("done"), e => console.log("refused: " + (e.cause?.message ?? e.message)));`;
     const child = Bun.spawnSync([process.execPath, "-e", script, root, ws], { env: {}, stderr: "inherit", timeout: 10_000 });
     expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(3));
@@ -550,7 +551,10 @@ describe("Checkpoints", () => {
     chmodSync(file(join(root, "1/blobs/1"), "old"), 0o666);
     chmodSync(file(join(root, "1/manifest.json"), "old"), 0o666);
     await changed("a.txt");
-    expect([bits(join(root, "1/blobs/1")), bits(join(root, "1/manifest.json")), text(join(root, "1/blobs/1"))]).toEqual([0o600, 0o600, "v0"]);
+    // What has the name may be another program's copy: it stays, and ours takes the next number.
+    expect([bits(join(root, "1/blobs/2")), bits(join(root, "1/manifest.json")), text(join(root, "1/blobs/2"))]).toEqual([0o600, 0o600, "v0"]);
+    expect(text(join(root, "1/blobs/1"))).toBe("old");
+    expect(JSON.parse(text(join(root, "1/manifest.json"))).files).toMatchObject([{ blob: "2" }]);
     expect(readdirSync(join(root, "1")).sort()).toEqual(["blobs", "manifest.json"]);
   });
 
