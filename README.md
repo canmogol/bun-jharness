@@ -14,6 +14,10 @@ A terminal coding agent whose model acts only by writing JavaScript, run in a lo
 
 The same as the original: [what JHarness can do, and its commands](assets/guide.md).
 
+## Install
+
+There is no release yet. The [user guide](docs/user-guide.md#install) says how to install one, and [docs/releasing.md](docs/releasing.md) how one is made.
+
 ## Build
 
 Linux x86-64, Linux ARM64 or macOS on Apple silicon; Git, curl and unzip. Agent code needs bubblewrap 0.8 or later on Linux, and a systemd user session for the hard memory limit.

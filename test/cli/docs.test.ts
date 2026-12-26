@@ -36,6 +36,18 @@ describe("DocsTest", () => {
     const reference = text("docs/user-guide.md").split("## Settings reference")[1]!;
     for (const key of TOP) expect(reference, key).toContain(`| \`${key}\` |`);
   });
+  test("the guides are about this program, not the one it was ported from", () => {
+    for (const doc of [...DOCS, "SECURITY.md"]) {
+      for (const [url] of text(doc).matchAll(/https:\/\/(?:raw\.githubusercontent|github)\.com\/canmogol\/[\w.-]+/g))
+        if (doc !== "README.md") expect(url, doc).toEndWith("/bun-jharness");
+      expect(text(doc), doc).not.toMatch(/GraalJS|native executable\.|Java fallback|`ProcessRunner`|jharness-(cli|sandbox|agent)\//);
+      for (const [f] of text(doc).matchAll(/(?<![\w/.~-])scripts\/[\w.-]+\.(?:sh|py|mjs)/g)) expect(existsSync(join(ROOT, f)), `${doc} names ${f}`).toBe(true);
+    }
+    // The commands name the installer as it is here, and only options that it has.
+    const guide = text("docs/user-guide.md"), installer = text("scripts/install.sh");
+    for (const [v] of guide.matchAll(/JHARNESS_(?:VERSION|INSTALL_DIR|DOC_DIR|ATTESTATION)\b/g)) expect(installer).toContain(v);
+    expect(guide).toContain("canmogol/bun-jharness/master/scripts/install.sh | sh\n");
+  });
   test("theReadmeLinksTheGuides", () => { for (const doc of [...GUIDES, "docs/api.md"]) expect(text("README.md")).toContain(`](${doc})`); });
 });
 

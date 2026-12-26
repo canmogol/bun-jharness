@@ -3,7 +3,7 @@
 import { declaration } from "../../src/host/apidocs.ts";
 
 /** The place the original has it, which the document names. */
-const SOURCE = "jharness-sandbox/src/main/resources/dev/jharness/sandbox/api.d.ts";
+const SOURCE = "assets/api.d.ts";
 /** A top-level type or interface: its name and its source text, comment included. */
 interface Type { name: string; text: string }
 /** A member of `declare const api`; `doc` is its comment as prose. */
