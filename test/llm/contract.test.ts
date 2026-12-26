@@ -102,7 +102,7 @@ describe("ModelContractTest", () => {
     for (const [script, args, path] of [["slow_model_server.py", ["0"], "/v1/chat/completions"],
       ["failing_model_server.py", [], "/good/v1/chat/completions"]] as const) {
       const port = join(temp(), "port"),
-        p = Bun.spawn(["python3", "-I", join(import.meta.dir, "../../third_party/jharness/jharness-cli/src/test/resources", script), port, ...args],
+        p = Bun.spawn(["python3", "-I", join(import.meta.dir, "servers", script), port, ...args],
           { env: { PATH: process.env["PATH"]! }, stdout: "ignore", stderr: "ignore" });
       try {
         await until(script + " to listen", () => existsSync(port) && readFileSync(port, "utf8").trim() !== "");
@@ -112,8 +112,7 @@ describe("ModelContractTest", () => {
         expect(broken(CHAT, await r.text(), "whole"), script).toEqual([]);
       } finally { p.kill(); await p.exited; }
     }
-    // A busy machine takes seconds to start Python.
-  }, 30_000);
+  });
   /** Each `data: {…}` written out in a test or a script that is JSON and a model's event; the others are mistakes on purpose, or other streams. */
   test("everyChunkInATestSourceFitsTheContract", () => {
     const root = join(import.meta.dir, "../.."), bad: string[] = [];
