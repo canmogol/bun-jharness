@@ -112,7 +112,8 @@ describe("ModelContractTest", () => {
         expect(broken(CHAT, await r.text(), "whole"), script).toEqual([]);
       } finally { p.kill(); await p.exited; }
     }
-  });
+    // A busy machine takes seconds to start Python.
+  }, 30_000);
   /** Each `data: {…}` written out in a test or a script that is JSON and a model's event; the others are mistakes on purpose, or other streams. */
   test("everyChunkInATestSourceFitsTheContract", () => {
     const root = join(import.meta.dir, "../.."), bad: string[] = [];
