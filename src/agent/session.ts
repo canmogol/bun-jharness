@@ -67,7 +67,6 @@ import * as SystemPrompt from "./systemprompt.ts";
 import { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
 import { Turnstile } from "./turnstile.ts";
-import type { Operation } from "../security/operation.ts";
 
 /** The prompt of a turn that background subagents' replies start (spec 054); the replies come before it. */
 export const AUTO_PROMPT = "[No message from the user: this turn started because background subagents finished. Their replies are above. Tell the user briefly " +
@@ -247,8 +246,8 @@ export class Session implements SessionParts {
 
   // ---- Engines, providers and prompts, for every agent
 
-  engine(agent: string, turns: TurnCounter, profile: ProfileName, bus = this.bus): AgentEngine {
-    return agentEngine(agent, this.settings.sandbox[profile], bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions });
+  engine(agent: string, turns: TurnCounter, profile: ProfileName, { bus = this.bus, ...o }: { bus?: EventBus; spare?: boolean } = {}): AgentEngine {
+    return agentEngine(agent, this.settings.sandbox[profile], bus, turns.origin, { onNotice: this.engineNotice, ...this.#made.engineOptions, ...o });
   }
   /** What an engine misses is told once; each hook's run has an engine of its own. */
   readonly engineNotice = (notice: string): void => {
@@ -262,11 +261,11 @@ export class Session implements SessionParts {
   /** Keeps a provider of the main agent, to be closed with the session. */
   owns(p: ModelProvider): ModelProvider { this.#providers.add(p); return p; }
 
-  readonly around: SessionParts["around"] = block => this.#blocks.enter(async () => {
+  readonly around: SessionParts["around"] = (block, who) => this.#blocks.enter(async () => {
     // A folder that can't be read costs the block nothing: it has the functions as they were read last.
     await this.functions.read().catch(() => {});
     return block();
-  });
+  }, who);
   async prompt(profile: string | null, agent: AgentDefinition | null): Promise<string> {
     const { context, userMd, tools } = this.promptParts;
     return SystemPrompt.build(context, (await this.readInstructions(profile)).files, userMd, agent) + tools + await this.functions.prompt() +
@@ -395,12 +394,12 @@ export class Session implements SessionParts {
   #holder(agent: string): Holding { return this.#holders().find(h => h.owns(agent)) ?? this.subagents ?? fails(`no subagent ${agent} in this session`); }
   /** The agents that hold a question for the user, oldest first. */
   held(): string[] { return this.#holders().flatMap(h => h.held()); }
-  heldQuestions(): Map<string, Operation> { return new Map(this.#holders().flatMap(h => [...h.heldQuestions()])); }
+  heldQuestions(): ReturnType<Holding["heldQuestions"]> { return new Map(this.#holders().flatMap(h => [...h.heldQuestions()])); }
   /** /answer NAME (spec 054). */
   answer(agent: string): Promise<boolean> { return this.#holder(agent).answer(agent); }
   /** The browser's answer (spec 099): null when it was taken, else why not. */
-  answerWith(...[agent, a]: Parameters<Holding["answerWith"]>): string | null { return this.#holder(agent).answerWith(agent, a); }
-  answerRefusal(agent: string): string | null { return this.#holder(agent).refusal(agent); }
+  answerWith(...a: Parameters<Holding["answerWith"]>): string | null { return this.#holder(a[0]).answerWith(...a); }
+  answerRefusal(...a: Parameters<Holding["refusal"]>): string | null { return this.#holder(a[0]).refusal(...a); }
 
   // ---- Slash commands (spec 035), and code that is run once
 
@@ -438,7 +437,8 @@ export class Session implements SessionParts {
         this.#scripts.delete(engine);
         engine.close();
       }
-    });
+      // A block may wait for the commands that load.
+    }, agent, !this.#loadingCommands.getStore());
   }
   /** Spec 079: loads a function's code once with every change refused and no hook, and gives `typeof NAME`. */
   readonly checkFunction = async (name: string, code: string, gate: PermissionGate): Promise<string> => {
@@ -453,13 +453,13 @@ export class Session implements SessionParts {
   // ---- Reloads (spec 175, D-211)
 
   /**
-   * Runs a reload that changes what blocks use: at once, or when the main turns that run now have ended (says whether it waits). A second one that waits takes
-   * the place of the first.
+   * Runs a reload that changes what blocks use: at once, or when the main turns that run now have ended, and once no agent's block runs. Gives those that it
+   * waits for. A second one that waits for main takes the place of the first.
    */
-  reloadWhenIdle(body: () => Promise<void>): boolean {
-    const waits = this.#mainTurns > 0;
-    if (waits) this.#pendingReload = body; else this.#startReload(body);
-    return waits;
+  reloadWhenIdle(body: () => Promise<void>): string[] {
+    const turns = this.#mainTurns > 0, waitsFor = [...new Set([...turns ? ["main"] : [], ...this.#blocks.inside])];
+    if (turns) this.#pendingReload = body; else this.#startReload(body);
+    return waitsFor;
   }
   #startReload(body: () => Promise<void>): void {
     // The body reports its own failure.
@@ -485,11 +485,13 @@ export class Session implements SessionParts {
     this.branch.close();
     this.loop.cancel();
     this.stopCommands();
+    // At once, as each turn that goes on costs money; its end is awaited below.
+    const subagents = close(() => this.subagents?.close());
     await close(() => this.plugins?.close());
     // A reload under way ends before the servers and the log it reports to are gone. What it waits for ends when the servers close, so not for long.
     if (!await within(SYSTEM, END_MS, this.reloaded())) this.publish("extensions.reloaded", { by: "closing", prompt: false, changes: [],
       error: "the session closed during a reload" });
-    await close(() => this.subagents?.close());
+    await subagents;
     // The turn's own last events and its saved state.
     await within(SYSTEM, END_MS, this.loop.idle());
     // Background processes, before their proxy and temp folder go (spec 092).
