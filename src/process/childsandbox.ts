@@ -156,6 +156,12 @@ export class ChildSandbox {
     return route === null || callers === null || c === "main" ? route : new ProxyRoute(route.port, route.socket, route.user, callers(c), c);
   }
 
+  /**
+   * How many processes stand between the one that is started and the program itself. sandbox-exec becomes the program; bubblewrap stays, with a first process of its own
+   * inside, and so does the bridge.
+   */
+  wrappers(g: Grants): number { return this.mechanism !== "bubblewrap" ? 0 : bridged(g) ? 3 : 2; }
+
   /** Extra environment for every child: TMPDIR is the private temp folder. */
   env(): Env { return { TMPDIR: this.policy.tmp }; }
 
