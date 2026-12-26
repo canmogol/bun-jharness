@@ -1,12 +1,13 @@
 // Compares this port's terminal interface with the original's. compare/tui/run.sh starts it.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Gen } from "../../test/support/gen.ts";
 import * as Editor from "./editor.ts";
 import { planted } from "./plants.ts";
+import * as Program from "./program.ts";
 
 const [out = "", classes = "", seed = "1", size = "1", only = ""] = process.argv.slice(2);
-const { load, plant } = await planted(out);
+const { load, plant, program } = await planted(out);
 
 /** The original's side: a line of JSON for each question, and one for each answer. */
 function original(main: string): { ask(q: unknown): Promise<unknown>; end(): void } {
@@ -37,7 +38,7 @@ let asked = 0, wrong = 0;
 const report = (what: string, theirs: string, ours: string, of: unknown): void => {
   if (++wrong > Number(process.env["SHOW"] ?? 5)) return;
   writeFileSync(join(out, `failed-${wrong}.json`), JSON.stringify(of));
-  console.log(`\n--- ${what} [failed-${wrong}.json]\noriginal:\n${theirs}\nhere:\n${ours}\ncase: ${JSON.stringify(of).slice(0, 900)}`);
+  console.log(`\n--- ${what} [failed-${wrong}.json]\noriginal:\n${theirs}\nhere:\n${ours}\ncase: ${JSON.stringify(of).slice(0, Number(process.env["CUT"] ?? 900))}`);
 };
 
 if (only === "" || only === "editor") {
@@ -61,6 +62,31 @@ if (only === "" || only === "editor") {
   }
   java.end();
   console.log(`editor: ${steps} rests, ${checked} alike`);
+}
+if (only === "" || only === "program") {
+  // The original as its release was built (scripts/build-jharness.sh).
+  const theirs = join(import.meta.dir, "../../tools/jharness/jharness"), ours = await program(), one = process.env["CASE"], g = new Gen(Number(seed));
+  const cases = one ? [JSON.parse(readFileSync(one, "utf8")) as Program.Case] : Array.from({ length: 30 * Number(size) }, () => Program.made(g)), id = `${process.pid.toString(36)}`;
+  const runs = new Program.Runs(`jhc-${id}`);
+  let next = 0, rests = 0, alike = 0;
+  await runs.start();
+  try {
+    await Promise.all(Array.from({ length: 3 }, async () => {
+      for (let i = next++; i < cases.length; i = next++) {
+        const c = cases[i]!, [a, b] = await Promise.all([runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "o", program: theirs }), runs.run(c, `${id}${i.toString(36).padStart(3, "0")}`, { name: "p", program: ours })]);
+        asked++;
+        for (let n = 0; n < Math.max(a.length, b.length); n++) {
+          const x = a[n], y = b[n];
+          rests++;
+          if (Program.alike(c, n, x, y)) { alike++; continue; }
+          const same = x?.plain === y?.plain;
+          report(`case ${i}, rest ${n}${same ? x?.cursor === y?.cursor ? " (colors)" : ` (the cursor: ${x?.cursor} and ${y?.cursor})` : ""}`, (same ? x?.lines : x?.plain) ?? "", (same ? y?.lines : y?.plain) ?? "", c);
+          break;
+        }
+      }
+    }));
+  } finally { await runs.stop(); }
+  console.log(`program: ${rests} rests, ${alike} alike`);
 }
 console.log(`${asked} cases, ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
 process.exit(wrong > 0 ? 1 : 0);

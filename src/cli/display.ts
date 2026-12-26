@@ -144,11 +144,11 @@ export class Display {
     }
     // An old region may not fit the screen any more.
     let out = SAVE + "\x1b[r" + RESTORE;
-    if (!reading) { if (taller) out += "\x1b[J"; }
-    else out += "\r\x1b[J";
     this.#wrapAgain(columns);
+    // The whole block goes, also the rows that its line took when it was wrapped anew.
+    if (reading) out += up(this.#at.row) + "\r\x1b[J"; else if (taller) out += "\x1b[J";
     this.#block = [];
-    this.#at = { row: this.#at.row, column: 0 };
+    this.#at = { row: reading ? 0 : this.#at.row, column: 0 };
     this.#rows = rows;
     this.#columns = columns;
     const n = this.#status.length, before = this.#scrolls;
