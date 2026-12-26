@@ -20,3 +20,7 @@
 | `HomeWorkspaceTest.theHandOverToTheScreenLosesNoNotice` | Thirty rounds of a race between threads; taking the kept notices and listening is one step here, which `HomeWorkspaceTest` checks once |
 | `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file, unchanged, and the contract lost no field |
 | `SecuritySuiteTest.idsAreUniqueAndEverySuiteHasCases` | The cases are tests, not a list that a program runs |
+| `BufferedTerminalTest.anUnknownKindOfTerminalFailsLoudly` | There is one kind of terminal, and all its output goes through the buffer |
+| `LockedWriterTest.aFlushDuringADrawWaitsForIt`, `LockedWriterTest.theTuiWritesUnderTheReadersLock` | One thread writes, and each write is whole; there is no lock |
+| `StatusAreaTest.jlineAloneLeavesTheUnchangedRowBlankWhenTheAreaGrows` | It shows a mistake of JLine's, which isn't here |
+| `TuiReaderTest.whenNotReadingRefusesWhileReading` | Rows are drawn by the one thread, while the prompt reads or not |

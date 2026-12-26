@@ -40,6 +40,8 @@ export class KeyInput {
   interrupt(): void { if (this.#wake) this.#wake(INTERRUPTED); else this.#interrupted = true; }
   /** Forgets an interrupt that ended nothing. */
   settle(): void { this.#interrupted = false; }
+  /** Whether a key can be read right now. */
+  get ready(): boolean { return this.#keys.length > 0 && !this.#interrupted; }
   get ended(): boolean { return this.#ended && this.#keys.length === 0; }
 
   /** The next key without taking it, or why there is none; waits at most `ms`, or as long as it takes. */

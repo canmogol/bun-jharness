@@ -127,10 +127,10 @@ With the option it neither starts nor stops a driver. If nothing answers there, 
 ### Run
 
 ```bash
-node scripts/viewer-check.mjs jharness-cli/target/jharness                                  # Linux: chromium, firefox, webkit
-node scripts/viewer-check.mjs jharness-cli/target/jharness --browsers webkit,chromium,safari # macOS
-node scripts/viewer-check.mjs jharness-cli/target/jharness --browsers safari --safaridriver-url http://127.0.0.1:4444 # a running safaridriver
-node scripts/viewer-check.mjs jharness-cli/target/jharness --only dictation                 # one check (viewer, todos, text, settings, menu, agents, target, plugins, plugins-empty, follow, stop, dictation, events)
+node scripts/viewer-check.mjs bin/here/jharness                                  # Linux: chromium, firefox, webkit
+node scripts/viewer-check.mjs bin/here/jharness --browsers webkit,chromium,safari # macOS
+node scripts/viewer-check.mjs bin/here/jharness --browsers safari --safaridriver-url http://127.0.0.1:4444 # a running safaridriver
+node scripts/viewer-check.mjs bin/here/jharness --only dictation                 # one check (viewer, todos, text, settings, menu, agents, target, plugins, plugins-empty, follow, stop, dictation, events)
 ```
 
 ### Dictation with a real microphone (spec 145)
@@ -207,11 +207,11 @@ Then, at each size, it checks `/hook-from-rule` (spec 167) with a recorded reply
 Each screen is saved with its escape codes (`target/tui-check/tui-WxH-*.ansi`; `cat` one to see it) and as text. It needs `tmux` (`apt install tmux`, `brew install tmux`).
 
 ```bash
-scripts/tui-tmux-check.py jharness-cli/target/jharness
-scripts/tui-tmux-check.py jharness-cli/target/jharness --sizes 100x30,60x20
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only plugins --repeat 30
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only model-errors
-scripts/tui-tmux-check.py jharness-cli/target/jharness --only events
+scripts/tui-tmux-check.py bin/here/jharness
+scripts/tui-tmux-check.py bin/here/jharness --sizes 100x30,60x20
+scripts/tui-tmux-check.py bin/here/jharness --only plugins --repeat 30
+scripts/tui-tmux-check.py bin/here/jharness --only model-errors
+scripts/tui-tmux-check.py bin/here/jharness --only events
 ```
 
 `--only` runs just the named checks (comma-separated: `tui`, `waiting`, `subagent`, `waiting-line`, `dictation`, `dictation-key`, `plugins`, `plugin-reload`, `branch`, `reviewer`, `instructions`, `named-agent`, `model-errors`, `hook-from-rule`, `events`); `--repeat N` runs them N times and ends with `K of N runs failed`. For a timing problem, run it with the CPU busy (spec 151: four `while :; do :; done` loops, or `stress-ng --cpu 4`), and stop the load afterwards.

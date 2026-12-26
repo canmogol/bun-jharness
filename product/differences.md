@@ -212,3 +212,25 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
 | Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
+| Terminal UI: a key's sequence that nothing is bound to, such as F5 or Ctrl+Up | Its letters are typed as text, `[15~` | Nothing happens | Nobody means them |
+| Terminal UI: arrow keys in the sequence of the terminal's other mode | Only the one of the mode that was asked for; else `[B` is typed | Both | Some terminals ignore the mode |
+| Terminal UI: Ctrl-Z at the prompt | Does nothing | Stops the program as in a shell; `fg` brings the prompt back with what was typed | A shell's job control |
+| Terminal UI: JLine's vi mode, its editor, `find`, character info and its other widgets that no key of JHarness's help names | There, some bound | Left out | Not JHarness's |
+| Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |
+| Terminal UI: a window that gets narrower | Pieces of the old rule stay under the prompt; a line of the conversation above it may go | The prompt's rows are taken away whole | The original counts the rows as they were before the terminal wrapped them again |
+| Terminal UI: typed text wider than the window | Each row ends with a line end | The terminal wraps it | Copied, it is one line again |
+| Terminal UI: bidi controls and other invisible characters in the input | Written to the terminal | Shown as `\u202e` | What is sent should be what is seen |
+| Terminal UI: a paste with Windows line ends | Each becomes two line ends | One | A mistake of the original's |
+| Terminal UI: a question that comes up while something is pasted | What is left of the paste is typed into the question, and a `y` with its line end answers it | The paste is taken whole first, and comes back in the prompt | Security: nothing typed before a question may answer it |
+| Terminal UI: line ends in a question's summary, in the names of agents and folders | Left out, or a line of their own | Shown as `\n` | Security: a name can't look like a question of JHarness's |
+| Terminal UI: questions of subagents and plugins | The agent is named when `/answer` or `/switch` asks | Always named | Who asks is part of the question |
+| Terminal UI: `/answer NAME yes`, `no` or `always` | "NAME yes isn't waiting" | Answers the question that was shown last for NAME; refused when that one is over | Rows can show a question without asking it |
+| Terminal UI: a file, plan or diff over 256 KB in a question | Whole | Without its middle, and it says how much | It would hold the terminal for long |
+| Terminal UI: Shift+Tab while a question is asked | The mode changes, and the main prompt is drawn in the question's place, though the question goes on | The question stays | A mistake of the original's |
+| Terminal UI: Esc or Ctrl-C while a command of the user's own or `/compact` runs | Nothing, until it ends by itself | Ends it | Nothing should run that can't be stopped |
+| Terminal UI: Ctrl-C while a session opens | Ends the program at once | In order, with 130: what was started ends | Nothing is left behind |
+| Terminal UI: an Esc just as a turn ends, with a message queued | May stop the queued message's turn | Stops only the turn that ran when the key came in | The user meant that one |
+| Terminal UI: the trust question when a folder of the project can't be listed | Not said | It names the folders, and a yes isn't kept, so the next start asks again | Nobody could see what is in them |
+| Terminal UI: `/extensions reload` while agents work | "… when this turn ends" | Names the agents it waits for too | It waits for them |
+| Terminal UI: a crash report's line while the screen is up | Written over it | A line above the prompt | One screen, one writer |
+| `--replay` with `--home` | The model keys come from the user's own `~/.jharness/secrets` | From the home that was given | A test must not find real keys |

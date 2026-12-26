@@ -3,6 +3,7 @@
 //
 // Between two keys nothing of a read is under way: a key's widget runs and the line is drawn in one step, so others may print above the line, draw the status
 // rows or end the read whenever they run.
+import { Breath } from "../events/slices.ts";
 import { Display, type Screen } from "./display.ts";
 import { EditBuffer } from "./editbuffer.ts";
 import type { History } from "./history.ts";
@@ -36,6 +37,8 @@ const FEW_ROWS = 3;
 const MANY = 100;
 /** How long the cursor shows what a typed bracket closes, if no key comes. */
 const BLINK_MS = 500;
+/** How often a screen is drawn while more keys wait to be read. */
+const DRAW_MS = 40;
 
 class Interrupted extends Error {}
 class Ended extends Error {}
@@ -169,6 +172,7 @@ export class LineReader {
   interrupt(): void { if (this.#reading) this.terminal.input.interrupt(); }
 
   async #step(): Promise<void> {
+    await this.#breath.take();
     const { buffer: b } = this, k = await this.#binding();
     if (b.text === "" && k.keys[0] === ctrl("D")) throw new Ended();
     this.#argument = false;
@@ -178,8 +182,14 @@ export class LineReader {
     if (!undoes && b.text !== before && before.length <= 1000) b.keep();
     if (this.#sent || this.#dropped) return;
     if (!this.#argument) { this.#digits = 0; this.#minus = false; }
-    if (!this.terminal.dumb) this.redisplay();
+    // Of a run of keys that are there already, such as a paste into a terminal that doesn't mark it, not each is worth a drawing.
+    const { terminal: t } = this, now = performance.now();
+    if (t.dumb || t.input.ready && !this.#skipDraw && now - this.#drawn < DRAW_MS) return;
+    this.#drawn = now;
+    this.redisplay();
   }
+  #drawn = 0;
+  readonly #breath = new Breath();
   /** Runs a widget by its name. */
   async run(name: string): Promise<boolean | void> { const w = this.widgets.get(name); return w ? w() : false; }
   async #binding(local: KeyMap | null = null): Promise<Binding> {

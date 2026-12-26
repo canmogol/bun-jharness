@@ -14,6 +14,7 @@ import { js, logged, type Opened, type Setup } from "../agent/opened.ts";
 import { ChaosServer, json, sse } from "../support/chaosserver.ts";
 import * as Golden from "../support/golden.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { validLog } from "../support/logcheck.ts";
 import { SimClock } from "../support/simclock.ts";
 import { until } from "../support/until.ts";
@@ -536,4 +537,21 @@ describe("what is pasted", () => {
     const raw = u.term.text.replace("\x1b[H\x1b[2J", "");
     for (const s of ["\x1b[2J", "\x1b]0;", "\x03"]) expect(raw).not.toContain(s);
   });
+});
+
+describe("the prompt stays live", () => {
+  const holds = async (u: Ui, setup: Setup = {}): Promise<void> => { const { longest, took } = await longestWait(() => u.run(setup)); expect(longest).toBeLessThan(fair(took)); };
+  test("while a long reply is shown", async () => {
+    const reply = "```ts\n" + "const x = f(1, 'two'); // three\n".repeat(5000) + "```\n" + "Some **bold** text with `code` and more words that go on.\n".repeat(5000) + "The last line.";
+    await holds(live((u, settled) => ["go\r", u.shows("The last line."), settled, "/exit\r"]), { replies: [reply] });
+  }, 30_000);
+  test("while a run of keys comes in at once, as from a terminal that doesn't mark what is pasted", async () => {
+    const u = live((u, settled) => [() => u.tui.reader.reading, "y".repeat(60_000), () => u.tui.reader.buffer.text.length === 60_000, "\x03", settled, "/exit\r"]), start = performance.now();
+    await holds(u);
+    expect(performance.now() - start, "each key isn't drawn by itself").toBeLessThan(8000);
+  }, 30_000);
+  test("while a question shows a long diff", async () => {
+    const u = live((u, settled) => ["go\r", ...[u.shows("[y] once"), wait(100)], "n\r", u.shows("Not written."), settled, "/exit\r"]);
+    await holds(u, { replies: [js("try { api.writeFile('big.txt', 'a line of text\\n'.repeat(50000)) } catch (e) { 'no' }"), "Not written."] });
+  }, 30_000);
 });

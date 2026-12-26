@@ -10,7 +10,7 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
   margin: ["cli/display.ts", "(r.width < columns ? CLEAR_LINE : \"\")", "CLEAR_LINE"],
   undo: ["cli/editbuffer.ts", "UNDO_CHARS = 1000", "UNDO_CHARS = 10"],
   // For the whole program.
-  words: ["cli/commands.ts", "No todo list", "No todos"],
+  words: ["cli/commands.ts", "say(`Unknown command", "say(`No command"],
   color: ["cli/commandstyle.ts", 's.heading(label) + " "', 's.step(label) + " "'],
   above: ["cli/tui.ts", "this.#out.ruleBeforeNext(this.#rule());\n      if (!t", ";\n      if (!t"],
 };
