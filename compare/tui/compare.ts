@@ -1,5 +1,5 @@
 // Compares this port's terminal interface with the original's. compare/tui/run.sh starts it.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Gen } from "../../test/support/gen.ts";
 import * as Editor from "./editor.ts";
@@ -11,7 +11,10 @@ const { load, plant, program } = await planted(out);
 
 /** The original's side: a line of JSON for each question, and one for each answer. */
 function original(main: string): { ask(q: unknown): Promise<unknown>; end(): void } {
-  const java = Bun.spawn(["java", "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes,
+  // The original takes the home from the system and not from $HOME: this side gets one of its own too, whatever it reads.
+  const home = join(realpathSync(out), "home");
+  mkdirSync(home, { recursive: true });
+  const java = Bun.spawn(["java", "-Duser.home=" + home, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes,
     "dev.jharness.cli." + main],
     { stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(out, main + ".err")), env: process.env as Record<string, string> });
   const lines = (async function* () {
