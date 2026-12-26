@@ -23,7 +23,7 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
   option: ["cli/options.ts", "should be specified only once", "must be specified only once"],
   result: ["cli/headless.ts", "stopReason, reply, steps,", "stopReason, steps, reply,"],
   amount: ["cli/usage.ts", "(units + by / 2n) / by", "units / by"],
-  retry: ["agent/modeltrouble.ts", "trying again in", "retrying in"],
+  retry: ["agent/modeltrouble.ts", "; trying again in ${", "; retrying in ${"],
   turns: ["cli/headless.ts", "n < autoTurns", "n <= autoTurns"],
   exit: ["cli/headless.ts", "=== \"done\" ? 0 : 1", "=== \"error\" ? 1 : 0"],
 };
