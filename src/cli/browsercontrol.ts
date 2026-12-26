@@ -210,7 +210,7 @@ export class BrowserControl implements Control {
   readonly #acts: Readonly<Record<string, (args: Fields) => string | Promise<string>>> = {
     "agent.start": async args => {
       const { s } = this, agent = field(args, "agent"), task = short(field(args, "task"), "The task is");
-      const name = await saying(() => s.subagents?.startForUser(agent, task) ?? Promise.reject(new Error("this session has no subagents")), notNow);
+      const name = await saying(() => s.subagents?.startForUser(agent, task) ?? Promise.reject(new Error("this session has no subagents")));
       this.#note(`/a-${agent} ${cut(task, 80)} (${name})`);
       return `Started ${agent} as ${name}.`;
     },
@@ -343,7 +343,7 @@ export class BrowserControl implements Control {
       if (!runner.commands.has(name)) throw bad(`No command /c-${name}.`);
       this.#commands++;
       let x;
-      try { x = await saying(() => runner.run(name, more)); } finally { this.#commands--; }
+      try { x = await saying(() => runner.run(name, more), notNow); } finally { this.#commands--; }
       this.#note(`/c-${name}${more === "" ? "" : " " + cut(more, 80)}`);
       if (x.print !== null) return x.print;
       if (x.prompt === null || P.isBlank(x.prompt)) return `/c-${name} did nothing.`;

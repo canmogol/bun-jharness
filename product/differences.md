@@ -250,3 +250,15 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A session that is resumed | From the state that was read when it was looked for | From the state when it is this program's | Another program may have ended a turn in between |
 | A saved copy for `/undo` whose number is taken | Replaces the one that is there | Takes the next number | The same |
 | A project's `network.rules` of more than 128 KB, about 6,000 lines | Read, however long it takes | Refused with "is larger than 128 KB". The user's own file has no limit | Each start and reload reads it in one go, on the one thread |
+| Browser: an answer to a subagent's question | Names the agent: the answer counts for whatever it asks by then, and the page went on showing the old question when a new one took its place | Names the question that was shown; one that is over is refused with who answered. The page's own file sends the id | A yes must be for what the user saw |
+| Browser: whose question it is | Said for background subagents only | Also for one that works inside the main agent's step | The same |
+| Browser: a question's words | As they are | Control characters, and those that reorder text, are shown as codes, as in the terminal | The page would hide or reorder them |
+| Browser: Undo while background subagents run | Goes on | Refused until they end, as Rewind and Compact | It would race what they write |
+| Browser: Stop while one of the user's commands runs for the page and no turn does | "No turn is running." | Stops the command | A script that hangs had nothing else to stop it |
+| Browser: the state while the user's commands are read, whose scripts may take long | Waits for them | After 0.3 s it is sent with the commands as they were read last | Questions don't wait for a script |
+| Browser: the user's commands | In the folder's order | By name | The folder's order is chance |
+| Dictation from the browser: a page that goes away | Its recording is dropped at the next request | After 30 seconds by itself | No audio stays in memory |
+| Dictation from the browser: a second `stop` while the first one runs | Gives the same text, and logs it twice | Refused: the recording is stopping | One end for each recording |
+| Dictation: what whisper-cli writes | All of its text file, also through a link | Up to 256 KB of a plain file, without control characters | It runs in the sandbox, and may have written anything |
+| Dictation: ALSA's own messages | On stderr, across the screen | Left out; the reason is in the notice | They garble the prompt |
+| Release archives | `jharness`, `jharness-model-helper` | `jharness-engine` too, and `sbom.cdx.json`; `install.sh` puts both programs in place or none | D-301; the bill of materials was inside the binary |
