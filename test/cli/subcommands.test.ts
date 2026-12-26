@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
-import { eachLine } from "../../src/cli/logevents.ts";
+import { eachLine, exactEvent } from "../../src/cli/logevents.ts";
 import { pretty, size } from "../../src/cli/logcommand.ts";
 import { CUT, failed, LogFormat, timeOf } from "../../src/cli/logformat.ts";
 import { help, type Name } from "../../src/cli/options.ts";
@@ -198,6 +198,13 @@ describe("LogCommandTest", () => {
 });
 
 describe("LogFormatTest", () => {
+  test("numbers that aren't whole or finite are read as the original reads them", () => {
+    const line = (body: string): string => new LogFormat({ color: true, utc: true }).line(exactEvent(Buffer.from(body))!);
+    for (const [allowed, red] of [["0", true], ["false", true], ["-0.0", false], ["0.0", false], ["1", false]] as const)
+      expect(line(`{"type":"permission.decided","allowed":${allowed}}`).includes("\x1b[31m"), allowed).toBe(red);
+    for (const [turn, shown] of [["1e400", 2147483647], ['"Infinity"', 2147483647], ['"-Infinity"', -2147483648], ['"NaN"', 0]] as const)
+      expect(line(`{"type":"x","turn":${turn}}`), turn).toContain(`t${shown}\x1b`);
+  });
   const response = (agent: string): Fields => event("2026-12-01T16:55:49Z", 1, "model.response", { status: 200, attempt: 1, durationMs: 3 }, { agent });
   const line = (e: Fields, color = false): string => new LogFormat({ utc: true, color }).line(e), last = (e: Fields): string => line(e).split("\n").at(-1)!;
   test("coloredLines", () => {
