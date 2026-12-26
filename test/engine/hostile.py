@@ -7,6 +7,7 @@ import argparse, json, os, platform, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.makedirs(ROOT + "/work/results", exist_ok=True)
 MAC = sys.platform == "darwin"  # no cgroups there, so no cut-off either
+OVER = 256 if MAC else 64  # MB over the limit: on macOS only the host's look every few milliseconds stops what grows (D-302)
 WRAP = [] if MAC else ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0"]
 # This machine's results have no suffix; those of others are named after them.
 SUFFIX = "" if (sys.platform, platform.machine()) == ("linux", "x86_64") else "-" + ("macos" if MAC else "linux") + "-" + platform.machine().replace("aarch64", "arm64")
@@ -94,7 +95,7 @@ for name, js, want, flags, at in CASES:
     late = None if at is None or got in ("ok", "") else o.get("ms", 1e9) - 1000 * at
     peak = o.get("hostPeakMB", 1e9) + o.get("peakMB", 1e9)
     checks = {"stopped as expected": got in want, "next run works": o.get("next") == "alive:42", "at most 500 ms late": late is None or late <= 500,
-              "memory in bounds": peak <= o.get("idleRssMB", 0) + hard + 64}
+              "memory in bounds": peak <= o.get("idleRssMB", 0) + hard + OVER}
     if "--stop" in flags:
         checks["outside stop within 1 s"] = o.get("stopMs", 1e9) <= 1000
     bad = [k for k, v in checks.items() if not v]

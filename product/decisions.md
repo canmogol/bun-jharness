@@ -5127,7 +5127,7 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 **2026-12-25, owner.** Bun has no safe place for untrusted code inside its own process, so the engine is a program of its own, started and locked for each run (Articles I and III). Replaces D-002 and the polyglot parts of D-003 and D-004. D-036 (memory protection of isolates) no longer applies: its setting is accepted and has no effect.
 
 ## D-302 · What agent code needs from the system
-**2026-12-25, owner.** bubblewrap on Linux, and a systemd user session for the hard memory limit. macOS has no hard memory limit; the host's watch stops a script a few milliseconds late, up to about 140 MB over in our tests.
+**2026-12-25, owner.** bubblewrap on Linux, and a systemd user session for the hard memory limit. macOS has no hard memory limit; the host's watch stops a script a few milliseconds late, up to about 170 MB over in our tests.
 
 ## D-303 · One kind of build, three systems
 **2026-12-25, owner.** `bun build --compile` only; `bun compile` is not used. Linux x86-64, Linux ARM64, macOS on Apple silicon. Intel Macs are out of scope.
