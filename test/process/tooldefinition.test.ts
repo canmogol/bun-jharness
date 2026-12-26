@@ -41,8 +41,8 @@ describe("ToolDefinitionTest", () => {
   beforeEach(() => { const t = temp(); home = dir(t, "home"); root = dir(t, "ws"); });
   const put = (name: string, text: string, folder = T.userFolder(home)): string =>
     { const f = file(`${folder}/${name}.json`, text); chmodSync(f, 0o600); return f; };
-  const load = (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> =>
-    T.load(home, ws, useProject ? T.projectHashes(home, ws) : null, others);
+  const load = async (others: T.Writes[] = [], useProject = false, ws = root): Promise<T.ToolDefinitions> =>
+    T.load(home, ws, useProject ? await T.projectHashes(home, ws) : null, others);
   const read = (name: string): string => readFileSync(`${T.userFolder(home)}/${name}.json`, "utf8");
   const mode = (p: string): string => (statSync(p).mode & 0o777).toString(8);
 
@@ -206,11 +206,11 @@ describe("ToolDefinitionTest", () => {
     expect(lines).toEqual([expect.stringMatching(/^broken: .*bash/), "go: runs go (build, test, vet), replaces yours",
       "gradle: runs gradle (build), replaces yours", "npm: turns off your npm tool"]);
     expect(on.project.map(T.projectToolLine)).toEqual(lines);
-    const hashes = T.projectHashes(home, root);
+    const hashes = await T.projectHashes(home, root);
     expect([...hashes.keys()]).toEqual(["broken", "go", "gradle", "npm"]);
     expect(T.changed(hashes, hashes)).toEqual([]);
     put("go", GO_TOOL.replace("\"vet\"", "\"lint\""), p);
-    expect(T.changed(T.projectHashes(home, root), hashes)).toEqual(["go"]);
+    expect(T.changed(await T.projectHashes(home, root), hashes)).toEqual(["go"]);
   });
 
   // D-263: a link in the project's folder doesn't load, so the user's own tool stays; nor does a folder that is a link.
@@ -222,7 +222,7 @@ describe("ToolDefinitionTest", () => {
     const t = await load([], true);
     expect(t.tools.get("go")!.source).toBe("user");
     expect(t.errors.get("new")).toBe(".jharness/tools/new.json: must be a regular file, not a link");
-    expect([...T.projectHashes(home, root).keys()]).toEqual([]);
+    expect([...(await T.projectHashes(home, root)).keys()]).toEqual([]);
     expect((await T.describeProject(home, root)).map(x => [x.name, x.replaces, x.hash])).toEqual([["go", false, "not a regular file"],
       ["new", false, "not a regular file"]]);
     file(T.userFolder(home) + "/big.json", " ".repeat(64 * 1024 + 1));
@@ -259,10 +259,10 @@ describe("ToolDefinitionTest", () => {
       rmSync(root + "/.jharness", { recursive: true, force: true });
       if (at !== ".jharness") dir(root, ".jharness");
       link(`${root}/${at}`, to);
-      expect([(await T.describeProject(home, root)).length, T.projectHashes(home, root).size, (await load([], true)).tools.size], at).toEqual([0, 0, 0]);
+      expect([(await T.describeProject(home, root)).length, (await T.projectHashes(home, root)).size, (await load([], true)).tools.size], at).toEqual([0, 0, 0]);
     }
     put("go", GO_TOOL);
-    expect([(await T.describeProject(home, home)).length, T.projectHashes(home, home).size, (await load([], true, home)).tools.get("go")?.source]).toEqual([0,
+    expect([(await T.describeProject(home, home)).length, (await T.projectHashes(home, home)).size, (await load([], true, home)).tools.get("go")?.source]).toEqual([0,
       0, "user"]);
   });
   test("a pattern, a value and an argument have a longest length", async () => {

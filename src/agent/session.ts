@@ -426,9 +426,11 @@ export class Session implements SessionParts {
   /** Runs code in an engine of its own with a subagent's limits; it ends with the call it is made in. */
   runOnce(agent: string, js: string, services: ApiServices): Promise<RunResult> {
     return this.#blocks.enter(async () => {
-      const signal = Cancel.current(), engine = this.engine(agent, new TurnCounter(agent, this.turns), "subagent"), stop = (): void => engine.cancel();
+      const signal = Cancel.current();
       signal?.throwIfAborted();
       if (this.#closing) throw new Error("the session is closed");
+      // Only now, as it starts a process.
+      const engine = this.engine(agent, new TurnCounter(agent, this.turns), "subagent"), stop = (): void => engine.cancel();
       this.#scripts.add(engine);
       signal?.addEventListener("abort", stop);
       try { return await runJs(engine, js, services); }
@@ -476,7 +478,7 @@ export class Session implements SessionParts {
     await this.subagents?.stopAll();
   }
   /** Closes the session once; a second caller waits until the first has. */
-  close(): Promise<void> { return this.#closing ??= this.#asSession(() => this.#close()); }
+  close(): Promise<void> { return this.#closing ??= this.#close(); }
   async #close(): Promise<void> {
     const { log, bodies, proxy, temp, runner, reviewing } = this.#made, failed: unknown[] = [];
     /** The rest still goes when one fails. */

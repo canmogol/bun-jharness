@@ -120,7 +120,7 @@ class Main {
     // Spec 214 (D-252): a limit needs every request priced.
     if (o.maxCost !== undefined && price === null) fail('--max-cost needs a "price" in the model profile, to count what the run costs');
     // New or changed project tools are left out until the user confirms them in the UI (D-066).
-    const hashes = trusted ? projectHashes(home, workspace) : new Map<string, string>(), changed = changedTools(hashes, store.confirmedTools(workspace));
+    const hashes = trusted ? await projectHashes(home, workspace) : new Map<string, string>(), changed = changedTools(hashes, store.confirmedTools(workspace));
     if (changed.length > 0) say(`the project's tools ${Safe.text(changed.join(", "))} are new or changed since you confirmed them; they are left out (start ` +
       "jharness in this folder to review them)");
     // Ctrl+C too: there is no key handling here.

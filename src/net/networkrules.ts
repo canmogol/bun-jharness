@@ -78,9 +78,12 @@ export function load(path: string): RulesFile {
   catch (e) { return isNotFound(e) ? empty(path) : fail(`cannot read ${path}: ${reason(e, path)}`); }
   return parse(text, path);
 }
+/** More than any project needs, about 6,000 lines: every start and reload reads them in one go. */
+export const MAX_PROJECT_CHARS = 128 * 1024;
 /** The same for a project's file, which may lead anywhere. */
 export function loadProject(path: string): RulesFile {
   const text = ProjectFolder.read(path);
+  if (text !== null && text.length > MAX_PROJECT_CHARS) fail(path + ": is larger than 128 KB");
   return text === null ? empty(path) : parse(text, path);
 }
 

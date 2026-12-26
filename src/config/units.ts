@@ -45,3 +45,12 @@ export function text(ms: number): string {
   const [unit, n] = ms % HOUR === 0 ? ["h", HOUR] : ms % MINUTE === 0 ? ["m", MINUTE] : ms % SECOND === 0 ? ["s", SECOND] : ["ms", 1];
   return `${ms / Number(n)}${unit}`;
 }
+
+/** A number to so many places, half up on the shortest digits that give it, as Java's %.Nf: toFixed takes the exact value, which for 0.145 is just below. */
+export function rounded(n: number, places: number): string {
+  const [digits = "", exponent = "0"] = Math.abs(n).toExponential().split("e"), [whole = "", part = ""] = digits.split("."),
+    more = part.length - Number(exponent) - places;
+  const all = BigInt(whole + part), by = 10n ** BigInt(Math.abs(more)), units = more <= 0 ? all * by : (all + by / 2n) / by,
+    text = String(units).padStart(places + 1, "0");
+  return `${n < 0 ? "-" : ""}${text.slice(0, -places)}.${text.slice(-places)}`;
+}
