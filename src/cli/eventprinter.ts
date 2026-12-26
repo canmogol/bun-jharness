@@ -354,18 +354,18 @@ export class EventPrinter {
       case "subagent.started": {
         // One with a name goes by it; the hint still says sub-N (spec 152).
         const custom = asText(b["customAgent"], "default"), named = nameOf(custom);
-        if (steps) tui.line(s.step(escape(
+        if (steps) tui.line(s.step(tui.wrap(escape(
           `▸ ${named !== null ? `[${named}] ` : who}started${where}${custom === "default" || named !== null ? "" : " as " + custom}: ` +
-            `${cutLine(asText(b["task"]), 100)}${watch}`)));
+            `${cutLine(asText(b["task"]), 100)}${watch}`))));
         return;
       }
-      case "subagent.continued": if (steps) tui.line(s.step(escape(`▸ ${who}continued${where}: ${cutLine(asText(b["message"]), 100)}${watch}`))); return;
+      case "subagent.continued": if (steps) tui.line(s.step(tui.wrap(escape(`▸ ${who}continued${where}: ${cutLine(asText(b["message"]), 100)}${watch}`)))); return;
       case "subagent.completed": {
         this.background.delete(agent);
         if (!this.userStarted.delete(agent)) return;
         const stop = asText(b["stopReason"]), named = nameIn(tui.session, agent),
           l = escape(`▸ ${named !== null ? `[${named}] ` : who}${stop} after ${count(asInt(b["steps"]), "step")} (/agents ${agent} shows its events)`);
-        tui.line((stop === "done" ? s.step(l) : s.error(l)) + "\n" + this.#reply(agent));
+        tui.line((stop === "done" ? s.step(tui.wrap(l)) : s.error(tui.wrap(l))) + "\n" + this.#reply(agent));
         return;
       }
       case "subagent.waiting": case "subagent.wait_ended": { const l = this.#held(type, agent, b, who); if (l !== null) tui.line(l); return; }

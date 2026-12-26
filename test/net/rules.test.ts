@@ -41,6 +41,7 @@ describe("RulesFileTest", () => {
       ["allow", ":1: expected"], ["\n\npermit example.com", ':3: unknown keyword "permit"'], ["default maybe", "default must be ask, allow or deny"],
       ["default ask\ndefault deny", ":2: a second default line"], ["allow exa mple.com", ":1: expected"], ["allow example.com:99999", "bad port"],
       ["allow 10.0.0.0/33", "bad address or range"], ["allow under_score.com", "bad host"], ["allow *.", "bad host"], ["allow a*.example.com", "bad host"], ["allow [::1", "missing ]"],
+      ["allow https://example.com", "give the host alone, without https://"], ["deny http://10.0.0.1:80/x", "give the host alone, without http://"],
     ] as const) {
       const m = refusal(() => parse(text, F), text);
       expect(m).toStartWith(F);

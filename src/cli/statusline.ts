@@ -61,6 +61,12 @@ export class StatusLine {
   }
   onEvent(e: Event): void { if (!e.type.startsWith("statusline.") && this.state.apply(e)) this.request(); }
 
+  /** The conversation got shorter without a model's answer, which would say its size. */
+  recount(): void {
+    this.state.contextTokens = this.session.loop.context().tokens;
+    this.state.contextEstimated = true;
+    this.request();
+  }
   /** Asks for a refresh: now, or when enough time has passed since the last. */
   request(): void {
     if (this.#timer !== null || this.#closed) return;

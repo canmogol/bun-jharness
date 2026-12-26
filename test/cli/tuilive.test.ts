@@ -170,6 +170,25 @@ describe("TuiLiveTest", () => {
     await u.run({ replies: [js("api.writeFile('a.txt', 'new')"), "Written."] });
     expect(shown).toBe(false);
   });
+  test("a block that the reply never closed is the last one for /copy", async () => {
+    const u = live((u, settled) => ["go\r", u.shows("echo three"), settled, "/copy code\r", u.shows("copied code 2"), "/copy 2\r", exit]);
+    expect(await u.run({ replies: ["Two:\n```sh\necho one\n```\nand\n```sh\necho three"] })).not.toContain("There is no code block 2.");
+    expect(u.tui.styler.blocks.map(b => b.text)).toEqual(["echo one\n", "echo three\n"]);
+  });
+  test("the status line says what /context says after /undo", async () => {
+    let shown = [0, 0];
+    const u = live((u, settled) => ["read " + "many words ".repeat(300) + "\r", u.shows("Read."), settled, "/undo\r", u.shows("Undid turn 1."), () => {
+      shown = [u.tui.screen.statusLine!.state.contextTokens, u.session.loop.context().tokens];
+      return true;
+    }, exit]);
+    await u.run({ replies: ["Read."] });
+    expect(shown[0]).toBe(shown[1]!);
+  });
+  test("a notice above the prompt breaks between words", async () => {
+    const u = live((u, settled) => ["first\r", running(u), "please also look at the tests\r", u.shows("▸ queued"), u.shows("Second done."), settled, exit], { columns: 60 });
+    await u.run({ replies: [SLOW, "First done.", "Second done."] });
+    expect(u.plain.replaceAll("\r", "")).toContain("(it goes to the\nmain agent when this turn ends; Esc stops the turn)");
+  });
   test("the waiting line's row is not left empty under the prompt", async () => {
     // Once the turn is over, the row above the status line is the prompt's. The window is small, so that the first turn fills it.
     const above: string[] = [], look = (u: Ui) => (): boolean => {
