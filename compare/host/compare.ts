@@ -178,10 +178,50 @@ function ops(): Json[][] {
   return all;
 }
 const own = (f: () => void): null => { try { f(); } catch (e) { if (!(e as { code?: string }).code) throw e; } return null; };
+/**
+ * Turns of an agent that writes, deletes, moves and renames a few files, with a user who changes them in between, then undoes and rewinds: what spec 231 is
+ * about. Mostly as HostApi does it; at times a step fails, or a move stops half way.
+ */
+function history(): Json[][] {
+  const FILES = ["a", "b", "c", "d/a"], all: Json[][] = [["mkdir", "d"]], f = (): string => g.of(FILES), chance = (n: number): boolean => g.below(n) === 0;
+  let texts = 0;
+  const own = (): string => `agent${++texts}\n`, user = (): Json[] => {
+    const what = g.below(20);
+    return what < 6 ? ["add", f(), `user${++texts}\n`] : what < 10 ? ["put", f(), `user${++texts}\n`] : what < 13 ? ["rm", f()] : what < 15 ? ["chmod", f(), g.of([0o644, 0o700])]
+      : what < 18 ? ["put", f(), "first\n"] : what < 19 ? ["mv", f(), f()] : ["big", f()];
+  };
+  const saved = (t: number, ...names: string[]): Json[][] => names.map(n => ["before", t, n, false]);
+  const agent = (t: number): Json[][] => {
+    const a = f(), b = g.of(FILES.filter(n => n !== a)), what = g.below(20), between = chance(12) ? [user()] : [], more = chance(2) ? "" : own(), after = (n: string): Json[] => ["after", t, n];
+    if (what < 6) return [...saved(t, a), ...between, ["save", a, chance(4) ? "first\n" : own(), null], after(a)];
+    if (what < 7) return saved(t, a);
+    if (what < 9) return [...saved(t, a), ["delete", a, true], after(a)];
+    // As api.moveFile; the target may be there, and then nothing is moved.
+    if (what < 13) return [["changed", t, a], ["hold", a], ...saved(t, b), ["give", a, b, ""], after(b), ...between, ...saved(t, a), ["delete", a, true], ["moved", t, [[a, b]]], after(a)];
+    if (what < 14) return [["hold", a], ...saved(t, b), ["give", a, b, ""], after(b), ...saved(t, a), ["copied", t, [[a, b]]]];
+    if (what < 15) return [["hold", a], ...saved(t, b), ["give", a, b, ""], after(b), ...saved(t, a), ["delete", b, false], [g.of(["forget", "after"]), t, b], ["forgetUnchanged", t, a]];
+    // As a code rename, of one file or of two that swap their names.
+    if (what < 18) return [["hold", a], ...saved(t, a), ["delete", a, false], after(a), ...saved(t, b), ["give", a, b, more], after(b), [chance(8) ? "copied" : "moved", t, [[a, b]]]];
+    return [["hold", a], ["hold", b], ...saved(t, a), ["delete", a, false], after(a), ...saved(t, b), ["delete", b, false], ["give", a, b, more], after(b), ...saved(t, a), ["give", b, a, ""],
+      after(a), ["moved", t, [[a, b], [b, a]]]];
+  };
+  for (const n of FILES) if (chance(2)) all.push(["put", n, "first\n"]);
+  const turns = 1 + g.below(4), withUser = !chance(6);
+  for (let t = 1; t <= turns; t++) for (let i = 1 + g.below(4); i > 0; i--) {
+    all.push(...agent(t));
+    if (withUser && chance(3)) all.push(user());
+  }
+  for (let i = 1 + g.below(3); i > 0; i--) all.push(["restore", g.below(turns), false], ...chance(2) ? [user()] : [], ...chance(3) ? agent(turns + 1) : [], ["turns"]);
+  all.push(["restore", g.below(turns), chance(2)], ["restore", 0, true], ["turns"]);
+  return all;
+}
+const held = new Map<string, Plain.Kept>();
 async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Promise<string | null> {
   const [what, one, two, three, four] = op as [string, string & number, string & number & boolean, never, never], f = P.resolve(ws, String(one)), at = P.resolve(ws, String(two)), here = (p: string): fs.Stats | undefined => fs.lstatSync(p, { throwIfNoEntry: false });
   switch (what) {
     case "put": return own(() => { if (here(f)?.isFile() ?? true) fs.writeFileSync(f, two); });
+    case "add": return own(() => { if (here(f)?.isFile()) fs.appendFileSync(f, two); });
+    case "big": return own(() => { if (here(f)?.isFile()) fs.writeFileSync(f, new Uint8Array(C.MAX_BYTES + 1)); });
     case "rm": return own(() => here(f)?.isDirectory() ? fs.rmdirSync(f) : fs.unlinkSync(f));
     case "mkdir": return own(() => fs.mkdirSync(f));
     case "link": return own(() => fs.symlinkSync(join(top, two === "o" ? "outside/o" : "outside"), f));
@@ -198,6 +238,21 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
     case "removeFolder": Plain.removeFolder(ws, f); return "ok";
     case "before": return String(await cp.beforeChange(one, at, two, three));
     case "after": await cp.afterChange(one, at); return "ok";
+    case "hold": {
+      let kept = Plain.keep(ws, f);
+      if (kept !== null && kept.data.length > C.MAX_BYTES) kept = null;
+      if (kept === null) held.delete(String(one));
+      else held.set(String(one), kept);
+      return kept === null ? "null" : "ok";
+    }
+    case "give": {
+      const kept = held.get(String(one));
+      if (kept === undefined) return "nothing";
+      Plain.write(ws, at, Buffer.concat([kept.data, Buffer.from(three)]), true, { permissions: kept.permissions });
+      return "ok";
+    }
+    case "moved": case "copied": await cp[what](one, new Map((op[2] as string[][]).map(m => [P.resolve(ws, m[0]!), P.resolve(ws, m[1]!)]))); return "ok";
+    case "changed": return String(cp.changed(one, at));
     case "forget": await cp.forget(one, at); return "ok";
     case "forgetUnchanged": await cp.forgetUnchanged(one, at); return "ok";
     case "changedSince": return String(await cp.changedSince(one, at));
@@ -215,13 +270,14 @@ function tree(top: string, dir: string): string {
   return fs.readdirSync(dir).sort().map(n => {
     const p = join(dir, n), s = fs.lstatSync(p), link = s.isSymbolicLink(), head = `${p.slice(top.length + 1)} ${link ? "" : s.mode.toString(8)} ${s.isDirectory() ? "" : s.nlink} `;
     if (s.isDirectory() || s.isFile()) fs.chmodSync(p, s.isDirectory() ? 0o700 : 0o600);
-    return `${head}${link ? fs.readlinkSync(p) : s.isFile() ? fs.readFileSync(p, "latin1") : ""}\n${s.isDirectory() ? tree(top, p) : ""}`;
+    return `${head}${link ? fs.readlinkSync(p) : s.isFile() ? s.size > 1000 ? sha(fs.readFileSync(p)) : fs.readFileSync(p, "latin1") : ""}\n${s.isDirectory() ? tree(top, p) : ""}`;
   }).join("");
 }
 let scenes = 0;
-await times("scene", 1500, async () => {
-  const all = ops();
-  await ask({ kind: "scene", ops: all }, async () => {
+const play = async (kind: "scene" | "history", n: number, make: () => Json[][]): Promise<void> => times(kind, n, async () => {
+  const all = make();
+  held.clear();
+  await ask({ kind, ops: all }, async () => {
     const top = fs.realpathSync(fs.mkdirSync(join(base, "s" + scenes++), { recursive: true })!), ws = join(top, "ws"), root = join(top, "home/.jharness/checkpoints/p/s-1");
     for (const d of [ws, join(top, "outside"), join(top, "home/.jharness/checkpoints/p")]) fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(join(top, "outside/o"), "outside\n");
@@ -244,6 +300,8 @@ await times("scene", 1500, async () => {
     return said.replaceAll(top, "TOP");
   });
 });
+await play("scene", 1500, ops);
+await play("history", 3000, history);
 
 fs.writeFileSync(join(out, "questions"), questions.join("\n") + "\n");
 fs.writeFileSync(join(out, "bun"), answers.join("\n") + "\n");

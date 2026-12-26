@@ -508,8 +508,8 @@ describe("GitFileSafetyTest", () => {
     chmod("keep", 0o555);
     try {
       for (const to of ["b.md", "used.md"]) {
-        expect(await fx.fails(`api.moveFile('keep/a.md', '${to}')`, services(allowAll))).toBe("IOException: keep/a.md wasn't moved: the old file couldn't be removed"
-          + ` (AccessDeniedException: ${fx.path("keep/a.md")})`);
+        expect(await fx.fails(`api.moveFile('keep/a.md', '${to}')`, services(allowAll))).toBe("Error: IOException: keep/a.md wasn't moved: the old file couldn't be removed"
+          + ` (AccessDeniedException: a.md)`);
         expect(isThere(fx.path(to)), to).toBe(false);
       }
     } finally { chmod("keep", 0o755); }
@@ -560,6 +560,6 @@ describe("GitFileSafetyTest", () => {
     rmSync(fx.path("keep/a.md"));
     await refusesFor(0, "out/b.md");
     expect(read("out/b.md")).toBe("agent\nmine\n");
-    expect(error).toBe(`IOException: the move stopped half way (AccessDeniedException: ${fx.path("keep/a.md")}): both keep/a.md and out/b.md are there now`);
+    expect(error).toBe(`Error: IOException: the move stopped half way (AccessDeniedException: a.md): both keep/a.md and out/b.md are there now`);
   });
 });

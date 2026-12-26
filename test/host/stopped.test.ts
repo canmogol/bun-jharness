@@ -271,8 +271,22 @@ describe("a move", () => {
       .toBe("from.txt changed while it was moved: it stays with its new text, and to.txt has the text from before");
     expect([read("from.txt"), read("to.txt")]).toEqual(["written meanwhile", "old"]);
     expect(fx.of("file.changed")).toEqual([{ path: "to.txt", diff: expect.any(String) }]);
+    // The text from before is nowhere else.
+    expect((await cp.restore(0, false)).conflicts).toEqual(["to.txt"]);
     await cp.restore(0, true);
     expect([read("from.txt"), read("to.txt")]).toEqual(["written meanwhile", null]);
+  });
+  test("whose source someone removed meanwhile leaves its text where undo names it", async () => {
+    fx.write("from.txt", "old");
+    let on = true;
+    onSaved(p => { if (on && p === "from.txt") rmSync(fx.path("from.txt")); });
+    const move = (): Promise<Answer> => call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "moveFile", "from.txt", "to.txt");
+    expect((await move()).error).toContain("no such file");
+    on = false;
+    expect([read("from.txt"), read("to.txt")]).toEqual([null, "old"]);
+    expect((await cp.restore(0, false)).conflicts).toContain("to.txt");
+    expect((await cp.restore(0, true)).done).toBe(true);
+    expect([read("from.txt"), read("to.txt")]).toEqual(["old", null]);
   });
   test("refuses a file that grew too large for /undo while the question waited", async () => {
     fx.write("a.bin", "small");

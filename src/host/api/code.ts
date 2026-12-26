@@ -263,13 +263,19 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
       await checkpoints?.afterChange(c.turn, f.path);
     }
   } catch (x) {
-    const { left, others } = await putBack(c, touched, permissions), swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
+    const { left, others } = await putBack(c, touched, permissions), stay = new Set([...left, ...others]);
+    // A renamed file of which neither name could be put back stays moved; when only the new file couldn't be removed, both hold the text.
+    const stuck = touched.filter(f => f.movedFrom !== null && stay.has(f.rel)), both = (f: Checked): boolean => !stay.has(f.movedFromRel!);
+    await checkpoints?.moved(c.turn, moves(stuck.filter(f => !both(f))));
+    await checkpoints?.copied(c.turn, moves(stuck.filter(both)));
+    const swapped = x instanceof Plain.NotPlain, why = (x as Error).message;
     if (swapped) refused(c, e.op, e.server, "edit", why);
     throw new ApiError(`IOException: couldn't write the edit (${swapped ? "refused: " : ""}${why}); ${left.length > 0
       ? `these couldn't be put back: ${left.join(", ")}; /undo has their checkpoints`
       : others.length > 0 ? "the other files it touched were put back" : "the files it touched were put back"}${others.length === 0 ? ""
       : `; someone else changed these after the edit wrote them, so they were left with both changes: ${others.join(", ")}`}`);
   }
+  await checkpoints?.moved(c.turn, moves(all));
   for (const f of written(all))
     c.publish("file.changed", { path: f.rel, diff: await Diffs.unified(f.rel, f.movedFrom !== null ? null : f.before, f.after) });
   for (const f of all) if (f.after === null) {
@@ -280,6 +286,8 @@ async function writePlan(c: Call, e: Edit, all: readonly Checked[]): Promise<voi
   await c.s.code!.applied(e, { changes: all, edits: 0 });
   applied(c, e, all);
 }
+/** The files that an edit renamed, old name to new. */
+const moves = (all: readonly Checked[]): Map<string, string> => new Map(all.flatMap(f => f.movedFrom === null ? [] : [[f.movedFrom, f.path]]));
 /**
  * Puts every touched file back as it was before the plan, then records it in the checkpoint. One that doesn't hold what this edit wrote any more has another
  * agent's or the user's work in it, and stays. Gives those that it couldn't put back, and those that it left to others.

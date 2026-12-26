@@ -776,6 +776,21 @@ describe("Checkpoints", () => {
       expect(text(at("big"))).toBe("v0");
     }
   });
+  // As git may leave one. No copy has its text, and no state in the record tells two such files apart.
+  test("a change to a file too large to save is named, in a turn and between two", async () => {
+    for (const second of [1, 2]) for (const touched of [false, true]) {
+      put("big", "v0");
+      await cp.beforeChange(1, at("big"), "big");
+      sparse("big", C.MAX_BYTES + 1);
+      await cp.afterChange(1, at("big"));
+      if (touched) sparse("big", C.MAX_BYTES + 2);
+      await agentWrites(second, "big", "v2");
+      const r = await cp.restore(0, false);
+      expect([r.done, r.conflicts], C.message(r)).toEqual(touched ? [false, ["big"]] : [true, []]);
+      await cp.restore(0, true);
+      expect(text(at("big"))).toBe("v0");
+    }
+  });
   test("a file that grows while it is read is read to the size it had", async () => {
     put("log", "v0");
     await agentWrites(1, "log", "x".repeat(40 << 20));
@@ -802,7 +817,7 @@ describe("Checkpoints", () => {
       rmSync(copy); mkfifo(copy);
       for (const call of [() => cp.restore(0, false), () => cp.diff(1), () => cp.forgetUnchanged(1, f)]) await call().then(() => console.log("done"), e => console.log("refused: " + (e.cause?.message ?? e.message)));`;
     const child = Bun.spawnSync([process.execPath, "-e", script, root, ws], { env: {}, stderr: "inherit", timeout: 10_000 });
-    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(3));
+    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(2) + "done\n");
   }, 20_000);
   test("a copy is private, whatever was there before", async () => {
     chmodSync(file(join(root, "1/blobs/1"), "old"), 0o666);
