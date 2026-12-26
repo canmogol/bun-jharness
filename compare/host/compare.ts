@@ -215,7 +215,7 @@ function history(): Json[][] {
   all.push(["restore", g.below(turns), chance(2)], ["restore", 0, true], ["turns"]);
   return all;
 }
-const held = new Map<string, Plain.Kept>();
+const held = new Map<string, Plain.Kept>(), STOPPED = "E: cannot restore checkpoint: stopped";
 async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Promise<string | null> {
   const [what, one, two, three, four] = op as [string, string & number, string & number & boolean, never, never], f = P.resolve(ws, String(one)), at = P.resolve(ws, String(two)), here = (p: string): fs.Stats | undefined => fs.lstatSync(p, { throwIfNoEntry: false });
   switch (what) {
@@ -260,7 +260,10 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
     case "turns": return list(cp.turns());
     case "diff": return cp.diff(one);
     case "restore": {
-      const r = await cp.restore(one, two), blocked = r.blocked.map(b => `${b.file} ${b.kind} ${b.at} ${C.todo(b, s => `<${s}>`)};`).join("");
+      const r = await cp.restore(one, two);
+      // An intended difference: where the original ends in an error that names nothing, the port says where it stopped. The files must be the same.
+      if (r.notes.some(n => n.endsWith("; the undo stopped there."))) return STOPPED;
+      const blocked = r.blocked.map(b => `${b.file} ${b.kind} ${b.at} ${C.todo(b, s => `<${s}>`)};`).join("");
       return `${C.message(r)}\n${C.browserMessage(r)}\n${r.done}${[r.restored, r.conflicts, r.notRestorable, r.gitOps, r.turns, r.notes, r.again].map(list).join("")}${blocked}`;
     }
   }
@@ -292,6 +295,8 @@ const play = async (kind: "scene" | "history", n: number, make: () => Json[][]):
         const { message, cause } = e as Error;
         r = `E: ${message}${cause === undefined ? "" : ": " + (cause as Error).message}`;
       }
+      // Its event too: the original has none then.
+      if (r === STOPPED) said = said.slice(0, said.lastIndexOf("event "));
       if (r !== null) said += `${op[0] as string} ${r}\n`;
     }
     said += tree(top, top);

@@ -74,10 +74,10 @@ class Kit {
     const call = hostApi(this.fx.services(this.asked, { checkpoints: this.checkpoints }))("writeFile", [rel, s], new Clock(), new AbortController().signal);
     expect(JSON.parse(await call)).toHaveProperty("value");
   }
-  /** /undo changes nothing and names just this file. */
-  async undoNames(rel: string): Promise<void> {
+  /** /undo changes nothing and names just these files. */
+  async undoNames(...rels: string[]): Promise<void> {
     const undo = await this.checkpoints.restore(0, false);
-    expect([undo.done, undo.conflicts], message(undo)).toEqual([false, [rel]]);
+    expect([undo.done, undo.conflicts], message(undo)).toEqual([false, rels]);
   }
   get writes(): number { return this.asked.kinds.filter(k => k === "write").length; }
 }
@@ -501,8 +501,8 @@ describe("HostApiCodeTest", () => {
     expect([k.read("Gadget.fake"), existsSync(w)]).toEqual(["def Gadget\nmine\n", false]);
   });
   /**
-   * Spec 231: a rename that fails after its file moved. Put back, only the old name holds the user's text and is named; when it can't be put back, the new name
-   * holds it and is named.
+   * Spec 231: a rename that fails after its file moved. Put back, only the old name holds the user's text and is named. When it can't be put back, both have it
+   * here, as the old name goes last (planorder.ts); in the original only the new one.
    */
   test("aFailedRenameNamesTheFileThatHoldsTheUsersText", async () => {
     for (const stuck of [false, true]) {
@@ -516,10 +516,9 @@ describe("HostApiCodeTest", () => {
       try { error = await k.fails(k.bySymbol("src/Widget.fake", "Widget", "Gadget")); }
       finally { chmod(src, 0o755); }
       expect(error).toContain(stuck ? "couldn't be put back" : "were put back");
-      const [there, gone] = stuck ? ["src/Gadget.fake", "src/Widget.fake"] as const : ["src/Widget.fake", "src/Gadget.fake"] as const;
-      await k.undoNames(there);
-      expect(k.read(there)).toContain("mine");
-      expect(existsSync(k.fx.path(gone))).toBe(false);
+      await k.undoNames("src/Widget.fake", ...stuck ? ["src/Gadget.fake"] : []);
+      expect(k.read("src/Widget.fake")).toBe("def Widget\nmine\n");
+      expect(existsSync(k.fx.path("src/Gadget.fake"))).toBe(stuck);
     }
   });
   /** Spec 231: a rename put back under the old name while the new file can't be removed: both hold the user's text. */

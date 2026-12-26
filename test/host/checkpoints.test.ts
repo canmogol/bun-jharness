@@ -776,6 +776,24 @@ describe("Checkpoints", () => {
       expect(text(at("big"))).toBe("v0");
     }
   });
+  test("an undo that stops half way says where, why and what to do", async () => {
+    // A move: the new name goes, and then the old one can't come back.
+    mkdirSync(at("d"));
+    put("d/a", "v0");
+    put("z", "v0");
+    await agentWrites(1, "b", "v0");
+    await agentDeletes(1, "d/a");
+    await agentWrites(1, "z", "v1");
+    chmodSync(at("d"), 0o500);
+    const r = await cp.restore(0, false);
+    chmodSync(at("d"), 0o700);
+    expect([r.done, r.restored, r.again, now("b"), now("z"), cp.turns()]).toEqual([false, ["b"], ["d/a", "z"], null, "v1", [1]]);
+    expect(C.message(r)).toBe("Restored b. Not restored this time: d/a, z. The undone turns are kept as they were; run the same command again to finish."
+      + " d/a couldn't be put back (Permission denied); the undo stopped there.");
+    expect(restoredEvents().at(-1)!.body).toEqual({ files: ["b"], turns: [1], forced: false, again: ["d/a", "z"] });
+    expect(C.message(await cp.restore(0, false))).toBe("Undid turn 1. Restored b, d/a, z.");
+    expect([now("d/a"), now("b"), now("z"), cp.turns()]).toEqual(["v0", null, "v0", []]);
+  });
   // As git may leave one. No copy has its text, and no state in the record tells two such files apart.
   test("a change to a file too large to save is named, in a turn and between two", async () => {
     for (const second of [1, 2]) for (const touched of [false, true]) {

@@ -6,7 +6,7 @@ import type { ApiServices, Subagents } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FOLDERS } from "../../src/host/api/files.ts";
 import { Cancel } from "../../src/events/cancel.ts";
 import { Folder } from "../../src/events/safefs.ts";
-import type { Checkpoints } from "../../src/host/checkpoints.ts";
+import { browserMessage, message, type Checkpoints } from "../../src/host/checkpoints.ts";
 import { lock } from "../../src/host/filelocks.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import type { Planning } from "../../src/host/planning.ts";
@@ -271,9 +271,12 @@ describe("a move", () => {
       .toBe("from.txt changed while it was moved: it stays with its new text, and to.txt has the text from before");
     expect([read("from.txt"), read("to.txt")]).toEqual(["written meanwhile", "old"]);
     expect(fx.of("file.changed")).toEqual([{ path: "to.txt", diff: expect.any(String) }]);
-    // The text from before is nowhere else.
-    expect((await cp.restore(0, false)).conflicts).toEqual(["to.txt"]);
-    await cp.restore(0, true);
+    // The text from before is nowhere else, though nobody changed that file.
+    const only = "the only copy of the text that from.txt had before someone else changed or removed it during a move", r = await cp.restore(0, false);
+    expect([r.done, r.conflicts, r.only]).toEqual([false, ["to.txt"], [{ file: "to.txt", from: "from.txt" }]]);
+    expect(message(r)).toBe(`Not undone: to.txt has ${only}. Move it elsewhere to keep it, or use --force to undo anyway.`);
+    expect(browserMessage(r)).toBe(`Not undone: to.txt has ${only}. Move it elsewhere to keep it, or run the same command with --force in the terminal to undo anyway.`);
+    expect(message(await cp.restore(0, true))).toBe(`Undid turn 1. Restored to.txt. Removed to.txt, which had ${only}.`);
     expect([read("from.txt"), read("to.txt")]).toEqual(["written meanwhile", null]);
   });
   test("whose source someone removed meanwhile leaves its text where undo names it", async () => {
@@ -284,9 +287,34 @@ describe("a move", () => {
     expect((await move()).error).toContain("no such file");
     on = false;
     expect([read("from.txt"), read("to.txt")]).toEqual([null, "old"]);
-    expect((await cp.restore(0, false)).conflicts).toContain("to.txt");
+    // The turn's copy has the text too, so only the removal is someone else's.
+    expect((await cp.restore(0, false)).conflicts).toEqual(["from.txt"]);
     expect((await cp.restore(0, true)).done).toBe(true);
     expect([read("from.txt"), read("to.txt")]).toEqual(["old", null]);
+  });
+  test("whose source is gone before its copy was made says that the target is the last one", async () => {
+    fx.write("from.txt", "old");
+    const after = cp.afterChange.bind(cp);
+    cp.afterChange = async (turn, file, left) => { await after(turn, file, left); if (file.endsWith("/to.txt")) rmSync(fx.path("from.txt")); };
+    expect((await call(fx.services(undefined, { checkpoints: cp }), new AbortController(), "moveFile", "from.txt", "to.txt")).error).toContain("no such file");
+    const r = await cp.restore(0, false);
+    expect(r.conflicts).toEqual(["to.txt"]);
+    expect(message(r)).toContain("to.txt has the only copy of the text that from.txt had");
+    expect(message(await cp.restore(0, true))).toStartWith("Undid turn 1. Restored to.txt. Removed to.txt, which had the only copy");
+  });
+  test("that the agent then changes or moves on keeps the old text named", async () => {
+    fx.write("from.txt", "old");
+    let on = true;
+    onSaved(p => { if (on && p === "from.txt") writeFileSync(fx.path("from.txt"), "written meanwhile"); });
+    const s = fx.services(undefined, { checkpoints: cp }), go = (...a: [string, ...string[]]): Promise<Answer> => call(s, new AbortController(), ...a);
+    await go("moveFile", "from.txt", "to.txt");
+    on = false;
+    await go("moveFile", "to.txt", "on.txt");
+    expect((await cp.restore(0, false)).only).toEqual([{ file: "on.txt", from: "from.txt" }]);
+    await go("editFile", "on.txt", "old", "older");
+    // No longer that very text.
+    const r = await cp.restore(0, false);
+    expect([r.conflicts, r.only]).toEqual([["on.txt"], []]);
   });
   test("refuses a file that grew too large for /undo while the question waited", async () => {
     fx.write("a.bin", "small");

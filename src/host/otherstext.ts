@@ -14,6 +14,8 @@ export interface Change {
   readonly bits: boolean;
   /** The text is known to be someone else's though the states don't say so, as when both files were too large. */
   readonly others: boolean;
+  /** When the file has the only copy of a text that someone else changed or removed elsewhere while it was moved here: the name of the file it came from. */
+  readonly only: string | null;
   /** The state the agent left; null when the change failed and recorded nothing. */
   left: string | null;
   /** Whether the file's text was moved away, to where an Arrival says once the whole edit was done. */
@@ -30,7 +32,7 @@ export class Steps {
   readonly #of = new Map<string, Change[]>();
 
   add(c: Pick<Change, "path" | "found"> & Partial<Change>): void {
-    const change = { first: false, bits: false, others: false, left: null, moved: false, ...c }, all = this.#of.get(c.path);
+    const change = { first: false, bits: false, others: false, only: null, left: null, moved: false, ...c }, all = this.#of.get(c.path);
     this.#all.add(change);
     if (all) all.push(change);
     else this.#of.set(c.path, [change]);
@@ -56,6 +58,8 @@ interface Piece {
   last: string;
   /** Whether a copy saved at a turn's start may have it, or it was too large for one. */
   saved: boolean;
+  /** The file it came from, as in Change. */
+  readonly only: string | null;
   /** The newest turn whose copy is just this text; 0 when there is none. */
   copy: number;
 }
@@ -103,15 +107,15 @@ export class OthersText {
     if (there) there.add(p);
     else this.#at.set(file, new Set([p]));
   }
-  #add(text: string | null, last: string, at: string | null, saved = false, copy = 0): void {
-    const p: Piece = { text, at: null, last, saved, copy };
+  #add(text: string | null, last: string, at: string | null, { saved = false, copy = 0, only = null }: Partial<Piece> = {}): void {
+    const p: Piece = { text, at: null, last, saved, copy, only };
     this.#pieces.add(p);
     this.#put(p, at);
   }
   #copy(from: string, to: string): void {
     // One that is there already would go the same way from here on, and copies back and forth would double them each time.
-    for (const { text, saved, copy } of this.#in(from))
-      if (!this.#in(to).some(p => p.text === text && p.saved === saved && p.copy === copy)) this.#add(text, to, to, saved, copy);
+    for (const p of this.#in(from))
+      if (!this.#in(to).some(o => o.text === p.text && o.saved === p.saved && o.copy === p.copy)) this.#add(p.text, to, to, { saved: p.saved, copy: p.copy });
   }
 
   #follow(turn: number, s: Change): void {
@@ -141,7 +145,7 @@ export class OthersText {
     this.#expected.set(path, left);
   }
   /** Someone else changed the file since the agent's last change of it. */
-  #changed({ path, found, first }: Change, target: string | undefined): void {
+  #changed({ path, found, first, only }: Change, target: string | undefined): void {
     const deleted = found === ABSENT;
     // They took out what the file held, so only a copy may have it still.
     if (deleted || found === target) for (const p of this.#in(path)) {
@@ -149,14 +153,19 @@ export class OthersText {
       if (!p.saved) this.#pieces.delete(p);
     }
     if (found === target) return;
-    if (!deleted) this.#add(found, path, path);
-    else if (first) this.#add(null, path, null, true);
+    if (!deleted) this.#add(found, path, path, { only });
+    else if (first) this.#add(null, path, null, { saved: true });
     else this.#bits.add(path);
   }
 
   #any(file: string, what: (p: Piece) => boolean): boolean { return this.#held.get(file)?.some(what) ?? false; }
   /** Whether the file holds their text, or may. */
   heldBy(file: string): boolean { return this.#any(file, p => p.at === file); }
+  /** When all that the file, in this state, holds of theirs is the only copy of a text that was moved here: the files it came from; else null. */
+  onlyFrom(file: string, now: string): string | null {
+    const all = this.#in(file);
+    return all.length > 0 && all.every(p => p.only !== null && p.text === now) ? [...new Set(all.map(p => p.only))].join(", ") : null;
+  }
   /** Whether the file was the last to hold a text of theirs that only a copy may have now, or they deleted it. */
   onlyInCopy(file: string): boolean { return this.#any(file, p => p.at === null && p.saved); }
   /** Whether a copy of the undone turns may have a text of theirs that the file held last. */

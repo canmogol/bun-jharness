@@ -79,10 +79,14 @@ export interface Restore {
   readonly again: readonly string[];
   /** The files, of `again` or `conflicts`, that even a forced rerun can't restore until the user acts. */
   readonly blocked: readonly Blocked[];
+  /** The files, of `conflicts`, that nobody changed, but that have the only copy of the text that the file `from` had. */
+  readonly only: readonly Only[];
 }
+export interface Only { readonly file: string; readonly from: string }
+const onlyCopy = (o: Only): string => `the only copy of the text that ${o.from} had before someone else changed or removed it during a move`;
 /** An outcome with nothing in it but what is given. */
 export const outcome = (r: Partial<Restore> = {}): Restore =>
-  ({ done: true, restored: [], conflicts: [], notRestorable: [], gitOps: [], turns: [], notes: [], again: [], blocked: [], ...r });
+  ({ done: true, restored: [], conflicts: [], notRestorable: [], gitOps: [], turns: [], notes: [], again: [], blocked: [], only: [], ...r });
 /** The message for the terminal, where --force can be added. */
 export const message = (r: Restore): string => messageFor(r, false);
 /** The message for the browser, whose undo never forces. */
@@ -93,9 +97,13 @@ function messageFor(r: Restore, browser: boolean): string {
   const blocked = r.blocked.map(b => `${b.file}: ${todo(b, n => n)}`).join("; "), stuck = r.blocked.length > 0,
     notes = r.notes.map(n => " " + n).join("");
   if (!r.done && r.again.length === 0) {
-    const changed = `Not undone: these files changed since the agent wrote them: ${r.conflicts.join(", ")}.`;
+    const moved = new Set(r.only.map(o => o.file)), theirs = r.conflicts.filter(f => !moved.has(f));
+    const changed = "Not undone:" + (theirs.length === 0 ? "" : ` these files changed since the agent wrote them: ${theirs.join(", ")}.`)
+      + r.only.map(o => ` ${o.file} has ${onlyCopy(o)}.`).join("");
     if (stuck && r.blocked.length === r.conflicts.length) return `${changed} Even --force can't restore them until you act: ${blocked}.`;
-    const how = browser ? "Resolve them, or run the same command with --force in the terminal to restore them anyway" : "Use --force to restore them anyway";
+    const how = theirs.length === 0 ? `Move ${r.only.length === 1 ? "it" : "them"} elsewhere to keep ${r.only.length === 1 ? "it" : "them"}, or `
+      + (browser ? "run the same command with --force in the terminal to undo anyway" : "use --force to undo anyway")
+      : browser ? "Resolve them, or run the same command with --force in the terminal to restore them anyway" : "Use --force to restore them anyway";
     return `${changed} ${how}${stuck ? "; even --force can't restore " + blocked : ""}.${notes}`;
   }
   const waiting = new Set(r.blocked.map(b => b.file)), rerun = r.again.filter(f => !waiting.has(f)).join(", ");
@@ -112,6 +120,11 @@ function messageFor(r: Restore, browser: boolean): string {
     + notes
     + (r.gitOps.length === 0 ? "" : ` Git state was not undone (the undone turns ran git ${r.gitOps.join(", ")}).`);
 }
+
+/** What a change of the agent's left: the file's bytes, null for none, and its permission bits. */
+export interface Wrote { readonly data: Uint8Array | null; readonly permissions: number | null }
+/** Asked right after the write or removal, with no wait in between: someone else's program may change the file at once. */
+export const wrote = (path: string, data: Uint8Array | null): Wrote => ({ data, permissions: data === null ? null : permissionsOf(path) });
 
 export const rootFor = (home: string, workspace: string, session: string): string => join(home, ".jharness", "checkpoints", projectFolder(workspace), session);
 
@@ -169,6 +182,7 @@ function* hash(f: Pick<OpenFile, "read">, size: number): Generator<void, string>
   }
   return h.digest("hex");
 }
+const hashOf = (data: Uint8Array): Generator<void, string> => hash({ read: (at, size) => Buffer.from(data.buffer, data.byteOffset + at, size) }, data.length);
 /** The largest file that is hashed, a fraction of a second's work, as every other call waits meanwhile. */
 const MAX_HASHED = 64 << 20;
 /**
@@ -250,7 +264,7 @@ export class Checkpoints {
         if (saved === null) throw new Error(display + " is gone");
         const { data } = saved;
         permissions = saved.permissions;
-        before = yield* hash({ read: (at, size) => data.subarray(at, at + size) }, data.length);
+        before = yield* hashOf(data);
         const dir = this.#privateDir(join(this.root, String(turn), "blobs"));
         // Another program that has the session, such as 0.0.4, may have a copy by the next number.
         for (blob = null; blob === null;) if (writeNew(join(dir, String(++this.#blobs)), data)) blob = String(this.#blobs);
@@ -278,6 +292,8 @@ export class Checkpoints {
 
   /** Whether the turn has a record of the file. */
   changed(turn: number, file: string): boolean { return this.#turns.get(turn)?.has(file) ?? false; }
+  /** Whether the turn has a copy of the file's text from before. */
+  copyOf(turn: number, file: string): boolean { return (this.#turns.get(turn)?.get(file)?.blob ?? null) !== null; }
   /**
    * Drops what `beforeChange` just saved for a change that then didn't happen, so /undo never "restores" a file the agent didn't
    * touch (such as deleting one someone else created meanwhile).
@@ -318,20 +334,23 @@ export class Checkpoints {
    * As `moved`, for moves that stopped half way, with the old file still there and the new one too: someone else's text is in both, so undo names either one it
    * would delete.
    */
-  copied(turn: number, copies: ReadonlyMap<string, string>): Promise<void> {
-    return this.#lock.run(() => {
-      for (const [from, to] of copies) if (this.#turns.get(turn)?.get(from)?.mixedText) this.#mix(turn, to);
-      this.#stepsOf(turn).copied(copies);
-    });
+  copied(turn: number, copies: ReadonlyMap<string, string>): Promise<void> { return this.#lock.run(() => this.#twice(turn, copies)); }
+  #twice(turn: number, copies: ReadonlyMap<string, string>): void {
+    for (const [from, to] of copies) if (this.#turns.get(turn)?.get(from)?.mixedText) this.#mix(turn, to);
+    this.#stepsOf(turn).copied(copies);
   }
   /**
-   * The file the agent just made holds a text that is nowhere else by now, as someone else changed or removed the file it came from meanwhile: from here on it
-   * counts as theirs.
+   * For a move that stopped half way as someone else changed or removed the old file meanwhile: its text, `data`, is in the new file `to` only. From here on it
+   * counts as theirs, unless this turn's copy of the old file has it, which an undo puts back.
    */
-  heldForOthers(turn: number, file: string): Promise<void> { return this.#run(() => this.#heldForOthers(turn, file)); }
-  *#heldForOthers(turn: number, file: string): Generator<void, void> {
-    this.#mix(turn, file);
-    this.#stepsOf(turn).add({ path: file, found: (yield* this.#stateOf(file)).saved, others: true });
+  stranded(turn: number, from: { readonly path: string; readonly rel: string }, to: string, data: Uint8Array): Promise<void> {
+    return this.#run(() => this.#stranded(turn, from, to, data));
+  }
+  *#stranded(turn: number, from: { readonly path: string; readonly rel: string }, to: string, data: Uint8Array): Generator<void, void> {
+    const e = this.#turns.get(turn)?.get(from.path);
+    if (e !== undefined && e.blob !== null && e.before === (yield* hashOf(data))) return this.#twice(turn, new Map([[from.path, to]]));
+    this.#mix(turn, to);
+    this.#stepsOf(turn).add({ path: to, found: (yield* this.#stateOf(to)).saved, others: true, only: from.rel });
   }
   /** Marks the file's entry, when it has one, as holding someone else's text. */
   #mix(turn: number, file: string): void {
@@ -339,13 +358,25 @@ export class Checkpoints {
     if (e) t!.set(file, { ...e, mixed: true, mixedText: true });
   }
 
-  /** Records what the agent left, for the conflict check at undo time. */
-  afterChange(turn: number, file: string): Promise<void> { return this.#run(() => this.#after(turn, file)); }
-  *#after(turn: number, file: string): Generator<void, void> {
+  /**
+   * Records what the agent left, for the conflict check at undo time: what it wrote, where that is known, as another program may have changed the file by now,
+   * and else, after git, what the file holds.
+   */
+  afterChange(turn: number, file: string, left: Wrote | null = null): Promise<void> { return this.#run(() => this.#after(turn, file, left)); }
+  *#after(turn: number, file: string, left: Wrote | null): Generator<void, void> {
     const t = this.#turns.get(turn), e = t?.get(file);
     if (e === undefined) return;
-    const { state, saved } = yield* this.#stateOf(file), last = this.#stepsOf(turn).last(file);
-    t!.set(file, { ...e, after: state, afterPermissions: permissionsOf(file) });
+    const last = this.#stepsOf(turn).last(file);
+    let state: string, saved: string, permissions: number | null;
+    if (left === null) {
+      ({ state, saved } = yield* this.#stateOf(file));
+      permissions = permissionsOf(file);
+    } else {
+      state = left.data === null ? ABSENT : yield* hashOf(left.data);
+      saved = left.data !== null && left.data.length > MAX_BYTES ? TOO_LARGE : state;
+      ({ permissions } = left);
+    }
+    t!.set(file, { ...e, after: state, afterPermissions: permissions });
     if (last) last.left = saved;
     this.#writeManifest(turn);
   }
@@ -439,7 +470,8 @@ export class Checkpoints {
    * such a text that only a copy these turns drop may have now (OthersText). It is named, and nothing is written unless forced. A FIFO or
    * anything else that isn't a plain file is refused at once without being read (spec 203) and counts as changed. A file that then isn't
    * restored, for any reason, keeps the undone turns exactly as they were: running the same command again finishes it. Only a file over
-   * 10 MB, which was never saved, doesn't hold a turn back, unless a later turn's copy of it may hold someone else's text.
+   * 10 MB, which was never saved, doesn't hold a turn back, unless a later turn's copy of it may hold someone else's text. An error of the
+   * system, such as a folder that may not be written, stops the undo at that file, which is named with the reason.
    */
   restore(keepThrough: number, force: boolean): Promise<Restore> {
     return this.#run(() => this.#restoring(keepThrough, force)).catch((e: unknown) => {
@@ -454,7 +486,7 @@ export class Checkpoints {
     const first = [...newestFirst.values()].map(all => all.at(-1)!);
     const gitOps = [...new Set(turns.flatMap(t => [...this.#git.get(t) ?? []]))];
     const others = yield* OthersText.following(turns.map(t => [t, this.#stepsOf(t)] as const), new Map(first.map(e => [e.path, e.before])));
-    const conflicts = new Set<string>(), already = new Set<string>(), wanted = new Map<string, number | null>(), inCopies: string[] = [], gone: string[] = [];
+    const conflicts = new Set<string>(), already = new Set<string>(), wanted = new Map<string, number | null>(), inCopies: string[] = [], gone: string[] = [], only: Only[] = [];
     let blocked: Blocked[] = [], allAsLeft = true;
     for (const e of first) {
       yield;
@@ -477,17 +509,25 @@ export class Checkpoints {
         continue;
       }
       conflicts.add(e.display);
+      const from = left && !others.bitsChanged(p) ? others.onlyFrom(p, now) : null;
+      if (from !== null) only.push({ file: e.display, from });
       if (others.undoMayBring(p)) inCopies.push(e.display);
       const b = this.#blocker(e);
       if (b !== null) blocked.push(b);
     }
     // Another file that changed since makes the next /undo stop too.
-    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, notes: inCopies.length === 0 || !allAsLeft ? []
+    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, notes: inCopies.length === 0 || !allAsLeft ? []
       : [`Someone else's text in ${inCopies.join(", ")} was saved by a later turn: /undo, one turn at a time, may bring that text back.`] });
     // A copy that can't be read stops the undo here, before anything is written.
     for (const e of first) if (e.blob !== null && !already.has(e.path)) yield* this.#readable(e);
 
     blocked = [];
+    const onlyFiles = new Map(only.map(o => [o.file, o])), named = (e: Entry): void => {
+      const o = onlyFiles.get(e.display);
+      // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
+      if (o === undefined) { if (conflicts.has(e.display)) overwrote.push(e.display); } else notes.push(`${e.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
+    };
+    let stopped = false;
     const restored: string[] = [], notRestorable: string[] = [], notes: string[] = [], again: string[] = [], overwrote: string[] = [];
     for (const e of first) {
       yield;
@@ -498,7 +538,11 @@ export class Checkpoints {
       }
       if (already.has(e.path)) {
         restored.push(e.display);
-        if (conflicts.has(e.display)) overwrote.push(e.display);
+        named(e);
+        continue;
+      }
+      if (stopped) {
+        again.push(e.display);
         continue;
       }
       // Written or removed only as a plain file, through folders opened without following a link. A file with a second name is
@@ -510,12 +554,16 @@ export class Checkpoints {
         } else if (Plain.restore(this.workspace, e.path, this.#copied(e), !there, wanted.get(e.path)!))
           notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
         restored.push(e.display);
-        // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
-        if (conflicts.has(e.display)) overwrote.push(e.display);
+        named(e);
       } catch (x) {
-        if (!refused(x)) throw x;
         // Left as it is, for whatever reason (forced or a swap after its check): the turns stay too.
         again.push(e.display);
+        if (!refused(x)) {
+          // Nothing after it is touched, as that may have the only text there is of this file.
+          stopped = true;
+          notes.push(`${e.display} couldn't be put back${e.hidden ? "" : ` (${reason(x)})`}; the undo stopped there.`);
+          continue;
+        }
         // What is in the way now: the user's to move, or a race a rerun can get past.
         const b = this.#blocker(e);
         if (b !== null) blocked.push(b);
@@ -531,7 +579,7 @@ export class Checkpoints {
       this.#git.delete(t);
     }
     this.bus.publish(this.origin(), "checkpoint.restored", { files: restored, turns, forced: force && conflicts.size > 0, ...again.length === 0 ? {} : { again } });
-    return outcome({ done: again.length === 0, restored, conflicts: [...conflicts], notRestorable, gitOps, turns, notes, again, blocked });
+    return outcome({ done: again.length === 0, restored, conflicts: [...conflicts], notRestorable, gitOps, turns, notes, again, blocked, only });
   }
 
   /**

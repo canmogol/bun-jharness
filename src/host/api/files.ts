@@ -10,7 +10,7 @@ import { decoded } from "../../lsp/workspaceedits.ts";
 import { DEFAULT_MAX, MAX } from "../../process/search.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import { Interrupted } from "../../events/cancel.ts";
-import { MAX_BYTES } from "../checkpoints.ts";
+import { MAX_BYTES, wrote, type Wrote } from "../checkpoints.ts";
 import { locked } from "../filelocks.ts";
 import * as Diffs from "../diffs.ts";
 import * as Plain from "../plainfiles.ts";
@@ -80,18 +80,18 @@ interface Step {
 }
 /**
  * One change of a file, which the caller has locked (filelocks.ts): saves it for /undo, makes sure once more that it may be changed, changes it without a wait
- * in between, and records the result (D-044).
+ * in between, and records what it wrote (D-044). `now` makes the change and gives the bytes it wrote, null for a removal.
  */
-async function step(c: Call, { path, rel, from, hidden = false }: Step, what: string, now: () => void): Promise<void> {
+async function step(c: Call, { path, rel, from, hidden = false }: Step, what: string, now: () => Uint8Array | null): Promise<void> {
   const { checkpoints } = c.s, saved = await checkpoints?.beforeChange(c.turn, path, rel, hidden);
-  let wrote = false;
+  let replaced = false, left: Wrote;
   try {
     c.live();
     try {
       if (from !== undefined) holds(c, path, rel, from);
-      now();
+      left = wrote(path, now());
     } catch (e) {
-      wrote = e instanceof Plain.NotPlain && e.wrote;
+      replaced = e instanceof Plain.NotPlain && e.wrote;
       throw hidden && e instanceof Plain.NotPlain ? new ApiError("a file on the deny list changed after it was checked; it was not deleted")
         : refused(rel, e, what);
     }
@@ -99,14 +99,14 @@ async function step(c: Call, { path, rel, from, hidden = false }: Step, what: st
     // Nothing was changed, so /undo has nothing to take back: with a copy left there, one that is forced would put it over what the user writes later. Where
     // the system failed, the copy stays, as in the original: it tells a later edit that someone else changed the file. And where the write did happen before
     // someone's swap was seen, the copy is the only one there is of the old text.
-    if (saved && !wrote && (e instanceof ApiError || e instanceof Interrupted)) await checkpoints!.forget(c.turn, path);
+    if (saved && !replaced && (e instanceof ApiError || e instanceof Interrupted)) await checkpoints!.forget(c.turn, path);
     throw e;
   }
-  await checkpoints?.afterChange(c.turn, path);
+  await checkpoints?.afterChange(c.turn, path, left);
 }
 /** Writes the file and says so. */
 async function change(c: Call, to: Step, diff: string, bytes: Uint8Array): Promise<void> {
-  await step(c, to, "written", () => Plain.save(c.root, to.path, bytes));
+  await step(c, to, "written", () => { Plain.save(c.root, to.path, bytes); return bytes; });
   c.publish("file.changed", { path: to.rel, diff });
 }
 /**
@@ -118,10 +118,13 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
   const { s: { checkpoints }, turn, root } = c, moves = new Map([[from.path, to.path]]);
   // Whether the turn had changed the old file before this move, so its record isn't this move's to drop.
   const known = checkpoints?.changed(turn, from.path) ?? false, first = await checkpoints?.beforeChange(turn, to.path, to.rel) ?? false;
+  let made: Wrote;
   try {
     c.live();
-    try { Plain.write(root, to.path, data, true, { permissions }); }
-    catch (e) { throw refused(to.rel, e, "moved"); }
+    try {
+      Plain.write(root, to.path, data, true, { permissions });
+      made = wrote(to.path, data);
+    } catch (e) { throw refused(to.rel, e, "moved"); }
   } catch (e) {
     if (first) await checkpoints!.forget(turn, to.path);
     throw e;
@@ -129,7 +132,7 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
   const arrived = (): void => c.publish("file.changed", { path: to.rel, diff });
   let saved = false, removed = false;
   try {
-    await checkpoints?.afterChange(turn, to.path);
+    await checkpoints?.afterChange(turn, to.path, made);
     saved = await checkpoints?.beforeChange(turn, from.path, from.rel) ?? false;
     try {
       // Not with a text that someone wrote there since.
@@ -138,13 +141,13 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
     } catch (e) { throw refused(from.rel, e, "deleted"); }
     removed = true;
     await checkpoints?.moved(turn, moves);
-    await checkpoints?.afterChange(turn, from.path);
+    await checkpoints?.afterChange(turn, from.path, wrote(from.path, null));
   } catch (e) {
     // Only the record of it failed.
     if (removed) { arrived(); throw e; }
     const old = bytesNow(c, from.path)?.equals(data) ?? false;
     if (old && takenBack(c, to.path, data)) {
-      await (first ? checkpoints?.forget(turn, to.path) : checkpoints?.afterChange(turn, to.path));
+      await (first ? checkpoints?.forget(turn, to.path) : checkpoints?.afterChange(turn, to.path, wrote(to.path, null)));
       if (!known) await checkpoints?.forgetUnchanged(turn, from.path);
       throw new ApiError(`IOException: ${from.rel} wasn't moved: the old file couldn't be removed (${message(e)})`);
     }
@@ -152,9 +155,10 @@ async function move(c: Call, from: Step, to: Step, diff: string, { data, permiss
     const there = F.isThere(from.path);
     if (old) await checkpoints?.copied(turn, moves);
     else {
-      // Someone else changed or removed the old file, so its text is only in the new one now. A forced undo would put the copy over what is there.
-      await checkpoints?.heldForOthers(turn, to.path);
-      if (saved && there) await checkpoints!.forget(turn, from.path);
+      // Someone else changed or removed the old file. A forced undo would put its copy over what is there now; and one that was gone before its copy was made has
+      // nothing to come back to.
+      if (saved && (there || !checkpoints!.copyOf(turn, from.path))) await checkpoints!.forget(turn, from.path);
+      await checkpoints?.stranded(turn, from, to.path, data);
     }
     if (e instanceof Changed) throw new ApiError(`${from.rel} changed while it was moved: it stays with its new text, and ${to.rel} has the text from before`);
     if (!there) throw e;
@@ -177,7 +181,7 @@ function takenBack(c: Call, path: string, data: Buffer): boolean {
 }
 /** Deletes the file (spec 056). A deny-listed one in a build folder isn't hidden (spec 217, D-251). */
 const remove = (c: Call, file: Step): Promise<void> =>
-  step(c, { ...file, hidden: c.s.files.hidden(file.rel) }, "deleted", () => Plain.remove(c.root, file.path, true));
+  step(c, { ...file, hidden: c.s.files.hidden(file.rel) }, "deleted", () => { Plain.remove(c.root, file.path, true); return null; });
 
 // ---- Reading ----
 
