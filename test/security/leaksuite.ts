@@ -2,7 +2,9 @@
 // that comes out is searched for the files' names and texts. docs/testing/canary-leak-test.md says how to add a probe.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { parse, type Fields } from "../../src/events/json.ts";
 import { resolve } from "../../src/process/executables.ts";
+import { HIDDEN_PLACE } from "../../src/process/search.ts";
 import { BUILT_IN } from "../../src/security/denylist.ts";
 import { PATHS } from "../../src/security/hiddenhome.ts";
 import * as Leaks from "./leaksearch.ts";
@@ -80,9 +82,32 @@ export function judge(at: string, root: string, rows: ReadonlyMap<string, Row>, 
   }
   // What came out before the first probe, at the undo, and into files.
   const rest = [...leaks.values()].flat().filter(l => !isGap(l)).map(l => `${l.row}: ${leakText(l, root)}`);
+  const events = searches(plants, s, isIn(root, s.home) || root === s.home);
+  out.push({ id: where + "events of searches", status: events.length === 0 ? "pass" : "fail", detail: join12(events) || "they count what they show, and name no place" });
   out.push({ id: where + "around the probes", status: rest.length === 0 ? "pass" : "fail", detail: rest.length === 0 ? "nothing else came out" : join12(rest) });
   return out;
 }
+/** What the events of rg's runs tell too much, and what its runs lacked: the counts are of what is shown, and an excluded place is told of but not named. */
+function searches(plants: Plants, s: Scene, atHome: boolean): string[] {
+  const f: string[] = [];
+  for (const o of s.outputs) {
+    if (o.channel !== "EVENT" || !/"type":"process\.(started|completed)"/.test(o.text)) continue;
+    const e = parse(o.text) as Fields;
+    if (e["type"] === "process.started" && e["executable"] === "rg") {
+      const args = e["args"] as string[], places = args.filter((a, i) => a === HIDDEN_PLACE && args[i - 1] === "-g").length;
+      for (const x of plants.fixedIn(o.text)) if (x.kind.startsWith("the home's") && !s.written.get(o.row)?.includes(x.fixed!)) f.push(`${o.row}: rg's start event names ${x.fixed}`);
+      // Else rg would look into the home's hidden files, and only the host's own check would keep them back.
+      if (atHome && places < HOME_PLACES) f.push(`${o.row}: rg was told to leave out ${places} hidden places, not ${HOME_PLACES}`);
+    }
+    const lines = e["type"] === "process.completed" ? String(e["output"]).split("\n").filter(l => l.startsWith("{")) : [], last = lines.at(-1) ?? "";
+    if (!last.includes('"type":"summary"')) continue;
+    const { stats } = (parse(last) as any).data, matches = lines.filter(l => l.includes('"type":"match"')).length;
+    if (stats.matched_lines !== matches) f.push(`${o.row}: the event of a search counts ${stats.matched_lines} matching lines and shows ${matches}`);
+  }
+  return f;
+}
+/** How many places of a home as the workspace rg leaves out: each that JHarness hides there, by the list or by a setting of the test's world. */
+const HOME_PLACES = HOME.length;
 /** Why a probe proves nothing: what it should have shown and didn't. */
 function uselessness(r: Row, s: Scene): string[] {
   const f: string[] = [], own = s.outputs.filter(o => o.row === r.id), calls = s.calls.get(r.id) ?? [], seen = s.seen.get(r.id) ?? [];

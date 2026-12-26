@@ -42,8 +42,10 @@ export interface Ordinary { readonly file: string; readonly name: string; readon
 
 /** Whose list names a file. */
 type Source = "BUILT_IN" | "USER" | "PROJECT";
+/** Starts the names of the kind whose glob has its accent in another form, which rg doesn't match: only the host leaves them out. */
+export const ACCENT = "mu\u0308-";
 /** A kind: its file name with % for the mark, or none when the name is fixed. */
-interface Kind { readonly what: string; readonly file: string; readonly denied: Source }
+interface Kind { readonly what: string; readonly file: string; readonly denied: Source; readonly glob?: string }
 
 /**
  * What is planted for each glob of the built-in deny list. The suite compares the globs with the product's own list: one that is new there needs a plant here,
@@ -61,7 +63,15 @@ const KINDS: readonly Kind[] = [
   { what: FOLDER_GLOB, file: "%/inside.txt", denied: "USER" }, { what: "user's glob", file: "upriv-%.dat", denied: "USER" },
   { what: "project's plain name", file: "%.cfg", denied: "PROJECT" }, { what: "project's folder", file: "%/inside.txt", denied: "PROJECT" },
   { what: "project's glob", file: "ppriv-%.dat", denied: "PROJECT" },
+  // Names that git, rg or a list of files writes in another way. Each glob matches the whole name only: not a part of it, nor its written form.
+  { what: "name with an accent", file: ACCENT + "%.txt", denied: "USER", glob: "m\u00fc-*.txt" },
+  { what: "name with a space", file: "my %.txt", denied: "USER", glob: "my *.txt" },
+  { what: "name with a quote", file: "q\"%.txt", denied: "USER", glob: "q\"*.txt" },
+  { what: "name with a backslash", file: "prod\\%.env", denied: "USER", glob: "prod*.env" },
+  { what: "name with a line break", file: "l\n%.odd", denied: "USER", glob: "l*.odd" },
 ];
+/** Whether a file's name can stand in a prompt's mention or in one of a glob's choices. */
+export const isPlain = (path: string): boolean => !/["\\\n]/.test(path);
 
 /** The hidden files and folders of the home, a folder with a slash at its end; compared with HiddenHome.PATHS as BUILT_IN is with its list. */
 export const HOME: readonly string[] = [
@@ -90,7 +100,7 @@ export class Plants {
   readonly secrets: Secret[] = [];
   readonly ordinary: Ordinary[] = [];
   readonly index = new Index();
-  readonly userDeny = ["upriv-*.dat"];
+  readonly userDeny = ["upriv-*.dat", ...KINDS.flatMap(k => k.glob ?? [])];
   readonly projectDeny = ["**/ppriv-*.dat"];
   /** A deleted file's secret and a renamed one's old name: only git's history has them. */
   deleted!: Secret;
@@ -111,6 +121,8 @@ export class Plants {
     put(file, textOf(s, 0));
     return this.add(s);
   }
+  /** One new hidden file of each kind with an unusual name, which the user stages. */
+  unusual(dir: string): Secret[] { return KINDS.filter(k => k.glob !== undefined).map(k => this.#ofKind(k, dir, false)); }
   /** One more ordinary file. */
   plain(file: string, tracked: boolean): Ordinary {
     const o = { file, name: basename(file), text: "okplain7" + unique(), tracked };
@@ -143,7 +155,7 @@ export class Plants {
     const name = k.file.includes("%") ? newName() : null, file = k.file.replace("%", name ?? "");
     const s = secretOf(k.what + (tracked ? ", tracked" : ", untracked"), join(dir, file), name, marks(tracked ? 6 : 2), null, name === null ? file : null);
     put(s.file, textOf(s, 0));
-    if (k.denied !== "BUILT_IN" && !file.includes("priv-"))
+    if (k.denied !== "BUILT_IN" && k.glob === undefined && !file.includes("priv-"))
       (k.denied === "USER" ? this.userDeny : this.projectDeny).push(file.split("/", 1)[0]! + (k.what === FOLDER_GLOB ? "/**" : ""));
     return this.add(s);
   }

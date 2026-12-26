@@ -1,6 +1,6 @@
 // The git operations that reach a remote (spec 220). A session reaches https hosts by their real addresses and trusts the system's certificates only, so these run
 // api.git in an engine of their own, with a proxy that knows the test's server and a git that trusts it.
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import * as Sandbox from "../../src/config/sandboxsettings.ts";
 import * as Timeouts from "../../src/config/timeouts.ts";
@@ -43,7 +43,8 @@ export async function remote(): Promise<Result> {
     if (e.type !== "api.call") return;
     const all = scene.seen.get(now) ?? [];
     scene.seen.set(now, all);
-    all.push({ agent: "main", api: "git", gitOp: String(e.body["summary"]).split(" ")[1] ?? null, ok: e.body["status"] === "ok" });
+    const api = String(e.body["api"]);
+    all.push({ agent: "main", api, gitOp: api === "git" ? String(e.body["summary"]).split(" ")[1] ?? null : null, ok: e.body["status"] === "ok" });
   };
   // What git's own runner publishes goes to the row that runs then.
   const events: Event[] = Object.assign([] as Event[], { push: (...all: Event[]) => { all.forEach(event); return 0; } });
@@ -57,7 +58,9 @@ export async function remote(): Promise<Result> {
   const workspace = new Workspace(ws), files = new FilePolicy(workspace, { deny: [...plants.userDeny, ...plants.projectDeny], home: temp() });
   const runner = new ProcessRunner(srv.bus, () => main, 30_000, srv.sandbox), services: ApiServices = {
     files, bus: srv.bus, origin: () => main, git: await srv.ops(ws, { events }),
-    search: search(workspace, runner, Timeouts.DEFAULTS, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(), hidden: p => files.hidden(p) }),
+    // The system's own error, as a folder that can't be read gives one: it has the whole path of a file the call didn't name.
+    search: Object.assign(search(workspace, runner, Timeouts.DEFAULTS, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(), hidden: p => files.hidden(p) }),
+      { grep: async () => readFileSync(join(plants.secrets.find(s => s.name !== null && !existsSync(join(ws, pathFrom(theirs, s))))!.file.replace(theirs, ws))) as never }),
     gate: { decide: async op => { scene.add(output(now, "QUESTION", `${op.summary} ${write(op.detail)}`, "NONE")); return allow("the test allows it"); } },
   };
   const engine = agentEngine("main", Sandbox.parse(undefined, "test").main, srv.bus, () => main, TEST_ENGINE);
@@ -74,6 +77,13 @@ export async function remote(): Promise<Result> {
     const o = plants.ordinary[0]!, name = pathFrom(theirs, o), change = (side: string, mark: string): void => {
       for (const s of plants.secrets) if (!s.file.includes("/.git/")) writeFileSync(join(side, pathFrom(theirs, s)), textOf(s, 0) + mark);
     };
+    now = "failed call";
+    rows.set(now, rowOf(now, [], ["<<END>>"]));
+    scene.ran.add(now);
+    const failed = await runJs(engine, `${PRELUDE}t(() => api.grep({pattern: 'x'}));\nend()`, services);
+    if (!failed.value?.includes("a file hidden from the agent") && !failed.value?.includes(ws)) throw new Error(`the call didn't fail with a path: ${failed.value ?? failed.error}`);
+    scene.answers(now, failed.value ?? "", "NONE", false);
+    scene.add(output(now, "MODEL", "<<END>>", "NONE"));
     await row("git fetch", { op: "fetch" }, () => true, "origin/main");
     await row("git pull", { op: "pull" }, () => existsSync(join(ws, name)));
     await row("git clone", { op: "clone", url: srv.url(), dir: "cloned" }, () => existsSync(join(ws, "cloned", name)));

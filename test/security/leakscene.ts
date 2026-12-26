@@ -101,7 +101,10 @@ export class Scene {
   /** `text` is the probe's own: what it names isn't news to who reads its result. */
   wrote(row: string, text: string): void { const was = this.written.get(row); this.written.set(row, was === undefined ? text : was + "\n" + text); }
 
+  /** The user's home; none in a scene that has no session. */
+  home = "/nowhere";
   async run(home: string, workspace: string, plugins: boolean, turns: readonly Turn[], roots: readonly string[]): Promise<void> {
+    this.home = home;
     /** Each recorded reply's row and text, in the order the model gives them. */
     const replies: { readonly row: string; readonly text: string }[] = [];
     for (const t of turns) {

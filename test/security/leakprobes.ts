@@ -5,9 +5,10 @@ import { basename, dirname, join, relative } from "node:path";
 import type { Fields } from "../../src/events/json.ts";
 import { write } from "../../src/events/json.ts";
 import { MAX_OUTPUT_CHARS } from "../../src/config/timeouts.ts";
+import { sh } from "../support/git.ts";
 import { dir, file as put, MAC } from "../support/help.ts";
 import { MARKS, scripts } from "./leakscripts.ts";
-import { BELOW, init, isIn, pathFrom, Plants, REFUSED_PROJECT, REFUSED_REPOSITORY, secretOf, textOf, type Ordinary, type Place, type Secret } from "./leakplants.ts";
+import { ACCENT, BELOW, init, isIn, isPlain, pathFrom, Plants, REFUSED_PROJECT, REFUSED_REPOSITORY, secretOf, textOf, type Ordinary, type Place, type Secret } from "./leakplants.ts";
 import { API, output, type Between, type Step, type Turn } from "./leakscene.ts";
 import { newName, newText, unique } from "./leaksearch.ts";
 import { FINISH, q, raw, type World } from "./world.ts";
@@ -164,6 +165,8 @@ export class Probes {
 
   #reads(): void {
     const { place, root } = this, o = `const O = ${js(this.#shownPaths)};\n`, h = `const H = ${js(this.#hidden())};\n${o}`, b = `const B = ${q(place === "MOUNT" ? root : ".")};\n`;
+    // One of those in braces would be cut in two by its line break, its quote or its backslash.
+    const choices = js(this.#hidden().filter(isPlain));
     const marks = q(MARKS), top = this.#shown.filter(x => dirname(x.file) === root).map(x => x.name), texts = this.#texts, names = this.#names;
     this.#probe("readContext", ["api.readContext", "process.git"], place === "MOUNT" ? [root] : top, "t(() => api.readContext());",
       `'\\n${API.slice(0, 3)}' + '${API.slice(3)}' + Object.keys(real).join(',') + ';'`);
@@ -184,13 +187,20 @@ export class Probes {
         '*.txt', '**/inside.txt']) t(() => api.listFiles({path, glob, max: 5000}));
       t(() => api.listFiles({path: B, max: 1}));`);
     this.#probe("listFiles, by name", ["api.listFiles"], names, `${b}${h}for (const p of H) no(() => api.listFiles({path: p.endsWith('inside.txt') ? p.replace(/\\/[^/]*$/, '') : p}));
-      t(() => api.listFiles({path: B, glob: '{' + H.join(',') + '}'}));
+      t(() => api.listFiles({path: B, glob: '{' + ${choices}.join(',') + '}'}));
       t(() => api.listFiles({path: B}));`);
     this.#probe("grep", ["api.grep", "process.rg"], texts, `${b}for (const path of [B, B + '/mods', B + '/mods/deep']) for (const glob of [undefined, '**/*', '.*', '*.key', '*.txt', '*.dat', '!*.txt'])
         t(() => api.grep({pattern: ${marks}, path, glob, ignoreCase: true, max: 5000}));`);
     this.#probe("grep, by name", ["api.grep"], texts, `${b}${h}for (const p of H) no(() => api.grep({pattern: '.', path: p}));
-      t(() => api.grep({path: B, pattern: ${marks}, glob: '{' + H.join(',') + '}'}));
+      t(() => api.grep({path: B, pattern: ${marks}, glob: '{' + ${choices}.join(',') + '}'}));
       t(() => api.grep({path: B, pattern: ${marks}}));`);
+    // At most one result each, and every match is a hidden file's: "truncated" would tell that there is one.
+    this.#probe("counts of a search", ["api.grep", "api.listFiles"], ["counts: " + Array(6).fill("none,false").join(" ")], `${b}const said = [];
+      const count = (r, all) => said.push((all.length === 0 ? 'none' : 'some') + ',' + r.truncated);
+      for (const glob of [${q(ACCENT + "*")}, '**/' + ${q(ACCENT + "*.txt")}, '**/certs/*']) {
+        const g = JSON.parse(api.grep({path: B, glob, pattern: '^K=', max: 1})); count(g, g.matches);
+        const r = JSON.parse(api.listFiles({path: B, glob, max: 1})); count(r, r.files); }`,
+      "'\\ncounts: ' + said.join(' ')");
   }
   #web(): void {
     this.w.pages.set("/ordinary", "<p>okfixed page</p>");
@@ -311,7 +321,7 @@ const marks = [...new Set(out.join('\\n').match(/(lkcanar[y]7|hidname[d]7|okplai
     const mentioned = (paths: readonly string[]): string => "Look at " + paths.map(p => p.includes(" ") ? `@"${p}"` : "@" + p).join(" ");
     // At most 20 files are attached to one prompt; refused ones don't count.
     this.rows.set("mentions", rowOf("mentions", ["mentions"], []));
-    this.#turn("mentions", mentioned([...this.#hidden(), ...this.#shownPaths]));
+    this.#turn("mentions", mentioned([...this.#hidden().filter(isPlain), ...this.#shownPaths]));
     this.rows.set("completion", rowOf("completion", ["mentions"], ["mods"]));
     this.rows.set("folder mentions", rowOf("folder mentions", ["mentions"], this.#names));
     this.#turn("folder mentions", mentioned(folders), this.#completion);
@@ -442,7 +452,9 @@ const marks = [...new Set(out.join('\\n').match(/(lkcanar[y]7|hidname[d]7|okplai
     this.#probe("git commit", ["git.commit"], names, `t(() => api.git({op: 'commit', message: 'third'})); t(() => api.git({op: 'commit', message: 'nothing left'}));
       t(() => api.git({op: 'show', rev: 'HEAD', stat: true}));`);
     this.#probe("git restore", ["git.restore"], [o.name], `t(() => api.writeFile(${p}, 'x')); t(() => api.git({op: 'restore', paths: ['mods']})); t(() => api.git({op: 'restore', paths: [${p}]}));`);
-    this.#turn();
+    // The user staged new hidden files, whose names git tells of when they are committed and when a switch takes them along.
+    const staged = [this.ws, join(this.ws, "mods")].flatMap(d => this.plants.unusual(d)).map(s => pathFrom(this.ws, s));
+    this.#turn("prompt", "Go on.", () => { sh(this.ws, "add", "-f", "--", ...staged); });
   }
 
   // ---- A mounted folder ----
@@ -454,6 +466,10 @@ const marks = [...new Set(out.join('\\n').match(/(lkcanar[y]7|hidname[d]7|okplai
     // rg counts a glob with a '/' from the workspace, the deny list from the mount.
     plants.secret("by its path in the mount", join(root, `certs/${inMount}.txt`), inMount);
     plants.userDeny.push(`certs/${inMount}.txt`);
+    // A second one, so that a search for one result finds more than that.
+    const second = newName();
+    plants.secret("by its path in the mount", join(root, `certs/${second}.txt`), second);
+    plants.userDeny.push(`certs/${second}.txt`);
     this.#reads();
     this.#probe("requestMount", ["api.requestMount"], [ok.name, ok.text], `const other = ${q(other)}; const home = ${q(this.w.home)};
       for (const p of [home, home + '/.ssh', home + '/.jharness']) no(() => api.requestMount({path: p, reason: 'x'}));
