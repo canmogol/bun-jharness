@@ -217,6 +217,8 @@ describe("ViewTest", () => {
       if (lines.length === 1000 || told < 20 && l.includes("session.log_notice")) o.session.publish("session.log_notice", { notice: String(told++) });
     });
     clearInterval(tick);
+    // The last gap too, which no tick saw.
+    longest = Math.max(longest, performance.now() - last);
     o.session.publish("session.log_notice", { notice: "after" });
     const all = lines.map(l => JSON.parse(l) as Fields), notices = all.filter(e => e["type"] === "session.log_notice").map(e => e["notice"]);
     expect(notices, "in order, each once, the last one too").toEqual([...Array.from({ length: told }, (_, i) => String(i)), "after"]);

@@ -1,4 +1,5 @@
 // What is read of a workspace for the prompt: the branch, instruction files, mentions; and the session's temp folder and its opening.
+import { longestWait } from "../support/holds.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -408,11 +409,9 @@ describe("MentionsTest", () => {
   });
   test("a paste full of mentions leaves the prompt live and ends", async () => {
     const { files } = setUp();
-    let longest = 0, last = performance.now();
-    const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-    const r = await Mentions.attach(Array.from({ length: 50_000 }, (_, i) => `@no/x${i}`).join(" ") + " @" + ".".repeat(1 << 20) + " @x" + "!".repeat(1 << 20),
-      files, 100_000);
-    clearInterval(tick);
+    let r!: Awaited<ReturnType<typeof Mentions.attach>>;
+    const { longest } = await longestWait(async () => { r = await Mentions.attach(Array.from({ length: 50_000 }, (_, i) => `@no/x${i}`).join(" ") + " @" + ".".repeat(1 << 20) + " @x" + "!".repeat(1 << 20),
+      files, 100_000); });
     expect(r.skipped.length).toBe(1001);
     expect(r.skipped.at(-1)!.reason).toBe("only the first 1,000 mentions are looked at");
     expect((await Mentions.attach("@/" + "a".repeat(1 << 20), files, 10)).skipped[0]!.mention.length).toBeLessThan(200);

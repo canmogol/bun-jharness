@@ -1,4 +1,5 @@
 // The subcommands: log, usage, models, tools and view, run as from the command line.
+import { longestWait } from "../support/holds.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -183,14 +184,14 @@ describe("LogCommandTest", () => {
     const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n",
       at = c.hand("s-2026-11-23T100003Z-aaaa");
     for (let i = 0; i < 40; i++) appendFileSync(at, line.repeat(1000));
-    let longest = 0, last = performance.now(), held = 0, most = 0, printed = 0;
-    const t = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+    let held = 0, most = 0, printed = 0;
     // A reader that takes a while for each quarter of a megabyte.
     const out = { write(s: string): void { held += s.length; printed += s.length; most = Math.max(most, held); },
       async flushed(): Promise<void> { await Bun.sleep(1); held = 0; } };
     const { run } = await import("../../src/cli/program.ts");
-    expect(await run(["log", "--home", c.home, "--cwd", c.ws, "last"], { out, err: out, color: false })).toBe(0);
-    clearInterval(t);
+    const { longest } = await longestWait(async () => {
+      expect(await run(["log", "--home", c.home, "--cwd", c.ws, "last"], { out, err: out, color: false })).toBe(0);
+    });
     expect(printed).toBeGreaterThan(5_000_000);
     expect(most).toBeLessThan(1_000_000);
     expect(longest).toBeLessThan(80);
@@ -550,10 +551,7 @@ describe("ViewTest", () => {
     const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n",
       at = c.hand("s-2026-11-23T100003Z-aaaa"), feed = new EventFeed();
     for (let i = 0; i < 5; i++) appendFileSync(at, line.repeat(1000));
-    let longest = 0, last = performance.now();
-    const t = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-    (await LogTail.start(at, feed)).close();
-    clearInterval(t);
+    const { longest } = await longestWait(async () => (await LogTail.start(at, feed)).close());
     expect(feed.size).toBe(5000);
     expect(longest).toBeLessThan(60);
     const cut = new EventFeed();
