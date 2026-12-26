@@ -4,13 +4,14 @@ import type { Event } from "../../src/events/bus.ts";
 import * as Kin from "../../src/events/kin.ts";
 import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import type { Executable } from "../../src/process/executables.ts";
-import { askThenKill, Child, descendants, stillRuns, type ProcessResult, type ProcessRunner, type RunOptions } from "../../src/process/runner.ts";
+import { askThenKill, Child, descendants, listed, listedForTests, StillRunning, stillRuns, Stop, type Listed, type ProcessResult, type ProcessRunner,
+  type RunOptions } from "../../src/process/runner.ts";
 import { boxOf, outOfTimeAt } from "../support/git.ts";
 import { cleanUp, file, temp } from "../support/help.ts";
-import { failure, LINUX, processesWith, runner, script } from "../support/sandbox.ts";
+import { failure, LINUX, processesWith, runner, script, until as waited } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
 
-afterEach(cleanUp);
+afterEach(() => { listedForTests(null); cleanUp(); });
 setDefaultTimeout(120_000);
 
 // Spec 232: a git that is stopped is asked to end first, so that it cleans up, and is killed when it doesn't. The stand-in git here holds a "lock" file as git
@@ -33,7 +34,8 @@ async function noBeat(): Promise<void> {
   expect(statSync(at("beats")).size, "a child outlived git").toBe(beats);
 }
 /** With no sandbox around it, as on macOS, where the started process becomes git. */
-const bare = (body: string): Child => new Child([program("git", body).path], { cwd: "/", env: { PATH: "/usr/bin:/bin" }, merge: true });
+const alone = (exe: Executable): Child => new Child([exe.path], { cwd: "/", env: { PATH: "/usr/bin:/bin" }, merge: true, ownGroup: true });
+const bare = (body: string): Child => alone(program("git", body));
 const run = (exe: Executable, o: RunOptions = { askFirst: true }): Promise<ProcessResult> => r.run(exe, [], tmp, 60_000, o);
 
 describe("GitEndingTest", () => {
@@ -102,7 +104,7 @@ describe("GitEndingTest", () => {
 
   // Nothing may be read of a repository whose git may still be at work, so a kill that didn't work is told.
   test("oneThatDoesntGoIsTold", async () => {
-    const p = { pid: 2 ** 31 - 2, alive: true, ended: new Promise<void>(() => {}), ask: () => {}, killTree: async () => {} };
+    const p = { pid: 2 ** 31 - 2, alive: true, ended: new Promise<void>(() => {}), ask: () => {}, kill: () => {}, killTree: async () => {} };
     expect(await askThenKill(p, 2, { asking: 50, going: 50 })).toBeFalse();
   });
 });
@@ -134,6 +136,106 @@ describe("the end of a git", () => {
     expect(below.filter(stillRuns)).toEqual([]);
     await Kin.lastEnded();
     await noBeat();
+  });
+
+  // From the trap, right before git ends: no look can come between, and its parent is init then.
+  test("finds what is started after the last look, though its parent is gone", async () => {
+    const exe = program("git", "trap '(trap \"\" TERM; while :; do sleep 0.05; done) & exit 143' TERM; : > reached; sleep 60 & wait");
+    for (let i = 0; i < 10; i++) {
+      rmSync(at("reached"), { force: true });
+      const p = alone(exe);
+      await until("the program", () => there("reached"));
+      expect(await askThenKill(p, 0)).toBeTrue();
+      expect(await left(exe)).toEqual([]);
+    }
+  });
+
+  test("asks once", async () => {
+    const exe = program("git", "trap 'echo asked' TERM; : > reached; while :; do sleep 0.05; done");
+    expect((await run(exe)).output).toBe("asked\n");
+    rmSync(at("reached"));
+    const p = bare("trap 'echo x >> asked' TERM; : > reached; while :; do sleep 0.05; done");
+    await until("the program", () => there("reached"));
+    expect(await askThenKill(p, 0)).toBeTrue();
+    expect(readFileSync(at("asked"), "utf8")).toBe("x\n");
+  });
+
+  // On macOS each look starts a program, which holds the thread.
+  test("takes one look for all processes, however many there are", async () => {
+    const p = bare("trap '' TERM; for i in $(seq 25); do sleep 60 & done; : > reached; while :; do sleep 1; done");
+    await until("the program", () => there("reached"));
+    let looks = 0;
+    listedForTests(() => { looks++; return listed(); });
+    expect(await askThenKill(p, 0, { asking: 100 })).toBeTrue();
+    expect(looks).toBeLessThan(20);
+    looks = 0;
+    rmSync(at("reached"));
+    const q = bare("for i in $(seq 25); do sleep 60 & done; : > reached; wait");
+    await until("the program", () => there("reached"));
+    await q.killTree(false);
+    expect(looks).toBeLessThan(5);
+  });
+
+  // Its number may be another's by then.
+  test("tells the guard of each that has ended, while others go on", async () => {
+    const said: string[] = [];
+    Kin.guardWith(() => ({ started: pid => { said.push("+" + pid); }, ended: pid => { said.push("-" + pid); } }));
+    try {
+      const p = bare("trap '' TERM; (trap 'exit 0' USR1; : > sub; while :; do sleep 0.05; done) & echo $! > child; while [ ! -e sub ]; do sleep 0.01; done; : > reached; while :; do sleep 0.1; done");
+      await until("the program", () => there("reached"));
+      const child = readFileSync(at("child"), "utf8").trim(), ends = askThenKill(p, 0);
+      await until("the look", () => said.includes("+" + child));
+      process.kill(Number(child), "SIGUSR1");
+      await until("its end", () => said.includes("-" + child), 1500);
+      expect(p.alive, "the stop goes on").toBeTrue();
+      expect(await ends).toBeTrue();
+      for (const s of said.filter(s => s[0] === "+")) expect(said).toContain("-" + s.slice(1));
+    } finally { Kin.guardWith(() => ({ started: () => {}, ended: () => {} })); }
+  });
+
+  // As without a free descriptor. What can't be seen isn't said to be gone.
+  const blind = (): never => { throw new Error("EMFILE"); };
+  test("kills the process itself when the others can't be listed", async () => {
+    for (const askFirst of [true, false]) {
+      const exe = program(askFirst ? "git" : "tool", ": > reached; sleep 60 & wait");
+      rmSync(at("reached"), { force: true });
+      listedForTests(blind);
+      if (askFirst) expect(await failure(() => run(exe))).toBeInstanceOf(StillRunning); else expect((await run(exe, {})).timedOut).toBeTrue();
+      listedForTests(null);
+      await waited("the end of all", async () => (await left(exe)).length === 0);
+    }
+  });
+  test("goes on once they can be listed again", async () => {
+    const p = bare(`${beating("trap '' TERM; ")}: > reached; sleep 60 & wait`);
+    await until("the program", () => there("reached"));
+    let failures = 5;
+    listedForTests(() => failures-- > 0 ? blind() : listed());
+    expect(await askThenKill(p, 0)).toBeTrue();
+    await noBeat();
+  });
+  test("may be tried again when it failed", async () => {
+    let times = 0;
+    const s = new Stop(async () => { if (times++ === 0) throw new Error("no"); return true; });
+    await expect(s.stop()).rejects.toThrow("no");
+    expect(s.begun).toBeFalse();
+    expect([await s.stop(), await s.stop(), times]).toEqual([true, true, 2]);
+  });
+
+  // Nobody may read a repository then, however the output is read.
+  test("that doesn't come is told by every kind of run", async () => {
+    const exe = program("git", ": > reached; exec sleep 60"), stays: Listed[] = [];
+    listedForTests(() => {
+      const all = listed();
+      if (stays.length === 0) for (const p of all) if (p.parent === process.pid && p.state !== "Z" && there("reached"))
+        stays.push({ pid: 2 ** 31 - 2 - stays.length, parent: p.pid, group: 0, state: "S", start: "x" });
+      return [...all, ...stays];
+    });
+    for (const go of [() => run(exe), () => r.runSeparate(exe, [], tmp, 60_000, { askFirst: true })]) {
+      rmSync(at("reached"), { force: true });
+      stays.length = 0;
+      expect(await failure(go)).toBeInstanceOf(StillRunning);
+      expect(events.at(-1)!.body["timedOut"]).toBeTrue();
+    }
   });
 
   test.if(LINUX)("counts one that has ended and that nobody has asked about yet as gone", async () => {

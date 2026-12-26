@@ -220,7 +220,7 @@ export class GitOperations {
    */
   async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null): Promise<ProcessResult> {
     const t0 = performance.now(), op = Request.op(req), g = this.#runs();
-    const closing = new GitClosing(op, this.timeout(req), { head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder) });
+    const closing = new GitClosing(op, this.timeout(req), { head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder), commit: hash => g.made(hash) });
     let r: ProcessResult;
     try { r = await this.#run(req, hidden, undo, agreed, closing); }
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }
@@ -259,7 +259,7 @@ export class GitOperations {
       case "restore":
         if (!staged) await this.#refuseConfigRestore(g, Request.pathsOf(args));
         return this.#restore(g, Request.pathsOf(args), staged, hidden, undo, t, closing);
-      case "commit": return this.#commit(g, args, hidden, t, closing);
+      case "commit": return this.#commit(g, args, req["message"] as string, hidden, t, closing);
       case "branch": return this.#branches(g, args, t);
       case "switch":
         if (Request.bool(req, "create")) return this.#switcher(g, hidden).create(args.at(-1)!, t, closing);
@@ -381,9 +381,11 @@ export class GitOperations {
   }
 
   /** Spec 227: a commit takes what is staged, the user's own hidden files too, and then says how many of those it holds. */
-  async #commit(g: GitRuns, args: readonly string[], hidden: HidesPath | null, t: number, closing: GitClosing): Promise<ProcessResult> {
+  async #commit(
+    g: GitRuns, args: readonly string[], message: string, hidden: HidesPath | null, t: number, closing: GitClosing,
+  ): Promise<ProcessResult> {
     // Only what HEAD was before tells whether a commit that ran out of time was made.
-    closing.commitsOn(await this.#headBefore(g));
+    closing.commitsOn(await this.#headBefore(g), message);
     const t0 = performance.now(), nested = (await g.nested(null)).length > 0;
     // Without anything staged git prints a status, for which it looks into other repositories; it isn't asked then. A merge may be committed as it is.
     const none = nested && await g.objectOf("MERGE_HEAD") === null && (await this.#filter(g, "commit", NOTHING_HIDDEN, t).count(STAGED))?.all === 0;

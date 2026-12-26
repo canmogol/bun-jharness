@@ -17,12 +17,16 @@ export interface Head {
  * whose HEAD has no commit, as git didn't get that far or the remote has none; no repository yet; or it couldn't be told.
  */
 export type Clone = "complete" | "no files" | "no commit" | "unfinished" | "unknown";
+/** What tells whose commit one is. */
+export interface Made { readonly parents: readonly string[]; readonly message: string }
 /** How the repository is read once git has ended. Nothing here fails for an answer that didn't come. */
 export interface Repository {
   /** Null when git gives no answer. */
   head(): Promise<Head | null>;
   /** Where git's lock on the index is, when one is there. */
   lock(): Promise<string | null>;
+  /** A commit's parents and its message; null when git gives no answer. */
+  commit(hash: string): Promise<Made | null>;
   /** What there is of a clone in this folder, which exists. */
   clone(folder: string): Promise<Clone>;
 }
@@ -32,6 +36,7 @@ export type Ended = Pick<ProcessResult, "exitCode" | "full" | "timedOut">;
 const LOOK = "look at api.git({op: \"status\"}) before you go on.";
 export const brief = (hash: string): string => hash.slice(0, 12);
 const HEADS = "refs/heads/";
+const words = (message: string): string => message.replace(/\s+/g, " ").trim();
 export const onBranch = (h: Head | null, branch: string): boolean => h !== null && h.ref === HEADS + branch;
 const shown = ({ ref, commit }: Head): string =>
   ref === null ? "at " + brief(commit!) : "on " + clean(ref.startsWith(HEADS) ? ref.slice(HEADS.length) : ref, 300);
@@ -99,6 +104,8 @@ export class GitClosing {
   #makes = false;
   /** Before a commit; undefined for another op. */
   #before: Head | null | undefined;
+  #message = "";
+  #ours: Promise<boolean> | null = null;
   #done: string | null = null;
   #count = 0;
   #folder: { readonly path: string; readonly shown: string } | null = null;
@@ -123,8 +130,8 @@ export class GitClosing {
   makesBranch(branch: string): void { this.switchesTo(branch); this.#makes = true; }
   /** A step that moves HEAD, and its branch, to this commit, once all files are changed. */
   movesTo(commit: string): void { [this.#writes, this.#commit] = [true, commit]; }
-  /** A commit on top of this. */
-  commitsOn(head: Head | null): void { [this.#writes, this.#before] = [true, head]; }
+  /** A commit on top of this, with this message. */
+  commitsOn(head: Head | null, message: string): void { [this.#writes, this.#before, this.#message] = [true, head, message]; }
   /** Steps that each stage, unstage or restore some files: `word` is "staged", "unstaged" or "restored". */
   changesFiles(word: string): void { [this.#writes, this.#done] = [true, word]; }
   /** A command that takes git's lock on the index, though it changes nothing yet, such as an add's dry run. */
@@ -144,11 +151,15 @@ export class GitClosing {
 
   /** Where HEAD is now that git has ended, or null when git can't say; read once, so that all that is done and said of it agrees. */
   head(): Promise<Head | null> { return this.#after ??= this.#repository.head(); }
-  /** Whether there is a commit that wasn't there before. */
-  async committed(): Promise<boolean> {
+  /** Whether HEAD is at a commit that this call made. Someone else may commit meanwhile, so it has to be on top of the one before, and to have the message. */
+  committed(): Promise<boolean> { return this.#ours ??= this.#committed(); }
+  async #committed(): Promise<boolean> {
     if (!this.#before) return false;
-    const now = (await this.head())?.commit ?? null;
-    return now !== null && now !== this.#before.commit;
+    const now = (await this.head())?.commit ?? null, before = this.#before.commit;
+    if (now === null || now === before) return false;
+    const made = await this.#repository.commit(now);
+    // A merge that is committed has more parents. git tidies the blank lines and ends of lines of a message.
+    return made !== null && (made.parents[0] ?? null) === before && words(made.message) === words(this.#message);
   }
   /**
    * Whether a switch or merge failed in a way that may have changed files. A switch ends with 1 only when it refuses, before it changes any; a merge does so
@@ -177,11 +188,15 @@ export class GitClosing {
     switch (this.#op) {
       case "switch": return this.#writes ? this.#moved("the switch was made") : "";
       case "pull": return this.#writes ? this.#moved("the pull is done") : "Nothing was merged.";
-      case "commit":
+      case "commit": {
         if (this.#before === undefined) return "";
         if (await this.committed()) return `The commit was made: ${brief((await this.head())!.commit!)}.`;
-        return this.#before !== null && await this.head() !== null ? "No commit was made."
-          : "Whether the commit was made couldn't be read: look at api.git({op: \"log\"}) before you commit again.";
+        const now = await this.head();
+        if (this.#before !== null && now !== null) return now.commit === this.#before.commit ? "No commit was made."
+          : `HEAD moved${now.commit === null ? "" : " to " + brief(now.commit)} meanwhile, and that commit isn't known to be this call's:`
+            + " look at api.git({op: \"log\"}) before you commit again.";
+        return "Whether the commit was made couldn't be read: look at api.git({op: \"log\"}) before you commit again.";
+      }
       case "add": case "restore":
         return this.#done === null ? ""
           : `${count(this.#count, "file")} ${this.#count === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${LOOK}`;

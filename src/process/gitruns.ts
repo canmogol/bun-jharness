@@ -8,7 +8,7 @@ import type { Workspace } from "../security/workspace.ts";
 import { Cancel, Interrupted } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { filterOverrides, LIST, settings, VALUES, type Setting } from "./gitconfig.ts";
-import { type Clone, type GitClosing, type Head } from "./gitclosing.ts";
+import { type Clone, type GitClosing, type Head, type Made } from "./gitclosing.ts";
 import { checkGitFolder, type GitFolders } from "./gitfolder.ts";
 import { HASH, type Git } from "./gitoutputfilter.ts";
 import { HARDENING, HARDENING_MAGIC } from "./gitrequest.ts";
@@ -243,6 +243,13 @@ export class GitRuns {
 
   /** Where HEAD is; null when git can't say. */
   async headNow(): Promise<Head | null> { return orElse(async () => ({ ref: await this.headRef(), commit: await this.commitOf("HEAD") }), null); }
+  /** What tells whose commit one is; null when git can't say. */
+  async made(hash: string): Promise<Made | null> {
+    return orElse(async () => {
+      const [parents = "", message] = answered(await this.asked("log", "-1", "--format=%P%x00%B", hash, "--")).full.split("\0");
+      return message === undefined ? null : { parents: parents.split(" ").filter(Boolean), message };
+    }, null);
+  }
   /** Where git's lock on the index is, when one is there. git says where: a linked worktree has its index elsewhere. */
   async lock(): Promise<string | null> {
     return orElse(async () => {

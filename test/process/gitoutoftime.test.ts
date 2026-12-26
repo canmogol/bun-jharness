@@ -236,6 +236,16 @@ describe("GitOutOfTimeTest", () => {
     }
   });
 
+  // Killed from outside, it may have moved the branch before.
+  test("a git that is killed while it moves the branch leaves it where it was", async () => {
+    const old = here("rev-parse", "up");
+    for (const instead of ["REAL \"$@\"; kill -9 $$", "kill -9 $$"]) {
+      const e = await failure(async () => run(await standIn("update-ref", `case "$*" in *failed*) ;; *) ${instead};; esac`), UPDATE));
+      expect(e.message, instead).toContain("git was stopped while moving up, so there was no switch. up was left at " + old.slice(0, 12));
+      expect([here("rev-parse", "up"), HEAD()], instead).toEqual([old, "ref: refs/heads/work\n"]);
+    }
+  });
+
   const upHolds = (commit: string): boolean => read(".git/refs/heads/up").startsWith(commit);
   // When the lookup right before the switch runs out of time, the branch that was moved for the switch goes back.
   test("anUpdateWhoseLastLookupRunsOutOfTimeMovesTheBranchBack", async () => {
@@ -273,6 +283,24 @@ describe("GitOutOfTimeTest", () => {
     says(r, ["1 file in this commit is hidden from the agent"], ["secret"]);
   });
 
+  // Someone else may commit while git is stopped: that one isn't this call's.
+  test("a commit that someone else made meanwhile isn't claimed", async () => {
+    file(ws + "/a.txt", "mine\n");
+    here("add", "a.txt");
+    const theirs = "REAL -c user.name=U -c user.email=u@example.invalid commit -q --allow-empty";
+    for (const others of [`${theirs} -m theirs`, `${theirs} -m one; ${theirs} -m mine`]) {
+      const r = await run(await standIn(COMMITS, `${others}; ${NEVER}`), COMMIT);
+      says(r, [`HEAD moved to ${short("HEAD")} meanwhile, and that commit isn't known to be this call's`], ["The commit was made", "No commit was made"]);
+    }
+    // git tidies a message, and a merge has two parents.
+    here("branch", "side", here("commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "side"));
+    here("reset", "-q", "--hard");
+    here("merge", "-q", "--no-commit", "--no-ff", "side");
+    const m = await run(await standIn(COMMITS, DONE), { op: "commit", message: "\n mine  \n\n\n\nand more \n\n" });
+    expect(here("log", "-1", "--format=%P").split(" ")).toHaveLength(2);
+    expect(m.output).toEndWith(`The commit was made: ${short("HEAD")}.\n`);
+  });
+
   test("theFirstCommitIsToldFromNone", async () => {
     here("switch", "-q", "--orphan", "first");
     file(ws + "/n.txt", "n\n");
@@ -298,6 +326,23 @@ describe("GitOutOfTimeTest", () => {
     many("3\n");
     here("add", ".");
     says(await run(await standIn(LAST, NEVER), { op: "restore", staged: true, paths: ["."] }), ["2000 files were unstaged for certain, and more may be"]);
+  });
+
+  // The lookup between two groups of files runs out of time: the first group is done all the same.
+  test("files that were done count when the next lookup gets no answer", async () => {
+    many("1\n");
+    here("add", ".");
+    here("commit", "-q", "-m", "files");
+    many("2\n");
+    let restored = false;
+    const r = await run(await git({ waiting: async (ended, args, ms) => {
+      if (restored && args.includes("--list")) return false;
+      const inTime = await within(ended, ms);
+      restored ||= holds(args, "restore --");
+      return inTime;
+    } }), { op: "restore", paths: ["."] });
+    expect(r.timedOut).toBeTrue();
+    says(r, ["2000 files were restored for certain, and more may be"]);
   });
 
   test("aReadOutOfTimeSaysSo", async () => {
@@ -508,7 +553,7 @@ describe("GitOutOfTimeTest", () => {
 
   // What counts is git's first line, after what a merge says it is about to do.
   test("onlyTheFirstLineTellsARefusal", () => {
-    const c = new GitClosing("pull", 1000, { head: async () => null, lock: async () => null, clone: async () => "unknown" });
+    const c = new GitClosing("pull", 1000, { head: async () => null, lock: async () => null, clone: async () => "unknown", commit: async () => null });
     c.movesTo("0".repeat(40));
     const failed = (full: string) => ({ exitCode: 128, full, timedOut: false }), merging = "Updating 1a2b3c4..5d6e7f8\n",
       local = "error: Your local changes to the following files would be overwritten by merge:\n\ta\nAborting\n";

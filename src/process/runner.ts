@@ -49,7 +49,7 @@ export async function within(what: Promise<unknown>, ms: number): Promise<boolea
 
 // ---- One child ----
 
-interface Start { readonly cwd: string; readonly env: Env; readonly pipeStdin?: boolean; readonly merge: boolean; readonly descriptors?: readonly number[] }
+interface Start { readonly cwd: string; readonly env: Env; readonly pipeStdin?: boolean; readonly merge: boolean; readonly descriptors?: readonly number[]; readonly ownGroup?: boolean }
 
 export class Child {
   readonly #p: Subprocess;
@@ -63,8 +63,9 @@ export class Child {
   /**
    * Starts `argv` with exactly `env`: stdin from /dev/null or a pipe, stdout and stderr as pipes (or stderr into stdout), the given
    * descriptors as 3, 4, ..., and every other descriptor closed.
+   * With `ownGroup` in a session and process group of its own, by which askThenKill finds what it started when no namespace holds that.
    */
-  constructor(argv: readonly string[], { cwd, env, pipeStdin = false, merge, descriptors = [] }: Start) {
+  constructor(argv: readonly string[], { cwd, env, pipeStdin = false, merge, descriptors = [], ownGroup = false }: Start) {
     if (!argv[0]?.startsWith("/")) throw new Error("the program must be an absolute path");
     // Bun would say that the program is missing.
     if (!F.isDirectory(cwd)) throw new Error(`Cannot run program "${argv[0]}" (in directory "${cwd}"): No such file or directory`);
@@ -78,7 +79,8 @@ export class Child {
     try {
       const input = pipeStdin ? made(false) : "ignore", out = made(true), err = merge ? out : made(true);
       Kin.starting();
-      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors] });
+      this.#p = Bun.spawn(argv[0] === BWRAP ? [BWRAP, ...Kin.marked, ...argv.slice(1)] : [...argv], { cwd, env: { ...env }, stdio: [input, out, err, ...descriptors],
+        detached: ownGroup });
     } catch (e) {
       ours.forEach(fd => closeSync(fd));
       throw e;
@@ -104,16 +106,23 @@ export class Child {
    * @param afterLook runs between the snapshot of the tree and the kill; tests use it to widen that window
    */
   async killTree(wrapper: boolean, afterLook: () => void = () => {}): Promise<void> {
-    for (const end = performance.now() + WRAPPER_START; wrapper && this.alive && descendants(this.pid).length === 0 && performance.now() < end;) await Bun.sleep(2);
+    let tree: Running[] = [];
     // Alive means not reaped, so its number is still its own.
-    const tree = this.alive ? descendants(this.pid) : [];
+    for (const end = performance.now() + WRAPPER_START; this.alive; await Bun.sleep(2)) {
+      // Without a list, such as for want of a free descriptor, it is tried again, and then the process itself is killed all the same.
+      const found = orNull(() => descendants(this.pid));
+      if (found !== null) tree = found;
+      if (found !== null && (!wrapper || found.length > 0) || performance.now() >= end) break;
+    }
     afterLook();
-    for (const p of tree) if (stillRuns(p)) send(p.pid, "SIGKILL");
+    for (const p of orNull(() => running(tree)) ?? tree) send(p.pid, "SIGKILL");
     this.#p.kill("SIGKILL");
     await within(this.ended, GRACE);
   }
   /** Asks this process alone to end (SIGTERM). */
   ask(): void { this.#p.kill("SIGTERM"); }
+  /** Kills it alone. */
+  kill(): void { this.#p.kill("SIGKILL"); }
 }
 
 /**
@@ -129,31 +138,44 @@ export class Child {
  * @returns whether they are
  */
 export async function askThenKill(
-  c: Pick<Child, "pid" | "alive" | "ended" | "ask" | "killTree">, wrappers: number, { asking = ASKED, going = GRACE } = {},
+  c: Pick<Child, "pid" | "alive" | "ended" | "ask" | "kill" | "killTree">, wrappers: number, { asking = ASKED, going = GRACE } = {},
 ): Promise<boolean> {
-  const seen = new Map<string, Running>(), all = Promise.withResolvers<void>();
-  const look = (): Started[] => {
-    // Alive means not reaped, so its number is still its own.
-    const now = c.alive ? descendants(c.pid) : [];
-    for (const p of now) {
-      const key = `${p.pid} ${p.start}`;
-      if (seen.has(key)) continue;
-      seen.set(key, p);
-      // With nothing around it no namespace takes along what it started: until that is gone too the guard has to know of it, whatever becomes of its parent.
-      if (wrappers === 0) Kin.started(p.pid, all.promise);
+  /** What it started and still runs, each with what tells the guard of its end. */
+  const seen = new Map<string, { readonly pid: number; readonly ended: PromiseWithResolvers<void> }>();
+  let start: string | null = null;
+  /**
+   * What it started that runs now, from one look; null without a list. Also what lies below one whose parent is gone, and with nothing around it all of its group: what
+   * starts right before its parent ends is init's child when it is first seen.
+   */
+  const all = (): Listed[] | null => {
+    const { alive } = c, now = orNull(() => look().filter(p => !over(p.state)));
+    if (now === null) return null;
+    const itself = now.find(p => p.pid === c.pid), keys = new Set(now.map(key));
+    if (alive) start ??= itself?.start ?? null;
+    // A number may be another's once its process has ended, so the guard mustn't know it any longer.
+    for (const [k, p] of seen) if (!keys.has(k)) { seen.delete(k); p.ended.resolve(); }
+    const mine = new Set(below(now, [...alive ? [c.pid] : [], ...[...seen.values()].map(p => p.pid)]));
+    // The group's number isn't given to another process while the group has one.
+    if (wrappers === 0 && (itself === undefined || itself.start === start)) for (const p of now) if (p.group === c.pid && p.pid !== c.pid) mine.add(p);
+    for (const p of mine) {
+      if (seen.has(key(p))) continue;
+      const ended = Promise.withResolvers<void>();
+      seen.set(key(p), { pid: p.pid, ended });
+      // With nothing around it no namespace takes along what it started, so the guard has to know of it, whatever becomes of its parent.
+      if (wrappers === 0) Kin.started(p.pid, ended.promise);
     }
-    return now;
+    return [...mine];
   };
   try {
     // A look goes through all processes of the machine, and on macOS it starts one: fewer and fewer, as the end is heard of without.
     for (let end = performance.now() + asking, asked = false, pause = 4; c.alive && performance.now() < end; pause = Math.min(pause * 1.5, 100)) {
-      const below = look();
+      const found = all() ?? [];
       if (!asked && wrappers === 0) {
         c.ask();
         asked = true;
       } else if (!asked) {
         let level = [c.pid];
-        for (let i = 0; i < wrappers; i++) level = below.filter(p => level.includes(p.parent)).map(p => p.pid);
+        for (let i = 0; i < wrappers; i++) level = found.filter(p => level.includes(p.parent)).map(p => p.pid);
         level.forEach(p => send(p, "SIGTERM"));
         asked = level.length > 0;
         if (asked) pause = 4;
@@ -161,15 +183,21 @@ export async function askThenKill(
       await within(c.ended, Math.max(0, Math.min(asked ? pause : 10, end - performance.now())));
     }
     const end = performance.now() + going;
-    look();
-    if (c.alive) await c.killTree(wrappers > 0);
-    for (const p of seen.values()) if (stillRuns(p)) send(p.pid, "SIGKILL");
-    // The first process of a sandbox is gone only when all others in it are, so none that wasn't seen is left there either.
-    for (;; await Bun.sleep(5)) {
-      if (!c.alive && ![...seen.values()].some(stillRuns)) return true;
+    if (c.alive && wrappers > 0) await c.killTree(true);
+    // Until a look after its end finds nothing more. The first process of a sandbox is gone only when all others in it are.
+    for (let pause = 5; ; pause = Math.min(pause * 1.5, 100)) {
+      const { alive } = c, found = all();
+      for (const { pid } of seen.values()) send(pid, "SIGKILL");
+      if (alive) c.kill();
+      else if (found !== null && seen.size === 0) return true;
       if (performance.now() >= end) return false;
+      await Bun.sleep(pause);
     }
-  } finally { all.resolve(); }
+  } finally { for (const p of seen.values()) p.ended.resolve(); }
+}
+/** What `f` gives, or null when it fails. */
+function orNull<T>(f: () => T): T | null {
+  try { return f(); } catch { return null; }
 }
 const send = (pid: number, name: NodeJS.Signals): void => { try { process.kill(pid, name); } catch { /* it ended meanwhile */ } };
 
@@ -199,40 +227,59 @@ export class Stdin {
 /** A process, by its number and when it started: a number is another's once its process ended. */
 export interface Running { readonly pid: number; readonly start: string }
 
-interface Started extends Running { readonly parent: number }
+/** A process as the system lists it: its parent, its process group and its state, as one letter. */
+export interface Listed extends Running { readonly parent: number; readonly group: number; readonly state: string }
 /** One that ended is listed until its parent has asked about its end, which init in a sandbox may do late; it does nothing any more. */
-const over = (state: string | undefined): boolean => state === "Z" || state === "X";
+const over = (state: string): boolean => state === "Z" || state === "X";
 
-/** What Linux says of a process: PID (NAME) STATE PPID ...; the name may hold spaces and brackets. Null when it is gone. */
-function stat(pid: number | string): { state: string; parent: number; start: string } | null {
-  try {
-    const s = readFileSync(`/proc/${pid}/stat`, "latin1"), f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-    return { state: f[0]!, parent: Number(f[1]), start: f[19]! };
-  } catch { return null; }
+/** What Linux says of a process: PID (NAME) STATE PPID PGRP ...; the name may hold spaces and brackets. Null when it is gone. */
+function stat(pid: number): Listed | null {
+  let s: string;
+  try { s = readFileSync(`/proc/${pid}/stat`, "latin1"); }
+  // Any other failure, such as no free descriptor, says nothing about the process.
+  catch (e) { if (["ENOENT", "ESRCH"].includes((e as NodeJS.ErrnoException).code!)) return null; throw e; }
+  const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+  return { pid, state: f[0]!, parent: Number(f[1]), group: Number(f[2]), start: f[19]! };
 }
-/** The same of every process, or of one, on macOS. */
-const ps = (...which: string[]): (Started & { state: string })[] =>
-  Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,state=,lstart="], { env: {}, stderr: "ignore" }).stdout.toString().split("\n").flatMap(l => {
-    const [pid, parent, state, ...start] = l.split(" ").filter(Boolean);
-    return state === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), state: state[0]!, start: start.join(" ") }];
+/** The same of every process on macOS. */
+const ps = (): Listed[] =>
+  Bun.spawnSync(["/bin/ps", "-ax", "-o", "pid=,ppid=,pgid=,state=,lstart="], { env: {}, stderr: "ignore" }).stdout.toString().split("\n").flatMap(l => {
+    const [pid, parent, group, state, ...start] = l.split(" ").filter(Boolean);
+    return state === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), group: Number(group), state: state[0]!, start: start.join(" ") }];
   });
-/** Whether it is the process it was, and hasn't ended. */
-export function stillRuns(p: Running): boolean {
-  const now = process.platform === "linux" ? stat(p.pid) : ps("-p", String(p.pid))[0];
-  return now != null && now.start === p.start && !over(now.state);
+/** Every process of the machine, from one look; throws when the system gives no list. */
+export function listed(): Listed[] {
+  if (process.platform === "linux") return readdirSync("/proc").filter(n => /^\d+$/.test(n)).flatMap(n => stat(Number(n)) ?? []);
+  const all = ps();
+  if (all.length === 0) throw new Error("ps lists no process");
+  return all;
 }
+let look = listed;
+/** For tests: another list, or null for the system's again. */
+export function listedForTests(f: (() => Listed[]) | null): void { look = f ?? listed; }
 
-/** Every process that `pid` started, and theirs, from one look at the system's list. */
-export function descendants(pid: number): Started[] {
-  const all = process.platform === "linux"
-    ? readdirSync("/proc").filter(n => /^\d+$/.test(n)).flatMap(n => { const s = stat(n); return s === null ? [] : [{ pid: Number(n), ...s }]; }) : ps("-ax");
-  const children = Map.groupBy(all, p => p.parent), out = [...children.get(pid) ?? []];
-  for (const p of out) out.push(...children.get(p.pid) ?? []);
-  return out.map(({ pid, parent, start }) => ({ pid, parent, start }));
+const key = (p: Running): string => `${p.pid} ${p.start}`;
+/** Those of `some` that are the processes they were, and haven't ended, from one look. */
+function running(some: readonly Running[]): Running[] {
+  if (some.length === 0) return [];
+  const now = new Set(look().filter(p => !over(p.state)).map(key));
+  return some.filter(p => now.has(key(p)));
 }
+export const stillRuns = (p: Running): boolean => running([p]).length > 0;
+/** Those of `all` that `pids` started, and theirs. */
+function below(all: readonly Listed[], pids: readonly number[]): Listed[] {
+  const children = Map.groupBy(all, p => p.parent), out = new Set(pids.flatMap(p => children.get(p) ?? []));
+  for (const p of out) children.get(p.pid)?.forEach(c => out.add(c));
+  return [...out];
+}
+/** Every process that `pid` started, and theirs, from one look at the system's list. */
+export const descendants = (pid: number): Listed[] => below(look(), [pid]);
 
 /** For the guard: those of `pids` that are init's children, as their parent is gone, and every process below them. */
-export const orphans = (pids: readonly number[]): number[] => ps("-ax").filter(p => p.parent === 1 && pids.includes(p.pid)).flatMap(p => [...descendants(p.pid).map(d => d.pid), p.pid]);
+export function orphans(pids: readonly number[]): number[] {
+  const all = listed(), own = all.filter(p => p.parent === 1 && pids.includes(p.pid)).map(p => p.pid);
+  return [...below(all, own).map(p => p.pid), ...own];
+}
 
 /** Reads a pipe to its end. */
 interface Reading {
@@ -451,12 +498,15 @@ export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirs
 }
 
 /** Ends a run, once: the end of the session may come while a cancelled git cleans up. */
-class Stop {
+export class Stop {
   #ends: Promise<boolean> | null = null;
   /** @param how says whether all of it is known to be gone */
   constructor(private readonly how: () => Promise<boolean>) {}
   get begun(): boolean { return this.#ends !== null; }
-  stop(): Promise<boolean> { return this.#ends ??= this.how(); }
+  stop(): Promise<boolean> {
+    // One that failed is forgotten: whoever stops it next tries again.
+    return this.#ends ??= this.how().catch(e => { this.#ends = null; throw e; });
+  }
 }
 
 export class ProcessRunner {
@@ -547,7 +597,8 @@ export class ProcessRunner {
       // Again, as the sandbox took a while, and every process in the workspace goes on meanwhile. No wait from here to the start.
       if (run.grants.checked) stillChecked(run.grants.checked);
       run.exe.verify();
-      const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors });
+      const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors,
+        ownGroup: run.askFirst && !this.#wraps });
       this.#running.set(c, new Stop(async () => {
         if (run.askFirst) return askThenKill(c, this.sandbox.wrappers(run.grants));
         await c.killTree(this.#wraps);
