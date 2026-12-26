@@ -1,11 +1,12 @@
-// Dictation: whisper-cli's live passes, the prompt's and the browser's recordings, the key, and the recorder on Linux. No microphone and no model: a recorder that
-// hands on what a test feeds it, and canned text.
+// Dictation: whisper-cli's live passes, the prompt's and the browser's recordings, the key, and the recorder on Linux. No microphone and no model: a recorder
+// that hands on what a test feeds it, and canned text.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowserDictation, IDLE_MS, MAX_BYTES } from "../../src/cli/browserdictation.ts";
 import { openViewer } from "../../src/cli/browsercontrol.ts";
-import { args, Dictation, dictation as forTui, forThisSystem, missing, previewRoom, previewRows, silent, transcript, whisperOf, type Host } from "../../src/cli/dictation.ts";
+import { args, Dictation, dictation as forTui, forThisSystem, missing, previewRoom, previewRows, silent, transcript, whisperOf,
+  type Host } from "../../src/cli/dictation.ts";
 import { allowed, choose, dictationKey, taken, WIDGET } from "../../src/cli/dictationkey.ts";
 import { ctrl } from "../../src/cli/keys.ts";
 import { cut, LiveTranscriber, speech as heard, TUNING, type Update, type Whisper } from "../../src/cli/livetranscriber.ts";
@@ -77,7 +78,8 @@ describe("LiveTranscriberTest", () => {
     await feed(t, speech(2));
     expect(t.passes).toBe(1);
     // It began at 2 s and ended at 5 s: the next is due at 8 s, not at 4 s.
-    for (const [at, passes] of [[6000, 1], [7000, 1], [8000, 2]] as const) { now = at; t.append(speech(1)); await settle(); expect(t.passes, `at ${at}`).toBe(passes); }
+    for (const [at, passes] of [[6000, 1], [7000, 1], [8000, 2]] as const) { now = at; t.append(speech(1)); await settle();
+      expect(t.passes, `at ${at}`).toBe(passes); }
     [cost, now] = [0, 0];
     const gate = Promise.withResolvers<void>(), q = make(async (pcm, s) => { await gate.promise; return whisper(pcm, s); });
     await feed(q, speech(6));
@@ -128,7 +130,8 @@ describe("LiveTranscriberTest", () => {
     expect(updates.at(-1)!.reason).toBe("whisper-failed");
     expect(f.append(speech(1))).toBe(false);
     expect((await f.finish(1000)).reason).toBe("whisper-failed");
-    for (const [s, reason] of [[1, "no-speech"], [0.1, "too-short"]] as const) { const e = make(async () => ""); e.append(speech(s)); expect((await e.finish(1000)).reason).toBe(reason); }
+    for (const [s, reason] of [[1, "no-speech"], [0.1, "too-short"]] as const) { const e = make(async () => ""); e.append(speech(s));
+      expect((await e.finish(1000)).reason).toBe(reason); }
   });
   test("cutPoints", () => {
     const at = (...b: Buffer[]): number => { const c = cut(all(...b), TUNING); return c < 0 ? c : c / BYTES_PER_SECOND; };
@@ -152,7 +155,8 @@ describe("LiveTranscriberTest", () => {
   test("five minutes of audio hold the thread for a moment only", async () => {
     const t = make(), audio = speech(300);
     let longest = 0;
-    for (let at = 0; at < audio.length; at += BYTES_PER_SECOND) { const from = performance.now(); now += 1000; t.append(audio.subarray(at, at + BYTES_PER_SECOND)); longest = Math.max(longest, performance.now() - from); await settle(); }
+    for (let at = 0; at < audio.length; at += BYTES_PER_SECOND) { const from = performance.now(); now += 1000;
+      t.append(audio.subarray(at, at + BYTES_PER_SECOND)); longest = Math.max(longest, performance.now() - from); await settle(); }
     await t.finish(5000);
     expect(longest).toBeLessThan(40);
   });
@@ -194,12 +198,15 @@ class Trial {
   whisperFails: DictationError | null = null;
   readonly recorder = new Fed();
   readonly host: Host = {
-    missing: () => this.no, publish: (type, body) => { this.events.push(`${type} ${write(body)}`); }, notice: t => { this.notices.push(t); }, insert: t => { this.inserted.push(t); },
-    redraw: () => { this.redraws++; }, whisper: async pcm => { this.windows.push(pcm.length); if (this.whisperFails) throw this.whisperFails; return canned(pcm); },
+    missing: () => this.no, publish: (type, body) => { this.events.push(`${type} ${write(body)}`); }, notice: t => { this.notices.push(t); }, insert: t =>
+      { this.inserted.push(t); },
+    redraw: () => { this.redraws++; }, whisper: async pcm => { this.windows.push(pcm.length); if (this.whisperFails) throw this.whisperFails;
+      return canned(pcm); },
   };
   readonly d: Dictation;
   constructor(key = "Ctrl+G") {
-    this.d = new Dictation(this.host, { key, recorder: () => this.recorder, now: () => this.now, live: (w, listener) => new LiveTranscriber(w, { tuning: EAGER, now: () => this.now, listener }) });
+    this.d = new Dictation(this.host, { key, recorder: () => this.recorder, now: () => this.now, live: (w, listener) =>
+      new LiveTranscriber(w, { tuning: EAGER, now: () => this.now, listener }) });
   }
   async feed(pcm: Buffer): Promise<void> { this.recorder.feed(pcm); await settle(); }
   async stop(): Promise<void> { this.d.toggle(); await until("the end of the dictation", () => !this.d.active); }
@@ -239,7 +246,8 @@ describe("DictationTest", () => {
   });
   test("missingPiecesAreSaidWithTheFixAndNothingRecords", () => {
     const t = new Trial();
-    for (const [whisper, model, says, reason] of [[false, true, "brew install whisper-cpp", "no-whisper"], [true, false, "jharness models pull whisper-base-en (147 MB)", "no-model"]] as const) {
+    for (const [whisper, model, says, reason] of [[false, true, "brew install whisper-cpp", "no-whisper"],
+      [true, false, "jharness models pull whisper-base-en (147 MB)", "no-model"]] as const) {
       t.no = missing(whisper, model);
       t.d.toggle();
       expect(t.d.state).toBe("idle");
@@ -268,17 +276,20 @@ describe("DictationTest", () => {
     }
   });
   test("whisperArgumentsAreTypedAndOffline", () => {
-    expect(args("/m/ggml-base.en.bin", "/t/speech.wav")).toEqual(["-m", "/m/ggml-base.en.bin", "-f", "/t/speech.wav", "-l", "en", "-nt", "-np", "-ng", "-otxt", "-of", "/t/speech"]);
+    expect(args("/m/ggml-base.en.bin", "/t/speech.wav")).toEqual(["-m", "/m/ggml-base.en.bin", "-f", "/t/speech.wav", "-l", "en", "-nt", "-np", "-ng", "-otxt",
+      "-of", "/t/speech"]);
   });
   test("theTranscriptIsTheTextLines", () => {
-    for (const [text, is] of [["\n Add a test for the parser.\n Then run it.\n", "Add a test for the parser. Then run it."], [" [BLANK_AUDIO]\n", ""], [" (wind blowing) hello\n", "hello"], ["whisper_init: x\nmain: y\nsystem_info z\nhi\n", "hi"],
+    for (const [text, is] of [["\n Add a test for the parser.\n Then run it.\n", "Add a test for the parser. Then run it."], [" [BLANK_AUDIO]\n", ""],
+      [" (wind blowing) hello\n", "hello"], ["whisper_init: x\nmain: y\nsystem_info z\nhi\n", "hi"],
       ["a\x1b[2Jb\x00\x9bc\r\nd", "a [2Jb c d"]]) expect(transcript(text!)).toBe(is!);
   });
   test("silenceIsTold", () => { expect([silent(Buffer.alloc(3200)), silent(speech(0.1)), silent(Buffer.alloc(0))]).toEqual([true, false, true]); });
   test("theWavHeaderIsSixteenKiloHertzMono", () => {
     const w = wav(speech(0.5));
     expect([w.toString("ascii", 0, 4), w.toString("ascii", 8, 12)]).toEqual(["RIFF", "WAVE"]);
-    expect([w.readUInt16LE(20), w.readUInt16LE(22), w.readUInt32LE(24), w.readUInt16LE(34), w.readUInt32LE(40), w.length]).toEqual([1, 1, 16_000, 16, 16_000, 44 + 16_000]);
+    expect([w.readUInt16LE(20), w.readUInt16LE(22), w.readUInt32LE(24), w.readUInt16LE(34), w.readUInt32LE(40), w.length]).toEqual([1, 1, 16_000, 16, 16_000,
+      44 + 16_000]);
     expect(seconds(16_000)).toBe(0.5);
   });
   test("asciiAndNarrow", () => {
@@ -306,7 +317,8 @@ describe("DictationLiveTest", () => {
   test("theDraftThenFinalTextShowWhileRecordingAndStopInsertsTheWhole", async () => {
     const t = recording(), { d } = t;
     expect(d.preview, "nothing to show yet").toBeNull();
-    for (const [pcm, final, draft] of [[speech(0.6), "", "hello"], [speech(0.6), "", "hello world"], [quiet(0.8), "hello world", ""], [tone(1, 4000), "hello world", "again"]] as const) {
+    for (const [pcm, final, draft] of [[speech(0.6), "", "hello"], [speech(0.6), "", "hello world"], [quiet(0.8), "hello world", ""],
+      [tone(1, 4000), "hello world", "again"]] as const) {
       await t.feed(pcm);
       expect(d.preview).toMatchObject({ final, draft });
     }
@@ -381,8 +393,10 @@ describe("DictationLiveTest", () => {
     d.cancel();
   });
   test("previewRowsWrapAtSpacesAndKeepTheTail", () => {
-    for (const [final, draft, width, room, unicode, ...rows] of [["hello world", "again", 80, 3, true, ["hello world again", 11]], ["hello world", "again", 12, 3, true, ["hello world", 11], ["again", 0]],
-      ["hello world", "again", 12, 1, true, ["…again", 0]], ["hello world", "again", 12, 1, false, ["...again", 0]], ["one two three four", "", 10, 2, true, ["…three", 6], ["four", 4]],
+    for (const [final, draft, width, room, unicode, ...rows] of [["hello world", "again", 80, 3, true, ["hello world again", 11]],
+      ["hello world", "again", 12, 3, true, ["hello world", 11], ["again", 0]],
+      ["hello world", "again", 12, 1, true, ["…again", 0]], ["hello world", "again", 12, 1, false, ["...again", 0]],
+        ["one two three four", "", 10, 2, true, ["…three", 6], ["four", 4]],
       ["", " draft  only ", 80, 3, true, ["draft only", 0]], ["", "", 80, 3, true], ["text", "", 80, 0, true]] as const)
       expect(previewRows(final, draft, width, room, unicode).map(r => [r.text, r.split]), `${final}|${draft} in ${width}`).toEqual(rows as never);
     for (let w = 2; w < 30; w++) for (const r of previewRows("a few final words", "and a draft tail of words", w, 3, true)) {
@@ -405,24 +419,28 @@ describe("DictationKeyTest", () => {
   });
   test("everyOtherJHarnessKeyIsTakenAsTheKeyMapSays", () => {
     const k = keys(), before = taken(k);
-    for (let i = 1; i <= 26; i++) { const c = String.fromCharCode(64 + i), w = k.bound(ctrl(c)); if (w?.startsWith("jharness-") && w !== WIDGET) expect(before.has(c), w).toBe(true); }
+    for (let i = 1; i <= 26; i++) { const c = String.fromCharCode(64 + i), w = k.bound(ctrl(c));
+      if (w?.startsWith("jharness-") && w !== WIDGET) expect(before.has(c), w).toBe(true); }
     // One that is bound later is refused without a change here.
     k.bind("jharness-later", ctrl("O"));
     expect(taken(k).get("O")).toBe("JHarness's later key");
     expect(allowed(taken(k))).not.toContain("Ctrl+O");
   });
   test("namesAreReadInTheUsualForms", () => {
-    for (const v of ["Ctrl+T", "ctrl+t", "CTRL-T", "Ctrl + T", "C-t", "^T", " ctrl+t "]) expect(choose(v, no), v).toEqual({ name: "Ctrl+T", sequence: "\x14", warning: null });
+    for (const v of ["Ctrl+T", "ctrl+t", "CTRL-T", "Ctrl + T", "C-t", "^T", " ctrl+t "]) expect(choose(v, no), v).toEqual({ name: "Ctrl+T", sequence: "\x14",
+      warning: null });
   });
   test("aKeyThatCantBeUsedFallsBackToCtrlGWithTheAllowedKeys", () => {
-    const t = taken(keys()), warning = (v: string): string => { const c = choose(v, t); expect(c).toMatchObject({ name: "Ctrl+G", sequence: "\x07" }); return c.warning!; };
+    const t = taken(keys()), warning = (v: string): string => { const c = choose(v, t); expect(c).toMatchObject({ name: "Ctrl+G", sequence: "\x07" });
+      return c.warning!; };
     expect(warning("Ctrl+C")).toBe(`ui.dictationKey "Ctrl+C" can't be used: Ctrl+C is the interrupt key. Allowed: ${FREE.join(", ")}. Using Ctrl+G.`);
     for (const v of ["F5", "Alt+G", "", "Ctrl+", "Ctrl+É"]) expect(warning(v)).toContain("isn't a Ctrl+letter key");
     expect(warning("Ctrl+X")).toContain("Ctrl+X is the start of longer keys");
     expect(warning("Ctrl+B")).toContain("tmux");
     expect(warning("x".repeat(60))).toContain("x".repeat(40) + '…"');
   });
-  const withKey = async (setting: string): Promise<Ui> => { const u = live([], { dictationKey, dictation: forTui }); await u.run({ settings: JSON.stringify({ ui: { dictationKey: setting } }) }); return u; };
+  const withKey = async (setting: string): Promise<Ui> => { const u = live([], { dictationKey, dictation: forTui });
+    await u.run({ settings: JSON.stringify({ ui: { dictationKey: setting } }) }); return u; };
   test("anotherKeyMovesDictationAndCtrlGOnlyBeeps", async () => {
     expect(new Ui().tui.reader.keys.bound(ctrl("G"))).toBe(WIDGET);
     const { reader } = (await withKey("Ctrl+T")).tui;
@@ -439,10 +457,12 @@ describe("BrowserDictationTest", () => {
   let clock: SimClock, events: string[], windows: number[], no: DictationError | null, d: BrowserDictation;
   beforeEach(() => {
     [clock, events, windows, no] = [new SimClock(), [], [], null];
-    d = new BrowserDictation({ missing: () => no, publish: (type, body) => { events.push(`${type} ${write(body)}`); }, whisper: async pcm => { const s = length(pcm); windows.push(s); return "said " + s; } }, clock);
+    d = new BrowserDictation({ missing: () => no, publish: (type, body) => { events.push(`${type} ${write(body)}`); }, whisper: async pcm =>
+      { const s = length(pcm); windows.push(s); return "said " + s; } }, clock);
   });
   const start = (): string => (JSON.parse(d.start()) as { id: string }).id;
-  const status = async (body: () => unknown): Promise<number> => { try { await body(); } catch (e) { if (e instanceof Refused) return e.status; throw e; } return 200; };
+  const status = async (body: () => unknown): Promise<number> => { try { await body(); } catch (e) { if (e instanceof Refused) return e.status; throw e;
+    } return 200; };
   const said = (s: string): Fields => JSON.parse(s) as Fields;
   test("chunksGiveLiveTextAndStopGivesItAll", async () => {
     const id = start();
@@ -480,7 +500,8 @@ describe("BrowserDictationTest", () => {
     expect(await chunk(1, 6.1 * BYTES_PER_SECOND)).toBe(429);
     expect(await chunk(1, 5 * BYTES_PER_SECOND)).toBe(200);
     let seq = 2;
-    for (let left = MAX_BYTES - 5 * BYTES_PER_SECOND - 2; left > 0; left -= 3 * BYTES_PER_SECOND) { await clock.advance(3000); expect(await chunk(seq++, Math.min(left, 3 * BYTES_PER_SECOND))).toBe(200); }
+    for (let left = MAX_BYTES - 5 * BYTES_PER_SECOND - 2; left > 0; left -= 3 * BYTES_PER_SECOND) { await clock.advance(3000);
+      expect(await chunk(seq++, Math.min(left, 3 * BYTES_PER_SECOND))).toBe(200); }
     expect(await chunk(seq, 2)).toBe(413);
   });
   test("anAbandonedRecordingExpires", async () => {
@@ -497,7 +518,8 @@ describe("BrowserDictationTest", () => {
     expect(d.recording).toBe(false);
   });
   test("cancelReasons", () => {
-    for (const [reason, logs] of [["no-permission", "no-permission"], ["<script>", "cancelled"]] as const) { d.cancel(start(), reason); expect(events.at(-1)).toContain(`"reason":"${logs}"`); }
+    for (const [reason, logs] of [["no-permission", "no-permission"], ["<script>", "cancelled"]] as const) { d.cancel(start(), reason);
+      expect(events.at(-1)).toContain(`"reason":"${logs}"`); }
     d.cancel(null, "insecure");
     expect(events.at(-1)).toContain('"reason":"insecure"');
     const n = events.length;
@@ -521,15 +543,19 @@ describe("BrowserDictationTest", () => {
 /** In the terminal UI, with a recorder and words of the test's. */
 describe("TuiDictationTest", () => {
   const CLEAR = "\x15", G = "\x07";
-  async function dictating(keys: (u: Ui, at: { feed(pcm: Buffer): () => boolean; is(state: string): () => boolean; draft(text: string): () => boolean; typed(text: string): () => boolean }) => Key[], settings = "{}", replies: string[] = [], size = { columns: 120, rows: 30 }): Promise<Ui> {
+  async function dictating(keys: (u: Ui, at: { feed(pcm: Buffer): () => boolean; is(state: string): () => boolean; draft(text: string): () => boolean;
+    typed(text: string): () => boolean }) => Key[], settings = "{}", replies: string[] = [], size = { columns: 120, rows: 30 }): Promise<Ui> {
     const recorder = new Fed(), d = (): Dictation => u.tui.dictation as Dictation;
-    const u: Ui = new Ui({ ...size, dictationKey, dictation: (tui, s) => forTui(tui, s, { recorder: () => recorder, live: (w, listener) => new LiveTranscriber(w, { tuning: EAGER, listener, now: () => 0 }) },
+    const u: Ui = new Ui({ ...size, dictationKey, dictation: (tui, s) =>
+      forTui(tui, s, { recorder: () => recorder, live: (w, listener) => new LiveTranscriber(w, { tuning: EAGER, listener, now: () => 0 }) },
       { missing: () => null, whisper: async pcm => canned(pcm) }), keys: [] });
     const all = [() => u.tui.reader.reading && u.tui.dictation !== null, ...keys(u, {
-      feed: pcm => { let done = false; return () => { if (!done) recorder.feed(pcm); return done ||= true; }; }, is: state => () => d().state === state, draft: text => () => d().preview?.draft === text,
+      feed: pcm => { let done = false; return () => { if (!done) recorder.feed(pcm); return done ||= true; }; }, is: state => () => d().state === state,
+        draft: text => () => d().preview?.draft === text,
       typed: text => () => u.tui.reader.buffer.text === text })];
     await u.run({ settings, replies }, { also: async () => {
-      for (const [i, k] of all.entries()) if (typeof k === "string") u.term.input.type(k); else await until(`step ${i} of ${all.map(x => typeof x === "string" ? JSON.stringify(x) : "…").join(" ")}`, k, 4000);
+      for (const [i, k] of all.entries()) if (typeof k === "string") u.term.input.type(k);
+        else await until(`step ${i} of ${all.map(x => typeof x === "string" ? JSON.stringify(x) : "…").join(" ")}`, k, 4000);
       await until("the settled prompt", u.settled());
       u.term.input.type("/exit\r");
     } });
@@ -537,7 +563,8 @@ describe("TuiDictationTest", () => {
   }
   const prompts = (u: Ui): unknown[] => logged(u.opened, "turn.started").map(e => e["prompt"]);
   test("liveTextShowsWhileRecordingAndTheStopInsertsItUnsent", async () => {
-    const u = await dictating((u, a) => ["typed ", G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), u.shows("hello"), a.feed(speech(0.6)), a.draft("hello world"), a.feed(quiet(0.8)), a.draft(""), a.feed(tone(1, 4000)), a.draft("again"),
+    const u = await dictating((u, a) => ["typed ", G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), u.shows("hello"), a.feed(speech(0.6)),
+      a.draft("hello world"), a.feed(quiet(0.8)), a.draft(""), a.feed(tone(1, 4000)), a.draft("again"),
       u.shows("again"), "and more", G, a.is("idle"), a.typed("typed and more hello world again"), wait(100), "\r", u.shows("Got it.")], "{}", ["Got it."]);
     expect(u.screen, "the draft is dimmed").toMatch(/\x1b\[[0-9;]*\b2m(\x1b\[[0-9;]*m)* ?again/);
     expect(u.plain).toContain("Ctrl+G stops");
@@ -547,29 +574,35 @@ describe("TuiDictationTest", () => {
     expect(JSON.stringify(done)).not.toContain("hello");
   });
   test("escClearsThePreviewAndThePromptKeepsWhatWasTyped", async () => {
-    const u = await dictating((u, a) => [G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), "\x1b", a.is("idle"), u.shows("dictation cancelled"), "ok\r", u.shows("Fine.")], "{}", ["Fine."]);
+    const u = await dictating((u, a) => [G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), "\x1b", a.is("idle"), u.shows("dictation cancelled"),
+      "ok\r", u.shows("Fine.")], "{}", ["Fine."]);
     expect(prompts(u)).toEqual(["ok"]);
     expect(logged(u.opened, "dictation.failed").at(-1)!["reason"]).toBe("cancelled");
   });
   test("aResizeWhileRecordingKeepsTheLiveText", async () => {
-    const size = (u: Ui, columns: number, rows: number): (() => boolean) => { let done = false; return () => { if (!done) u.term.resize(columns, rows); return done ||= true; }; };
-    const u = await dictating((u, a) => [G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), size(u, 24, 12), wait(100), a.feed(speech(0.6)), a.draft("hello world"), size(u, 80, 24), wait(100), G, a.is("idle"),
+    const size = (u: Ui, columns: number, rows: number): (() => boolean) => { let done = false; return () => { if (!done) u.term.resize(columns, rows);
+      return done ||= true; }; };
+    const u = await dictating((u, a) => [G, a.is("recording"), a.feed(speech(0.6)), a.draft("hello"), size(u, 24, 12), wait(100), a.feed(speech(0.6)),
+      a.draft("hello world"), size(u, 80, 24), wait(100), G, a.is("idle"),
       a.typed("hello world"), CLEAR]);
     expect(u.plain).not.toContain("internal error");
   });
   test("theConfiguredKeyDictatesAndHelpNamesIt", async () => {
-    const u = await dictating((u, a) => ["/help\r", u.shows("dictate: start"), G, wait(100), a.is("idle"), "\x14", a.is("recording"), u.shows("Ctrl+T stops"), a.feed(speech(0.6)), "\x14", a.is("idle"), a.typed("hello"), CLEAR], '{"ui": {"dictationKey": "Ctrl+T"}}');
+    const u = await dictating((u, a) => ["/help\r", u.shows("dictate: start"), G, wait(100), a.is("idle"), "\x14", a.is("recording"), u.shows("Ctrl+T stops"),
+      a.feed(speech(0.6)), "\x14", a.is("idle"), a.typed("hello"), CLEAR], '{"ui": {"dictationKey": "Ctrl+T"}}');
     expect(u.plain).toContain("Ctrl+T          dictate");
     expect(u.plain).not.toContain("Ctrl+G          dictate");
   });
   test("aBadKeyWarnsAtTheStartAndCtrlGStillDictates", async () => {
-    const u = await dictating((u, a) => [G, a.is("recording"), u.shows("Ctrl+G stops"), "\x1b", a.is("idle")], '{"ui": {"dictationKey": "Ctrl+C"}}', [], { columns: 200, rows: 30 }), said = u.plain.replace(/\s+/g, " ");
+    const u = await dictating((u, a) => [G, a.is("recording"), u.shows("Ctrl+G stops"), "\x1b", a.is("idle")], '{"ui": {"dictationKey": "Ctrl+C"}}', [],
+      { columns: 200, rows: 30 }), said = u.plain.replace(/\s+/g, " ");
     expect(said).toContain('ui.dictationKey "Ctrl+C" can\'t be used: Ctrl+C is the interrupt key. Allowed: Ctrl+E,');
     expect(said).toContain("Using Ctrl+G.");
   });
   test("a session that ends takes the microphone back", async () => {
     let r: Fed | null = null;
-    const u: Ui = new Ui({ dictation: (tui, s) => forTui(tui, s, { recorder: () => r = new Fed() }, { missing: () => null }), keys: [() => u.tui.dictation !== null, G, () => r?.started ?? false, "/exit\r"] });
+    const u: Ui = new Ui({ dictation: (tui, s) => forTui(tui, s, { recorder: () => r = new Fed() }, { missing: () => null }),
+      keys: [() => u.tui.dictation !== null, G, () => r?.started ?? false, "/exit\r"] });
     await u.run();
     expect(r!.cancelled).toBe(true);
   });
@@ -577,7 +610,8 @@ describe("TuiDictationTest", () => {
 
 /** whisper-cli itself: a stand-in on PATH, run in the children's sandbox. */
 describe("whisper-cli", () => {
-  const stand = (body: string): string => `#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do case "$1" in -of) out=$2; shift;; -f) wav=$2; shift;; esac; shift; done\n${body}\n`;
+  const stand = (body: string): string =>
+    `#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do case "$1" in -of) out=$2; shift;; -f) wav=$2; shift;; esac; shift; done\n${body}\n`;
   async function transcribed(body: string, signal = new AbortController().signal): Promise<{ text: string; left: string[]; events: Fields[] }> {
     const tmp = temp(), bin = dir(tmp, "bin"), path = process.env["PATH"];
     chmodSync(bin, 0o755);
@@ -596,7 +630,8 @@ describe("whisper-cli", () => {
     } finally { process.env["PATH"] = path; }
   }
   test("its text comes from the file it writes, and nothing is left", async () => {
-    const { text, left, events } = await transcribed(`echo 'whisper_init: loading' >&2; size=$(wc -c < "$wav"); printf ' Heard %s bytes.\\n Done.\\n' "$size" > "$out.txt"; echo noise`);
+    const { text, left, events } = await transcribed(
+      `echo 'whisper_init: loading' >&2; size=$(wc -c < "$wav"); printf ' Heard %s bytes.\\n Done.\\n' "$size" > "$out.txt"; echo noise`);
     expect(text).toBe("Heard 32044 bytes. Done.");
     expect(left).toEqual([]);
     expect(events.length, "its process is in the log").toBeGreaterThanOrEqual(2);
@@ -621,15 +656,19 @@ describe("the recorders", () => {
     try { r.start(); await Bun.sleep(Number(process.argv[1])); const longest = r.ended, pcm = r.stop(); console.log(JSON.stringify({ size: pcm.length, heard, ended: longest, start: pcm.toString("hex", 0, 32) })); }
     catch (e) { console.log(JSON.stringify({ reason: e.reason, message: e.message })); }`;
   const record = (config: string | null, ms = 400): { out: Fields; err: string } => {
-    const { PATH = "" } = process.env, env = { PATH, ...config !== null && { ALSA_CONFIG_PATH: config } }, r = Bun.spawnSync([process.execPath, "-e", RECORD, String(ms)], { env });
+    const { PATH = "" } = process.env, env = { PATH, ...config !== null && { ALSA_CONFIG_PATH: config } },
+      r = Bun.spawnSync([process.execPath, "-e", RECORD, String(ms)], { env });
     return { out: JSON.parse(r.stdout.toString()) as Fields, err: r.stderr.toString() };
   };
-  const ALSA = "/usr/share/alsa/alsa.conf", hasAlsa = !MAC && Bun.spawnSync(["sh", "-c", `test -e ${ALSA} && ls /usr/lib/*/libasound.so.2 /usr/lib/libasound.so.2 /usr/lib64/libasound.so.2`], { stderr: "ignore" }).stdout.length > 0;
+  const ALSA = "/usr/share/alsa/alsa.conf", hasAlsa = !MAC &&
+    Bun.spawnSync(["sh", "-c", `test -e ${ALSA} && ls /usr/lib/*/libasound.so.2 /usr/lib/libasound.so.2 /usr/lib64/libasound.so.2`],
+      { stderr: "ignore" }).stdout.length > 0;
   /** ALSA's own stand-in for a device: a file is what the microphone hears. */
   test.skipIf(!hasAlsa)("ALSA's default device is read as it is, up to five minutes", () => {
     const tmp = temp(), heard = tone(20, 9000), raw = join(tmp, "heard.raw");
     Bun.write(raw, heard);
-    const config = file(join(tmp, "asound.conf"), `<${ALSA}>\npcm.!default { type file slave.pcm "null" file "/dev/null" infile "${raw}" format "raw" }\n`), { out, err } = record(config);
+    const config = file(join(tmp, "asound.conf"), `<${ALSA}>\npcm.!default { type file slave.pcm "null" file "/dev/null" infile "${raw}" format "raw" }\n`),
+      { out, err } = record(config);
     expect(err).toBe("");
     expect(out["start"]).toBe(heard.toString("hex", 0, 32));
     expect(out["size"]).toBe(out["heard"]);
@@ -646,7 +685,8 @@ describe("the recorders", () => {
   test.skipIf(!MAC)("AudioQueue records or says why it can't", () => {
     const { out, err } = record(null, 700);
     expect(err).toBe("");
-    if (out["reason"] === undefined) { expect(out["size"]).toBe(out["heard"]); expect(out["size"] as number % 2).toBe(0); } else expect(out).toMatchObject({ reason: "no-device" });
+    if (out["reason"] === undefined) { expect(out["size"]).toBe(out["heard"]); expect(out["size"] as number % 2).toBe(0);
+    } else expect(out).toMatchObject({ reason: "no-device" });
   });
 });
 
@@ -658,7 +698,9 @@ test("the control link dictates, and a recording ends with the session", async (
     await until("the view", () => u.tui.viewer !== null);
     const { port, controlUrl } = u.tui.viewer!, headers = { "X-JHarness-Token": controlUrl!.split("?t=")[1]!, Origin: "http://127.0.0.1:" + port };
     try {
-      const post = async (path: string, type: string, body: string | Buffer): Promise<[number, Fields]> => { const r = await fetch(`http://127.0.0.1:${port}/control/dictation${path}`, { method: "POST", body, headers: { ...headers, "Content-Type": type } }); return [r.status, await r.json() as Fields]; };
+      const post = async (path: string, type: string, body: string | Buffer): Promise<[number, Fields]> =>
+        { const r = await fetch(`http://127.0.0.1:${port}/control/dictation${path}`, { method: "POST", body, headers: { ...headers, "Content-Type": type } });
+        return [r.status, await r.json() as Fields]; };
       const [status, said] = await post("", "application/json", '{"op":"start"}');
       // Neither whisper-cli nor the model is there.
       expect(status).toBe(409);

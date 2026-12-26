@@ -1,6 +1,6 @@
-// Dictation on the prompt (specs 111 and 147, D-145): the key starts a recording, the key again stops it, and local whisper.cpp turns the speech into text, which
-// goes into the prompt at the cursor; Esc cancels. Nothing is sent by itself, and the audio never leaves the machine. While it records, the text so far shows
-// under dictation's line.
+// Dictation on the prompt (specs 111 and 147, D-145): the key starts a recording, the key again stops it, and local whisper.cpp turns the speech into text,
+// which goes into the prompt at the cursor; Esc cancels. Nothing is sent by itself, and the audio never leaves the machine. While it records, the text so far
+// shows under dictation's line.
 import { constants as c, mkdtempSync, writeFileSync } from "node:fs";
 import { join as path } from "node:path";
 import type { Session } from "../agent/session.ts";
@@ -44,7 +44,8 @@ export interface Host {
 
 /** It for a session: from PATH, outside the workspace, in the children's sandbox without a network, with the model that `jharness models pull` fetched. */
 export function whisperOf(s: Session): Pick<Host, "missing" | "whisper" | "publish"> {
-  const store = new ModelStore(folderOf(s.home)), exe = (): Executable | null => resolve(WHISPER, s.workspace), model = (): string | null => store.present(MODEL) ? store.path(MODEL) : null;
+  const store = new ModelStore(folderOf(s.home)), exe = (): Executable | null => resolve(WHISPER, s.workspace), model = (): string | null =>
+    store.present(MODEL) ? store.path(MODEL) : null;
   return {
     missing: () => missing(exe() !== null, model() !== null),
     publish: (type, body) => { s.bus.publish({ agent: "dictation", turn: 0 }, type, body); },
@@ -68,14 +69,18 @@ export function whisperOf(s: Session): Pick<Host, "missing" | "whisper" | "publi
   };
 }
 export function missing(whisper: boolean, model: boolean): DictationError | null {
-  if (!whisper) return new DictationError("no-whisper", "dictation needs whisper.cpp's whisper-cli on PATH: brew install whisper-cpp on macOS; on Linux, build it" +
+  if (!whisper) return new DictationError("no-whisper",
+    "dictation needs whisper.cpp's whisper-cli on PATH: brew install whisper-cpp on macOS; on Linux, build it" +
     " (github.com/ggml-org/whisper.cpp) and put build/bin/whisper-cli on PATH");
-  return model ? null : new DictationError("no-model", `dictation needs the Whisper model: jharness models pull ${MODEL.name} (${Math.trunc(MODEL.bytes / 1_000_000)} MB)`);
+  return model ? null : new DictationError("no-model",
+    `dictation needs the Whisper model: jharness models pull ${MODEL.name} (${Math.trunc(MODEL.bytes / 1_000_000)} MB)`);
 }
 /** English, plain text without times or progress, into a file next to the audio; on the CPU, as the GPU needs services that the sandbox doesn't open. */
-export const args = (model: string, audio: string): string[] => ["-m", model, "-f", audio, "-l", "en", "-nt", "-np", "-ng", "-otxt", "-of", audio.replace(/\.wav$/, "")];
+export const args = (model: string, audio: string): string[] => ["-m", model, "-f", audio, "-l", "en", "-nt", "-np", "-ng", "-otxt", "-of",
+  audio.replace(/\.wav$/, "")];
 /** The text lines of a transcript as one, without log lines, marks such as [BLANK_AUDIO], and control characters. */
-export const transcript = (text: string): string => spaced(text.split(/\r\n|[\n\x0b\f\r\u0085\u2028\u2029]/).filter(l => !/^(?:whisper_|main:|system_info)/.test(l))
+export const transcript = (text: string): string =>
+  spaced(text.split(/\r\n|[\n\x0b\f\r\u0085\u2028\u2029]/).filter(l => !/^(?:whisper_|main:|system_info)/.test(l))
   .map(l => spaced(l.replace(/\[[A-Z_ ]+\]|\([a-z ]+\)/g, "").replace(/[\0-\x1f\x7f-\x9f]+/g, " "))).filter(l => l !== "").join(" "));
 const lastLine = (output: string): string => output.trimEnd().split(/[\r\n]/).at(-1)!.trim();
 /** Whether the loudest sample is below about -60 dBFS: what macOS gives when the terminal may not use the microphone. */
@@ -86,7 +91,8 @@ export const audioSeconds = (s: number): Num => new Num(double(Math.round(s * 10
 export function forThisSystem(system: string = process.platform): Recorder {
   if (system === "darwin") return new MacRecorder();
   if (system === "linux") return new AlsaRecorder();
-  return { ended: true, listen() {}, cancel() {}, stop: () => Buffer.alloc(0), start() { throw new DictationError("no-recorder", "dictation records on macOS and Linux only"); } };
+  return { ended: true, listen() {}, cancel() {}, stop: () => Buffer.alloc(0),
+    start() { throw new DictationError("no-recorder", "dictation records on macOS and Linux only"); } };
 }
 
 // ---- The dictation
@@ -112,7 +118,8 @@ export class Dictation implements Seam {
   #preview: Update | null = null;
   #since = 0;
   #unwatch: () => void = () => {};
-  constructor(private readonly host: Host, { recorder = forThisSystem, now = SYSTEM.now, live = (w, listener) => new LiveTranscriber(w, { listener }), key = "Ctrl+G" }: DictationOptions = {}) {
+  constructor(private readonly host: Host, { recorder = forThisSystem, now = SYSTEM.now, live = (w, listener) => new LiveTranscriber(w, { listener }),
+    key = "Ctrl+G" }: DictationOptions = {}) {
     [this.#recorder, this.#now, this.#live, this.#key] = [recorder, now, live, key];
   }
 
@@ -189,11 +196,13 @@ export class Dictation implements Seam {
       catch (e) { throw e instanceof DictationError ? e : new DictationError("device-lost", "recording failed: " + e); }
       length = seconds(pcm.length);
       if (length < 0.3) throw new DictationError("too-short", "nothing recorded");
-      if (silent(pcm)) throw new DictationError("silence", "only silence was recorded; on macOS, check that the terminal may use the microphone (System Settings → Privacy & Security → Microphone)");
+      if (silent(pcm)) throw new DictationError("silence",
+        "only silence was recorded; on macOS, check that the terminal may use the microphone (System Settings → Privacy & Security → Microphone)");
       // What the recorder kept but didn't hand on, up to the stop.
       if (pcm.length > take.fed) live.append(pcm.subarray(take.fed));
       const u = await live.finish(TRANSCRIBE_MS);
-      if (u.reason !== null) throw ["silence", "no-speech"].includes(u.reason) ? new DictationError("no-speech", "no speech was heard") : new DictationError(u.reason, u.message);
+      if (u.reason !== null) throw ["silence", "no-speech"].includes(u.reason) ? new DictationError("no-speech", "no speech was heard")
+        : new DictationError(u.reason, u.message);
       text = u.final;
     } catch (e) {
       // Esc has ended it, and said so.
@@ -214,7 +223,8 @@ export class Dictation implements Seam {
   /** Its line: `● recording · 4s · Ctrl+G stops · Esc cancels`, then `⠹ transcribing · 2s · Esc cancels`; null when nothing goes on. */
   render(frame: number, unicode: boolean, width: number): string | null {
     if (this.state === "idle") return null;
-    const sep = unicode ? " · " : " - ", time = elapsed(Math.max(0, Math.trunc((this.#now() - this.#since) / 1000))), frames = unicode ? FRAMES : ASCII_FRAMES, max = Math.max(1, width - 1);
+    const sep = unicode ? " · " : " - ", time = elapsed(Math.max(0, Math.trunc((this.#now() - this.#since) / 1000))), frames = unicode ? FRAMES : ASCII_FRAMES,
+      max = Math.max(1, width - 1);
     // The dot blinks: four frames on, four off.
     const line = this.state === "recording" ? `${frame % 8 < 4 ? unicode ? "●" : "*" : " "} recording${sep}${time}${sep}${this.#key} stops${sep}Esc cancels`
       : `${frames[frame % frames.length]} transcribing${sep}${time}${sep}Esc cancels`;
@@ -226,7 +236,8 @@ export class Dictation implements Seam {
     const line = this.render(frame, unicode, columns), p = this.preview;
     if (line === null) return [];
     const at = line.indexOf(" "), text = p === null ? [] : previewRows(escape(p.final), escape(p.draft), columns, previewRoom(rows), unicode);
-    return [this.style.mark(line.slice(0, at)) + line.slice(at), ...text.map(r => r.text.slice(0, r.split) + (r.split < r.text.length ? this.style.dim(r.text.slice(r.split)) : ""))];
+    return [this.style.mark(line.slice(0, at)) + line.slice(at),
+      ...text.map(r => r.text.slice(0, r.split) + (r.split < r.text.length ? this.style.dim(r.text.slice(r.split)) : ""))];
   }
 }
 /** How many rows the live text may take in a window so many rows high. */
@@ -235,7 +246,8 @@ export const previewRoom = (rows: number): number => rows < 8 ? 0 : rows < 16 ? 
 export interface PreviewRow { readonly text: string; readonly split: number }
 /** The live text wrapped at spaces, one column short of the window: its last `room` rows. When there are more, the first one shown begins with an ellipsis. */
 export function previewRows(final: string, draft: string, width: number, room: number, unicode: boolean): PreviewRow[] {
-  const f = spaced(final), text = join(f, spaced(draft)), max = Math.max(1, width - 1), more = unicode ? "…" : "...", clamp = (n: number, most: number): number => Math.min(Math.max(n, 0), most);
+  const f = spaced(final), text = join(f, spaced(draft)), max = Math.max(1, width - 1), more = unicode ? "…" : "...",
+    clamp = (n: number, most: number): number => Math.min(Math.max(n, 0), most);
   if (text === "" || room <= 0) return [];
   // Only the end shows, however long the text is.
   const spans: [from: number, to: number][] = [];
@@ -257,7 +269,8 @@ export function previewRows(final: string, draft: string, width: number, room: n
 
 /** What the terminal UI adds for a session. */
 export function dictation(tui: Tui, s: Session, o: DictationOptions = {}, host: Partial<Host> = {}): Dictation {
-  const d = new Dictation({ ...whisperOf(s), notice: t => tui.screen.notice(t), insert: t => tui.insertText(t), redraw: () => tui.screen.redraw(), ...host }, { key: tui.keyName, ...o });
+  const d = new Dictation({ ...whisperOf(s), notice: t => tui.screen.notice(t), insert: t => tui.insertText(t), redraw: () => tui.screen.redraw(), ...host },
+    { key: tui.keyName, ...o });
   d.style = { mark: t => tui.styler.bold("error", t), dim: t => tui.styler.dim(t) };
   return d;
 }

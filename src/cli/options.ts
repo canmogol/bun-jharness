@@ -48,10 +48,13 @@ const flag = (key: string): Option => ({ key, names: ["--" + key] }), int = (key
 /** Each command: its options in the order that suggestions name them, the arguments it takes besides them, and its help. */
 const COMMANDS: Readonly<Record<Name, { readonly options: readonly Option[]; readonly takes: readonly string[]; readonly help: string }>> = {
   "": { takes: [], help: HELP, options: [...HELP_AND_VERSION, CWD, { ...flag("model"), param: "NAME" }, { ...flag("agent"), param: "NAME" }, flag("offline"),
-    { key: "logModelBodies", names: ["--log-model-bodies"] }, { key: "noPlugins", names: ["--no-plugins"] }, { key: "prompt", names: ["-p", "--print"], param: "PROMPT" },
-    { ...flag("resume"), param: "ID", optional: "last" }, { ...flag("fork"), param: "ID", optional: "last" }, { ...flag("output"), param: "FORMAT" }, { ...flag("mode"), param: "MODE" },
+    { key: "logModelBodies", names: ["--log-model-bodies"] }, { key: "noPlugins", names: ["--no-plugins"] },
+      { key: "prompt", names: ["-p", "--print"], param: "PROMPT" },
+    { ...flag("resume"), param: "ID", optional: "last" }, { ...flag("fork"), param: "ID", optional: "last" }, { ...flag("output"), param: "FORMAT" },
+      { ...flag("mode"), param: "MODE" },
     { key: "maxCost", names: ["--max-cost"], param: "USD", number: "a double" }, flag("debug"), { ...flag("replay"), param: "FILE", hidden: true }, HOME] },
-  log: { takes: ["session"], help: LOG, options: [...HELP_AND_VERSION, CWD, HOME, flag("all"), int("limit", "N"), { ...flag("type"), param: "PREFIX", list: true },
+  log: { takes: ["session"], help: LOG, options: [...HELP_AND_VERSION, CWD, HOME, flag("all"), int("limit", "N"),
+    { ...flag("type"), param: "PREFIX", list: true },
     { ...flag("agent"), param: "NAME", list: true }, { ...flag("source"), param: "SOURCE" }, flag("full"), flag("json"), flag("bodies")] },
   models: { takes: ["action", "name"], help: MODELS, options: [...HELP_AND_VERSION, flag("yes"), HOME, { ...flag("url"), param: "URL", hidden: true }] },
   tools: { takes: ["action", "name"], help: TOOLS, options: [...HELP_AND_VERSION, CWD, HOME] },
@@ -107,7 +110,8 @@ function parsing(args: string[], of: Name, total: number, asked: boolean): Parse
     if (n === null) throw wrong(`Invalid value for option '${shown(o)}': '${v}' is not ${o.number}`);
     return n;
   };
-  const plain = (arg: string, i: number): void => { if (taken < takes.length) got.set(takes[taken++]!, arg); else unmatched.push({ at: start + i - added, arg }); };
+  const plain = (arg: string, i: number): void => { if (taken < takes.length) got.set(takes[taken++]!, arg);
+    else unmatched.push({ at: start + i - added, arg }); };
   /** Whether an argument is an option of ours, so not another one's value. */
   const isOption = (a: string): boolean => byName.has(a) || byName.has(a.slice(0, Math.max(0, a.indexOf("=")))) || together.test(a);
   const done = (sub: Parsed | null): Parsed => {
@@ -162,7 +166,8 @@ function parsing(args: string[], of: Name, total: number, asked: boolean): Parse
 const looksLikeOption = (arg: string): boolean => /^-(?!(?:\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|0[xX][\da-fA-F]+)?$)/.test(arg);
 /** Arguments that nothing takes: an option that isn't one of ours, with those that start like it, or a word, with the subcommands most like it. */
 function unknown(all: readonly { readonly at: number; readonly arg: string; readonly within?: string }[], of: Name): Wrong {
-  const first = all[0]!, list = all.map(u => `'${u.arg}'${u.within === undefined ? "" : ` (while processing option: '${u.within}')`}`).join(", "), s = all.length === 1 ? "" : "s";
+  const first = all[0]!, list = all.map(u => `'${u.arg}'${u.within === undefined ? "" : ` (while processing option: '${u.within}')`}`).join(", "),
+    s = all.length === 1 ? "" : "s";
   if (first.within !== undefined || looksLikeOption(first.arg)) {
     // What stands before the first letter doesn't count.
     const start = (first.arg.replace(/^[^\p{L}\p{Nl}\p{Sc}\p{Pc}\p{M}\p{Nd}\p{Cf}\0-\x08\x0e-\x1b\x7f-\x9f]+/u, "") || first.arg).slice(0, 2);
@@ -191,7 +196,8 @@ const YELLOW = "\x1b[33m", END = "\x1b[39m\x1b[0m";
 export function help(color: boolean, of: Name = ""): string {
   const text = COMMANDS[of].help;
   if (!color) return text;
-  const names = (s: string): string => s.replace(/(?<![\w-])-{1,2}[a-zA-Z][a-zA-Z-]*/g, n => YELLOW + n + END).replace(/=([A-Z]+)/g, "=\x1b[3m$1\x1b[23m\x1b[0m");
+  const names = (s: string): string => s.replace(/(?<![\w-])-{1,2}[a-zA-Z][a-zA-Z-]*/g, n => YELLOW + n + END).replace(/=([A-Z]+)/g,
+    "=\x1b[3m$1\x1b[23m\x1b[0m");
   const args = (s: string): string => s.replace(/(?<=\[)[A-Z]+(?=\])/g, n => YELLOW + n + END), bold = (s: string): string => `\x1b[1m${s}\x1b[21m\x1b[0m`;
   let part = "usage";
   return text.split("\n").map(l => {

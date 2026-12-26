@@ -31,7 +31,8 @@ class Browser {
     return { status: r.status, ...(text.startsWith("{") ? JSON.parse(text) as { ok: boolean; message: string } : { ok: false, message: text }) };
   }
   act(action: string, more: Fields = {}): Promise<Reply> { return this.post("act", { action, ...more }); }
-  async state(): Promise<State> { return await (await fetch(`http://127.0.0.1:${this.port}/control/state`, { headers: { "X-JHarness-Token": this.token } })).json() as State; }
+  async state(): Promise<State> { return await (await fetch(`http://127.0.0.1:${this.port}/control/state`,
+    { headers: { "X-JHarness-Token": this.token } })).json() as State; }
   async until(what: string, ok: (s: State) => boolean): Promise<State> {
     for (const end = performance.now() + 15_000; performance.now() < end; await Bun.sleep(20)) { const s = await this.state(); if (ok(s)) return s; }
     throw new Error("never came: " + what);
@@ -39,9 +40,11 @@ class Browser {
   question(): Promise<Question> { return this.until("a question", s => s.questions.length > 0).then(s => s.questions[0]!); }
 }
 /** A UI whose /view is open; `script` plays the browser (and types with `type`), and /exit ends it. */
-async function steered(setup: Setup, script: (b: Browser, u: Ui, s: Session) => Promise<void>, { before = [], ...o }: { before?: Key[]; stopAgainMs?: number } = {}): Promise<Ui> {
+async function steered(setup: Setup, script: (b: Browser, u: Ui, s: Session) => Promise<void>, { before = [], ...o }: { before?: Key[];
+  stopAgainMs?: number } = {}): Promise<Ui> {
   let done = false, failed: unknown = null;
-  const u: Ui = new Ui({ viewer: openViewer, ...o, keys: ["/view\r", () => u.shows("Control: ")() || u.shows("Can't start")(), ...before, () => done, () => failed !== null || settled(), "/exit\r"] }), settled = u.settled();
+  const u: Ui = new Ui({ viewer: openViewer, ...o, keys: ["/view\r", () => u.shows("Control: ")() || u.shows("Can't start")(), ...before, () => done,
+    () => failed !== null || settled(), "/exit\r"] }), settled = u.settled();
   await u.run({ trusted: true, interactive: true, ...setup }, { also: async () => {
     await until("the view", () => u.tui.viewer !== null && u.shows("Control: ")());
     try { await script(new Browser(u), u, u.session); } catch (e) { failed = e; } finally { done = true; }
@@ -67,7 +70,8 @@ describe("TuiBrowserControlTest", () => {
       expect(await b.post("answer", { id: q.id, choice: "a" })).toEqual(no(409, "Already answered in the browser: yes."));
       expect(await b.post("answer", { id: 999, choice: "y" })).toEqual(no(409, "question 999 isn't waiting any more"));
     });
-    for (const s of ["Watch:   http://127.0.0.1:", "Anyone with the control link can approve what the agent does.", "▸ from the browser: write the file", "Answered in the browser: writeFile: yes"]) expect(u.plain).toContain(s);
+    for (const s of ["Watch:   http://127.0.0.1:", "Anyone with the control link can approve what the agent does.", "▸ from the browser: write the file",
+      "Answered in the browser: writeFile: yes"]) expect(u.plain).toContain(s);
     expect(readFileSync(join(u.opened.root, "a.txt"), "utf8")).toBe("hi");
     expect(prompts(u)).toEqual(["write the file"]);
     // Spec 120: who answered is in the log.
@@ -80,7 +84,8 @@ describe("TuiBrowserControlTest", () => {
       await until("the code", u.shows("running 2 lines"));
       expect(await b.post("send", { text: "and then this" })).toEqual(ok("Queued: it goes to the main agent when this turn ends."));
       // Spec 171: what can't run during a turn says what to do.
-      for (const a of ["clear", "undo", "compact"]) expect(await b.act(a)).toEqual(no(409, `/${a} can't run during the main agent's turn; send it again when the turn ends, or stop the turn now.`));
+      for (const a of ["clear", "undo", "compact"]) expect(await b.act(a)).toEqual(no(409,
+        `/${a} can't run during the main agent's turn; send it again when the turn ends, or stop the turn now.`));
       expect(await b.act("diff")).toEqual(no(409, "The last diff shows once the main agent's turn ends."));
       expect(await b.post("stop")).toEqual(ok("Stopping the turn; the queued message goes next."));
       await until("the queue", u.shows("Queue done."));
@@ -90,12 +95,14 @@ describe("TuiBrowserControlTest", () => {
       expect(await b.post("mode", { mode: "plan" })).toEqual(ok("The mode is already plan."));
       expect(await b.post("mode", { mode: "auto" })).toEqual(ok("The mode is auto."));
       expect(await b.post("mode", { mode: "turbo" })).toEqual(no(400, "The mode is one of ask, accept-edits, plan, auto."));
-      expect(await b.post("send", { text: "/exit" })).toEqual(no(400, "Slash commands aren't messages: run your /c- commands from the Commands panel, the rest in the terminal."));
+      expect(await b.post("send", { text: "/exit" })).toEqual(no(400,
+        "Slash commands aren't messages: run your /c- commands from the Commands panel, the rest in the terminal."));
       expect(await b.post("send", { text: "  " })).toEqual(no(400, "Write a message first."));
       expect((await b.state())["mode"]).toBe("auto");
       expect(s.mode).toBe("auto");
     });
-    for (const s of ["Stopped step 1 while its code ran.", "▸ from the browser: stop the turn", "▸ from the browser: mode plan", "▸ from the browser: mode auto: every change now runs without asking"]) expect(u.plain).toContain(s);
+    for (const s of ["Stopped step 1 while its code ran.", "▸ from the browser: stop the turn", "▸ from the browser: mode plan",
+      "▸ from the browser: mode auto: every change now runs without asking"]) expect(u.plain).toContain(s);
     expect(prompts(u)).toEqual(["spin", "and then this"]);
   });
   test("theBrowsersStopKeepsAMessageQueuedInTheTerminal", async () => {
@@ -112,7 +119,8 @@ describe("TuiBrowserControlTest", () => {
   });
   test("aNetworkQuestionNamesEveryProjectInTheHomeFolder", async () => {
     const tmp = temp(), home = dir(tmp, "both");
-    await steered({ tmp, home, root: home, replies: [js("try { api.http({url: 'http://192.0.2.1:9/'}); } catch (e) { }\n'asked'"), "Asked."] }, async (b, u) => {
+    await steered({ tmp, home, root: home, replies: [js("try { api.http({url: 'http://192.0.2.1:9/'}); } catch (e) { }\n'asked'"), "Asked."] },
+      async (b, u) => {
       u.term.input.type("go\r");
       await until("the question", u.shows("[a] always for every project"));
       const q = await b.question();
@@ -123,7 +131,8 @@ describe("TuiBrowserControlTest", () => {
   });
   /** A double click doesn't stop the turn of the queued message, which starts at once. */
   test("aSecondStopLeavesTheQueuedMessagesTurn", async () => {
-    const u = await steered({ replies: [UNTIL_STOPPED, js("const t = Date.now(); while (Date.now() - t < 1500) {}\n'second'"), "Queue done."] }, async (b, u) => {
+    const u = await steered({ replies: [UNTIL_STOPPED, js("const t = Date.now(); while (Date.now() - t < 1500) {}\n'second'"), "Queue done."] },
+      async (b, u) => {
       u.term.input.type("spin\r");
       await until("the code", u.shows("running 2 lines"));
       u.term.input.type("the queued one\r");
@@ -136,7 +145,8 @@ describe("TuiBrowserControlTest", () => {
     expect(times(u.plain, "Stopped "), "one turn was stopped").toBe(1);
   });
   test("aSecondEscLeavesTheQueuedMessagesTurnUntilLater", async () => {
-    const u: Ui = new Ui({ stopAgainMs: 600, keys: ["spin\r", () => u.shows("running 2 lines")(), "the queued one\r", () => u.shows("▸ queued: the queued one")(), "\x1b", () => u.tui.queued.length === 0, "\x1b",
+    const u: Ui = new Ui({ stopAgainMs: 600, keys: ["spin\r", () => u.shows("running 2 lines")(), "the queued one\r",
+      () => u.shows("▸ queued: the queued one")(), "\x1b", () => u.tui.queued.length === 0, "\x1b",
       () => u.shows(STOPPED_ALREADY)(), wait(900), "\x1b", () => times(u.plain, "Stopped ") === 2, () => settled(), "/exit\r"] }), settled = u.settled();
     await u.run({ trusted: true, replies: [UNTIL_STOPPED, UNTIL_STOPPED, "Never."] });
     expect(u.plain).not.toContain("Never.");
@@ -184,13 +194,16 @@ describe("TuiBrowserControlTest", () => {
     });
   });
   test("thePanelsStartAnAgentAndChangeTodos", async () => {
-    const u = await steered({ replies: ["Checked everything."], before: ({ home }) => { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"checks things"}'); } }, async b => {
+    const u = await steered({ replies: ["Checked everything."], before: ({ home }) =>
+      { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"checks things"}'); } }, async b => {
       expect((await b.state())["customAgents"]).toEqual([{ name: "jack", description: "checks things" }]);
       expect(await b.act("agent.start", { agent: "jack", task: "check the build" })).toEqual(ok("Started jack as sub-1."));
       const { agents: [a] } = await b.until("the agent's end", s => s.agents[0]?.["status"] === "done");
-      expect(a).toMatchObject({ name: "sub-1", customAgent: "jack", task: "check the build", reply: "Checked everything.", current: "", model: "replay", modelId: "replay", open: true });
+      expect(a).toMatchObject({ name: "sub-1", customAgent: "jack", task: "check the build", reply: "Checked everything.", current: "", model: "replay",
+        modelId: "replay", open: true });
       const todo = (agent: string, change: string, value: string): Promise<Reply> => b.act("todo", { agent, change, value });
-      for (const [change, value] of [["add", "first item"], ["add", "second item"], ["done", "1"], ["remove", "2"]] as const) expect((await todo("main", change, value)).ok).toBe(true);
+      for (const [change, value] of [["add", "first item"], ["add", "second item"], ["done", "1"], ["remove", "2"]] as const) expect(
+        (await todo("main", change, value)).ok).toBe(true);
       expect((await b.state()).todos).toEqual({ main: [{ status: "done", text: "first item" }] });
       expect(await todo("sub-9", "add", "x")).toEqual(no(400, "no agent sub-9 in this session"));
       expect(await todo("main", "rename", "x")).toEqual(no(400, '"change" is add, done or remove'));
@@ -211,11 +224,14 @@ describe("TuiBrowserControlTest", () => {
       expect((await b.act("agent.close", { name: "sub-9" })).status).toBe(409);
       expect((await b.state()).agents[0], "closed, still listed").toMatchObject({ open: false, status: "done" });
     });
-    for (const s of ["/close sub-1", "/a-jack check the build (sub-1)", "/todos main add first item", "/compact"]) expect(u.plain).toContain("▸ from the browser: " + s);
+    for (const s of ["/close sub-1", "/a-jack check the build (sub-1)", "/todos main add first item", "/compact"]) expect(u.plain).toContain(
+      "▸ from the browser: " + s);
     expect(u.plain).toContain("Compacting…");
-    expect(did(u), "only what was done is logged").toEqual(["agent.start", "todo", "todo", "todo", "todo", "diff", "undo", "clear", "compact", "agent.close", "agent.close"].map(a => a + ":done"));
+    expect(did(u), "only what was done is logged").toEqual(["agent.start", "todo", "todo", "todo", "todo", "diff", "undo", "clear", "compact", "agent.close",
+      "agent.close"].map(a => a + ":done"));
   });
-  const plugin = (at: string, code: string): void => { file(join(at, "plugin.json"), '{"description": "notes", "events": ["turn.completed"]}'); file(join(at, "plugin.js"), code); };
+  const plugin = (at: string, code: string): void => { file(join(at, "plugin.json"), '{"description": "notes", "events": ["turn.completed"]}');
+    file(join(at, "plugin.js"), code); };
   test("theBrowserPicksAPluginsActionsAndTurnsItOff", async () => {
     const u = await steered({ plugins: true, before: ({ home }) => plugin(join(home, ".jharness/plugins/note"),
       "function init() { return {actions: [{id: 'ask', label: 'Ask', send: 'Summarize'}, {id: 'redo', label: 'Redo'}]}; }\nfunction onAction(id) { return {display: {line: 'ran ' + id}}; }") }, async (b, _, s) => {
@@ -240,11 +256,13 @@ describe("TuiBrowserControlTest", () => {
       expect(await b.act("plugins.reload")).toEqual(ok("Plugins: nothing changed since they loaded."));
       expect(s.plugins!.list().map(p => p.name)).toEqual(["late"]);
     });
-    for (const s of ["/plugins reload", "  new plugin late (user), loaded", "/plugins reload: nothing changed"]) expect(u.plain).toContain("▸ from the browser: " + s);
+    for (const s of ["/plugins reload", "  new plugin late (user), loaded", "/plugins reload: nothing changed"]) expect(u.plain).toContain(
+      "▸ from the browser: " + s);
   });
   test("theBrowserAnswersAndTalksToSubagentsAndRunsCommands", async () => {
     const write = (f: string, text: string): string => js(`api.writeFile('${f}', '${text}')\n'ok'`);
-    const u = await steered({ replies: [write("b.txt", "from jack"), "Jack wrote it.", "Hi from jack.", write("c.txt", "x"), "Hello, world."], before: ({ home }) => {
+    const u = await steered({ replies: [write("b.txt", "from jack"), "Jack wrote it.", "Hi from jack.", write("c.txt", "x"), "Hello, world."],
+      before: ({ home }) => {
       file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"writes things"}');
       file(join(home, ".jharness/commands/hello.md"), "Say hello to $ARGUMENTS.");
     } }, async (b, u) => {
@@ -296,8 +314,10 @@ describe("TuiBrowserControlTest", () => {
       expect(await pair(code), "once").toBe(403);
       await until("the note", u.shows("a browser paired through 127.0.0.1"));
     });
-    for (const s of ["Remote watch:   https://mac-mini.tail1a2b3.ts.net/my-website/?t=", "Remote control: https://mac-mini.tail1a2b3.ts.net/my-website/?t=", "Pair a phone or another computer",
-      "https://mac-mini.tail1a2b3.ts.net/my-website/pair?c=", "set web.port", "▸ from the browser: a wrong pairing code from 127.0.0.1"]) expect(u.plain).toContain(s);
+    for (const s of ["Remote watch:   https://mac-mini.tail1a2b3.ts.net/my-website/?t=", "Remote control: https://mac-mini.tail1a2b3.ts.net/my-website/?t=",
+      "Pair a phone or another computer",
+      "https://mac-mini.tail1a2b3.ts.net/my-website/pair?c=", "set web.port", "▸ from the browser: a wrong pairing code from 127.0.0.1"]) expect(
+        u.plain).toContain(s);
     expect(u.plain).toMatch(/[▀▄][^]*tailscale serve --bg --set-path \/my-website http:\/\/127\.0\.0\.1:\d+/);
     expect(did(u)).toEqual(["pair:refused", "pair:paired", "pair:refused"]);
   });
@@ -333,16 +353,21 @@ describe("what the control link refuses", () => {
   test("requests without its token, from elsewhere or through another name do nothing", async () => {
     const u = await steered({}, async (b, u) => {
       const { port } = b, watch = u.tui.viewer!.url.split("?t=")[1]!, body = { text: "evil" }, mine = "http://127.0.0.1:" + port;
-      for (const [name, headers] of Object.entries<Record<string, string>>({ "no token": { "X-JHarness-Token": "" }, "the watch link's token": { "X-JHarness-Token": watch }, "a page elsewhere": { Origin: "http://evil.example" },
-        "a file": { Origin: "null" }, "a rebound name": { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` }, "a form": { "Content-Type": "text/plain" }, "another port": { Origin: `http://127.0.0.1:${port + 1}` } })) {
+      for (const [name, headers] of Object.entries<Record<string,
+        string>>({ "no token": { "X-JHarness-Token": "" }, "the watch link's token": { "X-JHarness-Token": watch },
+          "a page elsewhere": { Origin: "http://evil.example" },
+        "a file": { Origin: "null" }, "a rebound name": { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` },
+          "a form": { "Content-Type": "text/plain" }, "another port": { Origin: `http://127.0.0.1:${port + 1}` } })) {
         const r = await b.post("send", body, headers);
         expect(r.status, name).toBeGreaterThanOrEqual(403);
         expect(r.message, name).not.toContain(b.token);
       }
-      for (const method of ["OPTIONS", "PUT", "DELETE"]) expect((await fetch(`${mine}/control/send`, { method, headers: { Origin: "http://evil.example" } })).headers.get("access-control-allow-origin")).toBeNull();
+      for (const method of ["OPTIONS", "PUT", "DELETE"]) expect(
+        (await fetch(`${mine}/control/send`, { method, headers: { Origin: "http://evil.example" } })).headers.get("access-control-allow-origin")).toBeNull();
       // Without the Origin that every browser sends with a POST.
       const raw = await new Promise<string>((f, x) => {
-        const c = connect(port, "127.0.0.1", () => c.end(`POST /control/send HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-JHarness-Token: ${b.token}\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"text":"evil"}`));
+        const c = connect(port, "127.0.0.1",
+          () => c.end(`POST /control/send HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-JHarness-Token: ${b.token}\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{"text":"evil"}`));
         let t = "";
         c.on("data", d => { t += d; }).on("end", () => f(t)).on("error", x);
       });
@@ -357,7 +382,8 @@ describe("what the control link refuses", () => {
   });
   test("an answer for a question that was replaced doesn't count for the next one", async () => {
     const two = js("api.writeFile('one.txt', '1');\ntry { api.writeFile('two.txt', '2') } catch (e) {}\n'ok'");
-    await steered({ replies: [two, "Done.", two, "Sub done."], before: ({ home }) => { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"writes"}'); } }, async (b, u) => {
+    await steered({ replies: [two, "Done.", two, "Sub done."], before: ({ home }) =>
+      { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"writes"}'); } }, async (b, u) => {
       await b.post("send", { text: "go" });
       const first = await b.question();
       await b.post("answer", { id: first.id, choice: "y" });
@@ -379,7 +405,8 @@ describe("what the control link refuses", () => {
     });
   });
   test("a question's words are shown with what would hide or reorder them, and not kept from the page by a command that hangs", async () => {
-    await steered({ replies: [js("api.writeFile('a\\u202egpj.txt', 'x\\u202ey\\u001b')\n'ok'"), "Done."], before: ({ home }) => { file(join(home, ".jharness/commands/slow.js"), "while (true) {}\nfunction run() {}"); } }, async b => {
+    await steered({ replies: [js("api.writeFile('a\\u202egpj.txt', 'x\\u202ey\\u001b')\n'ok'"), "Done."], before: ({ home }) =>
+      { file(join(home, ".jharness/commands/slow.js"), "while (true) {}\nfunction run() {}"); } }, async b => {
       await b.post("send", { text: "go" });
       const from = performance.now(), q = await b.question();
       expect(performance.now() - from, "the slow command isn't waited for").toBeLessThan(5000);
@@ -400,6 +427,8 @@ describe("what the control link refuses", () => {
     await expect(fetch(url)).rejects.toThrow();
     // The port is free again.
     const { createServer } = await import("node:net");
-    await new Promise<void>((f, x) => { const s = createServer().on("error", x).listen(port, "127.0.0.1", () => { expect((s.address() as AddressInfo).port).toBe(port); s.close(() => f()); }); });
+    await new Promise<void>((f, x) =>
+      { const s = createServer().on("error", x).listen(port, "127.0.0.1", () => { expect((s.address() as AddressInfo).port).toBe(port); s.close(() => f()); });
+      });
   });
 });

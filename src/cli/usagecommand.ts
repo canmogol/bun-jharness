@@ -25,7 +25,8 @@ export const usage: Run = async c => {
 
 async function one({ out }: Subcommand, log: string, json: boolean): Promise<void> {
   const u = await Usage.ofLog(log), id = fileName(log)!.replace(/\.jsonl$/, "");
-  if (json) { out.write(escapeJson(write({ session: id, agents: new Map([...u.agents].map(([k, t]) => [k, t.json()])), total: u.total.json() })) + "\n"); return; }
+  if (json) { out.write(escapeJson(write({ session: id, agents: new Map([...u.agents].map(([k, t]) => [k, t.json()])), total: u.total.json() })) + "\n");
+  return; }
   if (u.total.requests === 0) { say(out, `Session ${escape(id)} made no model requests.`); return; }
   say(out, `Usage of ${escape(id)}:`, ...usageTable("AGENT", u.agents, u.total), ...usageNotes(u.total));
 }
@@ -38,7 +39,8 @@ async function list({ out, home, workspace, utc, now }: Subcommand, days: number
     if (u.total.requests > 0) { rows.push({ id, started, s, t: u.total }); total.sum(u.total); }
   }
   if (json) {
-    const sessions = rows.map(({ id, started, s, t }): Fields => ({ session: id, started: instant(started), model: s.model, ...all && { workspace: s.workspace }, usage: t.json() }));
+    const sessions = rows.map(({ id, started, s, t }): Fields =>
+      ({ session: id, started: instant(started), model: s.model, ...all && { workspace: s.workspace }, usage: t.json() }));
     out.write(escapeJson(write({ days, sessions, total: total.json() })) + "\n");
     return;
   }

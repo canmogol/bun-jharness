@@ -32,7 +32,8 @@ const ESC = "\x1b", UNSAFE = /[\0-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a
 
 /** Subcommands in a home and a workspace of their own. */
 class Sub extends Cli {
-  sub(command: string, ...args: string[]): Promise<number> { return this.bare([command, "--home", this.home, "--cwd", this.ws, ...args], { subcommand: { utc: true, ask: null } }); }
+  sub(command: string, ...args: string[]): Promise<number> { return this.bare([command, "--home", this.home, "--cwd", this.ws, ...args],
+    { subcommand: { utc: true, ask: null } }); }
   async log(...args: string[]): Promise<string> { expect(await this.sub("log", ...args), this.err).toBe(0); return this.out; }
   async refused(...args: string[]): Promise<string> { expect(await this.sub("log", ...args)).toBe(2); return this.err; }
   /** A run without a terminal, with recorded replies. */
@@ -45,7 +46,8 @@ class Sub extends Cli {
   }
   get logs(): Entry[] { return project(this.home, this.ws); }
 }
-const event = (ts: string, turn: number, type: string, body: Fields = {}, more: Fields = {}): Fields => ({ id: "e", ts, session: "s", agent: "main", turn, source: "host", type, ...more, ...body });
+const event = (ts: string, turn: number, type: string, body: Fields = {}, more: Fields = {}): Fields =>
+  ({ id: "e", ts, session: "s", agent: "main", turn, source: "host", type, ...more, ...body });
 
 describe("LogCommandTest", () => {
   test("listsSessionsNewestFirst", async () => {
@@ -71,7 +73,8 @@ describe("LogCommandTest", () => {
     const c = new Sub();
     await c.session("read a.txt");
     const o = await c.log("last");
-    for (const s of ["Session log ", "turn.started  prompt=read a.txt", "loop.result  step=1 status=ok", "model.completed  stopReason="]) expect(o).toContain(s);
+    for (const s of ["Session log ", "turn.started  prompt=read a.txt", "loop.result  step=1 status=ok", "model.completed  stopReason="]) expect(
+      o).toContain(s);
     expect(o).toMatch(/^── /m);
     const turns = await c.log("last", "--type", "turn.");
     expect(turns).toContain("turn.started");
@@ -95,16 +98,21 @@ describe("LogCommandTest", () => {
   });
   test("controlCharactersAreEscaped", async () => {
     const hostile = "ok\x1b]0;pwned\x07\x9b2J\x7f\u202emoc.txt\nnext", c = new Sub(), id = "s-2026-11-23T100002Z-bbb2";
-    c.hand(id, event("2026-11-23T10:00:00Z", 1, "model.completed", { provider: hostile, model: "m", stopReason: "end", text: hostile }, { agent: hostile }), "not json \x1b[2J",
-      event("2026-11-23T10:00:00Z", 1, hostile, { [hostile]: hostile }), event("2026-11-23T10:00:00Z", 1, "session.started", { workspace: hostile, provider: hostile, model: hostile }));
+    c.hand(id, event("2026-11-23T10:00:00Z", 1, "model.completed", { provider: hostile, model: "m", stopReason: "end", text: hostile }, { agent: hostile }),
+      "not json \x1b[2J",
+      event("2026-11-23T10:00:00Z", 1, hostile, { [hostile]: hostile }), event("2026-11-23T10:00:00Z", 1, "session.started",
+        { workspace: hostile, provider: hostile, model: hostile }));
     for (const args of [[id], [id, "--full"], [id, "--json"], ["--all"], []]) expect(await c.log(...args), args.join(" ")).not.toMatch(UNSAFE);
     expect(await c.log(id)).toContain("text=ok\\e]0;pwned\\x07\\x9b2J\\x7f\\u202emoc.txt\\nnext");
-    expect((JSON.parse((await c.log(id, "--json", "--type", "model.")).split("\n")[0]!) as Fields)["text"], "--json stays JSON with the same text").toBe(hostile);
-    for (const args of [["--all"], ["--all", "--json"], [id], [id, "--json"]]) { expect(await c.sub("usage", ...args)).toBe(0); expect(c.out).not.toMatch(UNSAFE); }
+    expect((JSON.parse((await c.log(id, "--json", "--type", "model.")).split("\n")[0]!) as Fields)["text"], "--json stays JSON with the same text").toBe(
+      hostile);
+    for (const args of [["--all"], ["--all", "--json"], [id], [id, "--json"]]) { expect(await c.sub("usage", ...args)).toBe(0);
+      expect(c.out).not.toMatch(UNSAFE); }
   });
   test("filtersByAgentAndSource", async () => {
     const c = new Sub(), id = "s-2026-11-23T100004Z-aaa4";
-    c.hand(id, event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "go" }), event("2026-11-23T10:00:01Z", 1, "loop.code", { step: 1, lines: 3 }, { agent: "sub-1" }),
+    c.hand(id, event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "go" }), event("2026-11-23T10:00:01Z", 1, "loop.code", { step: 1, lines: 3 },
+      { agent: "sub-1" }),
       event("2026-11-23T10:00:02Z", 1, "agent.note", { msg: "from js" }, { source: "guest" }));
     const types = async (...args: string[]): Promise<string[]> => (await c.log(id, ...args)).match(/turn\.started|loop\.code|agent\.note/g) ?? [];
     expect(await types("--agent", "sub-1")).toEqual(["loop.code"]);
@@ -140,7 +148,8 @@ describe("LogCommandTest", () => {
   /** Spec 073. That there are no colors with NO_COLOR or without a terminal is decided for the whole program. */
   test("colorsOnATerminalOnly", async () => {
     const c = new Sub(), id = "s-2026-12-01T100000Z-c0f1";
-    c.hand(id, event("2026-12-01T10:00:00Z", 1, "api.call", { api: "writeFile", status: "denied", summary: "write a" }), event("2026-12-01T10:00:01Z", 1, "turn.started", { prompt: "hi" }));
+    c.hand(id, event("2026-12-01T10:00:00Z", 1, "api.call", { api: "writeFile", status: "denied", summary: "write a" }),
+      event("2026-12-01T10:00:01Z", 1, "turn.started", { prompt: "hi" }));
     expect(await c.bare(["log", "--home", c.home, "--cwd", c.ws, id], { color: true, subcommand: { utc: true } })).toBe(0);
     expect(c.out, "dim time, red failure").toContain(`${ESC}[2m10:00:00  t1${ESC}[0m  ${ESC}[31mapi.call${ESC}[0m`);
     expect(c.out).toContain("  turn.started  ");
@@ -151,7 +160,8 @@ describe("LogCommandTest", () => {
     for (let i = 0; i < 60; i++) {
       // A piece of the file is 64 KiB.
       let text = "";
-      while (text.length < 140_000) text += g.of(["", "a", "é😀", "x".repeat(g.below(40_000)), "y".repeat(65_535 - text.length % 65_536)]) + g.of(["\n", "\r\n", "\r", "\n\n"]);
+      while (text.length < 140_000) text += g.of(["", "a", "é😀", "x".repeat(g.below(40_000)), "y".repeat(65_535 - text.length % 65_536)])
+        + g.of(["\n", "\r\n", "\r", "\n\n"]);
       if (i % 2 === 0) text += "end";
       writeFileSync(at, text);
       const lines: string[] = [], bytes = Buffer.from(text), wanted = text.split(/\r\n|\r|\n/);
@@ -170,12 +180,14 @@ describe("LogCommandTest", () => {
     expect(await c.log("last")).toMatch(/prompt=one\nline 2: not JSON\n.*prompt=two\n$/);
   });
   test("a large log is neither kept in memory nor holds the thread", async () => {
-    const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n", at = c.hand("s-2026-11-23T100003Z-aaaa");
+    const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n",
+      at = c.hand("s-2026-11-23T100003Z-aaaa");
     for (let i = 0; i < 40; i++) appendFileSync(at, line.repeat(1000));
     let longest = 0, last = performance.now(), held = 0, most = 0, printed = 0;
     const t = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
     // A reader that takes a while for each quarter of a megabyte.
-    const out = { write(s: string): void { held += s.length; printed += s.length; most = Math.max(most, held); }, async flushed(): Promise<void> { await Bun.sleep(1); held = 0; } };
+    const out = { write(s: string): void { held += s.length; printed += s.length; most = Math.max(most, held); },
+      async flushed(): Promise<void> { await Bun.sleep(1); held = 0; } };
     const { run } = await import("../../src/cli/program.ts");
     expect(await run(["log", "--home", c.home, "--cwd", c.ws, "last"], { out, err: out, color: false })).toBe(0);
     clearInterval(t);
@@ -199,17 +211,22 @@ describe("LogFormatTest", () => {
     expect(line(response("sub-1\x1b[31m"), true)).not.toContain("sub-1\x1b[31m");
   });
   test("aRefusalSummaryShowsItsHosts", () => {
-    expect(line(event("2026-12-01T16:55:49Z", 1, "network.refused", { status: 407, reason: "80 more in a minute weren't logged one by one: the request came without proxy credentials",
+    expect(line(event("2026-12-01T16:55:49Z", 1, "network.refused",
+      { status: 407, reason: "80 more in a minute weren't logged one by one: the request came without proxy credentials",
       suppressed: 80, hosts: ["x20.test:443", "x21.test:443"] }))).toContain('hosts=["x20.test:443","x21.test:443"]');
   });
   test("aCompletedRequestShowsItsCacheTtl", () => {
-    expect(line(event("2026-12-01T16:55:49Z", 1, "model.completed", { stopReason: "end_turn", inputTokens: 2000, outputTokens: 10, cacheWriteTokens: 1000, cacheWrite1hTokens: 700, cacheTtl: "1h", costUsd: 0.01 })))
+    expect(line(event("2026-12-01T16:55:49Z", 1, "model.completed", { stopReason: "end_turn", inputTokens: 2000, outputTokens: 10, cacheWriteTokens: 1000,
+      cacheWrite1hTokens: 700, cacheTtl: "1h", costUsd: 0.01 })))
       .toContain("cacheWriteTokens=1000 cacheWrite1hTokens=700 cacheTtl=1h costUsd=0.01");
   });
   test("failures", () => {
-    for (const [type, body, is] of [["model.error", {}, true], ["context.compact_failed", {}, true], ["review.failed", {}, true], ["network.blocked", {}, true], ["api.call", { status: "denied" }, true],
-      ["loop.result", { status: "error" }, true], ["review.verdict", { outcome: "deny" }, true], ["subagent.wait_ended", { outcome: "timeout" }, true], ["subagent.completed", { stopReason: "error" }, true],
-      ["permission.decided", { allowed: false }, true], ["permission.decided", { allowed: true }, false], ["api.call", { status: "ok" }, false], ["subagent.wait_ended", { outcome: "asked" }, false],
+    for (const [type, body, is] of [["model.error", {}, true], ["context.compact_failed", {}, true], ["review.failed", {}, true], ["network.blocked", {}, true],
+      ["api.call", { status: "denied" }, true],
+      ["loop.result", { status: "error" }, true], ["review.verdict", { outcome: "deny" }, true], ["subagent.wait_ended", { outcome: "timeout" }, true],
+        ["subagent.completed", { stopReason: "error" }, true],
+      ["permission.decided", { allowed: false }, true], ["permission.decided", { allowed: true }, false], ["api.call", { status: "ok" }, false],
+        ["subagent.wait_ended", { outcome: "asked" }, false],
       ["turn.completed", { stopReason: "done" }, false]] as const) expect(failed(type, body), `${type} ${JSON.stringify(body)}`).toBe(is);
   });
   test("ruleCheckLine", () => {
@@ -218,7 +235,8 @@ describe("LogFormatTest", () => {
     expect(failed("review.check", e), "asking is not a failure").toBe(false);
   });
   test("credentialsNeededLine", () => {
-    const e = event("2026-12-10T09:12:03Z", 2, "git.credentials_needed", { op: "push", target: "github.com/acme/x", refused: false, notice: "git push to github.com/acme/x needs a token" });
+    const e = event("2026-12-10T09:12:03Z", 2, "git.credentials_needed", { op: "push", target: "github.com/acme/x", refused: false,
+      notice: "git push to github.com/acme/x needs a token" });
     expect(line(e)).toContain("git.credentials_needed  op=push target=github.com/acme/x refused=false");
     expect(failed("git.credentials_needed", e)).toBe(true);
   });
@@ -228,7 +246,8 @@ describe("LogFormatTest", () => {
     expect(failed("review.skipped", e)).toBe(false);
   });
   test("a time that is none shows as such", () => {
-    for (const ts of ["2026-02-30T00:00:00Z", "2026-1-01T00:00:00Z", "yesterday", "", "2026-01-01", "2026-01-01T25:00:00Z"]) expect(timeOf({ ts }), ts).toBeNull();
+    for (const ts of ["2026-02-30T00:00:00Z", "2026-1-01T00:00:00Z", "yesterday", "", "2026-01-01", "2026-01-01T25:00:00Z"]) expect(timeOf({ ts }),
+      ts).toBeNull();
     expect(timeOf({ ts: "2026-01-01T01:00:00.123456789+01:00" })).toBe(Date.UTC(2026, 0, 1));
     expect(line({ type: "x" })).toBe("--:--:--  t0  x");
   });
@@ -242,28 +261,41 @@ describe("LogBodiesTest", () => {
   test("sizesReadAsPeopleReadThem", () => { expect([12, 1536, 8 << 20].map(size)).toEqual(["12 B", "1.5 KiB", "8.0 MiB"]); });
   test("--bodies shows each exchange under its event, then the others", async () => {
     const c = new Sub(), id = "s-2026-11-23T100001Z-aaa1", at = "2026-11-23T10:00:00Z", KEY = "\x1b[31mred";
-    const f = c.hand(id, event(at, 1, "model.request", { bodyId: "b1" }), event(at, 1, "model.response", { bodyId: "b1", status: 200 }), event(at, 1, "model.request", { bodyId: "b2" }));
+    const f = c.hand(id, event(at, 1, "model.request", { bodyId: "b1" }), event(at, 1, "model.response", { bodyId: "b1", status: 200 }),
+      event(at, 1, "model.request", { bodyId: "b2" }));
     expect(await c.log(id, "--bodies")).toContain("No model bodies were logged in this session.");
-    const request = (id: string): Fields => ({ kind: "request", id, agent: "main", profile: "p", attempt: 1, method: "POST", url: "http://127.0.0.1:1/v1", headers: { authorization: "[redacted]" }, body: { messages: [{ content: "say done" }], none: {} } });
-    file(f.replace(".jsonl", ".bodies.jsonl"), [request("b1"), { kind: "response", id: "b1", status: 200, headers: {}, stream: KEY, end: "done", durationMs: 5 }, request("b2"),
-      { kind: "response", id: "b2", status: null, end: "failed", reason: "refused", durationMs: 1 }, { ...request("b3"), truncated: true, size: 9 << 20, body: "a\nb" }, { kind: "notice", notice: "full" }].map(x => write(x) + "\n").join("") + "{torn");
+    const request = (id: string): Fields => ({ kind: "request", id, agent: "main", profile: "p", attempt: 1, method: "POST", url: "http://127.0.0.1:1/v1",
+      headers: { authorization: "[redacted]" }, body: { messages: [{ content: "say done" }], none: {} } });
+    file(f.replace(".jsonl", ".bodies.jsonl"), [request("b1"), { kind: "response", id: "b1", status: 200, headers: {}, stream: KEY, end: "done",
+      durationMs: 5 }, request("b2"),
+      { kind: "response", id: "b2", status: null, end: "failed", reason: "refused", durationMs: 1 }, { ...request("b3"), truncated: true, size: 9 << 20,
+        body: "a\nb" }, { kind: "notice", notice: "full" }].map(x => write(x) + "\n").join("") + "{torn");
     expect((await c.log(id)).split("\n")[1]).toMatch(/^Body log .*\.bodies\.jsonl \(8\d\d B\); --bodies shows it$/);
-    const o = await c.log(id, "--bodies"), order = ["model.request", "    ▸ request b1  POST http://127.0.0.1:1/v1  (main, profile p, attempt 1)\n      authorization: [redacted]\n\n      {\n", '"content" : "say done"',
-      '"none" : { }', "model.response", "    ▸ response b1  HTTP 200  5 ms  done\n\n      \\e[31mred\n", "model.request", "    ▸ request b2", "    ▸ response b2  no response  1 ms  failed: refused\n",
-      "Logged exchanges no event points at (context lookups, the reviewer):\n    ▸ request b3", "attempt 1)  (cut at 8 MiB of 9.0 MiB)", "      a\n      b\n", "    ▸ full\n"];
+    const o = await c.log(id, "--bodies"),
+      order = ["model.request", "    ▸ request b1  POST http://127.0.0.1:1/v1  (main, profile p, attempt 1)\n      authorization: [redacted]\n\n      {\n",
+        '"content" : "say done"',
+      '"none" : { }', "model.response", "    ▸ response b1  HTTP 200  5 ms  done\n\n      \\e[31mred\n", "model.request", "    ▸ request b2",
+        "    ▸ response b2  no response  1 ms  failed: refused\n",
+      "Logged exchanges no event points at (context lookups, the reviewer):\n    ▸ request b3", "attempt 1)  (cut at 8 MiB of 9.0 MiB)", "      a\n      b\n",
+        "    ▸ full\n"];
     let from = 0;
     for (const s of order) { const i = o.indexOf(s, from); expect(i, `${s} in ${o}`).toBeGreaterThanOrEqual(from); from = i + s.length; }
     expect(o).not.toMatch(UNSAFE);
-    expect((await c.log(id, "--bodies", "--json")).trimEnd().split("\n").map(l => { const e = JSON.parse(l) as Fields; return e["type"] ?? e["id"] ?? e["kind"]; }))
+    expect((await c.log(id, "--bodies", "--json")).trimEnd().split("\n").map(l => { const e = JSON.parse(l) as Fields; return e["type"] ?? e["id"] ?? e["kind"];
+      }))
       .toEqual(["model.request", "b1", "model.response", "b1", "model.request", "b2", "b2", "b3", "notice"]);
     expect(await c.log()).toContain("  bodies 8");
   });
-  test("JSON over several lines", () => { expect(pretty(parseExact('{"a":[1.0,{"b":[]}],"2":{},"1":null}'))).toBe('{\n  "a" : [ 1.0, {\n    "b" : [ ]\n  } ],\n  "2" : { },\n  "1" : null\n}'); });
+  test("JSON over several lines",
+    () => { expect(pretty(parseExact('{"a":[1.0,{"b":[]}],"2":{},"1":null}'))).toBe(
+      '{\n  "a" : [ 1.0, {\n    "b" : [ ]\n  } ],\n  "2" : { },\n  "1" : null\n}'); });
 });
 
 describe("UsageTest", () => {
-  const completed = (agent: string, more: Fields = {}): Fields => event("2026-12-01T00:00:00Z", 1, "model.completed", { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000, ...more }, { agent });
-  const ids = (): [string, string] => { const now = Date.now(), id = (ms: number): string => `s-${instant(Math.trunc(ms / 1000) * 1000).replace(/(\d\d):(\d\d):(\d\d)/, "$1$2$3")}-aaaa`; return [id(now - 5000), id(now)]; };
+  const completed = (agent: string, more: Fields = {}): Fields => event("2026-12-01T00:00:00Z", 1, "model.completed",
+    { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000, ...more }, { agent });
+  const ids = (): [string, string] => { const now = Date.now(), id = (ms: number): string =>
+    `s-${instant(Math.trunc(ms / 1000) * 1000).replace(/(\d\d):(\d\d):(\d\d)/, "$1$2$3")}-aaaa`; return [id(now - 5000), id(now)]; };
   const start = (model: string): Fields => event("2026-12-01T00:00:00Z", 0, "session.started", { provider: "replay", model, workspace: "/w" });
   test("usageCommand", async () => {
     const c = new Sub(), [a, b] = ids();
@@ -292,17 +324,20 @@ describe("UsageTest", () => {
   test("daysLimitTheList", async () => {
     const c = new Sub();
     c.hand(ids()[0], start("m"), completed("main"));
-    expect(await c.bare(["usage", "--home", c.home, "--cwd", c.ws, "--days", "1"], { subcommand: { utc: true, now: () => Date.now() + 3 * 86_400_000 } })).toBe(0);
+    expect(await c.bare(["usage", "--home", c.home, "--cwd", c.ws, "--days", "1"],
+      { subcommand: { utc: true, now: () => Date.now() + 3 * 86_400_000 } })).toBe(0);
     expect(c.out).toContain("No model requests in the last 1 days");
   });
   test("headlessResultHasTheCost", async () => {
-    const c = new Sub(), at = { provider: "openai-compatible", baseUrl: "http://127.0.0.1:1/v1", model: "q", contextWindow: 32768, price: { input: 3, output: 15 } };
+    const c = new Sub(), at = { provider: "openai-compatible", baseUrl: "http://127.0.0.1:1/v1", model: "q", contextWindow: 32768,
+      price: { input: 3, output: 15 } };
     c.settings({ model: "m", models: { m: at } });
     expect(await c.run("--replay", c.replay({ reply: "ok", inputTokens: 1_000_000, outputTokens: 100_000 }), "--output", "json", "-p", "go"), c.err).toBe(0);
     expect(c.result.usage).toMatchObject({ requests: 1, inputTokens: 1_000_000, costUsd: 4.5, unpricedRequests: 0 });
   });
   test("statusLineCost", () => {
-    const s = new StatusState(), cost = (agent: string, costUsd: number): void => { s.apply({ agent, type: "model.completed", body: { costUsd } } as unknown as Event); };
+    const s = new StatusState(), cost = (agent: string, costUsd: number): void =>
+      { s.apply({ agent, type: "model.completed", body: { costUsd } } as unknown as Event); };
     expect(s.line(["cost"]), "nothing until a request has a price").toBe("");
     cost("sub-1", 0.5);
     cost("main", 0.75);
@@ -350,7 +385,8 @@ describe("ModelsCommandTest", () => {
   /** Through the egress proxy and the user's rules file. */
   test("downloadsThroughTheProxyAndKeepsNoWrongFile", async () => {
     using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("not laya") });
-    const c = new Sub(), rules = file(join(c.home, ".jharness/network.rules"), `allow 127.0.0.1:${server.port}\n`), url = ["--url", `http://127.0.0.1:${server.port}/laya.gguf`], folder = folderOf(c.home);
+    const c = new Sub(), rules = file(join(c.home, ".jharness/network.rules"), `allow 127.0.0.1:${server.port}\n`),
+      url = ["--url", `http://127.0.0.1:${server.port}/laya.gguf`], folder = folderOf(c.home);
     expect(await models(c, ["models", "pull", "laya", ...url], "y\n")).toBe(1);
     expect(c.err).toContain("laya was not downloaded: the download stopped at 8 of 449397600 bytes");
     expect(readFileSync(rules, "utf8")).toMatch(/allow huggingface\.co\n[^]*allow \*\.hf\.co\n/);
@@ -370,11 +406,14 @@ describe("ModelsCommandTest", () => {
     expect(c.out).toContain("laya is not downloaded.");
   });
   test("a download that the user ends, or whose server says nothing, leaves no file", async () => {
-    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: () => new Response(new ReadableStream({ async pull(o) { o.enqueue(new Uint8Array(1000)); await new Promise(() => {}); } })) });
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: () =>
+      new Response(new ReadableStream({ async pull(o) { o.enqueue(new Uint8Array(1000)); await new Promise(() => {}); } })) });
     const c = new Sub(), end = new AbortController();
     file(join(c.home, ".jharness/network.rules"), `allow 127.0.0.1:${server.port}\n`);
-    const pull = c.bare(["models", "pull", "laya", "--yes", "--home", c.home, "--url", `http://127.0.0.1:${server.port}/x`], { subcommand: { ask: null, ended: () => end.signal } });
-    await until("the first bytes", () => existsSync(folderOf(c.home)) && readdirSync(folderOf(c.home)).some(f => f.endsWith(".part") && statSync(join(folderOf(c.home), f)).size > 0));
+    const pull = c.bare(["models", "pull", "laya", "--yes", "--home", c.home, "--url", `http://127.0.0.1:${server.port}/x`],
+      { subcommand: { ask: null, ended: () => end.signal } });
+    await until("the first bytes", () => existsSync(folderOf(c.home)) && readdirSync(folderOf(c.home)).some(f => f.endsWith(".part") &&
+      statSync(join(folderOf(c.home), f)).size > 0));
     end.abort();
     expect(await pull).toBe(1);
     expect(readdirSync(folderOf(c.home))).toEqual([]);
@@ -390,7 +429,8 @@ describe("ToolsFlowTest", () => {
   }
   /** The header, then rows whose columns start where the header's do. */
   function aligned(o: string): void {
-    const lines = o.split("\n"), h = lines.findIndex(l => l.startsWith("NAME ")), header = lines[h]!, starts = ["SOURCE", "EXECUTABLE", "STATUS", "OPERATIONS"].map(n => header.indexOf(n));
+    const lines = o.split("\n"), h = lines.findIndex(l => l.startsWith("NAME ")), header = lines[h]!,
+      starts = ["SOURCE", "EXECUTABLE", "STATUS", "OPERATIONS"].map(n => header.indexOf(n));
     expect(header).toMatch(/^NAME +SOURCE +EXECUTABLE +STATUS +OPERATIONS$/);
     const rows = lines.slice(h + 1).filter(l => /^[a-z]/.test(l) && l.length > starts[3]!);
     expect(rows.length).toBeGreaterThanOrEqual(DEFAULTS.length);
@@ -436,9 +476,11 @@ describe("ToolsFlowTest", () => {
     for (const a of [["frob"], ["list", "go"], ["show"], ["check", "x"], [""]]) await c.tools(2, ...a);
   });
   test("toolsUpdateAddsTheShippedOperations", async () => {
-    const c = new ToolsOf(), t = defaultText("npm"), without = (s: string, from: string, to: string): string => s.replace(s.slice(s.indexOf(from), s.indexOf(to)), "");
+    const c = new ToolsOf(), t = defaultText("npm"), without = (s: string, from: string, to: string): string =>
+      s.replace(s.slice(s.indexOf(from), s.indexOf(to)), "");
     await c.tools(0, "list");
-    const npm = c.mine("npm", without(without(t, '    "add":', '    "test":'), '    "package": {', '    "omitDev":').replace('"npm_config_fund": "false"', '"npm_config_fund": "false", "MY_X": "1"'));
+    const npm = c.mine("npm", without(without(t, '    "add":', '    "test":'), '    "package": {', '    "omitDev":').replace('"npm_config_fund": "false"',
+      '"npm_config_fund": "false", "MY_X": "1"'));
     const o = await c.tools(0, "update", "npm");
     expect(o).toContain("Added add, remove to ");
     expect(o).toContain("your other changes are kept");
@@ -458,7 +500,8 @@ describe("ViewTest", () => {
     let text = "";
     for await (const b of r.body!.pipeThrough(new TextDecoderStream())) {
       text += b;
-      for (let i; (i = text.indexOf("\n\n")) >= 0; text = text.slice(i + 2)) if (text.startsWith("data: {")) types.push((JSON.parse(text.slice(6, i)) as Fields)["type"] as string);
+      for (let i; (i = text.indexOf("\n\n")) >= 0;
+        text = text.slice(i + 2)) if (text.startsWith("data: {")) types.push((JSON.parse(text.slice(6, i)) as Fields)["type"] as string);
       if (types.length >= n) break;
     }
     end.abort();
@@ -472,7 +515,8 @@ describe("ViewTest", () => {
       const viewing = Promise.withResolvers<SessionViewer>(), end = new AbortController();
       let text = "";
       const out = { write: (s: string) => { text += s; }, flushed: async () => {} };
-      const code = run(["view", "--home", c.home, "--cwd", c.ws, ...args], { out, err: out, color: false, subcommand: { viewing: viewing.resolve, ended: () => end.signal } satisfies Partial<Subcommand> });
+      const code = run(["view", "--home", c.home, "--cwd", c.ws, ...args],
+        { out, err: out, color: false, subcommand: { viewing: viewing.resolve, ended: () => end.signal } satisfies Partial<Subcommand> });
       return { v: await viewing.promise, text: () => text, stop: () => { end.abort(); return code; } };
     };
     const a = await start(), types = await events(a.v, lines);
@@ -496,7 +540,8 @@ describe("ViewTest", () => {
     expect(c.err).toContain("jharness view:");
   });
   test("a large log from before there were levels leaves others their turn, and a stop doesn't wait for its end", async () => {
-    const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n", at = c.hand("s-2026-11-23T100003Z-aaaa"), feed = new EventFeed();
+    const c = new Sub(), line = JSON.stringify(event("2026-11-23T10:00:00Z", 1, "turn.started", { prompt: "p".repeat(900) })) + "\n",
+      at = c.hand("s-2026-11-23T100003Z-aaaa"), feed = new EventFeed();
     for (let i = 0; i < 5; i++) appendFileSync(at, line.repeat(1000));
     let longest = 0, last = performance.now();
     const t = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
@@ -542,15 +587,22 @@ describe("HelpLayoutTest", () => {
       expect(lines[at + 1]).toContain("[SESSION]");
     }
   });
-  test("nothingIsCutOrSplit", () => { for (const name of ["log", "models", "tools", "usage", "view"] as const) for (const l of help(false, name).split("\n")) expect(l.length).toBeLessThanOrEqual(80); });
+  test("nothingIsCutOrSplit", () =>
+    { for (const name of ["log", "models", "tools", "usage", "view"] as const) for (const l of help(false, name).split("\n")) expect(
+      l.length).toBeLessThanOrEqual(80); });
   test("actionsKeepTheColors", () => { expect(help(true, "models")).toContain("\x1b[1mpull\x1b[21m\x1b[0m \x1b[33mNAME\x1b[39m\x1b[0m"); });
 });
 
-/** Logs of earlier releases, and one by hand, show as they did (spec 170, D-206): in `jharness log` and on the page, whose script runs on a stand-in for a browser. */
+/**
+ * Logs of earlier releases, and one by hand, show as they did (spec 170, D-206): in `jharness log` and on the page, whose script runs on a stand-in for a
+ * browser.
+ */
 describe("SessionLogGoldenTest", () => {
-  const DIR = join(import.meta.dir, "golden/session-logs"), asset = (name: string): string => readFileSync(join(import.meta.dir, "../../assets/web", name), "utf8");
+  const DIR = join(import.meta.dir, "golden/session-logs"), asset = (name: string): string => readFileSync(join(import.meta.dir, "../../assets/web", name),
+    "utf8");
   async function page(log: string): Promise<string> {
-    const feed = new EventFeed(), lines: string[] = [], tail = await LogTail.start(log, feed), js = createContext({ console: { log() {}, error() {}, warn() {} } });
+    const feed = new EventFeed(), lines: string[] = [], tail = await LogTail.start(log, feed),
+      js = createContext({ console: { log() {}, error() {}, warn() {} } });
     try { feed.attach(l => lines.push(l)); } finally { tail.close(); }
     runInContext(readFileSync(join(import.meta.dir, "golden/viewer-dom.js"), "utf8"), js);
     // The page of the link that only watches.
@@ -562,7 +614,8 @@ describe("SessionLogGoldenTest", () => {
   }
   test.each(["v0.0.1", "v0.0.2", "v0.0.3", "v0.1.0-dev", "edge"])("oldLogsRenderAsBefore %s", async name => {
     const c = new Sub(), log = file(join(c.tmp, name + ".jsonl"), readFileSync(join(DIR, name + ".jsonl"), "utf8"));
-    const shown = async (...more: string[]): Promise<string> => { const code = await c.sub("log", log, ...more); return `${(c.out + c.err).replaceAll(log, "LOG")}exit ${code}\n`; };
+    const shown = async (...more: string[]): Promise<string> => { const code = await c.sub("log", log, ...more);
+      return `${(c.out + c.err).replaceAll(log, "LOG")}exit ${code}\n`; };
     check(DIR, name + ".log.txt", await shown());
     if (name === "edge") check(DIR, name + ".full.txt", await shown("--full"));
     check(DIR, name + ".viewer.txt", await page(log));

@@ -23,7 +23,8 @@ describe("ModelContractTest", () => {
   beforeEach(() => { stub = new StubModel(); });
   afterEach(() => stub[Symbol.dispose]());
   const BOTH = [MESSAGES, CHAT], OK = (c: string): string => c === MESSAGES ? S.ANTHROPIC_OK : S.OPENAI_OK;
-  const provider = (c: string, profile: Fields = {}): ModelProvider => new Kit().provider(c === MESSAGES ? ANTHROPIC : OPENAI, stub.baseUrl, { retries: 0, apiKeyEnv: "TEST_KEY", ...profile }, "sk-test");
+  const provider = (c: string, profile: Fields = {}): ModelProvider => new Kit().provider(c === MESSAGES ? ANTHROPIC : OPENAI, stub.baseUrl,
+    { retries: 0, apiKeyEnv: "TEST_KEY", ...profile }, "sk-test");
   const TALK = chat("You write JS.", [user("read a"), assistant("```js\napi.readFile('a')\n```"), user("result: ok")]);
 
   test("theRequestsFitTheContracts", async () => {
@@ -98,11 +99,15 @@ describe("ModelContractTest", () => {
   });
   /** The stand-in servers of the checks in tmux (scripts/tui-tmux-check.py). */
   test("thePythonModelServersFitTheContract", async () => {
-    for (const [script, args, path] of [["slow_model_server.py", ["0"], "/v1/chat/completions"], ["failing_model_server.py", [], "/good/v1/chat/completions"]] as const) {
-      const port = join(temp(), "port"), p = Bun.spawn(["python3", "-I", join(import.meta.dir, "../../third_party/jharness/jharness-cli/src/test/resources", script), port, ...args], { env: { PATH: process.env["PATH"]! }, stdout: "ignore", stderr: "ignore" });
+    for (const [script, args, path] of [["slow_model_server.py", ["0"], "/v1/chat/completions"],
+      ["failing_model_server.py", [], "/good/v1/chat/completions"]] as const) {
+      const port = join(temp(), "port"),
+        p = Bun.spawn(["python3", "-I", join(import.meta.dir, "../../third_party/jharness/jharness-cli/src/test/resources", script), port, ...args],
+          { env: { PATH: process.env["PATH"]! }, stdout: "ignore", stderr: "ignore" });
       try {
         await until(script + " to listen", () => existsSync(port) && readFileSync(port, "utf8").trim() !== "");
-        const r = await fetch(`http://127.0.0.1:${readFileSync(port, "utf8").trim()}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"model":"m","stream":true,"messages":[]}' });
+        const r = await fetch(`http://127.0.0.1:${readFileSync(port, "utf8").trim()}${path}`, { method: "POST", headers: { "content-type": "application/json" },
+          body: '{"model":"m","stream":true,"messages":[]}' });
         expect(r.status).toBe(200);
         expect(broken(CHAT, await r.text(), "whole"), script).toEqual([]);
       } finally { p.kill(); await p.exited; }
@@ -112,11 +117,14 @@ describe("ModelContractTest", () => {
   test("everyChunkInATestSourceFitsTheContract", () => {
     const root = join(import.meta.dir, "../.."), bad: string[] = [];
     let checked = 0;
-    for (const f of ["test", "scripts"].flatMap(d => (readdirSync(join(root, d), { recursive: true }) as string[]).filter(n => /\.(ts|py|mjs)$/.test(n) && n !== "llm/contract.test.ts").map(n => join(d, n))))
-      for (const [i, line] of readFileSync(join(root, f), "utf8").split("\n").entries()) for (const [, text] of line.matchAll(/data: (\{.*?\})(?=\\n|["'`]|$)/g)) {
+    for (const f of ["test", "scripts"].flatMap(d => (readdirSync(join(root, d), { recursive: true }) as string[]).filter(n => /\.(ts|py|mjs)$/.test(n) &&
+      n !== "llm/contract.test.ts").map(n => join(d, n))))
+      for (const [i, line] of readFileSync(join(root, f), "utf8").split("\n").entries()) for (const [,
+        text] of line.matchAll(/data: (\{.*?\})(?=\\n|["'`]|$)/g)) {
         let v: unknown;
         try { v = JSON.parse(text!.replaceAll('\\"', '"')); } catch { continue; }
-        const o = v as { choices?: unknown; type?: string }, name = o.choices !== undefined ? CHAT : /^(message_|content_block_)/.test(o.type ?? "") ? MESSAGES : null;
+        const o = v as { choices?: unknown; type?: string }, name = o.choices !== undefined ? CHAT : /^(message_|content_block_)/.test(o.type ?? "") ? MESSAGES
+          : null;
         if (name === null) continue;
         checked++;
         bad.push(...broken(name, `${name === MESSAGES ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(v)}\n\n`, "events").map(b => `${f}:${i + 1} ${b}`));

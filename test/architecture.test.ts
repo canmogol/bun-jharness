@@ -22,8 +22,10 @@ const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
   { name: "HTTP client", pattern: /(?<![.\w])fetch\s*\(|node:https?\b|new\s+WebSocket\b/, allowed: ["net/httpclient.ts"] },
   { name: "socket", pattern: /\bBun\s*\.\s*(connect|listen|serve|udpSocket)\b|node:(net|tls|dgram|dns)\b/,
     allowed: ["net/egressproxy.ts", "net/httpclient.ts", "process/bridge.ts", "process/portforward.ts", "web/viewer.ts"] },
-  { name: "agent code in a context", pattern: /node:vm\b|\bnew\s+Function\b|(?<![.\w])eval\s*\(/, allowed: ["engine/worker/worker.ts", "engine/worker/realm.js"] },
-  { name: "shell name", pattern: /"(\/bin\/|\/usr\/bin\/)?(sh|bash|dash|zsh|ksh|mksh|csh|tcsh|fish|ash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"/, allowed: ["process/tooldefinition.ts"] },
+  { name: "agent code in a context", pattern: /node:vm\b|\bnew\s+Function\b|(?<![.\w])eval\s*\(/,
+    allowed: ["engine/worker/worker.ts", "engine/worker/realm.js"] },
+  { name: "shell name", pattern: /"(\/bin\/|\/usr\/bin\/)?(sh|bash|dash|zsh|ksh|mksh|csh|tcsh|fish|ash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"/,
+    allowed: ["process/tooldefinition.ts"] },
   { name: "TLS checks", pattern: /rejectUnauthorized|NODE_TLS_REJECT_UNAUTHORIZED|checkServerIdentity/, allowed: [] },
   { name: "environment", pattern: /\bprocess\s*\.\s*env\b|\bBun\s*\.\s*env\b/, allowed: ["events/environment.ts"] },
   { name: "native calls", pattern: /bun:ffi/, allowed: ["engine/mac.ts", "engine/worker/lock.ts", "events/libc.ts", "cli/alsa.ts", "cli/macrecorder.ts"] },
@@ -32,12 +34,16 @@ const RULES: { name: string; pattern: RegExp; allowed: string[] }[] = [
 ];
 
 describe("ArchitectureTest", () => {
-  test("sideEffectsStayInTheirModules", () => { for (const r of RULES) expect(files.filter(f => !r.allowed.includes(f) && r.pattern.test(code(f))), r.name).toEqual([]); });
+  test("sideEffectsStayInTheirModules", () => { for (const r of RULES) expect(files.filter(f => !r.allowed.includes(f) && r.pattern.test(code(f))),
+    r.name).toEqual([]); });
   test("rulesCatchViolations", () => {
     const BAD: Record<string, string[]> = {
-      "process start": ["Bun.spawn(['x'])", 'import { spawn } from "node:child_process"', 'import { $ } from "bun"'], "HTTP client": ["await fetch(u)", 'import "node:https"', "new WebSocket(u)"],
-      socket: ["Bun.serve({})", 'import { connect } from "node:net"'], "agent code in a context": ["new Function(s)", "eval(s)", 'import "node:vm"'], "shell name": ['run("sh")', '"/bin/bash"'],
-      "TLS checks": ["{ rejectUnauthorized: false }"], environment: ["process.env.X", "Bun.env"], "native calls": ['import { dlopen } from "bun:ffi"'], "libc process start": ["posix_spawn: { args: [] }"], "home by $HOME": ["homedir()"],
+      "process start": ["Bun.spawn(['x'])", 'import { spawn } from "node:child_process"', 'import { $ } from "bun"'],
+        "HTTP client": ["await fetch(u)", 'import "node:https"', "new WebSocket(u)"],
+      socket: ["Bun.serve({})", 'import { connect } from "node:net"'], "agent code in a context": ["new Function(s)", "eval(s)", 'import "node:vm"'],
+        "shell name": ['run("sh")', '"/bin/bash"'],
+      "TLS checks": ["{ rejectUnauthorized: false }"], environment: ["process.env.X", "Bun.env"], "native calls": ['import { dlopen } from "bun:ffi"'],
+        "libc process start": ["posix_spawn: { args: [] }"], "home by $HOME": ["homedir()"],
     };
     expect(Object.keys(BAD)).toEqual(RULES.map(r => r.name));
     for (const r of RULES) for (const b of BAD[r.name]!) expect(b, r.name).toMatch(r.pattern);
@@ -48,7 +54,8 @@ describe("ArchitectureTest", () => {
     expect(worker.length).toBeGreaterThan(0);
     for (const f of worker) {
       for (const [, to] of code(f).matchAll(/\bfrom\s*"(\.[^"]+)"/g)) expect(new URL(to!, "file:///" + f).pathname, f).toMatch(/^\/(engine|events)\//);
-      for (const r of RULES.filter(r => ["process start", "HTTP client", "socket", "libc process start"].includes(r.name))) expect(code(f), `${f}: ${r.name}`).not.toMatch(r.pattern);
+      for (const r of RULES.filter(r => ["process start", "HTTP client", "socket", "libc process start"].includes(r.name))) expect(code(f),
+        `${f}: ${r.name}`).not.toMatch(r.pattern);
     }
   });
   test("each folder imports only what lies below it", () => {
@@ -60,7 +67,8 @@ describe("ArchitectureTest", () => {
     expect(wrong).toEqual([]);
   });
   test("noPackageAtRunTime", () => {
-    const wrong = files.flatMap(f => [...code(f).matchAll(/(?<![.\w])(?:from|import)\s*\(?\s*"([\w@][\w@\/:.-]*)"/g)].map(m => m[1]!).filter(m => !/^(node:|bun(:|$))/.test(m)).map(m => `${f}: ${m}`));
+    const wrong = files.flatMap(f => [...code(f).matchAll(/(?<![.\w])(?:from|import)\s*\(?\s*"([\w@][\w@\/:.-]*)"/g)].map(m => m[1]!).filter(m =>
+      !/^(node:|bun(:|$))/.test(m)).map(m => `${f}: ${m}`));
     expect(wrong).toEqual([]);
   });
 });

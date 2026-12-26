@@ -1,6 +1,6 @@
-// Records through macOS's AudioQueue (AudioToolbox), from the default input. It hands each filled buffer to a callback in a run loop: one of our own mode, which a
-// timer runs for a moment, so that the callback comes on the program's one thread and nothing else of the system's does. The first recording makes macOS ask
-// whether the terminal may use the microphone; when it may not, the audio is silence, which the dictation reports.
+// Records through macOS's AudioQueue (AudioToolbox), from the default input. It hands each filled buffer to a callback in a run loop: one of our own mode,
+// which a timer runs for a moment, so that the callback comes on the program's one thread and nothing else of the system's does. The first recording makes
+// macOS ask whether the terminal may use the microphone; when it may not, the audio is silence, which the dictation reports.
 import { dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
 import { BYTES_PER_SECOND, CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Recorder } from "./recorder.ts";
 
@@ -44,12 +44,14 @@ export class MacRecorder implements Recorder {
     // AudioStreamBasicDescription.
     format.setFloat64(0, RATE, true);
     for (const [i, v] of [LINEAR_PCM, SIGNED_PACKED, 2 * CHANNELS, 1, 2 * CHANNELS, CHANNELS, 16].entries()) format.setUint32(8 + 4 * i, v, true);
-    this.#callback = new JSCallback((_user: Pointer, _queue: Pointer, buffer: Pointer) => this.#filled(buffer), { args: ["ptr", "ptr", "ptr", "ptr", "u32", "ptr"], returns: "void" });
+    this.#callback = new JSCallback((_user: Pointer, _queue: Pointer, buffer: Pointer) => this.#filled(buffer),
+      { args: ["ptr", "ptr", "ptr", "ptr", "u32", "ptr"], returns: "void" });
     let rc = aq.AudioQueueNewInput(ptr(format), this.#callback.ptr, null, cf.CFRunLoopGetCurrent(), mode, 0, ptr(out));
     if (rc !== 0) no(`no microphone: AudioQueue can't record from the default input (OSStatus ${rc})`);
     this.#queue = read.ptr(ptr(out)) as Pointer;
     for (let i = 0; i < BUFFERS; i++) {
-      rc = aq.AudioQueueAllocateBuffer(this.#queue, BYTES_PER_SECOND / 10, ptr(out)) || aq.AudioQueueEnqueueBuffer(this.#queue, read.ptr(ptr(out)) as Pointer, 0, null);
+      rc = aq.AudioQueueAllocateBuffer(this.#queue, BYTES_PER_SECOND / 10, ptr(out)) || aq.AudioQueueEnqueueBuffer(this.#queue, read.ptr(ptr(out)) as Pointer,
+        0, null);
       if (rc !== 0) no(`AudioQueue can't set up its buffers (OSStatus ${rc})`);
     }
     rc = aq.AudioQueueStart(this.#queue, null);

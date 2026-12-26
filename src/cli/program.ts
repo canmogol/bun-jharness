@@ -92,7 +92,8 @@ export async function run(args: readonly string[], p: Program): Promise<number> 
 }
 
 const SUBCOMMANDS: Readonly<Record<Extract<Command, { sub: string }>["sub"], Run>> = { log, models, tools, usage, view };
-async function subcommand({ sub, given, options }: Extract<Command, { sub: string }>, p: Program, color: boolean, say: (line: string) => void): Promise<number> {
+async function subcommand({ sub, given, options }: Extract<Command, { sub: string }>, p: Program, color: boolean, say: (line: string) =>
+  void): Promise<number> {
   const { home, workspace } = places(given, options), unnamed = unnamedFolder(sub === "models" ? [home, userHome()] : [home, workspace, userHome()]);
   if (unnamed !== null) { say(Safe.escape(unnamed)); return 2; }
   const end = new AbortController();
@@ -104,7 +105,8 @@ async function subcommand({ sub, given, options }: Extract<Command, { sub: strin
     return end.signal;
   };
   try {
-    const n = await SUBCOMMANDS[sub]({ given, options, home, workspace, color, out: p.out, err: p.err, utc: false, now: Date.now, ask: atTerminal(p.out), ended, ...p.subcommand });
+    const n = await SUBCOMMANDS[sub]({ given, options, home, workspace, color, out: p.out, err: p.err, utc: false, now: Date.now, ask: atTerminal(p.out), ended,
+      ...p.subcommand });
     return code || n;
   } catch (e) {
     if (!isTheirs(e) && !(e instanceof LookupError)) throw e;
@@ -208,7 +210,8 @@ class Main {
     const { o, p } = this, home = this.#home, resume = await this.#resume(workspace), store = TrustStore.load(home),
       terminal = p.terminal ?? await openTerminal();
     this.#columns = terminal.dumb ? 0 : terminal.columns;
-    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), { viewer: openViewer, dictation, dictationKey, ...p.tui }), interrupted = (): void => {
+    const tui = this.#tui = new Tui(terminal, historyFile(home, workspace), { viewer: openViewer, dictation, dictationKey, ...p.tui }),
+      interrupted = (): void => {
       // Between two reads the terminal makes a signal of Ctrl-C: it ends what a command does, or an opening that takes long.
       if (this.#session === null) ending?.end(130); else tui.interrupt();
     };

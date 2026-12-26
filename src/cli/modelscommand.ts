@@ -49,7 +49,8 @@ async function pull({ given, options, home, out, err, ask, ended }: Subcommand, 
   let now: RulesFile;
   try { now = load(rules); } catch (e) { if (e instanceof ConfigError) return no(e.message); throw e; }
   const missing = missingRules(now);
-  say(out, `Download ${m.name}: ${m.description}.`, `  ${sizeText(m)}, license ${m.license}, from ${m.source}`, `  to ${path}, through the egress proxy; the SHA-256 is checked.`,
+  say(out, `Download ${m.name}: ${m.description}.`, `  ${sizeText(m)}, license ${m.license}, from ${m.source}`,
+    `  to ${path}, through the egress proxy; the SHA-256 is checked.`,
     ...missing.length > 0 ? [`  This adds to ${rules}: ${missing.map(x => "allow " + x).join(", ")}`] : []);
   if (given["yes"] !== true) {
     if (ask === null) return no("no terminal to ask on; run with --yes to download");
@@ -59,8 +60,10 @@ async function pull({ given, options, home, out, err, ask, ended }: Subcommand, 
   try {
     mkdirSync(store.folder, { recursive: true });
     await logged(home, store.folder, async bus => {
-      for (const host of missing) bus.publish(origin, "network.rule_added", { file: rules, line: add(rules, "allow", host), reason: "jharness models pull " + m.name });
-      const proxy = await EgressProxy.start({ rules: () => ({ general: load(rules), project: empty(rules), trusted: false }), prompter: null, bus, origin: () => origin, projectRules: rules });
+      for (const host of missing) bus.publish(origin, "network.rule_added", { file: rules, line: add(rules, "allow", host), reason: "jharness models pull "
+        + m.name });
+      const proxy = await EgressProxy.start({ rules: () => ({ general: load(rules), project: empty(rules), trusted: false }), prompter: null, bus, origin: () =>
+        origin, projectRules: rules });
       try {
         useProxy(proxy.address, proxy.credentials);
         await store.pull(m, client(), bus, origin, n => progress.update(n), signal);

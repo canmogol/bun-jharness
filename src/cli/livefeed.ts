@@ -6,8 +6,8 @@ import { MAX_BACKLOG } from "../web/eventfeed.ts";
 import { eachLine, eventOf } from "./logevents.ts";
 
 /**
- * Calls `sink` with each JSON line, in order, once those of the log have been read. Events that come meanwhile wait, and one that the log had by then is dropped.
- * Nothing is kept for an event after that (spec 169).
+ * Calls `sink` with each JSON line, in order, once those of the log have been read. Events that come meanwhile wait, and one that the log had by then is
+ * dropped. Nothing is kept for an event after that (spec 169).
  */
 export async function follow(s: Session, sink: (line: string) => void): Promise<{ readonly remembered: number }> {
   let held: Event[] | null = [];

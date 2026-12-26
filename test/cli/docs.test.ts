@@ -24,7 +24,8 @@ describe("DocsTest", () => {
     }
   });
   test("examplePathsExist", () => {
-    for (const doc of GUIDES) for (const [path] of text(doc).matchAll(/examples\/[A-Za-z0-9_./-]*[A-Za-z0-9_/-]/g)) expect(existsSync(join(ROOT, path)), `${doc} names ${path}`).toBe(true);
+    for (const doc of GUIDES) for (const [path] of text(doc).matchAll(/examples\/[A-Za-z0-9_./-]*[A-Za-z0-9_/-]/g)) expect(existsSync(join(ROOT, path)),
+      `${doc} names ${path}`).toBe(true);
   });
   test("quotedExamplesAreTheFilesAsTheyAre", () => {
     const quoted = GUIDES.flatMap(doc => [...text(doc).matchAll(/<!-- file: (\S+) -->\n```\w*\n([^]*?)\n```/g)]);

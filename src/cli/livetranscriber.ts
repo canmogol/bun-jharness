@@ -16,7 +16,9 @@ const DRAFT_BYTES = BYTES_PER_SECOND / 2, LAST_BYTES = BYTES_PER_SECOND * 3 / 10
 
 /** Turns PCM into text, or fails with a DictationError; gives up when the signal is aborted. */
 export type Whisper = (pcm: Buffer, signal: AbortSignal) => Promise<string>;
-/** What the user sees: `final` won't change any more, `draft` is the latest guess at the rest. A failure has its reason, as the event names it, and a message. */
+/**
+ * What the user sees: `final` won't change any more, `draft` is the latest guess at the rest. A failure has its reason, as the event names it, and a message.
+ */
 export interface Update { readonly final: string; readonly draft: string; readonly done: boolean; readonly reason: string | null; readonly message: string }
 export interface Tuning {
   /** How often a pass runs while audio comes in. */
@@ -148,7 +150,8 @@ export class LiveTranscriber {
   async #last(): Promise<void> {
     const pcm = this.#audio();
     // An unchanged rest keeps its draft.
-    const text = pcm.length === this.#drafted && this.#draft !== "" ? this.#draft : pcm.length >= LAST_BYTES && speech(pcm) ? await this.whisper(pcm, this.#stop.signal) : "";
+    const text = pcm.length === this.#drafted && this.#draft !== "" ? this.#draft : pcm.length >= LAST_BYTES && speech(pcm)
+      ? await this.whisper(pcm, this.#stop.signal) : "";
     if (this.#end !== null) return;
     this.#final = join(this.#final, text);
     this.#draft = "";
@@ -179,11 +182,12 @@ export function speech(pcm: Buffer): boolean {
   return false;
 }
 /**
- * Where to cut the rest into final text, in bytes, or -1: the middle of the last pause, which is long enough, after speech and not too early; else, once the rest
- * is too long, the middle of its quietest 200 ms after the first 40%.
+ * Where to cut the rest into final text, in bytes, or -1: the middle of the last pause, which is long enough, after speech and not too early; else, once the
+ * rest is too long, the middle of its quietest 200 ms after the first 40%.
  */
 export function cut(pcm: Buffer, t: Tuning): number {
-  const level = levels(pcm), quiet = Math.max(QUIET_FLOOR, level.reduce((a, b) => Math.max(a, b), 0) * QUIET_SHARE), pause = Math.max(1, Math.trunc(t.pauseMs / 20));
+  const level = levels(pcm), quiet = Math.max(QUIET_FLOOR, level.reduce((a, b) => Math.max(a, b), 0) * QUIET_SHARE),
+    pause = Math.max(1, Math.trunc(t.pauseMs / 20));
   let best = -1, spoke = false, from = -1;
   for (let f = 0; f <= level.length; f++) {
     if (f < level.length && level[f]! < quiet) { if (from < 0) from = f; continue; }

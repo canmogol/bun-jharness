@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Engine timings for scripts/perf-bench.py (spec 158): test/support/bench.ts --bench N. Starts N + 1 engines one after another, each up to the answer of an empty
-// block, the first of which finds nothing in memory yet; then runs a small block N + 1 times. Prints one JSON object with every time in milliseconds.
+// Engine timings for scripts/perf-bench.py (spec 158): test/support/bench.ts --bench N. Starts N + 1 engines one after another, each up to the answer of an
+// empty block, the first of which finds nothing in memory yet; then runs a small block N + 1 times. Prints one JSON object with every time in milliseconds.
 import { agentEngine } from "../../src/host/hostapi.ts";
 import { parse } from "../../src/config/settings.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
@@ -15,16 +15,19 @@ const refused = async (): Promise<string> => { throw new Error("no api"); };
 
 export async function bench(n: number): Promise<{ bench: string; runs: number; createMs: number[]; runMs: number[] }> {
   if (!Number.isInteger(n) || n < 1) throw new RangeError("--bench needs at least 1 run, got " + n);
-  const timed = async (body: () => Promise<unknown>): Promise<number> => { const from = performance.now(); await body(); return Math.max(0.01, Math.round((performance.now() - from) * 100) / 100); };
+  const timed = async (body: () => Promise<unknown>): Promise<number> => { const from = performance.now(); await body();
+    return Math.max(0.01, Math.round((performance.now() - from) * 100) / 100); };
   const profile = parse("{}", "bench").sandbox.main, createMs: number[] = [], runMs: number[] = [];
   for (let i = 0; i <= n; i++) {
     const e = agentEngine("main", profile, new EventBus("s-bench"), () => main(1), { ...TEST_ENGINE });
-    createMs.push(await timed(async () => { const r = await e.run("1", refused); if (r.status !== "ok") throw new Error("an empty block failed: " + r.error); }));
+    createMs.push(await timed(async () => { const r = await e.run("1", refused); if (r.status !== "ok") throw new Error("an empty block failed: " + r.error);
+      }));
     e.close();
   }
   const fx = await Fixture.create();
   file(join(fx.root, "a.txt"), "hello from the workspace\n");
-  for (let i = 0; i <= n; i++) runMs.push(await timed(async () => { const r = await fx.run(BLOCK); if (!r.value?.includes('"ok":true')) throw new Error("the block failed: " + r.error); }));
+  for (let i = 0; i <= n; i++) runMs.push(await timed(async () => { const r = await fx.run(BLOCK);
+    if (!r.value?.includes('"ok":true')) throw new Error("the block failed: " + r.error); }));
   fx.close();
   return { bench: "isolates", runs: n, createMs, runMs };
 }

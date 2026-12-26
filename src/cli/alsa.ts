@@ -1,5 +1,5 @@
-// Records through ALSA's libasound.so.2, which every Linux desktop has, from the `default` capture device; PulseAudio and PipeWire provide it too. The device is
-// opened so that no call waits for audio, and a timer takes what there is: the program has one thread.
+// Records through ALSA's libasound.so.2, which every Linux desktop has, from the `default` capture device; PulseAudio and PipeWire provide it too. The device
+// is opened so that no call waits for audio, and a timer takes what there is: the program has one thread.
 import { dlopen, FFIType, ptr, read, type Pointer } from "bun:ffi";
 import { CHANNELS, DictationError, Kept, RATE, TAKE_MS, type Recorder } from "./recorder.ts";
 

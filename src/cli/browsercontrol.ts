@@ -132,12 +132,15 @@ export class BrowserControl implements Control {
     const { tui: { talking }, s } = this, all = s.subagents?.list() ?? [], todos = ["main", ...all.map(a => a.name)].map(a => [a, s.plans.list(a)] as const);
     return {
       model: s.profile, pluginsOn: s.pluginsOff === null, models: [...s.models.all.keys()], talking, turns: s.loop.turns,
-      commands: [...this.#lists.commands?.commands.values() ?? []].map(({ name, description, args }) => ({ name, description: description ?? "", args: args ?? [] })),
+      commands: [...this.#lists.commands?.commands.values() ?? []].map(({ name, description, args }) =>
+        ({ name, description: description ?? "", args: args ?? [] })),
       customAgents: [...this.#lists.agents].map(([name, description]) => ({ name, description })),
       todos: Object.fromEntries(todos.filter(([, items]) => items.length > 0).map(([a, items]) => [a, items.map(({ status, text }) => ({ status, text }))])),
-      agents: all.map(a => ({ name: a.name, customAgent: a.customAgent, task: cut(a.task, 300), status: a.status, steps: a.steps, durationMs: a.durationMs, model: a.model, modelId: a.modelId,
+      agents: all.map(a => ({ name: a.name, customAgent: a.customAgent, task: cut(a.task, 300), status: a.status, steps: a.steps, durationMs: a.durationMs,
+        model: a.model, modelId: a.modelId,
         open: a.open, talkedTo: a.name === talking || this.#talks.has(a.name), current: a.current, reply: a.replyLine })),
-      processes: s.processes.map(p => ({ id: p.id, tool: p.tool, op: p.op, agent: p.agent, summary: p.summary, status: statusOf(p), output: p.process.tail(PANEL_OUTPUT),
+      processes: s.processes.map(p => ({ id: p.id, tool: p.tool, op: p.op, agent: p.agent, summary: p.summary, status: statusOf(p),
+        output: p.process.tail(PANEL_OUTPUT),
         ...p.process.serves !== 0 && p.process.alive && { url: url(p.process.serves) } })),
     };
   }
@@ -231,7 +234,8 @@ export class BrowserControl implements Control {
       const { subagents } = this.s, name = field(args, "name");
       if (this.#talks.has(name)) throw notNow(name + " is answering the browser; close it once its turn ends.");
       let said: string;
-      try { said = await saying(() => { if (subagents === null) throw new Error(`no subagent ${name} in this session`); return subagents.closeByUser(name, "browser"); }); }
+      try { said = await saying(() => { if (subagents === null) throw new Error(`no subagent ${name} in this session`);
+        return subagents.closeByUser(name, "browser"); }); }
       catch (e) { throw e instanceof Refused ? notNow(e.message + ".") : e; }
       this.#note("/close " + name);
       return said;
@@ -327,7 +331,8 @@ export class BrowserControl implements Control {
     },
     clear: async () => {
       if (this.tui.busy) throw stopNow("/clear");
-      const n = await saying(() => this.s.clear()), said = n === 0 ? "The conversation is already empty." : `Cleared ${n} message${n === 1 ? "" : "s"} from the conversation; your files are unchanged.`;
+      const n = await saying(() => this.s.clear()), said = n === 0 ? "The conversation is already empty."
+        : `Cleared ${n} message${n === 1 ? "" : "s"} from the conversation; your files are unchanged.`;
       this.#note("/clear — " + said);
       return said;
     },
@@ -339,7 +344,8 @@ export class BrowserControl implements Control {
       return "Compacting: the terminal and the timeline show the result; messages queue until it ends.";
     },
     command: async args => {
-      const { s } = this, name = field(args, "name"), more = short(P.strip(asText(args["args"])), "The arguments are"), runner = await saying(() => s.commands());
+      const { s } = this, name = field(args, "name"), more = short(P.strip(asText(args["args"])), "The arguments are"),
+        runner = await saying(() => s.commands());
       if (!runner.commands.has(name)) throw bad(`No command /c-${name}.`);
       this.#commands++;
       let x;
@@ -365,7 +371,8 @@ export class BrowserControl implements Control {
 /** A question as the page shows it: its words may come from anywhere, and what would reorder or hide them is made visible, as in the terminal. */
 function question(op: Operation): Fields {
   const d = op.detail ?? {}, always = d["always"];
-  return { api: escape(op.api), summary: escape(op.summary), kind: op.kind, diff: safe(shortened(asText(d["diff"]))), review: safe(asText(at(d, "review", "reason"))),
+  return { api: escape(op.api), summary: escape(op.summary), kind: op.kind, diff: safe(shortened(asText(d["diff"]))),
+    review: safe(asText(at(d, "review", "reason"))),
     text: safe(shortened(asText(d["text"], asText(d["plan"])))), ...typeof always === "string" && { always: escape(always) }, choices: choices(op) };
 }
 
@@ -373,7 +380,8 @@ function question(op: Operation): Fields {
 export async function openViewer(tui: Tui, s: Session, control: boolean): Promise<Viewer> {
   const { web } = s.settings, feed = new EventFeed(), c = control ? new BrowserControl(tui, s) : undefined;
   // Spec 100: host names let other devices in; a fixed port keeps a `tailscale serve` mapping valid across runs.
-  const v = new SessionViewer(feed, web.port, { control: c, remote: web.hosts.length > 0 ? { hosts: web.hosts, path: pathFor(web, P.fileName(s.workspace) ?? "jharness") } : undefined });
+  const v = new SessionViewer(feed, web.port,
+    { control: c, remote: web.hosts.length > 0 ? { hosts: web.hosts, path: pathFor(web, P.fileName(s.workspace) ?? "jharness") } : undefined });
   const close = async (): Promise<void> => { c?.close(); await v.close(); };
   try { await follow(s, l => feed.add(l)); }
   catch (e) { await close(); throw e; }

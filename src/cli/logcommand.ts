@@ -37,7 +37,8 @@ export class Summary {
   static async of(file: string, each: (e: Fields) => void = () => {}): Promise<Summary> {
     const s = new Summary();
     // The few events whose texts are shown, or whose turn is no usual number, are read as they are written there; it takes several times as long.
-    await eachLine(file, b => { const e = eventOf(b); if (e) { s.#add(STARTS.includes(e["type"]) || intOf(e, "turn") !== e["turn"] ? exactEvent(b)! : e); each(e); } });
+    await eachLine(file, b => { const e = eventOf(b); if (e) { s.#add(STARTS.includes(e["type"]) || intOf(e, "turn") !== e["turn"] ? exactEvent(b)! : e);
+      each(e); } });
     return s;
   }
   #add(e: Logged): void {
@@ -54,7 +55,8 @@ async function list({ out, home, workspace, utc }: Subcommand, limit: number, al
   if (entries.length === 0) { line(all ? "No sessions yet." : `No sessions for ${escape(workspace)}.`); return; }
   line(`${all ? "Sessions of every project" : "Sessions in " + escape(workspace)}, newest first:`);
   const row = (id: string, started: string, model: string, turns: unknown, events: unknown, errors: unknown, more: string): void =>
-    line(`${id.padEnd(26)}  ${started.padEnd(16)}  ${model.padEnd(32)}  ${String(turns).padStart(5)}  ${String(events).padStart(6)}  ${String(errors).padStart(6)}${more}`);
+    line(`${id.padEnd(26)}  ${started.padEnd(16)}  ${model.padEnd(32)}  ${String(turns).padStart(5)}  ${String(events).padStart(6)}  ${String(errors).padStart(
+      6)}${more}`);
   row("ID", "STARTED", "MODEL", "TURNS", "EVENTS", "ERRORS", all ? "  WORKSPACE" : "");
   for (const e of entries.slice(0, limit)) {
     const s = await Summary.of(e.file);
@@ -67,9 +69,11 @@ async function list({ out, home, workspace, utc }: Subcommand, limit: number, al
 }
 
 /** A size as people read it. */
-export const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+export const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB`
+  : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 
-async function show({ out, color, utc }: Subcommand, file: string, { type: types = [], agent: agents = [], source, full, json: asJson, bodies }: Args): Promise<void> {
+async function show({ out, color, utc }: Subcommand, file: string, { type: types = [], agent: agents = [], source, full, json: asJson,
+  bodies }: Args): Promise<void> {
   const json = asJson === true, f = new LogFormat({ full: full === true, color: color && !json, utc }), p = new Paced(out);
   const bodyFile = beside(file), info = F.linkInfo(bodyFile), haveBodies = info?.isFile() ?? false;
   // Fails here when it can't be read, before anything is printed.
@@ -86,7 +90,8 @@ async function show({ out, color, utc }: Subcommand, file: string, { type: types
       const e = exactEvent(bytes);
       if (e === null) { await p.raw(json ? escapeJson(bytes.toString()) : `line ${number}: not JSON`); return; }
       const type = textOf(e, "type");
-      if (types.length > 0 && !types.some(t => type.startsWith(t)) || agents.length > 0 && !agents.includes(textOf(e, "agent", "main")) || source !== undefined && source !== textOf(e, "source")) return;
+      if (types.length > 0 && !types.some(t => type.startsWith(t)) || agents.length > 0 && !agents.includes(textOf(e, "agent", "main")) ||
+        source !== undefined && source !== textOf(e, "source")) return;
       await p.raw(json ? escapeJson(write(e)) : f.line(e));
       const id = b === null ? "" : textOf(e, "bodyId", "");
       if (b === null || id === "") return;
@@ -121,7 +126,8 @@ class BodyLines {
         const kind = n["kind"], place = { at, length, agent: textOf(n, "agent", "main") };
         if (kind === "request" || kind === "response") b.#lines[kind].set(textOf(n, "id", ""), place); else if (kind === "notice") b.#notices.push(place);
       });
-      await eachLine(events, bytes => { const e = eventOf(bytes); if (e?.["type"] === "model.response" && "bodyId" in e) b.answered.add(textOf(e, "bodyId")); });
+      await eachLine(events, bytes => { const e = eventOf(bytes); if (e?.["type"] === "model.response" && "bodyId" in e) b.answered.add(textOf(e, "bodyId"));
+        });
       return b;
     } catch (e) { await b.close(); throw e; }
   }

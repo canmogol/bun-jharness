@@ -14,7 +14,8 @@ import { escape, text as safe } from "./terminalsafe.ts";
 export const tools: Run = async c => {
   const { given: { action = "list", name }, home, workspace, out, err } = c, no = (why: string): number => { say(err, "jharness tools: " + why); return 2; };
   const usage = (): number => no("usage: jharness tools [list | show NAME | check | reset [NAME] | update [NAME]]");
-  const which = name as string | undefined, notShipped = (n: string): number => no(`${escape(n)} is not a shipped tool (shipped: ${Tools.DEFAULTS.join(", ")})`);
+  const which = name as string | undefined, notShipped = (n: string): number =>
+    no(`${escape(n)} is not a shipped tool (shipped: ${Tools.DEFAULTS.join(", ")})`);
   if (Tools.seed(home).length > 0) say(out, `Wrote the shipped tools to ${escape(Tools.userFolder(home))}.`);
   switch (action) {
     case "list": return which !== undefined ? usage() : list(c);
@@ -50,7 +51,8 @@ export const tools: Run = async c => {
 
   async function list({ out }: Subcommand): Promise<number> {
     const mayUse = trusted(), t = await load(mayUse), differs: string[] = [];
-    if (t.tools.size + t.errors.size === 0) say(out, `No tools. Add NAME.json files to ${escape(Tools.userFolder(home))}, or run jharness tools reset to write the shipped ones.`);
+    if (t.tools.size + t.errors.size === 0) say(out,
+      `No tools. Add NAME.json files to ${escape(Tools.userFolder(home))}, or run jharness tools reset to write the shipped ones.`);
     else {
       const rows = [...t.tools.values()].map(d => {
         if (d.source === "user" && Tools.differsFromDefault(home, d.name)) differs.push(d.name);
@@ -60,7 +62,8 @@ export const tools: Run = async c => {
     }
     if (differs.length > 0) say(out, `Differs from the shipped default: ${escape(differs.join(", "))} (jharness tools reset NAME writes it again).`);
     for (const [n, e] of t.errors) say(out, escape(`${n} is broken: ${e}`));
-    if (!mayUse && (await Tools.describeProject(home, workspace)).length > 0) say(out, "This project defines tools in .jharness/tools/; they count once you trust the project.");
+    if (!mayUse && (await Tools.describeProject(home, workspace)).length > 0) say(out,
+      "This project defines tools in .jharness/tools/; they count once you trust the project.");
     return 0;
   }
   async function show({ out }: Subcommand, name: string, no: (why: string) => number): Promise<number> {

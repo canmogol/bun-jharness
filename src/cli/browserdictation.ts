@@ -22,7 +22,8 @@ interface Recording { readonly id: string; readonly started: number; readonly li
 export class BrowserDictation {
   #active: Recording | null = null;
   #unwatch: () => void = () => {};
-  constructor(private readonly host: Pick<Host, "missing" | "whisper" | "publish">, private readonly clock: HostClock = SYSTEM, private readonly tuning: LiveOptions = {}) {}
+  constructor(private readonly host: Pick<Host, "missing" | "whisper" | "publish">, private readonly clock: HostClock = SYSTEM,
+    private readonly tuning: LiveOptions = {}) {}
 
   handle(op: string, id: string | null, reason: string | null): string | Promise<string> {
     switch (op) {
@@ -37,7 +38,8 @@ export class BrowserDictation {
     const no = this.host.missing();
     if (no !== null) { this.#failed(no.reason); throw Refused.notNow(no.message); }
     const id = randomBytes(16).toString("base64url");
-    this.#active = { id, started: this.clock.now(), live: new LiveTranscriber(this.host.whisper, { now: () => this.clock.now(), ...this.tuning }), next: 0, bytes: 0, stopping: false };
+    this.#active = { id, started: this.clock.now(), live: new LiveTranscriber(this.host.whisper, { now: () => this.clock.now(), ...this.tuning }), next: 0,
+      bytes: 0, stopping: false };
     this.#watch();
     this.host.publish("dictation.started", { source: "browser" });
     return write({ ok: true, id, maxSeconds: MAX_SECONDS });
@@ -50,7 +52,8 @@ export class BrowserDictation {
     if (pcm.length % 2 !== 0) throw Refused.bad("Audio comes in whole 16-bit samples.");
     const bytes = r.bytes + pcm.length;
     if (bytes > MAX_BYTES) throw new Refused(413, `Recordings stop at ${MAX_SECONDS / 60} minutes.`);
-    if (Math.trunc(bytes * 1000 / BYTES_PER_SECOND) > this.clock.now() - r.started + AHEAD_MS) throw new Refused(429, "Audio is arriving faster than it can be spoken.");
+    if (Math.trunc(bytes * 1000 / BYTES_PER_SECOND) > this.clock.now() - r.started + AHEAD_MS) throw new Refused(429,
+      "Audio is arriving faster than it can be spoken.");
     r.next++;
     r.bytes = bytes;
     this.#watch();
@@ -74,7 +77,8 @@ export class BrowserDictation {
     if (this.#active === r) {
       this.#over();
       if (u.reason !== null) this.#failed(u.reason);
-      else this.host.publish("dictation.completed", { source: "browser", audioSeconds: audioSeconds(r.live.seconds), chars: u.final.length, durationMs: Math.trunc(this.clock.now() - from) });
+      else this.host.publish("dictation.completed", { source: "browser", audioSeconds: audioSeconds(r.live.seconds), chars: u.final.length,
+        durationMs: Math.trunc(this.clock.now() - from) });
     }
     if (u.reason !== null) throw Refused.notNow(u.message);
     return this.#told(r, u);
@@ -107,6 +111,7 @@ export class BrowserDictation {
     this.#failed(reason);
   }
   #failed(reason: string): void { this.host.publish("dictation.failed", { source: "browser", reason }); }
-  #told({ id, live }: Recording, { final, draft, done }: Update): string { return write({ ok: true, id, final, draft, done, seconds: audioSeconds(live.seconds) }); }
+  #told({ id, live }: Recording, { final, draft, done }: Update): string {
+    return write({ ok: true, id, final, draft, done, seconds: audioSeconds(live.seconds) }); }
 }
 export const forSession = (s: Session): BrowserDictation => new BrowserDictation(whisperOf(s));
