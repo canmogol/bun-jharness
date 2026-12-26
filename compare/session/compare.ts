@@ -22,7 +22,7 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
   log: ["agent/agentloop.ts", "\"loop.code\", { step, lines: lineCount(code)", "\"loop.code\", { step, lines: lineCount(code) + 1"],
   option: ["cli/options.ts", "should be specified only once", "must be specified only once"],
   result: ["cli/headless.ts", "stopReason, reply, steps,", "stopReason, steps, reply,"],
-  amount: ["cli/usage.ts", "(units + by / 2n) / by", "units / by"],
+  amount: ["config/units.ts", "(all + by / 2n) / by", "all / by"],
   retry: ["agent/modeltrouble.ts", "; trying again in ${", "; retrying in ${"],
   turns: ["cli/headless.ts", "n < autoTurns", "n <= autoTurns"],
   exit: ["cli/headless.ts", "=== \"done\" ? 0 : 1", "=== \"error\" ? 1 : 0"],
@@ -247,7 +247,7 @@ async function play(s: Session, sides: readonly Side[]): Promise<Result> {
     git("init", "-q", "-b", "main");
     git("add", "a.txt", "sub");
     git("commit", "-q", "-m", "init");
-    if (s.trusted) TrustStore.load(join(tree, "home")).record(join(tree, "ws"), true, maybeConfirmed(s) ? projectHashes(join(tree, "home"), join(tree, "ws")) : undefined);
+    if (s.trusted) TrustStore.load(join(tree, "home")).record(join(tree, "ws"), true, maybeConfirmed(s) ? await projectHashes(join(tree, "home"), join(tree, "ws")) : undefined);
   }
   asked = [];
   ids = [];

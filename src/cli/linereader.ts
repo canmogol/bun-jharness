@@ -3,6 +3,7 @@
 //
 // Between two keys nothing of a read is under way: a key's widget runs and the line is drawn in one step, so others may print above the line, draw the status
 // rows or end the read whenever they run.
+import { Breath } from "../events/slices.ts";
 import { Display, type Screen } from "./display.ts";
 import { EditBuffer } from "./editbuffer.ts";
 import type { History } from "./history.ts";
@@ -26,7 +27,7 @@ export interface Terminal extends Screen {
 export type Read = { readonly line: string; /** It left the screen when it was sent (`eraseSent`). */ readonly erased: boolean } | { readonly interrupted: string } | { readonly end: true };
 export type Widget = () => boolean | void | Promise<boolean | void>;
 
-const PASTE_ON = "\x1b[?2004h", PASTE_OFF = "\x1b[?2004l", PASTE_END = "\x1b[201~", APP_KEYS = "\x1b[?1h\x1b=", NORMAL_KEYS = "\x1b[?1l\x1b>", BELL = "\x07";
+const PASTE_ON = "\x1b[?2004h", PASTE_OFF = "\x1b[?2004l", APP_KEYS = "\x1b[?1h\x1b=", NORMAL_KEYS = "\x1b[?1l\x1b>", BELL = "\x07";
 const INVERSE = "\x1b[7m", UPRIGHT = "\x1b[27m", UNDERLINE = "\x1b[4m", FLAT = "\x1b[24m", RESET = "\x1b[0m";
 /** What stands before each line of the text but the first; how far apart tab stops are. */
 const SECOND = ". ", TAB = 4;
@@ -36,6 +37,8 @@ const FEW_ROWS = 3;
 const MANY = 100;
 /** How long the cursor shows what a typed bracket closes, if no key comes. */
 const BLINK_MS = 500;
+/** How often a screen is drawn while more keys wait to be read. */
+const DRAW_MS = 40;
 
 class Interrupted extends Error {}
 class Ended extends Error {}
@@ -169,6 +172,7 @@ export class LineReader {
   interrupt(): void { if (this.#reading) this.terminal.input.interrupt(); }
 
   async #step(): Promise<void> {
+    await this.#breath.take();
     const { buffer: b } = this, k = await this.#binding();
     if (b.text === "" && k.keys[0] === ctrl("D")) throw new Ended();
     this.#argument = false;
@@ -178,8 +182,14 @@ export class LineReader {
     if (!undoes && b.text !== before && before.length <= 1000) b.keep();
     if (this.#sent || this.#dropped) return;
     if (!this.#argument) { this.#digits = 0; this.#minus = false; }
-    if (!this.terminal.dumb) this.redisplay();
+    // Of a run of keys that are there already, such as a paste into a terminal that doesn't mark it, not each is worth a drawing.
+    const { terminal: t } = this, now = performance.now();
+    if (t.dumb || t.input.ready && !this.#skipDraw && now - this.#drawn < DRAW_MS) return;
+    this.#drawn = now;
+    this.redisplay();
   }
+  #drawn = 0;
+  readonly #breath = new Breath();
   /** Runs a widget by its name. */
   async run(name: string): Promise<boolean | void> { const w = this.widgets.get(name); return w ? w() : false; }
   async #binding(local: KeyMap | null = null): Promise<Binding> {
@@ -442,15 +452,10 @@ export class LineReader {
   }
   /** What the terminal says was pasted goes in as text, whatever keys it looks like. */
   async #paste(): Promise<void> {
-    const { input } = this.terminal, { buffer: b } = this;
-    let got: string | null;
-    while ((got = input.takeUntil(PASTE_END)) === null) {
-      const k = await input.more();
-      if (k === INTERRUPTED) throw new Interrupted();
-      if (k === EOF) throw new Ended();
-    }
-    const from = b.cursor;
-    b.insert(got.replaceAll("\r", "\n"));
+    const { input } = this.terminal, { buffer: b } = this, { text, interrupted } = await input.pasted(), from = b.cursor;
+    // The next read ends.
+    if (interrupted) input.interrupt();
+    b.insert(text.replace(/\r\n?/g, "\n"));
     this.#marked = false;
     b.region = b.mark = from;
   }

@@ -415,7 +415,7 @@ describe("ToolsFlowTest", () => {
     expect(c.err).toContain("deno is not a shipped tool");
     c.mine("maven", defaultText("maven").replace('"clean":', '"cleanup":'));
     file(bad, GO);
-    TrustStore.load(c.home).record(c.ws, true, projectHashes(c.home, c.ws));
+    TrustStore.load(c.home).record(c.ws, true, await projectHashes(c.home, c.ws));
     const trusted = await c.tools(0);
     expect(trusted).toContain("Differs from the shipped default: maven (jharness tools reset NAME writes it again).");
     expect(trusted).toMatch(/^go +project +go +(ok|not found on PATH) +.+$/m);

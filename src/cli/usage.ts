@@ -1,4 +1,5 @@
 // Token use and cost (spec 049), added up from model.completed events.
+import { rounded } from "../config/units.ts";
 import { double, Num, type Fields } from "../events/json.ts";
 import { grouped } from "../agent/javatext.ts";
 import { asInt, asText } from "../net/jsonfields.ts";
@@ -35,23 +36,12 @@ export class Tally {
 }
 /** Dollars to six places, as they go into JSON. */
 export const millionths = (dollars: number): number => Math.min(Math.round(dollars * 1e6), LONG) / 1e6;
-
-/** Half up on the shortest digits that give the number, as Java's %.4f: toFixed takes the exact value, which for 0.00015 is just below. */
-function fixed(n: number, places: number): string {
-  if (!Number.isFinite(n)) return String(n);
-  if (n < 0) return "-" + fixed(-n, places);
-  const [digits = "", exponent = "0"] = n.toExponential().split("e"), [whole = "", part = ""] = digits.split("."), more = part.length - Number(exponent) - places;
-  let units = BigInt(whole + part);
-  if (more <= 0) units *= 10n ** BigInt(-more); else { const by = 10n ** BigInt(more); units = (units + by / 2n) / by; }
-  const one = 10n ** BigInt(places);
-  return `${(units / one).toLocaleString("en-US")}.${String(units % one).padStart(places, "0")}`;
-}
-/** Four places below a dollar, two from there. */
-export const dollars = (d: number): string => "$" + fixed(d, d < 1 ? 4 : 2);
-/** Always four places, as --max-cost's end is told. */
-export const exactDollars = (d: number): string => "$" + fixed(d, 4).replaceAll(",", "");
+/** Dollars to four places. */
+export const dollars = (n: number): string => "$" + rounded(n, 4);
+/** For people: $0.0123, $4.56, $1,234.50. */
+export const cost = (d: number): string => !Number.isFinite(d) ? "$" + d : d < 1 ? dollars(d) : "$" + rounded(d, 2).replace(/\B(?=(\d{3})+\.)/g, ",");
 /** $0.0123 or $4.56; - without a price; with a + when some requests had none. */
-const costText = (t: Tally): string => t.requests > t.unpriced ? dollars(t.cost) + (t.unpriced > 0 ? "+" : "") : "-";
+const costText = (t: Tally): string => t.requests > t.unpriced ? cost(t.cost) + (t.unpriced > 0 ? "+" : "") : "-";
 
 /** A session's use, in all and by agent in the order they first asked a model. */
 export class Usage {

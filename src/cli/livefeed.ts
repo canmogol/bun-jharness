@@ -9,7 +9,7 @@ import { eachLine, eventOf } from "./logevents.ts";
  * Calls `sink` with each JSON line, in order, once those of the log have been read. Events that come meanwhile wait, and one that the log had by then is dropped.
  * Nothing is kept for an event after that (spec 169).
  */
-export async function follow(s: Session, sink: (line: string) => void): Promise<void> {
+export async function follow(s: Session, sink: (line: string) => void): Promise<{ readonly remembered: number }> {
   let held: Event[] | null = [];
   s.bus.subscribe(e => { if (held !== null) held.push(e); else sink(toLine(e)); });
   let lines: string[] = [], ids = new Set<unknown>();
@@ -30,5 +30,7 @@ export async function follow(s: Session, sink: (line: string) => void): Promise<
     held = null;
     for (const l of lines) sink(l);
     for (const e of early) if (!ids.has(e.id)) sink(toLine(e));
+    ids.clear();
   }
+  return { get remembered() { return ids.size; } };
 }

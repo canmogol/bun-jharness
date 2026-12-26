@@ -1,5 +1,6 @@
 // The status line under the input (spec 042, D-080): drawn again after the events that change it, at most every quarter of a second, and never for the pieces of
 // a stream. A refresh takes what StatusState has, or what the user's script makes of it.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { threshold } from "../agent/agentloop.ts";
 import type { Session } from "../agent/session.ts";
 import { main, type Event } from "../events/bus.ts";
@@ -13,6 +14,8 @@ export const MIN_GAP_MS = 250;
 
 export class StatusLine {
   readonly state = new StatusState();
+  /** An event's listener runs in the publisher's context, whose end isn't that of this line's script. */
+  readonly #own = AsyncLocalStorage.snapshot();
   readonly #tick: ReturnType<typeof setInterval>;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #lastDraw = 0;
@@ -61,7 +64,7 @@ export class StatusLine {
   /** Asks for a refresh: now, or when enough time has passed since the last. */
   request(): void {
     if (this.#timer !== null || this.#closed) return;
-    this.#timer = setTimeout(() => { this.#timer = null; void this.refreshNow(); }, Math.max(0, this.#lastDraw + MIN_GAP_MS - Date.now()));
+    this.#timer = setTimeout(() => { this.#timer = null; void this.#own(() => this.refreshNow()); }, Math.max(0, this.#lastDraw + MIN_GAP_MS - Date.now()));
   }
   /** Without a script the line is drawn before this returns. */
   refreshNow(): Promise<void> {

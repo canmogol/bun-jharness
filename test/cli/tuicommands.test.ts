@@ -31,7 +31,7 @@ describe("TuiTest", () => {
     // Main spins until the subagent took its reply, an endless loop.
     const [sc] = await lines("go\n/agents\n/agents sub-1\n/agents sub-9\n/undo\n/stop sub-9\n/stop all\n/stop all\n/agents\n/exit\n", { replies: [
       js(`api.spawnAgent({task: 'spin   forever', background: true}); ${spinUntil("JSON.parse(api.agents())[0].steps >= 1")} 'running'`), js("while (true) {}"), "Started it."] });
-    all(sc, "▸ [sub-1] started in the background: spin forever", "events of sub-1 (jharness log --agent sub-1 shows all):", "[sub-1] subagent.started", "No subagent sub-9 in this session. Subagents: sub-1.",
+    all(sc, "▸ [sub-1] started in the background: spin forever", "events of sub-1 (jharness log --agent sub-1 shows all):", "[sub-1]  subagent.started", "No subagent sub-9 in this session. Subagents: sub-1.",
       "/undo waits for the background subagents to end: sub-1 still running. Stop them with /stop all.", "sub-9 isn't running. Running: sub-1", "Stopped sub-1.", "No subagents are running.");
     expect(sc).toMatch(/NAME +STATUS +OPEN +STEPS +MODE +AGENT +MODEL +TIME +TASK/);
     expect(sc).toMatch(/sub-1 +running +[01] +ask +default +replay .*spin forever/);
@@ -230,9 +230,8 @@ describe("TuiTest", () => {
     const before = ({ root }: { root: string }): void => { file(join(root, "README.md"), "# Shop\n"); };
     const [sc] = await lines("Explain @README.md and @gone.txt\n/exit\n", { before, replies: ["It is a shop."] });
     all(sc, "▸ attached README.md (7 characters)", "▸ not attached: @gone.txt: not found", "It is a shop.");
-    const u = new Ui({ keys: ["@REA\t\x15/exit\r"] });
+    const u: Ui = new Ui({ keys: ["@REA\t", () => u.plain.includes("@README.md"), "\x15/exit\r"] });
     await u.run({ before });
-    expect(u.plain, "Tab completed the path").toContain("@README.md");
   });
   test("mountCompletesFolders", async () => {
     const tmp = temp(), root = dir(tmp, "p89/ws"), home = dir(tmp, "home89"), alpha = dir(tmp, "p89/alpha"), inner = dir(home, "My Stuff/inner");

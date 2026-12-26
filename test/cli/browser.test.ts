@@ -5,10 +5,9 @@ import { connect, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Session } from "../../src/agent/session.ts";
 import { BrowserControl, MAX_MESSAGE, openViewer } from "../../src/cli/browsercontrol.ts";
-import { follow } from "../../src/cli/livefeed.ts";
 import { STOPPED_ALREADY } from "../../src/cli/tui.ts";
 import type { Fields } from "../../src/events/json.ts";
-import { js, logged, open, type Setup } from "../agent/opened.ts";
+import { js, logged, type Setup } from "../agent/opened.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
 import { GatedModel, HalfwayModel } from "./gated.ts";
@@ -326,40 +325,6 @@ describe("NoticeDuringReplyTest", () => {
     const screen = plain(u.term.text);
     expect(screen).toContain(HalfwayModel.BEFORE + HalfwayModel.AFTER);
     expect(screen.indexOf("Second reply.")).toBeGreaterThan(screen.indexOf("The end."));
-  });
-});
-
-describe("ViewTest", () => {
-  test("theLiveFeedIsThisRunsEventsInOrder", async () => {
-    const lines: Fields[] = [];
-    await using o = await open({ replies: ["Streamed."] });
-    // Events that come while the log is read are neither lost nor told twice.
-    const following = follow(o.session, l => { lines.push(JSON.parse(l) as Fields); });
-    o.session.publish("ui.theme", { theme: "x", before: "y" });
-    await following;
-    await o.turn("go");
-    const types = lines.map(l => l["type"]);
-    expect(types[0]).toBe("session.started");
-    expect(types, "chunks too, like stream-json").toContain("model.delta");
-    expect(types.filter(t => t === "ui.theme")).toHaveLength(1);
-    expect(new Set(lines.map(l => l["id"])).size, "each event once").toBe(lines.length);
-    expect(types.indexOf("turn.started")).toBeLessThan(types.indexOf("model.completed"));
-    expect(lines.map(l => l["id"])).toEqual(o.events.map(e => e.id));
-  });
-  test("theLiveFeedKeepsNothingPerEvent", async () => {
-    const at: number[] = [];
-    await using o = await open();
-    let n = 0;
-    await follow(o.session, () => { n++; });
-    // Each event is about 4 KB: kept, they would take 80 MB.
-    for (let i = 0; i < 20_000; i++) {
-      if (i % 10_000 === 0) { Bun.gc(true); at.push(process.memoryUsage().heapUsed); }
-      o.bus.publish({ agent: "main", turn: 1 }, "model.delta", { text: "x".repeat(4000) + i });
-      o.events.length = 0;
-    }
-    Bun.gc(true);
-    expect(process.memoryUsage().heapUsed - at[0]!).toBeLessThan(20_000_000);
-    expect(n).toBeGreaterThan(20_000);
   });
 });
 

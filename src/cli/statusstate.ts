@@ -4,7 +4,7 @@ import type { Event } from "../events/bus.ts";
 import type { Fields } from "../events/json.ts";
 import { strip } from "../events/paths.ts";
 import { asBool, asInt, asText } from "../net/jsonfields.ts";
-import { dollars, millionths } from "./usage.ts";
+import { cost, millionths } from "./usage.ts";
 
 /** The most of a branch's name that shows. */
 export const BRANCH_MAX = 32;
@@ -189,7 +189,7 @@ export class StatusState {
       case "mode": return this.plan ? "plan" : this.mode;
       case "agents": { const { running, held } = this.#counts(); return [...running > 0 ? [running + " running"] : [], ...held > 0 ? [held + " held"] : []].join(", "); }
       case "cache": return this.#cacheRead > 0 ? `cache ${kilo(this.#cacheRead)} read` : null;
-      case "cost": return this.priced ? dollars(this.cost) : null;
+      case "cost": return this.priced ? cost(this.cost) : null;
       case "turn": return [...this.turn > 0 ? ["turn " + this.turn] : [], ...this.busy ? [this.#doing()] : []].join(" · ");
       case "workspace": return this.workspace === "" ? null : this.branch === null || this.branch === "" ? this.workspace : `${this.workspace} (${cutBranch(this.branch)})`;
       default: return null;

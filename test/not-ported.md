@@ -21,3 +21,7 @@
 | `EventStreamContractTest.theViewerReadsOnlyFieldsTheContractDefines`, `EventStreamContractTest.theViewerCheckCatchesAWrongRead` | The page is the original's own file but for the questions' ids (see `product/differences.md`), and the contract lost no field |
 | `SecuritySuiteTest.idsAreUniqueAndEverySuiteHasCases` | The cases are tests, not a list that a program runs |
 | `GuideTest.theReadmeHasTheSameText` | The README here is about the port and links the guides; the text itself is `assets/guide.md`, the original's |
+| `BufferedTerminalTest.anUnknownKindOfTerminalFailsLoudly` | There is one kind of terminal, and all its output goes through the buffer |
+| `LockedWriterTest.aFlushDuringADrawWaitsForIt`, `LockedWriterTest.theTuiWritesUnderTheReadersLock` | One thread writes, and each write is whole; there is no lock |
+| `StatusAreaTest.jlineAloneLeavesTheUnchangedRowBlankWhenTheAreaGrows` | It shows a mistake of JLine's, which isn't here |
+| `TuiReaderTest.whenNotReadingRefusesWhileReading` | Rows are drawn by the one thread, while the prompt reads or not |

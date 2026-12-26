@@ -56,9 +56,10 @@ async function play(seed: number): Promise<void> {
   const profile = (model: string): Fields => ({ provider: "openai-compatible", baseUrl: `http://127.0.0.1:${server.port}/v1`, model, retries: 1, retryMaxWait: "1s", contextWindow: g.of([32768, 100_000]) });
   // On macOS the list names the program that makes it, which is over by the time it is read.
   const before = new Set(descendants(process.pid).map(p => p.pid)), left = (): number[] => descendants(process.pid).filter(p => !before.has(p.pid) && stillRuns(p)).map(p => p.pid);
-  const s = await open({ provider: null, prompter, settings: write({ model: "a", models: { a: profile("a"), b: profile("b") }, agent: { maxSteps: 5 } }), before: p => {
+  const s = await open({ provider: null, prompter, trusted: true, settings: write({ model: "a", models: { a: profile("a"), b: profile("b") }, agent: { maxSteps: 5 } }), before: p => {
     file(jh(p.home, "functions/greeting.js"), "function greeting() { return 'hi'; }");
     file(jh(p.home, "hooks/note.js"), "function postTool(c) { return c.api === 'readFile' ? {message: 'seen'} : null; }");
+    file(jh(p.home, "commands/say.js"), "function run(a) { api.readFile('src/App.java'); return {print: a}; }");
     file(jh(p.home, "tools/nap.json"), '{"description": "naps", "executable": "sleep", "proxy": "none", "operations": {"x": {"args": ["0.05"]}}}');
   } });
   let waiting = false;
@@ -71,6 +72,7 @@ async function play(seed: number): Promise<void> {
     turn: () => s.turn("go"), turn2: () => s.turn("and this"), esc: () => loop.interrupt(), late: () => { const now = loop.turnGeneration; return nap(80).then(() => loop.interrupt(now)); },
     compact: () => loop.compact(), clear: () => session.clear(), undo: () => loop.undo(g.below(2) === 0), model: () => session.switchModel(g.of(["a", "b"]), g.below(2) === 0),
     mode: () => session.switchMode(g.of(["ask", "accept-edits", "auto", "plan"]), "user"), snapshot: () => loop.snapshot(), commands: () => session.commands(), stopCommands: () => session.stopCommands(),
+    command: async () => (await session.commands()).run("say", "x"),
     reload: () => { file(jh(s.home, "functions/more.js"), `function more() { return ${g.below(99)}; }`); return reloadExtensions(session, "user"); }, diff: () => loop.lastTurnDiff(),
   };
   const names = [...Object.keys(act), "turn", "turn", "esc"];

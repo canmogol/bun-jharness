@@ -64,7 +64,8 @@ export async function port(c: Case, { LineReader, History, KeyInput }: Port): Pr
   written = "\r\n".repeat(c.rows);
   if (c.status) r.display.status(c.status);
   const rest = (): void => { did.push({ text: r.buffer.text, cursor: r.buffer.cursor }); bytes.push(written); written = ""; };
-  const settle = (): Promise<void> => new Promise(f => { setImmediate(f); });
+  // A run of keys lets others have a turn now and then, so one turn isn't always its end.
+  const settle = async (): Promise<void> => { do for (let i = 0; i < 2; i++) await new Promise<void>(f => { setImmediate(f); }); while (input.ready); };
   let at = 0;
   for (let n = 0; n < 50 && at < c.steps.length; n++) {
     let over = false;

@@ -3,6 +3,7 @@
 // the action, and one question of the kind noul. The answer, a probability from 0 to 1, keeps the decision at or above askBelow,
 // makes it ask below that (per kind, spec 076), and denies below denyBelow. Any failure follows onError, ask or deny: a failing
 // reviewer never allows. Before the model, the rule checks (spec 077) may ask on their own.
+import { rounded } from "../config/units.ts";
 import { askBelow, type ReviewerSettings } from "../config/reviewersettings.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
 import { copy, isObject, write, type Fields } from "../events/json.ts";
@@ -113,9 +114,5 @@ function shorter(v: unknown): unknown {
   return v;
 }
 export const cut = (s: string, max: number): string => s.length <= max ? s : `${s.slice(0, max)}\n…(cut, ${s.length - max} more characters)`;
-/** A share with two places, rounded as Java does: by its shortest decimal form, so that 0.145 is 0.15. */
-export function twoPlaces(v: number): string {
-  const [, digits = ""] = (v < 1e-3 ? "0.0" : String(v)).split("."), n = Math.trunc(v) * 100 + Number(digits.slice(0, 2).padEnd(2, "0"))
-    + (digits.charAt(2) >= "5" ? 1 : 0);
-  return `${Math.trunc(n / 100)}.${String(n % 100).padStart(2, "0")}`;
-}
+/** A share with two places. */
+export const twoPlaces = (v: number): string => rounded(v, 2);

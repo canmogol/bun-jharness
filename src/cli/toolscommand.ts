@@ -44,7 +44,7 @@ export const tools: Run = async c => {
     catch (e) { if (e instanceof ConfigError) return []; throw e; }
   }
   async function load(project: boolean): Promise<Tools.ToolDefinitions> {
-    return Tools.load(home, workspace, project ? Tools.projectHashes(home, workspace) : null, serverWrites());
+    return Tools.load(home, workspace, project ? await Tools.projectHashes(home, workspace) : null, serverWrites());
   }
   function trusted(): boolean { return F.isDirectory(workspace) && (TrustStore.load(home).trusted(workspace) ?? false); }
 

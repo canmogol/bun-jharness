@@ -9,7 +9,7 @@ import * as Crash from "../../src/cli/crashreport.ts";
 import { CLOSE, Ending, FINISH } from "../../src/cli/ending.ts";
 import { help, parse } from "../../src/cli/options.ts";
 import { Kept, Lines, output } from "../../src/cli/output.ts";
-import { exactDollars } from "../../src/cli/usage.ts";
+import { dollars } from "../../src/cli/usage.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
 import { write, type Fields } from "../../src/events/json.ts";
@@ -428,7 +428,7 @@ describe("MaxCostTest", () => {
   });
   test("amounts are rounded half up, on the digits that are shown", () => {
     for (const [n, says] of [[0.00015, "$0.0002"], [0.00005, "$0.0001"], [0.00004999, "$0.0000"], [1.00005, "$1.0001"], [0.09, "$0.0900"], [0, "$0.0000"], [9.99995, "$10.0000"], [1e-9, "$0.0000"], [1e22, "$10000000000000000000000.0000"],
-      [123.45675, "$123.4568"], [2.00025, "$2.0003"], [100000, "$100000.0000"]] as const) expect(exactDollars(n), String(n)).toBe(says);
+      [123.45675, "$123.4568"], [2.00025, "$2.0003"], [100000, "$100000.0000"]] as const) expect(dollars(n), String(n)).toBe(says);
   });
   test("subagentsCountAndStopToo", async () => {
     // The subagent's replies take the run past the limit; then main sends nothing more either.

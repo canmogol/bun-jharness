@@ -14,7 +14,7 @@ import { asBool, asText } from "../net/jsonfields.ts";
 import { updateLines } from "../process/tooldefinitions.ts";
 import { Lines, type Output } from "./output.ts";
 import * as Safe from "./terminalsafe.ts";
-import { exactDollars, millionths, Tally } from "./usage.ts";
+import { dollars, millionths, Tally } from "./usage.ts";
 
 export const OUTPUTS = ["text", "json", "stream-json"] as const;
 export type Format = typeof OUTPUTS[number];
@@ -151,7 +151,7 @@ function watchCost(s: Session, limit: number): { stopped(): string | null } {
     const priced = "costUsd" in body;
     if (typeof body["costUsd"] === "number") spent += body["costUsd"];
     if (stopped !== null || priced && spent < limit) return;
-    stopped = priced ? `spent ${exactDollars(spent)} of --max-cost ${exactDollars(limit)}` : `a request from ${agent} had no price, so --max-cost can't count it`;
+    stopped = priced ? `spent ${dollars(spent)} of --max-cost ${dollars(limit)}` : `a request from ${agent} had no price, so --max-cost can't count it`;
     s.bus.publish({ agent: "main", turn: 0 }, "cost.limit_reached", { limitUsd: limit, costUsd: millionths(spent), reason: priced ? "limit" : "unpriced",
       from: agent });
   });

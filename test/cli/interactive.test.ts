@@ -3,9 +3,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventLine } from "../../src/cli/eventprinter.ts";
+import { follow } from "../../src/cli/livefeed.ts";
 import { textTable } from "../../src/cli/table.ts";
 import { help } from "../../src/cli/options.ts";
-import { dollars, Usage, usageNotes, usageTable } from "../../src/cli/usage.ts";
+import { cost, Usage, usageNotes, usageTable } from "../../src/cli/usage.ts";
 import type { Event } from "../../src/events/bus.ts";
 import { ENVELOPE } from "../../src/events/bus.ts";
 import { LEVELS, levelOf, shows } from "../../src/events/eventlevel.ts";
@@ -61,24 +62,24 @@ describe("ToolsFlowTest", () => {
   test("theTrustQuestionListsTheProjectsToolsAndRecordsThem", async () => {
     const c = project(), sc = await lines(c, "y\n/exit\n");
     for (const s of ["It also lets JHarness run the tools the project defines in .jharness/tools/:", "  go: runs go (build, vet)", "Project tools: go: runs go (build, vet)"]) expect(sc).toContain(s);
-    expect(TrustStore.load(c.home).confirmedTools(c.ws)).toEqual(projectHashes(c.home, c.ws));
+    expect(TrustStore.load(c.home).confirmedTools(c.ws)).toEqual(await projectHashes(c.home, c.ws));
     expect(tools(c)).toContain("go:project");
     expect(existsSync(join(c.home, ".jharness/tools/maven.json")), "the shipped tools were seeded").toBe(true);
     expect(c.logged("project.trusted")).toMatchObject([{ trusted: true }]);
   });
   test("changedProjectToolsAskAgain", async () => {
     const c = project(), confirmed = (): unknown => TrustStore.load(c.home).confirmedTools(c.ws);
-    TrustStore.load(c.home).record(c.ws, true, projectHashes(c.home, c.ws));
+    TrustStore.load(c.home).record(c.ws, true, await projectHashes(c.home, c.ws));
     file(join(c.ws, ".jharness/tools/go.json"), GO.replace('"vet"', '"lint"'));
     file(join(c.ws, ".jharness/tools/rg2.json"), GO.replace('"go"', '"rg"'));
     const sc = await lines(c, "n\n/exit\n");
     for (const s of ["This project's tools are new or changed since you last confirmed them", "  go: runs go (build, lint)", "  rg2: runs rg (build, vet)"]) expect(sc).toContain(s);
     expect(tools(c).filter(t => t.endsWith(":project")), "only the user's tools").toEqual([]);
-    expect(confirmed()).not.toEqual(projectHashes(c.home, c.ws));
+    expect(confirmed()).not.toEqual(await projectHashes(c.home, c.ws));
     expect(c.logged("tools.project_ignored")).toMatchObject([{ reason: "the user didn't confirm the changed project tools", tools: ["go", "rg2"] }]);
     await lines(c, "y\n/exit\n");
     expect(tools(c)).toContain("go:project");
-    expect(confirmed()).toEqual(projectHashes(c.home, c.ws));
+    expect(confirmed()).toEqual(await projectHashes(c.home, c.ws));
     expect(await lines(c, "/exit\n"), "unchanged: no question").not.toContain("new or changed");
   });
   test("headlessRunsLeaveOutUnconfirmedProjectTools", async () => {
@@ -87,7 +88,7 @@ describe("ToolsFlowTest", () => {
     expect(await run()).toBe(0);
     expect(c.err).toContain("the project's tools go are new or changed since you confirmed them; they are left out");
     expect(tools(c)).toEqual([...DEFAULTS].sort().map(t => t + ":user"));
-    TrustStore.load(c.home).confirmTools(c.ws, projectHashes(c.home, c.ws));
+    TrustStore.load(c.home).confirmTools(c.ws, await projectHashes(c.home, c.ws));
     expect(await run()).toBe(0);
     expect(c.err).toBe("");
     expect(tools(c)).toContain("go:project");
@@ -167,6 +168,35 @@ describe("EventLevelParityTest", () => {
   });
 });
 
+describe("ViewTest", () => {
+  const ids = (lines: readonly string[]): unknown[] => lines.map(l => (JSON.parse(l) as Fields)["id"]);
+  test("theLiveFeedIsThisRunsEventsInOrder", async () => {
+    const lines: string[] = [], o = await open({ replies: ["Before.", "Streamed."] });
+    await o.turn("already over");
+    // Events that come while the log is read are neither lost nor told twice.
+    const following = follow(o.session, l => { lines.push(l); });
+    o.session.publish("session.log_notice", { notice: "meanwhile" });
+    await following;
+    await o.turn("go");
+    await o.close();
+    const types = lines.map(l => (JSON.parse(l) as Fields)["type"]);
+    expect(types[0]).toBe("session.started");
+    expect(types.filter(t => t === "session.log_notice").length).toBe(1);
+    expect(types, "a stream's pieces too").toContain("model.delta");
+    expect(new Set(ids(lines)).size, "each event once").toBe(lines.length);
+    expect(types.filter(t => t === "turn.completed").length).toBe(2);
+    expect(types.indexOf("turn.started")).toBeLessThan(types.indexOf("model.completed"));
+  });
+  test("theLiveFeedKeepsNothingPerEvent", async () => {
+    const lines: string[] = [], o = await open({ replies: ["One.", "Two."] }), f = await follow(o.session, l => { lines.push(l); });
+    expect(f.remembered).toBe(0);
+    for (const p of ["one", "two"]) await o.turn(p);
+    await o.close();
+    expect(f.remembered).toBe(0);
+    expect(new Set(ids(lines)).size).toBe(lines.length);
+  });
+});
+
 describe("UsageTest", () => {
   test("aLogAddsUpByAgent", async () => {
     const price = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6, tiers: [] }, reply = (text: string): Fields => ({ reply: text, inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 });
@@ -185,7 +215,7 @@ describe("UsageTest", () => {
     expect(t[2]).toEndWith("  -");
     expect(t[3], "some requests had no price").toMatch(/^total {2}3.*\$6\.84\+$/);
     expect(usageNotes(u.total).join("\n")).toContain('1 request has no price: set "price"');
-    expect([dollars(0.00123), dollars(1234.5)]).toEqual(["$0.0012", "$1,234.50"]);
+    expect([0.00123, 1234.5, 1.005, 0.145, 1234567.891].map(cost)).toEqual(["$0.0012", "$1,234.50", "$1.01", "$0.1450", "$1,234,567.89"]);
   });
 });
 

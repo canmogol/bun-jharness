@@ -14,10 +14,11 @@ import { js, logged, type Opened, type Setup } from "../agent/opened.ts";
 import { ChaosServer, json, sse } from "../support/chaosserver.ts";
 import * as Golden from "../support/golden.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
+import { fair, longestWait } from "../support/holds.ts";
 import { validLog } from "../support/logcheck.ts";
 import { SimClock } from "../support/simclock.ts";
 import { until } from "../support/until.ts";
-import { HalfwayModel } from "./gated.ts";
+import { GatedModel, HalfwayModel } from "./gated.ts";
 import { times, Ui, wait, type Key, type UiOptions } from "./ui.ts";
 
 afterEach(cleanUp);
@@ -490,5 +491,90 @@ describe("LogBodiesTest", () => {
     expect(bodiesLine("/h/s.bodies.jsonl")).toBe("▸ model request and response bodies are logged to /h/s.bodies.jsonl");
     const sc = await new Ui({ input: "/model\n/exit\n" }).run({ settings: '{"models":{"x":{"provider":"openai-compatible","baseUrl":"http://127.0.0.1:1/v1","model":"q","logBodies":true}}}' });
     expect(sc).toContain("  x  openai-compatible  q  bodies logged");
+  });
+});
+
+describe("Esc and Ctrl-C", () => {
+  const spins = ({ home }: { home: string }): void => { file(join(home, ".jharness/commands/spin.js"), "// spins\nfunction run(args) { if (args === 'on') while (true) {} return {print: 'ran'}; }\n"); };
+  test("end a command of the user's own that doesn't end by itself", async () => {
+    for (const [name, key] of [["Esc", "\x1b"], ["Ctrl-C", "\x03"]] as const) {
+      let ran = 0;
+      const u = live((u, settled) => ["/c-spin on\r", () => ++ran > 40 && u.tui.prompter.watcher !== null, key, settled, "/c-spin\r", u.shows("ran"), "/exit\r"]), start = performance.now();
+      await u.run({ before: spins });
+      expect(performance.now() - start, name).toBeLessThan(8000);
+      expect(u.term.held, "nobody holds the terminal any more").toBe(0);
+    }
+  }, 30_000);
+  test("an Esc that came in as a turn ended doesn't stop the one after it", async () => {
+    let model!: GatedModel;
+    const u = live((u, settled) => ["first\r", () => model?.calls("main") === 1, "second\r", u.shows("▸ queued"),
+      // A lone Esc is known as one only after a moment; by then the queued message's turn runs.
+      () => { u.term.input.type("\x1b"); model.reply("main", "First done."); return true; }, () => model.calls("main") === 2, wait(300), () => { model.reply("main", "Second done."); return true; }, u.shows("Second done."), settled, "/exit\r"]);
+    const sc = await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) });
+    expect(logged(u.opened, "turn.completed").map(e => e["stopReason"])).toEqual(["done", "done"]);
+    expect(sc).not.toContain("Stopped while");
+  });
+  test("the message of a turn that got no answer is kept for the arrow up", async () => {
+    let model!: GatedModel;
+    const u = live((u, settled) => ["keep me\r", () => model?.calls("main") === 1, "\x1b", u.shows(KEPT), settled, "\x1b[A", () => u.tui.reader.buffer.text === "keep me", "\x15/exit\r"]);
+    await u.run({ provider: (bus, origin) => model = new GatedModel(bus, origin) }, { after: ({ session }) => expect(session.loop.conversation).toEqual([]) });
+  });
+});
+describe("what is pasted", () => {
+  test("in pieces answers no question that comes up in between", async () => {
+    const u = live((u, settled) => ["write it\r", running(u), "\x1b[200~one\r", () => u.tui.prompter.holding, "y\r", wait(50), "two\x1b[201~", u.shows("[y] once"), wait(200),
+      () => u.tui.prompter.waiting().length === 1, "n\r", u.shows("Not written."), () => u.tui.reader.buffer.text === "one\ny\ntwo", "\x15\x0b\x15\x0b\x15\x0b\x03", settled, "/exit\r"]);
+    await u.run({ replies: [js(`${spin(300)}\ntry { api.writeFile('a.txt', 'new') } catch (e) { 'denied' }`), "Not written."] });
+    expect(existsSync(join(u.opened.root, "a.txt"))).toBe(false);
+    expect(prompts(u.opened)).toEqual(["write it"]);
+  });
+  test("is text: its line ends send nothing, and its escape sequences reach neither the terminal nor the keys", async () => {
+    const evil = "rm -rf x\r\ny\r/exit\r\x1b[2J\x1b]0;title\x07\x03\x04", u = live((u, settled) => [`\x1b[200~${evil}\x1b[201~`, () => u.tui.reader.buffer.text.includes("title"), wait(100), "\r", u.shows("Got it."), settled, "/exit\r"]);
+    await u.run({ replies: ["Got it."] });
+    const [sent, ...more] = prompts(u.opened);
+    expect(more).toEqual([]);
+    expect(sent).toStartWith("rm -rf x\ny\n/exit\n");
+    const raw = u.term.text.replace("\x1b[H\x1b[2J", "");
+    for (const s of ["\x1b[2J", "\x1b]0;", "\x03"]) expect(raw).not.toContain(s);
+  });
+});
+
+describe("the prompt stays live", () => {
+  const holds = async (u: Ui, setup: Setup = {}): Promise<void> => { const { longest, took } = await longestWait(() => u.run(setup)); expect(longest).toBeLessThan(fair(took)); };
+  test("while a long reply is shown", async () => {
+    const reply = "```ts\n" + "const x = f(1, 'two'); // three\n".repeat(5000) + "```\n" + "Some **bold** text with `code` and more words that go on.\n".repeat(5000) + "The last line.";
+    await holds(live((u, settled) => ["go\r", u.shows("The last line."), settled, "/exit\r"]), { replies: [reply] });
+  }, 30_000);
+  test("while a run of keys comes in at once, as from a terminal that doesn't mark what is pasted", async () => {
+    const u = live((u, settled) => [() => u.tui.reader.reading, "y".repeat(60_000), () => u.tui.reader.buffer.text.length === 60_000, "\x03", settled, "/exit\r"]), start = performance.now();
+    await holds(u);
+    expect(performance.now() - start, "each key isn't drawn by itself").toBeLessThan(8000);
+  }, 30_000);
+  test("while a question shows a long diff", async () => {
+    const u = live((u, settled) => ["go\r", ...[u.shows("[y] once"), wait(100)], "n\r", u.shows("Not written."), settled, "/exit\r"]);
+    await holds(u, { replies: [js("try { api.writeFile('big.txt', 'a line of text\\n'.repeat(50000)) } catch (e) { 'no' }"), "Not written."] });
+  }, 30_000);
+});
+
+describe("a terminal that lies", () => {
+  const session: Setup = { settings: '{"permissions":{"mode":"ask"}}', replies: ["Some **text**\n\n" + js("api.writeFile('a.txt', 'new\\n')"), "Done."] };
+  test("about its size, however small or large, still gets its question asked and answered", async () => {
+    for (const [columns, rows] of [[0, 0], [1, 1], [2, 3], [5, 2], [20, 4], [3000, 3000], [-1, -5]] as const) {
+      const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", () => existsSync(join(u.opened.root, "a.txt")), settled, "/help\r", settled, "/exit\r"], { columns, rows });
+      await u.run(session);
+      expect(readFileSync(join(u.opened.root, "a.txt"), "utf8"), `${columns} by ${rows}`).toBe("new\n");
+    }
+  }, 60_000);
+  test("and changes it all the time", async () => {
+    let n = 0;
+    const u = live((u, settled) => ["go\r", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading, "y\r", u.shows("Done."), settled, "/exit\r"]);
+    const shake = setInterval(() => { n++; u.term.resize(n * 37 % 150 + 1, n * 13 % 50 + 1); }, 3);
+    try { await u.run(session); } finally { clearInterval(shake); }
+    expect(readFileSync(join(u.opened.root, "a.txt"), "utf8")).toBe("new\n");
+  }, 30_000);
+  test("about where its cursor is, or answers what wasn't asked, types nothing", async () => {
+    const u = live((u, settled) => [() => u.term.text.includes("\x1b[6n"), "\x1b[999;999R\x1b[?62;1;4c\x1b[5;1R\x1b[?2027;2$y", settled, "hello\r", u.shows("Hi."), settled, "/exit\r"]);
+    await u.run({ replies: ["Hi."] });
+    expect(prompts(u.opened)).toEqual(["hello"]);
   });
 });

@@ -191,7 +191,6 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Hooks of several agents at the same moment | One after the other in one isolate | Each call in a process of its own, so at once | Each run of agent code has its own process (D-301) |
 | Reloading extensions while agents work | Waits for the main agent's turn | Waits for that and for the blocks that all agents run now, and new blocks wait for the reload. A block whose question is held doesn't count; one that waits for a connection's question does, until its call's time limit. The reload says for whom it waits | No block sees half of the old and half of the new, and neither blocks that overlap nor an unanswered question put it off |
 | A command's file that asks for the commands while they load | Waits for itself | An error that says so | It would never end |
-| A saved session's state that names another workspace | Opened when found by its id | Refused | Its conversation is about other files |
 | Command line: `@FILE` arguments | Read more arguments from the file | A plain argument | Only the Java parser had them; a prompt such as `@README.md` was taken for one |
 | Crash reports | Name the Java version and thread | Name Bun's version, and `main` or what ran | Another runtime |
 | The `api.call` event's contract | `folders` is sent but isn't in `contracts/events` | It is in the schema | A gap in the original's file |
@@ -212,6 +211,28 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins: actions the user picked that wait for a run | Any number | 100, then the pick is refused | Nothing may fill the memory |
 | Plugins: a plugin silenced by three refused questions, with others already waiting | Those are still asked | Refused | Silenced is silenced |
 | The saved state of a fork that had no turn yet: `profile` | `null` | The profile the session runs with | Set a moment too late in the original; its next turn writes it |
+| Terminal UI: a key's sequence that nothing is bound to, such as F5 or Ctrl+Up | Its letters are typed as text, `[15~` | Nothing happens | Nobody means them |
+| Terminal UI: arrow keys in the sequence of the terminal's other mode | Only the one of the mode that was asked for; else `[B` is typed | Both | Some terminals ignore the mode |
+| Terminal UI: Ctrl-Z at the prompt | Does nothing | Stops the program as in a shell; `fg` brings the prompt back with what was typed | A shell's job control |
+| Terminal UI: JLine's vi mode, its editor, `find`, character info and its other widgets that no key of JHarness's help names | There, some bound | Left out | Not JHarness's |
+| Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |
+| Terminal UI: a window that gets narrower | Pieces of the old rule stay under the prompt; a line of the conversation above it may go | The prompt's rows are taken away whole | The original counts the rows as they were before the terminal wrapped them again |
+| Terminal UI: typed text wider than the window | Each row ends with a line end | The terminal wraps it | Copied, it is one line again |
+| Terminal UI: bidi controls and other invisible characters in the input | Written to the terminal | Shown as `\u202e` | What is sent should be what is seen |
+| Terminal UI: a paste with Windows line ends | Each becomes two line ends | One | A mistake of the original's |
+| Terminal UI: a question that comes up while something is pasted | What is left of the paste is typed into the question, and a `y` with its line end answers it | The paste is taken whole first, and comes back in the prompt | Security: nothing typed before a question may answer it |
+| Terminal UI: line ends in a question's summary, in the names of agents and folders | Left out, or a line of their own | Shown as `\n` | Security: a name can't look like a question of JHarness's |
+| Terminal UI: questions of subagents and plugins | The agent is named when `/answer` or `/switch` asks | Always named | Who asks is part of the question |
+| Terminal UI: `/answer NAME yes`, `no` or `always` | "NAME yes isn't waiting" | Answers the question that was shown last for NAME; refused when that one is over | Rows can show a question without asking it |
+| Terminal UI: a file, plan or diff over 256 KB in a question | Whole | Without its middle, and it says how much | It would hold the terminal for long |
+| Terminal UI: Shift+Tab while a question is asked | The mode changes, and the main prompt is drawn in the question's place, though the question goes on | The question stays | A mistake of the original's |
+| Terminal UI: Esc or Ctrl-C while a command of the user's own or `/compact` runs | Nothing, until it ends by itself | Ends it | Nothing should run that can't be stopped |
+| Terminal UI: Ctrl-C while a session opens | Ends the program at once | In order, with 130: what was started ends | Nothing is left behind |
+| Terminal UI: an Esc just as a turn ends, with a message queued | May stop the queued message's turn | Stops only the turn that ran when the key came in | The user meant that one |
+| Terminal UI: the trust question when a folder of the project can't be listed | Not said | It names the folders, and a yes isn't kept, so the next start asks again | Nobody could see what is in them |
+| Terminal UI: `/extensions reload` while agents work | "… when this turn ends" | Names the agents it waits for too | It waits for them |
+| Terminal UI: a crash report's line while the screen is up | Written over it | A line above the prompt | One screen, one writer |
+| `--replay` with `--home` | The model keys come from the user's own `~/.jharness/secrets` | From the home that was given | A test must not find real keys |
 | A turn that background replies started, and that fails in a `-p` run | The raw error | The words that the prompt's own turn has, such as what to check | The user can do something with those |
 | Command line: `--help=false`, `--version=false` | Show the help or the version | Count as not given | It is what they say |
 | Command line: a number in hexadecimal, as in `--max-cost=0x1p3` | Read | Refused as not a number | Only Java writes numbers so |
@@ -225,3 +246,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `jharness models pull` ended by Ctrl-C or a signal | Leaves the part that was downloaded in the models folder | Takes it away | It would never be used |
 | Letters of options together that end in `=`, such as `view -qh=` | Takes the next argument as the value | The same as without the `=`, as `-h=` alone does in both | Nobody writes it |
 | Numbers of options in digits other than 0 to 9 | Read | Refused, as other text | The same |
+| A session that is open in another jharness | Opened again, by `--resume` too: both number their turns, copies and saved states alike, so `/undo` in one can write the other's text and say "restored" | Refused: "session … is open in another jharness", and `--fork` goes on from a copy. 0.0.4 doesn't know the lock, so it can still open a session that this program has. Without locks in the file system there is a notice | Data loss |
+| A session that is resumed | From the state that was read when it was looked for | From the state when it is this program's | Another program may have ended a turn in between |
+| A saved copy for `/undo` whose number is taken | Replaces the one that is there | Takes the next number | The same |
+| A project's `network.rules` of more than 128 KB, about 6,000 lines | Read, however long it takes | Refused with "is larger than 128 KB". The user's own file has no limit | Each start and reload reads it in one go, on the one thread |

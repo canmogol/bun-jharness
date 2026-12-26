@@ -143,6 +143,7 @@ export class Tui {
     this.reader.completer = words => complete(words, { session: this.session, mainHeld: this.prompter.holding, blocks: this.styler.blocks.map(b => b.number).reverse() });
     this.#bindKeys();
     terminal.onStop(() => this.#suspend());
+    terminal.input.onEscape = () => { this.#escaped = this.busy && this.session ? this.session.loop.turnGeneration : null; };
   }
 
   // ---- What is printed
@@ -210,6 +211,8 @@ export class Tui {
   }
   /** Ctrl-C and Ctrl-Z where the prompt doesn't read them: a watched subagent, a command. */
   key(which: "interrupt" | "suspend"): void { if (which === "suspend") this.terminal.askStop(); else this.interrupt(); }
+  /** Runs what a command takes long for; Esc and Ctrl-C end it. */
+  stoppable<T>(body: () => Promise<T>): Promise<T> { return this.talk.watched(() => this.interrupt(), body); }
   /** Ctrl-C while a command runs ends what it does. */
   interrupt(): void {
     const { session: s } = this;
@@ -646,6 +649,8 @@ export class Tui {
 
   // ---- Stopping
 
+  /** The turn that ran when an Esc came in: a moment passes until it is known as one, and another turn may have started by then. */
+  #escaped: number | null = null;
   /** The turn that a stop may stop now, or null: a second Esc right after one that let a queued message start was meant for the turn before. */
   mayStop(s: Session): number | null {
     if (this.#afterStop !== null && performance.now() - this.#afterStop < (this.o.stopAgainMs ?? 1000)) return null;
@@ -656,10 +661,14 @@ export class Tui {
   escStopsMainTurn(): void {
     const { session: s } = this;
     if (!this.busy || s === null) return;
-    const turn = this.mayStop(s);
+    const escaped = this.#escaped, turn = this.mayStop(s);
+    this.#escaped = null;
     if (turn === null) { this.line(this.styler.dim(this.wrap(STOPPED_ALREADY))); return; }
     // The loop first: what the stop ends doesn't move where the turn stood.
+    if (escaped !== null && escaped !== turn) return;
     s.loop.interrupt(turn);
+    // A command that runs belongs to no turn.
+    s.stopCommands();
     this.prompter.cancelHeld();
   }
   /** Whether a command that changes the conversation or takes the prompt can't run, as a turn does; it says so then. */

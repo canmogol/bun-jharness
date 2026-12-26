@@ -150,8 +150,8 @@ export async function answer(input: KeyInput, end: RegExp): Promise<string | nul
       if (!/^(?:\x1b(?:\[[0-?]*[ -/]*[@-~]?)?)+$/.test(got)) { typed += got; got = ""; }
     }
   } finally {
-    const left = /\x1b(?:\[[0-?]*)?$/.exec(got)?.[0] ?? "";
-    input.pushBack(typed + (got.length === left.length ? left : ""));
+    // A sequence that is no answer is a key, or the end of something pasted.
+    input.pushBack(typed + got.replace(/\x1b\[\??[0-9;]*(?:\$y|[cR])/g, ""));
   }
 }
 
