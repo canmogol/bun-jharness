@@ -61,8 +61,32 @@ const pick = (from: readonly string[], most: number, between = ""): string => so
 
 const BLOCK = ["```", "```", "````", "~~~", "`", "js", "javascript", "JS", "json", "ts", "\n", "\n", "\n", "\r\n", "\r", " ", "    ", "\t", "x", "api.y(",
   "const r = ", "await ", "JSON.parse(", "\u2028", "\u0085", "é", "\ud83d", "let {a, b} =", "\u00a0", "\x0b"];
-await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), async ({ text }) => { const f = await find(text);
-  return `${f ? `${f.ignored}|${f.code}` : "none"}|${await unrun(text)}`; });
+/** Pieces of code, of prose and of what may be either, for replies whose code may lack its opening line. */
+const LOOSE = ["api.readFile('a')", "api.readFile(", "api.get(", "api.readFileX(", "fn.a(", "fn.apply(", "fn.", "call.api.tools()", "[...api.tools()]", "`api.tools()`", "`x`",
+  "`", "${", "}", "{", "(", ")", "[", "]", ";", ",", ".", "...", ":", "!", "?", "'", '"', "=", "==", "=>", "+", "-", "--", "->", "/", "//", "// ", "/*", "/* ", "*/", " */ ", "* ",
+  "*", "**", "_", "#", "# ", "> ", "1. ", "2) ", "12", "const ", "let ", "var x", "let me look", "const x = ", "if (", "if", "for (", "for await (", "for example", "while(", "switch (",
+  "try {", "do {", "do it", "try it", "function ", "function f(", "async function* g(", "async ", "class A {", "class A extends B {", "class ", "await ", "return", "throw ", "delete x",
+  "import ", "main", "typescript", "js", "JavaScript", "Ich lösche", "die Datei", "Let me", "look at it", "and then", "a", " ", " ", " ", "  ", "\t", "\u00a0", "\u2003", "\u0085",
+  "\u2028", "é", "\u0301", "\ud83d\ude00", "\ud83d", "—", "’", "…", "%", "@", "&", "|", "~", "\\", "$", "\r"];
+const LABELS = ["", "", "js", "JS", "ts", "python", "Java", "c++", "c#", "hook", "{.js}", "js:a.js", "tool_code", "text", "{python", ".", "ts\u0085", "é", "api.readFile('a')", "js api.tools()"];
+const FENCE = ["```", "```", "```", "~~~", "````", "``"], DEPTHS = ["", "", "", " ", "   ", "    ", "\t"];
+/** Whole lines that a rule of its own is about. */
+const LINES = ["api.deleteFile('a')", "const t = api.readFile('a');", "fn.toString(this)", "fn.bind(x)", "fn.call(a)", "fn.fix('src')", "fn.toStringX()", "const x == 1", "let y",
+  "var z;", "let a, b", "backup ('a')", "Look here (all of it)", "Look here(all of it)", "one two--three", "count-- now", "see it // here", "'use strict' now", "two words",
+  "Now `a.txt` goes", "- First, a", "1. **Delete** it", "word", "it is `${x}` here", "return it now", "/* one", "two */", "// api.tools()", "async function f() {", "class A extends B.C {",
+  "for await (const x of y) {", "try {", "await fn.a()", "a é b", "Ünö dös", "x => x + 1", "", ""];
+const lineOf = (): string => g.below(3) ? g.of(LINES) : pick(LOOSE, 6), loose = (): string => some(6, lineOf).join("\n");
+const fence = (label: string): string => g.of(DEPTHS) + g.of(FENCE) + label;
+/** What a model sends that forgot the opening line, or put a fence somewhere else. */
+const reply = (): string => [() => `${loose()}\n${fence("")}`, () => `${loose()}\n${fence("")}${g.of(["", "\n", " \n\n", "\r\n", "\u0085"])}`,
+  () => `${loose()}\n${fence(g.of(LABELS))}\n${loose()}\n${fence("")}\n${loose()}`, () => `${loose()}${g.of(FENCE)}${g.below(2) ? "\n" + loose() : ""}`,
+  () => `${loose()}\n${fence("")}\n${loose()}\n${fence(g.of(LABELS))}`][g.below(5)]!();
+await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), blocks);
+await ask("replies", 30_000, () => ({ text: reply() }), blocks);
+async function blocks({ text }: { text: string }): Promise<string> {
+  const f = await find(text);
+  return `${f ? `${f.ignored}|${f.fenceMissing ?? false}|${f.code}` : "none"}|${await unrun(text)}`;
+}
 const REASONS = ["HTTP 502", "HTTP 404", "HTTP 401", "HTTP 429", "HTTP 529", "HTTP 408", "HTTP 500", "HTTP 400", "HTTP 40", "connection: ConnectException",
   "connection: HttpTimeoutException", "connection: HttpConnectTimeoutException",
   "connection: ", "connection: X", "unreachable: Connection Refused", "unreachable: no", "offline", "stalled", "stream: EOF", "stream", "streaming", "",

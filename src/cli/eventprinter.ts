@@ -196,8 +196,14 @@ export class EventPrinter {
         break;
       case "question.wait_ended": if (b["outcome"] === "stopped") error("▸ that question was denied"); break;
       // Spec 083: the model is asked once to send its code in a js block.
-      case "loop.nudged": gap(); dim(`▸ ${who}that code didn't run (${text("reason")}); asking for it in a js block`); break;
-      case "loop.code": gap(); step(`▸ ${who}step ${asInt(b["step"])}: running ${count(asInt(b["lines"]), "line")}`); break;
+      case "loop.nudged": gap(); dim(`▸ ${who}that code didn't run (${text("reason")}); asking ${asInt(b["attempt"]) > 1 ? "again " : ""}for it in a js block`); break;
+      case "loop.code": {
+        gap();
+        // The reply streamed as text, not as code, so the line says that it ran.
+        const n = asInt(b["lines"]), missing = text("fence") === "missing" ? ` (the js line before ${n === 1 ? "it" : "them"} was missing)` : "";
+        step(`▸ ${who}step ${asInt(b["step"])}: running ${count(n, "line")}${missing}`);
+        break;
+      }
       case "loop.result": {
         const status = text("status"), l = `▸ ${who}step ${asInt(b["step"])}: ${status}${"limit" in b ? ` (${text("limit")})` : ""}`, line = asInt(b["line"]);
         if (status === "ok") step(l); else error(l);

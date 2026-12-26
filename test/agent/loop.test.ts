@@ -48,15 +48,49 @@ describe("AgentLoopTest", () => {
     expect(s.asked(1)).toContain("sandbox.MaxCPUTime");
     expect(s.of("loop.result")).toMatchObject([{ status: "limit", error: expect.any(String) }]);
   });
-  test("codeThatDidntRunGetsOneCorrection", async () => {
-    await using s = await open({ replies: ["const r = api.readFile('src/App.java');\nr.length\n```\n```", js("api.readFile('src/App.java').length"),
-      "It has 47 characters.", "api.readFile('src/App.java')", "api.readFile('src/App.java') again", "spare"] });
-    expect(await s.turn("How long is App.java?"), "the correction isn't a step").toMatchObject({ stopReason: "done", steps: 1, reply: "It has 47 characters." });
+  test("codeThatDidntRunGetsTwoReminders", async () => {
+    const miss = "const r = api.readFile('src/App.java');\nr.length\n```\n```";
+    await using s = await open({ replies: [miss, "```ts\napi.readFile('src/App.java').length\n```", js("api.readFile('src/App.java').length"),
+      "It has 47 characters.", "api.readFile('src/App.java')", miss, miss, "spare"] });
+    const r = await s.turn("How long is App.java?");
+    expect(r, "a reminder isn't a step").toMatchObject({ stopReason: "done", steps: 1, reply: "It has 47 characters.", error: null });
     expect(s.asked(1)).toStartWith(UNRUN_PREFIX + "code outside a code block)");
-    expect(s.of("loop.nudged")).toEqual([{ reason: "code outside a code block" }]);
-    expect(await s.turn("And now?"), "once a turn: the second miss ends it").toMatchObject({ stopReason: "done", reply: "api.readFile('src/App.java') again" });
-    expect(s.of("loop.nudged"), "a new turn may correct once").toHaveLength(2);
+    expect(s.asked(2)).toStartWith(UNRUN_PREFIX + "a code block marked ts, not js)");
+    expect(s.of("loop.nudged")).toEqual([{ reason: "code outside a code block", attempt: 1 }, { reason: "a code block marked ts, not js", attempt: 2 }]);
+    expect(s.of("loop.code")[0], "a js block of its own").not.toHaveProperty("fence");
+    const why = "the last reply's code didn't run: code outside a code block";
+    expect(await s.turn("And now?")).toMatchObject({ stopReason: "no_action", error: why, steps: 0 });
+    expect(s.of("loop.nudged"), "two a turn").toHaveLength(4);
+    expect(s.of("turn.completed").at(-1)).toMatchObject({ stopReason: "no_action", error: why });
     expect(s.replay.remaining).toBe(1);
+  });
+  test("remindersCountAgainAfterARun", async () => {
+    const miss = "```\napi.readFile('src/App.java')\n```";
+    await using s = await open({ replies: [miss, miss, js("1"), miss, miss, js("2"), miss, miss, miss, "spare"] });
+    expect(await s.turn("go"), "after steps too, when the last reply's code never ran").toMatchObject({ stopReason: "no_action", steps: 2 });
+    expect(s.of("loop.nudged").map(e => e["attempt"])).toEqual([1, 2, 1, 2, 1, 2]);
+  });
+  test("anAnswerAfterAReminderIsDone", async () => {
+    await using s = await open({ replies: ["```\napi.readFile('src/App.java')\n```", "That was only an example."] });
+    expect(await s.turn("How do I read a file?")).toMatchObject({ stopReason: "done", steps: 0 });
+    expect(s.of("loop.nudged")).toHaveLength(1);
+  });
+  test("anAnswerAboutTheUsersOwnApiIsDone", async () => {
+    await using s = await open({ replies: ["Your client is called like this:\n```ts\nconst users = await api.get('/users');\n```", "spare"] });
+    expect((await s.turn("How do I call our client?")).stopReason).toBe("done");
+    expect(s.of("loop.nudged")).toEqual([]);
+    expect(s.replay.remaining).toBe(1);
+  });
+  test("codeWithoutItsOpeningLineRuns", async () => {
+    await using s = await open({ replies: ["I'll read it.\nconst t = api.readFile('src/App.java');\nt.split('\\n')[0]\n```", "const t = = api.readFile('src/App.java');\n```",
+      "It starts with class App."] });
+    expect(await s.turn("How does it start?")).toMatchObject({ stopReason: "done", steps: 2 });
+    expect(s.asked(1)).toStartWith(RESULT_PREFIX);
+    expect(s.asked(1)).toContain("class App {");
+    expect(s.asked(2), "code that doesn't parse fails as in any block").toContain("SyntaxError");
+    expect(s.of("loop.nudged")).toEqual([]);
+    expect(s.of("loop.code").map(e => e["fence"])).toEqual(["missing", "missing"]);
+    expect(s.of("loop.code")[0]!["lines"], "without the prose").toBe(2);
   });
   test("proseAboutCodeEndsTheTurn", async () => {
     await using s = await open({ replies: ["I read it with api.readFile and it returns 41."] });
