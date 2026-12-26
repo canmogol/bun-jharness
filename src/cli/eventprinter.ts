@@ -195,7 +195,7 @@ export class EventPrinter {
         `▸ the main agent is waiting for you: ${text("summary")} (/answer main to answer; Esc stops the turn)`);
         break;
       case "question.wait_ended": if (b["outcome"] === "stopped") error("▸ that question was denied"); break;
-      // Spec 083: the model is asked once to send its code in a js block.
+      // Spec 083: the model is asked up to twice in a row to send its code in a js block.
       case "loop.nudged": gap(); dim(`▸ ${who}that code didn't run (${text("reason")}); asking ${asInt(b["attempt"]) > 1 ? "again " : ""}for it in a js block`); break;
       case "loop.code": {
         gap();

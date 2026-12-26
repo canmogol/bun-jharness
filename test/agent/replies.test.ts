@@ -196,6 +196,12 @@ describe("JsBlocksTest", () => {
   });
   test("codeWithoutItsOpeningLineIsLinearOnLongReplies", async () => {
     const n = 200_000, times = new Map<string, number>();
+    // A label ends at a blank or a backtick alone, so it may hold what ends a line for Java.
+    for (const part of [".", "{", "a", "a.", "é"]) for (const end of ["\u0085", "\u2028", "\u2028x", ""]) for (const run of [find, unrun]) {
+      const t0 = performance.now();
+      await run(`\`\`\`${part.repeat(n / part.length)}${end}\nx\n\`\`\``);
+      times.set(JSON.stringify("```" + part + end), performance.now() - t0);
+    }
     for (const part of [" ", "`", "a ", "a", "api.", "api.a", ".", "class A extends ", "async function ", "let a", "a.b[", "=", "${", "\n", "a\n", "`a", " \t", "/*",
       "const a = ", "if (", "\r", "``\n", "* ", "fn.a", "api.readFile", "a (", "a--", "/* */", "a 'b' "]) {
       const many = part.repeat(n / part.length);

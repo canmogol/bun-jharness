@@ -68,13 +68,16 @@ const LOOSE = ["api.readFile('a')", "api.readFile(", "api.get(", "api.readFileX(
   "try {", "do {", "do it", "try it", "function ", "function f(", "async function* g(", "async ", "class A {", "class A extends B {", "class ", "await ", "return", "throw ", "delete x",
   "import ", "main", "typescript", "js", "JavaScript", "Ich lösche", "die Datei", "Let me", "look at it", "and then", "a", " ", " ", " ", "  ", "\t", "\u00a0", "\u2003", "\u0085",
   "\u2028", "é", "\u0301", "\ud83d\ude00", "\ud83d", "—", "’", "…", "%", "@", "&", "|", "~", "\\", "$", "\r"];
-const LABELS = ["", "", "js", "JS", "ts", "python", "Java", "c++", "c#", "hook", "{.js}", "js:a.js", "tool_code", "text", "{python", ".", "ts\u0085", "é", "api.readFile('a')", "js api.tools()"];
+const LABELS = ["", "", "js", "JS", "ts", "python", "Java", "c++", "c#", "hook", "{.js}", "js:a.js", "tool_code", "text", "{python", ".", "ts\u0085", "é", "{.", "{.ts", "..js", "js\u2028x", "PYTHON", "Hook:x", "js\x0b", "api.readFile('a')", "js api.tools()"];
 const FENCE = ["```", "```", "```", "~~~", "````", "``"], DEPTHS = ["", "", "", " ", "   ", "    ", "\t"];
 /** Whole lines that a rule of its own is about. */
 const LINES = ["api.deleteFile('a')", "const t = api.readFile('a');", "fn.toString(this)", "fn.bind(x)", "fn.call(a)", "fn.fix('src')", "fn.toStringX()", "const x == 1", "let y",
   "var z;", "let a, b", "backup ('a')", "Look here (all of it)", "Look here(all of it)", "one two--three", "count-- now", "see it // here", "'use strict' now", "two words",
   "Now `a.txt` goes", "- First, a", "1. **Delete** it", "word", "it is `${x}` here", "return it now", "/* one", "two */", "// api.tools()", "async function f() {", "class A extends B.C {",
-  "for await (const x of y) {", "try {", "await fn.a()", "a é b", "Ünö dös", "x => x + 1", "", ""];
+  "for await (const x of y) {", "try {", "await fn.a()", "a é b", "Ünö dös", "x => x + 1", "", "",
+  "JSON.parse(api.tools())", "JSON.parse( \tapi.tools())", "var\tx = api.tools()", "let\t x =api.tools()", "await fn.a('b')", "let y\r", "let y\u0085", "let y\u2028", "class A{",
+  "1) two words", "12. two words", "yield two words", "import two words", "delete two words", "if\u0301 two words", "if two words", "a50% of it", "one – two", "a\u0301b words", "a1 b2",
+  "one two;", "one = two", "say '(x) it", "one --x two", "two words.", "“two” ‘words’", "a_b *c*", "@me #1 two"];
 const lineOf = (): string => g.below(3) ? g.of(LINES) : pick(LOOSE, 6), loose = (): string => some(6, lineOf).join("\n");
 const fence = (label: string): string => g.of(DEPTHS) + g.of(FENCE) + label;
 /** What a model sends that forgot the opening line, or put a fence somewhere else. */

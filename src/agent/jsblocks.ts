@@ -128,7 +128,7 @@ const WORDS = new RegExp(`^${whole(`(?:${whole("[#>*_\\-]+")}${blanks()}|${whole
 /** Marks that make a line of words code: a call, a comment or an address, a decrement. */
 const CODE_MARK = new RegExp(`[\\w)\\]'"]\\(|^${whole("[^ \\t\\n\\x0b\\f\\r]+")}${blanks()}\\(|//|/\\*|\\w--|--\\w`);
 const KEYWORD = new RegExp("^(?:async|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|export|finally|for|function|if|import|let|" +
-  "new|return|switch|throw|try|typeof|var|void|while|with|yield)\\b");
+  "new|return|switch|throw|try|typeof|var|void|while|with|yield)\\b(?!\\p{Mn})", "u");
 const INLINE_CODE = /`[^`]*`/g, CLOSING = /^[ \t]{0,3}(?:`{3,}|~{3,})$/;
 
 /** Whether a stripped line reads as text: at least two words, with code only in backticks. */
@@ -186,9 +186,9 @@ function* withoutOpening(reply: string): Generator<void, Found | null> {
   return (yield* calls(code)) ? { code, ignored: 0, fenceMissing: true } : null;
 }
 
-const OUTSIDE = "code outside a code block", LABEL = new RegExp(`^[{.]*(\\w*)[^${LINE_ENDS}]*$`);
+const OUTSIDE = "code outside a code block", LABEL = new RegExp(`^${whole("[{.]*")}(?<word>${whole("\\w*")})[^${LINE_ENDS}]*$`);
 /** A label's first word: `js` of `js:a.js` and `{.js}`. */
-const labelOf = (info: string): string => LABEL.exec(info.toLowerCase())?.[1] ?? info;
+const labelOf = (info: string): string => LABEL.exec(info.toLowerCase())?.groups!["word"] ?? info;
 /** Whether the line's only fence is at its end, as in "api.tools()```". */
 function endsWithFence(line: string): boolean {
   const at = line.indexOf("```");
