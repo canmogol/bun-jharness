@@ -106,21 +106,27 @@ export class WaitingLine {
     const frames = unicode ? FRAMES : ASCII_FRAMES, spin = frames[frame % frames.length]!, sep = unicode ? " · " : " - ", max = Math.max(1, width - 1);
     const cut = (s: string): string => s.length <= max ? s : s.slice(0, Math.max(0, max - 1)) + (unicode ? "…" : ".");
     if (this.#retry !== null) return this.#retryLine(this.#retry, spin, sep, max) ?? cut(this.#shortest(this.#retry, spin, sep));
-    const name = who === null || isBlank(who) ? "the model" : who, time = sep + elapsed(Math.max(0, Math.trunc((this.clock() - this.#since) / 1000))) + sep + "Esc stops";
-    return cut(this.#again > 0 ? `${spin} trying ${isBlank(this.#againWho) ? name : this.#againWho} again (attempt ${this.#again}${this.#attempts > 0 ? " of " + this.#attempts : ""})${time}`
+    const name = who === null || isBlank(who) ? "the model" : who, time = sep + elapsed(Math.max(0, Math.trunc((this.clock() - this.#since) / 1000))) + sep +
+      "Esc stops";
+    return cut(this.#again > 0 ? `${spin} trying ${isBlank(this.#againWho) ? name : this.#againWho} again (attempt ` +
+      `${this.#again}${this.#attempts > 0 ? " of " + this.#attempts : ""})${time}`
       : `${spin} ${name} is ${this.#phase}${time}`);
   }
   #left(): number { return Math.max(0, Math.trunc((this.#retryAt - this.clock() + 999) / 1000)); }
-  #shortest(b: Fields, spin: string, sep: string): string { return `${spin} retry ${asInt(b["attempt"])} of ${asInt(b["attempts"])} in ${this.#left()}s${sep}Esc stops`; }
+  #shortest(b: Fields, spin: string,
+    sep: string): string { return `${spin} retry ${asInt(b["attempt"])} of ${asInt(b["attempts"])} in ${this.#left()}s${sep}Esc stops`; }
   /**
    * Spec 171 (D-207): the longest form that fits, of `⠹ qwen at localhost:1234 isn't answering properly (HTTP 502) · retry 3 of 5 in 2s · Esc stops · /model
    * switches`. What happened goes first, then the hint, then the server and the profile; the status, the count and "Esc stops" are the last to go.
    */
   #retryLine(b: Fields, spin: string, sep: string, max: number): string | null {
-    const n = asInt(b["attempt"]), of = asInt(b["attempts"]), left = this.#left(), when = `retry ${n} of ${of} in ${left}s`, stops = sep + "Esc stops", switches = stops + sep + "/model switches";
+    const n = asInt(b["attempt"]), of = asInt(b["attempts"]), left = this.#left(), when = `retry ${n} of ${of} in ${left}s`, stops = sep + "Esc stops",
+      switches = stops + sep + "/model switches";
     const profile = asText(b["profile"]), named = `${isBlank(profile) ? "the model" : profile} (${status(b)})`;
-    return [cause(b) + sep + when + switches, cause(b) + sep + when + stops, shortCause(b) + sep + when + switches, shortCause(b) + sep + when + stops, named + sep + when + stops,
-      `${named}${sep}retry ${n}/${of} in ${left}s${stops}`, status(b) + sep + when + stops, when + stops].map(t => `${spin} ${t}`).find(t => t.length <= max) ?? null;
+    return [cause(b) + sep + when + switches, cause(b) + sep + when + stops, shortCause(b) + sep + when + switches, shortCause(b) + sep + when + stops,
+      named + sep + when + stops,
+      `${named}${sep}retry ${n}/${of} in ${left}s${stops}`, status(b) + sep + when + stops, when + stops].map(t => `${spin} ${t}`).find(t => t.length <= max) ??
+      null;
   }
 }
 function program(path: string): string {

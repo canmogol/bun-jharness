@@ -42,7 +42,8 @@ export class Screen {
       this.problem = escape(`Status line script not used: ${why}; showing the default line`);
     }
     this.on = true;
-    const s = this.statusLine = new StatusLine(session, ui.statusLine, script, line => { this.#text = line; this.redraw(); }, text => this.notice(text)), { clock } = session;
+    const s = this.statusLine = new StatusLine(session, ui.statusLine, script, line => { this.#text = line; this.redraw(); }, text => this.notice(text)),
+      { clock } = session;
     s.state.clock = () => clock.millis();
     await s.readCost();
     if (ui.waitingLine) {
@@ -132,7 +133,8 @@ export class Screen {
     let now: string | null;
     try { now = F.isThere(f) ? readText(f) : null; } catch { now = ""; }
     const was = s.scriptSource;
-    return was === now ? null : { kind: "statusline", name: "~/.jharness/statusline.js", scope: "user", what: was === null ? "added" : now === null ? "removed" : "changed", detail: "" };
+    return was === now ? null : { kind: "statusline", name: "~/.jharness/statusline.js", scope: "user",
+      what: was === null ? "added" : now === null ? "removed" : "changed", detail: "" };
   }
   /** /extensions reload loads it again when it changed; gives what it did, or null. */
   async reloadScript(session: Session): Promise<ExtensionChange | null> {

@@ -1,5 +1,5 @@
-// ~/.jharness/statusline.js (spec 042, D-080): `status(snapshot)` gives the whole status line. It runs in an engine of its own with the subagents' limits and no
-// api, and the engine's events go nowhere, so that a refresh adds nothing to the session's log and starts no other refresh.
+// ~/.jharness/statusline.js (spec 042, D-080): `status(snapshot)` gives the whole status line. It runs in an engine of its own with the subagents' limits and
+// no api, and the engine's events go nowhere, so that a refresh adds nothing to the session's log and starts no other refresh.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { SandboxSettings } from "../config/sandboxsettings.ts";
@@ -44,7 +44,8 @@ export class StatusScript {
   }
   async run(snapshot: Fields): Promise<Outcome> {
     if (this.off) return { reason: "timeout", error: "turned off after a timeout" };
-    const js = `delete globalThis.api;\n${this.source}\n;(function () {\n  if (typeof status !== 'function') { throw new Error('statusline.js defines no status(s) function'); }\n` +
+    const js = `delete globalThis.api;\n${this.source}\n;(function () {\n  if (typeof status !== 'function') { throw new Error('statusline.js defines no ` +
+      `status(s) function'); }\n` +
       `  const r = status(${write(snapshot)});\n  return JSON.stringify(typeof r === 'string' ? {line: r} : {type: r === null ? 'null' : typeof r});\n})()`;
     const limit = this.#warm ? TIMEOUT_MS : FIRST_TIMEOUT_MS, running = this.#engine.run(js, () => { throw new Error("no api here"); });
     if (!await within(SYSTEM, limit, running)) {

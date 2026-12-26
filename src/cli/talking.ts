@@ -51,7 +51,8 @@ export class Talking {
   async watched<T>(esc: () => void, body: () => Promise<T>, { questions = true, whileStopping = false } = {}): Promise<T> {
     const { tui } = this;
     if (!tui.live) return body();
-    const giveBack = tui.terminal.raw(), w = new EscWatcher(tui.terminal.input, esc, keys => tui.typedAhead(keys), { whileStopping, stop: key => tui.key(key) });
+    const giveBack = tui.terminal.raw(), w = new EscWatcher(tui.terminal.input, esc, keys => tui.typedAhead(keys),
+      { whileStopping, stop: key => tui.key(key) });
     if (questions) tui.prompter.watcher = w;
     try { return await body(); }
     finally {
@@ -94,7 +95,8 @@ export class Talking {
       tui.closeThinking();
     }
     tui.say("\n" + (why === "question" ? `A question waits for you; stopped following ${name} (/follow ${name} to watch again).`
-      : why === "esc" ? `Stopped following ${name}; it keeps running (/follow ${name} to watch again).` : `${name} has ended; /agents ${name} shows its events.`));
+      : why === "esc" ? `Stopped following ${name}; it keeps running (/follow ${name} to watch again).` :
+        `${name} has ended; /agents ${name} shows its events.`));
   }
   /** Spec 176: main and every subagent in one stream; the prompt stays. */
   followAll(): void {
@@ -102,7 +104,8 @@ export class Talking {
     if (tui.talking !== null) { tui.say(`You are talking to ${this.#label}; /switch main first, then /follow all.`); return; }
     const already = tui.following === ALL;
     tui.following = ALL;
-    tui.say(already ? "Already following all agents." : "Following all agents: main and each subagent, live; a subagent's lines start with its name, such as [sub-1]." +
+    tui.say(already ? "Already following all agents." :
+      "Following all agents: main and each subagent, live; a subagent's lines start with its name, such as [sub-1]." +
       (tui.live ? " Esc or /follow main goes back to the main view." : " /follow main goes back to the main view."));
   }
   /** Back to the main view; false when it was there already. */
@@ -123,7 +126,8 @@ export class Talking {
 
   /** Asks a held question here, the oldest first, and stays in the main chat; an answer in `arg` is for the question that was shown, and is given at once. */
   async answer(s: Session, arg: string): Promise<void> {
-    const { tui } = this, { prompter } = tui, held = [...prompter.holding ? ["main"] : [], ...s.held()], [n = held[0], given] = arg === "" ? [] : arg.split(" ");
+    const { tui } = this, { prompter } = tui, held = [...prompter.holding ? ["main"] : [], ...s.held()],
+      [n = held[0], given] = arg === "" ? [] : arg.split(" ");
     if (given !== undefined && n !== undefined && n !== "main") { this.#answerNow(s, n, given); return; }
     if (held.length === 0) { tui.say("No question is waiting for an answer."); return; }
     if (n === undefined || !held.includes(n)) { tui.say(`${n} isn't waiting for an answer. Waiting: ${held.join(", ")}.`); return; }
@@ -139,14 +143,16 @@ export class Talking {
       tui.flushPending();
     }
     // Spec 186: in the main chat the main agent's next question takes the prompt by itself, so it never waits for /answer.
-    const more = [...prompter.holding && tui.talking !== null ? ["main"] : [], ...s.held()], waiting = more.length === 0 ? "" : `Still waiting: ${more.join(", ")} (/answer).`;
+    const more = [...prompter.holding && tui.talking !== null ? ["main"] : [], ...s.held()],
+      waiting = more.length === 0 ? "" : `Still waiting: ${more.join(", ")} (/answer).`;
     if (n !== "main") tui.say(waiting === "" ? "Back to the main chat." : "Back to the main chat. " + waiting);
     else if (waiting !== "") tui.say(waiting);
   }
   #answerNow(s: Session, agent: string, given: string): void {
     const { tui } = this, answers: Readonly<Record<string, Answer>> = { y: "once", yes: "once", a: "always", always: "always", n: "deny", no: "deny" };
     const a = Object.hasOwn(answers, given.toLowerCase()) ? answers[given.toLowerCase()]! : null, q = s.heldQuestions().get(agent), id = this.#shown.get(agent);
-    if (a === null || a === "always" && q && yesNoOnly(q)) { tui.warn(`Usage: /answer ${agent} yes|no${q && yesNoOnly(q) ? "" : "|always"}, or /answer ${agent} to be asked.`); return; }
+    if (a === null || a === "always" && q &&
+      yesNoOnly(q)) { tui.warn(`Usage: /answer ${agent} yes|no${q && yesNoOnly(q) ? "" : "|always"}, or /answer ${agent} to be asked.`); return; }
     if (id === undefined) { tui.say(`${agent} isn't waiting for an answer.`); return; }
     const no = s.answerWith(agent, id, a);
     if (no !== null) tui.warn(no); else tui.step(`Answered ${agent}: ${word(a)}.`);
@@ -156,7 +162,8 @@ export class Talking {
 
   async switchTo(s: Session, name: string): Promise<void> {
     const { tui } = this;
-    if (name === "") { tui.say(`Usage: /switch NAME or /switch main. ${tui.talking === null ? "Talking to the main agent." : `Talking to ${this.#label}.`}`); return; }
+    if (name === "") { tui.say(`Usage: /switch NAME or /switch main. ${tui.talking === null ? "Talking to the main agent." : `Talking to ${this.#label}.`}`);
+      return; }
     if (name === "main") {
       if (tui.talking !== null) tui.say(`Back to the main agent; ${this.#label} keeps its conversation (/switch ${tui.talking} to go on).`);
       tui.talking = tui.talkingName = tui.following = null;
@@ -174,7 +181,8 @@ export class Talking {
     tui.talking = name;
     tui.followOnly(name);
     tui.showAgent(name, named);
-    const talkingTo = `Talking to ${named !== null ? this.#label : `${name} (${short(a.task)})`}. Your messages go to it and its questions come to you; /switch main goes back.`;
+    const talkingTo = `Talking to ${named !== null ? this.#label : `${name} (${short(a.task)})`}. Your messages go to it and its questions come to you; ` +
+      `/switch main goes back.`;
     if (!subagents.running().includes(name)) {
       subagents.attend(name);
       tui.say(talkingTo);

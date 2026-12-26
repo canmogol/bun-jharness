@@ -1,6 +1,6 @@
 // The folders that Tab offers after /mount (spec 089). With nothing typed: those next to the workspace, then ~/ and /. After ~/… or /…, the folders there whose
-// names go on with what follows the last "/"; each ends with "/", so that Tab goes on into it. Hidden ones show only when a dot was typed, and the workspace and
-// ~/.jharness, which can't be mounted, never.
+// names go on with what follows the last "/"; each ends with "/", so that Tab goes on into it. Hidden ones show only when a dot was typed, and the workspace
+// and ~/.jharness, which can't be mounted, never.
 import { opendirSync } from "node:fs";
 import { join } from "node:path";
 import * as F from "../events/files.ts";
@@ -30,7 +30,8 @@ async function list(dir: string, start: string, not: readonly (string | null)[])
       for (let e = d.readSync(); e !== null; e = d.readSync()) {
         yield;
         const n = e.name;
-        if (n.startsWith(start) && (start.startsWith(".") || !n.startsWith(".")) && !n.includes("\ufffd") && (e.isDirectory() || e.isSymbolicLink())) all.push(n);
+        if (n.startsWith(start) && (start.startsWith(".") || !n.startsWith(".")) && !n.includes("\ufffd") &&
+          (e.isDirectory() || e.isSymbolicLink())) all.push(n);
       }
     } catch { return []; }
     return all;

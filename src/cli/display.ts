@@ -11,7 +11,8 @@ export interface Screen {
 }
 export interface Cursor { readonly row: number; readonly column: number }
 
-const up = (n: number): string => n > 0 ? `\x1b[${n}A` : "", down = (n: number): string => n > 0 ? `\x1b[${n}B` : "", right = (n: number): string => n > 0 ? `\x1b[${n}C` : "";
+const up = (n: number): string => n > 0 ? `\x1b[${n}A` : "", down = (n: number): string => n > 0 ? `\x1b[${n}B` : "",
+  right = (n: number): string => n > 0 ? `\x1b[${n}C` : "";
 const CLEAR_LINE = "\x1b[K", SAVE = "\x1b7", RESTORE = "\x1b8", ELLIPSIS = "\x1b[7m…\x1b[0m";
 const region = (last: number): string => `\x1b[1;${last + 1}r`, to = (row: number): string => `\x1b[${row + 1};1H`;
 

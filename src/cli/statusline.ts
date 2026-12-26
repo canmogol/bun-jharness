@@ -1,5 +1,5 @@
-// The status line under the input (spec 042, D-080): drawn again after the events that change it, at most every quarter of a second, and never for the pieces of
-// a stream. A refresh takes what StatusState has, or what the user's script makes of it.
+// The status line under the input (spec 042, D-080): drawn again after the events that change it, at most every quarter of a second, and never for the pieces
+// of a stream. A refresh takes what StatusState has, or what the user's script makes of it.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { threshold } from "../agent/agentloop.ts";
 import type { Session } from "../agent/session.ts";

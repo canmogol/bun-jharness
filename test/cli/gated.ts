@@ -31,7 +31,8 @@ export class GatedModel extends ModelProvider {
   override forAgent(origin: () => Origin): ModelProvider { return new GatedModel(this.bus, origin, this.of ?? this); }
   override async stream(request: ChatRequest, onDelta: OnDelta): Promise<ChatReply> {
     const o = this.origin(), call: Call = { request, answer: Promise.withResolvers() }, who = { provider: "gated", model: "gated" };
-    if (this.#waiting.has(o.agent)) { this.faults.push(`a second model call of ${o.agent} while one waits`); throw new ModelException("a second call of " + o.agent); }
+    if (this.#waiting.has(o.agent)) { this.faults.push(`a second model call of ${o.agent} while one waits`);
+      throw new ModelException("a second call of " + o.agent); }
     this.#waiting.set(o.agent, call);
     this.#calls.set(o.agent, this.calls(o.agent) + 1);
     let text: string;
@@ -59,7 +60,8 @@ export class HalfwayModel extends ModelProvider {
   #calls = 0;
   constructor(private readonly bus: EventBus, private readonly origin: () => Origin, private readonly thinking: boolean) { super(); }
   override async stream(_request: ChatRequest, onDelta: OnDelta): Promise<ChatReply> {
-    const say = (text: string, thought = false): void => { this.bus.publish(this.origin(), thought ? "model.thinking_delta" : "model.delta", { text }); if (!thought) onDelta(text); };
+    const say = (text: string, thought = false): void => { this.bus.publish(this.origin(), thought ? "model.thinking_delta" : "model.delta", { text });
+      if (!thought) onDelta(text); };
     let text = "Second reply.";
     if (this.#calls++ === 0) {
       say(HalfwayModel.BEFORE, this.thinking);

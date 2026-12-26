@@ -43,7 +43,8 @@ export class History {
     try { this.#load(file); } catch { this.#items = []; this.#at = 0; }
   }
   #load(file: string): void {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/), read = lines.slice(0, lines.at(-1) === "" ? -1 : undefined).map(parse), good = read.filter(e => e !== null);
+    const lines = readFileSync(file, "utf8").split(/\r?\n/), read = lines.slice(0, lines.at(-1) === "" ? -1 : undefined).map(parse),
+      good = read.filter(e => e !== null);
     this.#items = good.slice(-KEPT);
     this.#first = good.length - this.#items.length;
     this.#saved = this.#items.length;
@@ -142,7 +143,8 @@ export class History {
         if (/^[ \t]/.test(rest)) { out += c + rest[0]!; i++; continue; }
         if (rest.startsWith("#")) { if (out.length > 1 << 19) return null; out += out; i++; continue; }
         if (rest.startsWith("!")) { got = this.get(this.index - 1); i++; }
-        else if (rest.startsWith("$")) { got = this.get(this.index - 1); if (got !== undefined) { got = trim(got); got = got.slice(got.lastIndexOf(" ") + 1); } i++; }
+        else if (rest.startsWith("$")) { got = this.get(this.index - 1);
+          if (got !== undefined) { got = trim(got); got = got.slice(got.lastIndexOf(" ") + 1); } i++; }
         else if (rest.startsWith("?")) {
           const end = rest.indexOf("?", 1);
           got = this.get(this.searchBack(rest.slice(1, end < 0 ? undefined : end)));

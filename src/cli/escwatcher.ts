@@ -1,10 +1,13 @@
 // Watches for Esc while something other than the prompt has the terminal: a subagent that is watched or talked to, a question that comes up (specs 154, 181;
-// D-190). Every other key is kept, in the order typed, and given to `typed` in the end; the next prompt then holds them as text, never sent. A pause first takes
-// what is typed already, so that a question reads only keys typed after it was asked.
+// D-190). Every other key is kept, in the order typed, and given to `typed` in the end; the next prompt then holds them as text, never sent. A pause first
+// takes what is typed already, so that a question reads only keys typed after it was asked.
 import { SYSTEM, type HostClock } from "../events/clock.ts";
 import { PASTE_GAP_MS, PASTE_START, type KeyInput } from "./keys.ts";
 
-/** The most that is kept, such as of a paste; and how long keys on their way are waited for, each and in all, so that a key held down holds no question back. */
+/**
+ * The most that is kept, such as of a paste; and how long keys on their way are waited for, each and in all, so that a key held down holds no question
+ * back.
+ */
 export const KEEP_MAX = 64 * 1024, DRAIN_MS = 10, DRAIN_MAX_MS = 200;
 
 /** Text, Enter, Tab and Backspace are kept; other control keys, Ctrl-D among them, are not typed into a prompt later. */
@@ -29,7 +32,8 @@ async function afterEsc(input: KeyInput, esc: () => void): Promise<string> {
   const n = await input.read(DRAIN_MS);
   if (n < 0) { esc(); return ""; }
   let seq = "\x1b" + String.fromCodePoint(n);
-  if (n === 0x5b) { for (let i = 0; i < 32; i++) { const c = await input.read(DRAIN_MS); if (c < 0) break; seq += String.fromCodePoint(c); if (c >= 0x40 && c <= 0x7e) break; } }
+  if (n === 0x5b) { for (let i = 0; i < 32; i++) { const c = await input.read(DRAIN_MS); if (c < 0) break; seq += String.fromCodePoint(c);
+    if (c >= 0x40 && c <= 0x7e) break; } }
   else if (n === 0x4f) await input.read(DRAIN_MS);
   if (seq !== PASTE_START) return "";
   const { text, interrupted } = await input.pasted(PASTE_GAP_MS);
@@ -54,7 +58,8 @@ export class EscWatcher {
    * @param stop what Ctrl-C and Ctrl-Z do, as nothing else reads them
    */
   constructor(input: KeyInput, private readonly esc: () => void, private readonly typed: (keys: string) => void,
-    { whileStopping = false, clock = SYSTEM, stop = () => {} }: { whileStopping?: boolean; clock?: HostClock; stop?: (key: "interrupt" | "suspend") => void } = {}) {
+    { whileStopping = false, clock = SYSTEM, stop = () => {} }: { whileStopping?: boolean; clock?: HostClock;
+    stop?: (key: "interrupt" | "suspend") => void } = {}) {
     this.#input = input;
     this.#clock = clock;
     this.#whileStopping = whileStopping;
@@ -77,7 +82,8 @@ export class EscWatcher {
       if (k === -3) continue;
       if (k < 0) break;
       if (k === 27) {
-        this.#kept = (this.#kept + await afterEsc(this.#input, () => { if (!this.#paused && (this.#running || this.#whileStopping)) esc(); })).slice(0, KEEP_MAX);
+        this.#kept = (this.#kept + await afterEsc(this.#input, () => { if (!this.#paused && (this.#running || this.#whileStopping)) esc(); })).slice(0,
+          KEEP_MAX);
       } else if (k === 3 || k === 26) this.stop(k === 3 ? "interrupt" : "suspend");
       else this.#keep(k);
     }

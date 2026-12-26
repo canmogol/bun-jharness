@@ -16,13 +16,16 @@ export const NORMAL = 0;
 const BLOCK_COMMENT = 1, TEMPLATE = 2, TRIPLE_DOUBLE = 3, TRIPLE_SINGLE = 4, SHELL_SINGLE = 5, SHELL_DOUBLE = 6;
 
 /** The labels of a fence that name each language. */
-const LANGS = new Map(Object.entries({ js: "js javascript mjs cjs jsx ts typescript tsx", java: "java", python: "python py", shell: "sh bash shell zsh", json: "json", diff: "diff patch" })
+const LANGS = new Map(Object.entries({ js: "js javascript mjs cjs jsx ts typescript tsx", java: "java", python: "python py", shell: "sh bash shell zsh",
+  json: "json", diff: "diff patch" })
   .flatMap(([lang, labels]) => labels.split(" ").map((l): [string, string] => [l, lang])));
 const KEYWORDS = new Map(Object.entries({
   js: "abstract as async await break case catch class const continue debugger declare default delete do else enum export extends false finally for from " +
-    "function if implements import in instanceof interface keyof let namespace new null of private protected public readonly return static super switch this throw true try type typeof undefined var void while with yield",
+    "function if implements import in instanceof interface keyof let namespace new null of private protected public readonly return static super switch " +
+      "this throw true try type typeof undefined var void while with yield",
   java: "abstract assert boolean break byte case catch char class continue default do double else enum extends false final finally float for if implements " +
-    "import instanceof int interface long native new null package permits private protected public record return sealed short static super switch synchronized this throw throws transient true try var void volatile while yield",
+    "import instanceof int interface long native new null package permits private protected public record return sealed short static super switch " +
+      "synchronized this throw throws transient true try var void volatile while yield",
   python: "False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda " +
     "match nonlocal not or pass raise return try while with yield",
   shell: "break case continue declare do done elif else esac exit export fi for function if in local readonly return select shift then until unset while",
@@ -50,17 +53,20 @@ export function tokens(text: string, label: string): Token[] {
 const letter = (c: string): boolean => c >= "a" && c <= "z" || c >= "A" && c <= "Z", digit = (c: string): boolean => c >= "0" && c <= "9";
 /** Scans one line of a language that `lang` gave, starting in `mode`; adds its tokens, moved by `offset`, and gives the mode that the next line starts in. */
 export function line(s: string, language: string, mode: number, offset: number, out: Token[]): number {
-  const n = s.length, add = (start: number, end: number, type: Kind): void => { if (end > start) out.push({ start: offset + start, end: offset + end, type }); };
+  const n = s.length, add = (start: number, end: number,
+    type: Kind): void => { if (end > start) out.push({ start: offset + start, end: offset + end, type }); };
   if (language === "diff") {
     if (!s.startsWith("+++") && !s.startsWith("---")) {
       if (s.startsWith("+")) add(0, n, "added"); else if (s.startsWith("-")) add(0, n, "removed"); else if (s.startsWith("@@")) add(0, n, "hunk");
     }
     return NORMAL;
   }
-  const cLike = language === "js" || language === "java", starts = (c: string): boolean => letter(c) || c === "_" || c >= "\x80" || cLike && c === "$", keywords = KEYWORDS.get(language)!;
+  const cLike = language === "js" || language === "java", starts = (c: string): boolean => letter(c) || c === "_" || c >= "\x80" || cLike && c === "$",
+    keywords = KEYWORDS.get(language)!;
   let i = 0;
   if (mode !== NORMAL) {
-    const end = mode === BLOCK_COMMENT ? after(s, "*/", 0) : mode === TEMPLATE ? closing(s, 0, "`") : mode === TRIPLE_DOUBLE ? closing(s, 0, '"""') : mode === TRIPLE_SINGLE ? closing(s, 0, "'''")
+    const end = mode === BLOCK_COMMENT ? after(s, "*/", 0) : mode === TEMPLATE ? closing(s, 0, "`") : mode === TRIPLE_DOUBLE ? closing(s, 0,
+      '"""') : mode === TRIPLE_SINGLE ? closing(s, 0, "'''")
       : mode === SHELL_SINGLE ? after(s, "'", 0) : closing(s, 0, '"');
     add(0, end < 0 ? n : end, mode === BLOCK_COMMENT ? "comment" : "string");
     if (end < 0) return mode;
@@ -68,7 +74,8 @@ export function line(s: string, language: string, mode: number, offset: number, 
   }
   while (i < n) {
     const c = s[i]!;
-    if (cLike && s.startsWith("//", i) || language === "python" && c === "#" || language === "shell" && c === "#" && (i === 0 || " \t;|&(".includes(s[i - 1]!))) {
+    if (cLike && s.startsWith("//", i) || language === "python" && c === "#" || language === "shell" && c === "#" &&
+      (i === 0 || " \t;|&(".includes(s[i - 1]!))) {
       add(i, n, "comment");
       return NORMAL;
     }
@@ -86,7 +93,8 @@ export function line(s: string, language: string, mode: number, offset: number, 
     } else if (digit(c)) {
       let j = i + 1;
       const hex = c === "0" && (s[j] === "x" || s[j] === "X");
-      for (let d; j < n && (digit(d = s[j]!) || letter(d) || d === "_" || d === "." || (d === "+" || d === "-") && !hex && (s[j - 1] === "e" || s[j - 1] === "E")); ) j++;
+      for (let d; j < n && (digit(d = s[j]!) || letter(d) || d === "_" || d === "." || (d === "+" || d === "-") && !hex &&
+        (s[j - 1] === "e" || s[j - 1] === "E")); ) j++;
       add(i, j, "number");
       i = j;
     } else if (starts(c)) {
@@ -117,7 +125,8 @@ function string(s: string, q: number, language: string): readonly [end: number, 
   const c = s[q]!, n = s.length, until = (end: number, open: number): readonly [number, number] => end < 0 ? [n, open] : [end, NORMAL];
   if (c === "`") return language === "js" ? until(closing(s, q + 1, "`"), TEMPLATE) : null;
   if (language === "json" && c !== '"') return null;
-  if ((language === "python" || language === "java" && c === '"') && s.startsWith(c.repeat(3), q)) return until(closing(s, q + 3, c.repeat(3)), c === '"' ? TRIPLE_DOUBLE : TRIPLE_SINGLE);
+  if ((language === "python" || language === "java" && c === '"') && s.startsWith(c.repeat(3), q)) return until(closing(s, q + 3, c.repeat(3)),
+    c === '"' ? TRIPLE_DOUBLE : TRIPLE_SINGLE);
   // A shell's single quotes have no escapes.
   if (language === "shell") return c === "'" ? until(after(s, "'", q + 1), SHELL_SINGLE) : until(closing(s, q + 1, '"'), SHELL_DOUBLE);
   return until(closing(s, q + 1, c), NORMAL);

@@ -173,12 +173,15 @@ export class Vt {
         this.#wrapped[this.#row] = false;
         break;
       }
-      case "L": if (this.#row >= this.#top && this.#row <= this.#bottom) this.#scrollDown(this.#row, this.#bottom, Math.min(n, this.#bottom - this.#row + 1)); break;
-      case "M": if (this.#row >= this.#top && this.#row <= this.#bottom) this.#scrollUp(this.#row, this.#bottom, Math.min(n, this.#bottom - this.#row + 1)); break;
+      case "L": if (this.#row >= this.#top && this.#row <= this.#bottom) this.#scrollDown(this.#row, this.#bottom, Math.min(n, this.#bottom - this.#row + 1));
+        break;
+      case "M": if (this.#row >= this.#top && this.#row <= this.#bottom) this.#scrollUp(this.#row, this.#bottom, Math.min(n, this.#bottom - this.#row + 1));
+        break;
       case "S": this.#scrollUp(this.#top, this.#bottom, n); break;
       case "T": this.#scrollDown(this.#top, this.#bottom, n); break;
       case "P": { const r = g[this.#row]!, k = Math.min(n, this.cols - this.#col); r.splice(this.#col, k); r.push(...Array<string>(k).fill(" ")); break; }
-      case "@": { const r = g[this.#row]!, k = Math.min(n, this.cols - this.#col); r.splice(this.#col, 0, ...Array<string>(k).fill(" ")); r.length = this.cols; break; }
+      case "@": { const r = g[this.#row]!, k = Math.min(n, this.cols - this.#col); r.splice(this.#col, 0, ...Array<string>(k).fill(" "));
+        r.length = this.cols; break; }
       case "X": erase(this.#row, this.#col, Math.min(this.cols, this.#col + n)); break;
       case "r": {
         const t = arg(0, 1) - 1, b = Math.min(this.rows, arg(1, this.rows)) - 1;
@@ -192,8 +195,8 @@ export class Vt {
     return end;
   }
   /**
-   * The window gets another size, as xterm and tmux do it: lines that were wrapped are wrapped anew, the cursor stays in its text, and rows that don't fit go off
-   * the top. A taller window gets empty rows at its bottom, or with `back` the lines that had gone off the top. xterm itself wraps nothing anew: `cut`.
+   * The window gets another size, as xterm and tmux do it: lines that were wrapped are wrapped anew, the cursor stays in its text, and rows that don't fit go
+   * off the top. A taller window gets empty rows at its bottom, or with `back` the lines that had gone off the top. xterm itself wraps nothing anew: `cut`.
    */
   resize(cols: number, rows: number, { back = false, cut = false } = {}): void {
     if (cols === this.cols && rows === this.rows) return;
@@ -225,7 +228,8 @@ export class Vt {
     this.rows = rows;
     while (grid.length > rows && grid.length - 1 > row && grid.at(-1)!.every(c => c === " ")) { grid.pop(); wrapped.pop(); }
     while (grid.length > rows) { this.scrolledOff.push(grid.shift()!.join("").trimEnd()); wrapped.shift(); row--; }
-    while (back && grid.length < rows && this.scrolledOff.length > 0) { const l = [...this.scrolledOff.pop()!.slice(0, cols)]; grid.unshift([...l, ...Array<string>(cols - l.length).fill(" ")]); wrapped.unshift(false); row++; }
+    while (back && grid.length < rows && this.scrolledOff.length > 0) { const l = [...this.scrolledOff.pop()!.slice(0, cols)];
+      grid.unshift([...l, ...Array<string>(cols - l.length).fill(" ")]); wrapped.unshift(false); row++; }
     while (grid.length < rows) { grid.push(this.#blank()); wrapped.push(false); }
     [this.#grid, this.#wrapped, this.#row, this.#col] = [grid, wrapped, Math.max(0, row), Math.min(col, cols - 1)];
     [this.#top, this.#bottom, this.#wrapNext] = [0, rows - 1, false];

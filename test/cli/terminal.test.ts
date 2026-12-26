@@ -148,7 +148,8 @@ describe("EscWatcherSimTest", () => {
   }
   function script(g: Gen): Arrival[] {
     const gaps = [0, 1, D / 2, D - 1, D, D + 1, 5 * D, 15 * D], out: Arrival[] = [];
-    // The start of a paste isn't among them: it takes what follows. "[2@" ends on the lowest final byte; the last runs past the 32 bytes that a sequence may take, so its tail is text.
+    // The start of a paste isn't among them: it takes what follows. "[2@" ends on the lowest final byte; the last runs past the 32 bytes that a sequence may
+    // take, so its tail is text.
     const rests = ["[A", "[1;5C", "OB", "b", "[201~", "[2@", "[1;".repeat(20) + "m"];
     let t = 0;
     const add = (keys: string): void => { out.push({ at: t, keys }); }, gap = (): void => { t += g.of(gaps); };
@@ -299,13 +300,16 @@ class Stalled {
   got = "";
   readonly put = (b: Uint8Array): number => { if (!this.open) return 0; this.got += Buffer.from(b).toString(); return b.length; };
 }
-const PTY = "import fcntl, os, pty, struct, sys, termios\npid, fd = pty.fork()\nif pid == 0:\n    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))\n    os.execvp(sys.argv[1], sys.argv[1:])\n" +
-  "while True:\n    try:\n        b = os.read(fd, 65536)\n    except OSError:\n        break\n    if not b:\n        break\n    os.write(1, b)\nos.waitpid(pid, 0)";
+const PTY = "import fcntl, os, pty, struct, sys, termios\npid, fd = pty.fork()\nif pid == 0:\n    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', " +
+  "24, 80, 0, 0))\n    os.execvp(sys.argv[1], sys.argv[1:])\n" +
+  "while True:\n    try:\n        b = os.read(fd, 65536)\n    except OSError:\n        break\n    if not b:\n        break\n    os.write(1, " +
+    "b)\nos.waitpid(pid, 0)";
 /** Runs terminal-child.ts on a real terminal, whose output stays in a pipe until it is read. */
 function child(how: string): { note: () => string; output: ReadableStream<Uint8Array>; [Symbol.asyncDispose](): Promise<void> } {
   const file = join(temp(), "result.txt"), p = Bun.spawn(["python3", "-I", "-c", PTY, process.execPath, join(import.meta.dir, "terminal-child.ts"), file, how],
     { env: { PATH: process.env["PATH"], TERM: "xterm-256color", LANG: "C.UTF-8" }, stdout: "pipe", stderr: "inherit" });
-  return { note: () => existsSync(file) ? readFileSync(file, "utf8") : "", output: p.stdout, async [Symbol.asyncDispose]() { p.kill("SIGKILL"); await p.exited; } };
+  return { note: () => existsSync(file) ? readFileSync(file, "utf8") : "", output: p.stdout,
+    async [Symbol.asyncDispose]() { p.kill("SIGKILL"); await p.exited; } };
 }
 
 describe("BufferedTerminalTest", () => {
@@ -418,8 +422,10 @@ describe("TuiReaderTest", () => {
 /** Every answer claims its question once, from the terminal or the browser; the first wins, and a later one is told who answered and how. */
 describe("AnswerOnceTest", () => {
   const write = (path: string): Operation => ({ api: "writeFile", kind: "write", summary: path, detail: {} as Fields });
-  const asking = (path: string): { u: Ui; asked: Promise<Reply> } => { const u = new Ui({ input: "", open: true }); u.tui.prompter.enter(); return { u, asked: u.tui.prompter.ask(write(path)) }; };
-  const inTerminal = async (u: Ui): Promise<number> => { await until("a question asked in the terminal", () => u.tui.prompter.waiting().some(w => w.asking) && u.tui.reader.reading); return u.tui.prompter.waiting()[0]!.id; };
+  const asking = (path: string): { u: Ui; asked: Promise<Reply> } => { const u = new Ui({ input: "", open: true }); u.tui.prompter.enter();
+    return { u, asked: u.tui.prompter.ask(write(path)) }; };
+  const inTerminal = async (u: Ui): Promise<number> => { await until("a question asked in the terminal", () => u.tui.prompter.waiting().some(w => w.asking) &&
+    u.tui.reader.reading); return u.tui.prompter.waiting()[0]!.id; };
   test("theTerminalsLineAfterTheBrowsersAnswerChangesNothing", async () => {
     const { u, asked } = asking("a.txt"), id = await inTerminal(u);
     // Enter was already on its way when the browser's answer came.
@@ -463,16 +469,20 @@ describe("TuiEscapeTest", () => {
   // A title change, a screen clear, a C1 CSI, a bidi override and a carriage return.
   const HOSTILE = "\x1b]0;pwned\x07\x1b[2J\x9b31m\u202eevil\rX", SHOWN = "\\e]0;pwned\\x07\\e[2J\\x9b31m\\u202eevilX";
   const JS = "\\u001b]0;pwned\\u0007\\u001b[2J\\u009b31m\\u202eevil\\rX";
-  const noPayload = (raw: string): void => { const sc = raw.replace("\x1b[H\x1b[2J", ""); for (const s of ["\x1b]0;pwned", "\x1b[2J", "\x9b", "\u202e", "evil\rX"]) expect(sc).not.toContain(s); };
+  const noPayload = (raw: string): void => { const sc = raw.replace("\x1b[H\x1b[2J", ""); for (const s of ["\x1b]0;pwned", "\x1b[2J", "\x9b", "\u202e",
+    "evil\rX"]) expect(sc).not.toContain(s); };
   test("aSessionsOutputIsEscaped", async () => {
     for (const color of [true, false]) {
       const root = join(temp(), `ws-${color}-\x1b[2J`);
-      const u: Ui = new Ui(color ? { keys: ["go\r", () => u.screen.includes("Allow writeFile"), wait(100), "y\r", () => settled(), "/events all\r", "go again\r", () => settled(), "/exit\r"] }
+      const u: Ui = new Ui(color ? { keys: ["go\r", () => u.screen.includes("Allow writeFile"), wait(100), "y\r", () => settled(), "/events all\r",
+        "go again\r", () => settled(), "/exit\r"] }
         : { input: "go\ny\n/events all\ngo again\n/exit\n" }), settled = u.settled();
-      const sc = await u.run({ root, settings: '{"ui":{"thinking":"show"}}', replies: [{ thinking: `idea ${HOSTILE}\n`, reply: `Reply ${HOSTILE}\n${js(`api.writeFile('a.txt', '${JS}')`)}` },
+      const sc = await u.run({ root, settings: '{"ui":{"thinking":"show"}}',
+        replies: [{ thinking: `idea ${HOSTILE}\n`, reply: `Reply ${HOSTILE}\n${js(`api.writeFile('a.txt', '${JS}')`)}` },
         { reply: "Done " + HOSTILE }, { reply: js(`throw new Error('${JS}')`) }, { reply: "After." }] });
       noPayload(u.term.text);
-      for (const s of ["Reply " + SHOWN, "idea " + SHOWN, "Done " + SHOWN, "+" + SHOWN, `ws-${color}-\\e[2J`, "line 1: Error: " + SHOWN]) expect(sc).toContain(s);
+      for (const s of ["Reply " + SHOWN, "idea " + SHOWN, "Done " + SHOWN, "+" + SHOWN, `ws-${color}-\\e[2J`,
+        "line 1: Error: " + SHOWN]) expect(sc).toContain(s);
       expect(plain(sc), "events shown inline").toContain("· [main] model.completed");
       if (color) expect(sc, "styling still works").toContain("\x1b[36m▸ step 1");
     }

@@ -1,8 +1,8 @@
 // Asks for approval in the terminal (AC-04): y once, a always (for this project, unless the question says otherwise), n no.
 //
 // While the main agent's turn runs beside the prompt, its questions don't take the prompt by themselves: each waits as a held one until it is let go
-// (`answerHeld`), stopped, or answered in the browser. A question takes one answer, the first (spec 120, D-154), and goes with the call it is about: once Esc or
-// the end of the call has ended that, no answer counts, and least of all an "always".
+// (`answerHeld`), stopped, or answered in the browser. A question takes one answer, the first (spec 120, D-154), and goes with the call it is about: once Esc
+// or the end of the call has ended that, no answer counts, and least of all an "always".
 import type { Fields } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import { strip } from "../events/paths.ts";
@@ -71,7 +71,8 @@ export class TerminalPrompter {
 
   readonly ask = async (op: Operation): Promise<Reply> => {
     if (this.idle) return { answer: "unattended" };
-    const t: Ticket = { op, id: ++this.#ids, who: Caller.current(), state: "released", claim: null, go: Promise.withResolvers(), done: Promise.withResolvers() }, signal = Cancel.current();
+    const t: Ticket = { op, id: ++this.#ids, who: Caller.current(), state: "released", claim: null, go: Promise.withResolvers(),
+      done: Promise.withResolvers() }, signal = Cancel.current();
     const stop = (): void => this.#stop(t);
     this.#tickets.push(t);
     signal?.addEventListener("abort", stop);
@@ -212,7 +213,8 @@ export class TerminalPrompter {
       this.shownPath = asText(detail["path"]) || null;
     }
     // Spec 036: the plan itself was shown when it was proposed.
-    if (op.api === "proposePlan") return this.choose<Given>("Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: ", yes, "Please answer y or n.", over);
+    if (op.api === "proposePlan") return this.choose<Given>("Leave plan mode and carry out this plan? [y] yes  [n] no, keep planning: ", yes,
+      "Please answer y or n.", over);
     // Spec 038: why the reviewer made a question of what the mode allows.
     const review = asText(at(detail, "review", "reason"));
     if (review !== "") say(styler.dim("Reviewer: " + escape(review)));
@@ -221,7 +223,8 @@ export class TerminalPrompter {
     if (file !== "") say(`${line}\n${safe(shortened(file).replace(/\n$/, ""))}\n${line}`);
     say(`Allow ${escape(op.api)}: ${escape(op.summary)}?`);
     if (yesNoOnly(op)) return this.choose<Given>("[y] yes  [n] no: ", yes, "Please answer y or n.", over);
-    return this.choose<Given>(`[y] once  [a] always ${escape(asText(detail["always"], "for this project"))}  [n] no: `, { ...yes, a: "always", always: "always" }, "Please answer y, a or n.", over);
+    return this.choose<Given>(`[y] once  [a] always ${escape(asText(detail["always"], "for this project"))}  [n] no: `, { ...yes, a: "always",
+      always: "always" }, "Please answer y, a or n.", over);
   }
 }
 /** A text that would hold the terminal for long, without its middle, and saying so. */

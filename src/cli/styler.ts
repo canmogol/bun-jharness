@@ -7,7 +7,8 @@ import { text as safe } from "./terminalsafe.ts";
 import { RESET } from "./width.ts";
 
 const BOLD = "\x1b[1m", DIM = "\x1b[2m", ITALIC = "\x1b[3m";
-const FENCE = /^[ \t]{0,3}(`{3,}|~{3,}).*$/, HEADING = /^#{1,6}[ \t].*$/, BULLET = /^([ \t]*)([-*+]|[0-9]+[.)])([ \t].*)$/, INLINE = /`([^`]+)`|\*\*([^*]+)\*\*/g;
+const FENCE = /^[ \t]{0,3}(`{3,}|~{3,}).*$/, HEADING = /^#{1,6}[ \t].*$/, BULLET = /^([ \t]*)([-*+]|[0-9]+[.)])([ \t].*)$/,
+  INLINE = /`([^`]+)`|\*\*([^*]+)\*\*/g;
 /** The labels of the blocks that the agent runs. */
 const RUN = ["js", "javascript"];
 /** At most so many code blocks, and so many characters in all, are kept for /copy; the oldest go first. */
@@ -25,15 +26,18 @@ export const foreground = (rgb: number, full: boolean): string =>
 const LEVELS = [0, 95, 135, 175, 215, 255];
 /** The nearest of xterm's colors 16 to 255, the cube and the grays; a terminal changes the first sixteen with its own theme. */
 export function nearest256(rgb: number): number {
-  const c = [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255], at = c.map(v => LEVELS.reduce((best, l, i) => Math.abs(l - v) < Math.abs(LEVELS[best]! - v) ? i : best, 0));
+  const c = [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255],
+    at = c.map(v => LEVELS.reduce((best, l, i) => Math.abs(l - v) < Math.abs(LEVELS[best]! - v) ? i : best, 0));
   const gray = Math.max(0, Math.min(23, Math.round((Math.trunc((c[0]! + c[1]! + c[2]!) / 3) - 8) / 10))), g = 8 + 10 * gray;
   // The eye tells green apart best, then red, then blue.
   const far = (d: readonly number[]): number => [3, 4, 2].reduce((sum, weight, i) => sum + weight * (c[i]! - d[i]!) ** 2, 0);
   return far([g, g, g]) < far(at.map(i => LEVELS[i]!)) ? 232 + gray : 16 + 36 * at[0]! + 6 * at[1]! + at[2]!;
 }
-type Codes = Readonly<Record<"text" | "dim" | "step" | "heading" | "code" | "added" | "removed" | "error" | "warning" | "keyword" | "string" | "number" | "comment" | "function", string>>;
+type Codes = Readonly<Record<"text" | "dim" | "step" | "heading" | "code" | "added" | "removed" | "error" | "warning" |
+  "keyword" | "string" | "number" | "comment" | "function", string>>;
 /** The default theme uses the terminal's own sixteen colors, and none for the text of a reply. */
-export const PLAIN_CODES: Codes = { text: "", dim: DIM, step: "\x1b[36m", heading: BOLD + "\x1b[34m", code: "\x1b[33m", added: "\x1b[32m", removed: "\x1b[31m", error: "\x1b[31m",
+export const PLAIN_CODES: Codes = { text: "", dim: DIM, step: "\x1b[36m", heading: BOLD + "\x1b[34m", code: "\x1b[33m", added: "\x1b[32m", removed: "\x1b[31m",
+  error: "\x1b[31m",
   warning: "\x1b[33m", keyword: "\x1b[35m", string: "\x1b[32m", number: "\x1b[36m", comment: DIM, function: "\x1b[34m" };
 function codesOf(t: Theme, full: boolean): Codes {
   if (!t.palette) return PLAIN_CODES;
@@ -198,4 +202,5 @@ export class Styler {
   }
 }
 /** Inline code and bold text; after each the color of the reply's text again. */
-const inline = (s: string, c: Codes): string => s.replace(INLINE, (_, code: string | undefined, bold: string) => (code !== undefined ? c.code + code : BOLD + bold) + RESET + c.text);
+const inline = (s: string, c: Codes): string => s.replace(INLINE, (_, code: string | undefined,
+  bold: string) => (code !== undefined ? c.code + code : BOLD + bold) + RESET + c.text);

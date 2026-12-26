@@ -1,7 +1,7 @@
-// Model-based tests of the session flow (spec 181, D-217). `Flow` is a small model of the allowed states and steps of the main agent's turns, its questions, the
-// prompt's queue, Esc and subagents: the original's tla/SessionFlow.tla. A run makes a random sequence of steps from its seed, each one allowed in the model's
-// state, runs them against the real UI and session, whose model answers only when the test says, and after every step waits until the real state is the model's.
-// JHARNESS_FLOW_RUNS and JHARNESS_FLOW_STEPS make more and longer ones; JHARNESS_FLOW_SEED runs only the one that a failure named.
+// Model-based tests of the session flow (spec 181, D-217). `Flow` is a small model of the allowed states and steps of the main agent's turns, its questions,
+// the prompt's queue, Esc and subagents: the original's tla/SessionFlow.tla. A run makes a random sequence of steps from its seed, each one allowed in the
+// model's state, runs them against the real UI and session, whose model answers only when the test says, and after every step waits until the real state is the
+// model's. JHARNESS_FLOW_RUNS and JHARNESS_FLOW_STEPS make more and longer ones; JHARNESS_FLOW_SEED runs only the one that a failure named.
 import { afterEach, describe, expect, test } from "bun:test";
 import { AUTO_PROMPT } from "../../src/agent/session.ts";
 import type { Event } from "../../src/events/bus.ts";
@@ -19,7 +19,8 @@ const AUTO_TURNS = 2, MAX_MESSAGES = 5, MAX_BACKGROUND = 3, MAX_FOREGROUND = 2, 
 type Main = "idle" | "model" | "question" | "fgsub";
 /** Finished waits for a main turn to deliver its reply. */
 type Sub = "model" | "question" | "finished" | "delivered" | "stopped" | "interrupted";
-type Step = "type" | "mainDone" | "mainAsk" | "answerYes" | "answerNo" | "answerBrowser" | "spawnBg" | "spawnFg" | "fgDone" | "esc" | "subDone" | "subAsk" | "subAnswer" | "stop";
+type Step = "type" | "mainDone" | "mainAsk" | "answerYes" | "answerNo" | "answerBrowser" |
+  "spawnBg" | "spawnFg" | "fgDone" | "esc" | "subDone" | "subAsk" | "subAnswer" | "stop";
 type Move = readonly [step: Step, sub?: string];
 /** What is compared after every step. */
 interface View {
@@ -122,9 +123,12 @@ class Flow {
     return "";
   }
   get view(): View {
-    const status: Record<Sub, string> = { model: "running", question: "waiting", finished: "done", delivered: "done", stopped: "stopped", interrupted: "interrupted" };
-    return { busy: this.busy, queue: [...this.queue], waiting: [...this.main === "model" ? ["main"] : [], ...[...this.subs].filter(([, p]) => p === "model").map(([s]) => s)].sort(),
-      asking: this.main === "question" ? 1 : 0, held: 0, subs: Object.fromEntries([...this.subs].map(([s, p]) => [s, status[p]])), deliveryPending: this.deliveryPending,
+    const status: Record<Sub, string> = { model: "running", question: "waiting", finished: "done", delivered: "done", stopped: "stopped",
+      interrupted: "interrupted" };
+    return { busy: this.busy, queue: [...this.queue],
+      waiting: [...this.main === "model" ? ["main"] : [], ...[...this.subs].filter(([, p]) => p === "model").map(([s]) => s)].sort(),
+      asking: this.main === "question" ? 1 : 0, held: 0, subs: Object.fromEntries([...this.subs].map(([s, p]) => [s, status[p]])),
+      deliveryPending: this.deliveryPending,
       prompts: [...this.prompts], stops: [...this.stops] };
   }
 }
@@ -213,7 +217,8 @@ class Harness {
     const { tui } = this.ui, w = tui.prompter.waiting(), asking = w.filter(x => x.asking).length, { subagents } = this.#o.session;
     const of = (type: string, field: string): string[] => this.events.filter(e => e.agent === "main" && e.type === type).map(e => String(e.body[field]));
     return { busy: tui.busy, queue: tui.queued.map(q => q.text), waiting: this.#model.waiting, asking, held: w.length - asking,
-      subs: Object.fromEntries(subagents!.list().map(s => [s.name, s.status])), deliveryPending: subagents!.deliveryPending, prompts: of("turn.started", "prompt"), stops: of("turn.completed", "stopReason") };
+      subs: Object.fromEntries(subagents!.list().map(s => [s.name, s.status])), deliveryPending: subagents!.deliveryPending,
+      prompts: of("turn.started", "prompt"), stops: of("turn.completed", "stopReason") };
   }
   /** /exit: the turn that runs stops, every subagent ends, and nothing is left. */
   async finish(): Promise<void> {
@@ -244,7 +249,8 @@ async function drive(name: string, play: (h: Harness) => Promise<void>): Promise
     await play(h);
     await h.finish();
   } catch (e) {
-    throw new Error(`session flow failed, ${name}\nsteps:\n${h.trace.join("\n")}\n${(e as Error).message}\nscreen's end:\n${h.ui.plain.slice(-2000)}`, { cause: e });
+    throw new Error(`session flow failed, ${name}\nsteps:\n${h.trace.join("\n")}\n${(e as Error).message}\nscreen's end:\n${h.ui.plain.slice(-2000)}`,
+      { cause: e });
   } finally { await h.stop(); }
 }
 const steps = (name: string, ...moves: Move[]): Promise<void> => drive(name, async h => {
@@ -271,7 +277,8 @@ describe("SessionFlowModelTest", () => {
   }, 600_000);
   test("escOnAUsersTurnStartsNoAutomaticTurn", () => steps("Esc after a reply waits", ["type"], ["spawnBg"], ["subDone", "sub-1"], ["esc"]), STEP_LIMIT);
   test("escOnAQuestionStopsItOnce", () => steps("Esc on a question", ["type"], ["mainAsk"], ["esc"], ["type"], ["mainDone"]), STEP_LIMIT);
-  test("escStopsAForegroundSubagentWithItsParent", () => steps("Esc on a foreground subagent", ["type"], ["spawnFg"], ["type"], ["esc"], ["mainDone"]), STEP_LIMIT);
+  test("escStopsAForegroundSubagentWithItsParent", () => steps("Esc on a foreground subagent", ["type"], ["spawnFg"], ["type"], ["esc"], ["mainDone"]),
+    STEP_LIMIT);
   // The Esc is read after the answer and before the prompt reads again: it stops the turn there too.
   test("escRightAfterAnAnswerStopsTheTurn", () => drive("Esc right after an answer", async h => {
     await h.act(["type"]);

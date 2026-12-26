@@ -24,7 +24,8 @@ export interface Terminal extends Screen {
   raw(): () => void;
 }
 /** How a read ended: with a line; by Ctrl-C or `interrupt`, with what was typed; or because no more can come. */
-export type Read = { readonly line: string; /** It left the screen when it was sent (`eraseSent`). */ readonly erased: boolean } | { readonly interrupted: string } | { readonly end: true };
+export type Read = { readonly line: string; /** It left the screen when it was sent (`eraseSent`). */ readonly erased: boolean } | {
+  readonly interrupted: string } | { readonly end: true };
 export type Widget = () => boolean | void | Promise<boolean | void>;
 
 const PASTE_ON = "\x1b[?2004h", PASTE_OFF = "\x1b[?2004l", APP_KEYS = "\x1b[?1h\x1b=", NORMAL_KEYS = "\x1b[?1l\x1b>", BELL = "\x07";
@@ -47,22 +48,27 @@ const letters = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)
 const PRINTABLE = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
 /** The arrows and the keys around them, as every terminal sends them. */
 const ARROWS: readonly (readonly [string, ...string[]])[] = [
-  ["up-line-or-search", "\x1b[A", "\x1bOA"], ["down-line-or-search", "\x1b[B", "\x1bOB"], ["forward-char", "\x1b[C", "\x1bOC"], ["backward-char", "\x1b[D", "\x1bOD"],
+  ["up-line-or-search", "\x1b[A", "\x1bOA"], ["down-line-or-search", "\x1b[B", "\x1bOB"], ["forward-char", "\x1b[C", "\x1bOC"],
+  ["backward-char", "\x1b[D", "\x1bOD"],
   ["beginning-of-line", "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~"], ["end-of-line", "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~"],
   ["delete-char", "\x1b[3~"], ["overwrite-mode", "\x1b[2~"], ["begin-paste", "\x1b[200~"]];
 function emacs(): KeyMap {
   const m = new KeyMap(
-    ["set-mark-command", ctrl("@"), alt(" ")], ["beginning-of-line", ctrl("A")], ["backward-char", ctrl("B")], ["interrupt", ctrl("C")], ["delete-char-or-list", ctrl("D")],
+    ["set-mark-command", ctrl("@"), alt(" ")], ["beginning-of-line", ctrl("A")], ["backward-char", ctrl("B")], ["interrupt", ctrl("C")], ["delete-char-or-list",
+    ctrl("D")],
     ["end-of-line", ctrl("E")], ["forward-char", ctrl("F")], ["send-break", ctrl("G"), alt(ctrl("G")), "\x18\x07"], ["backward-delete-char", ctrl("H"), "\x7f"],
     ["complete-word", ctrl("I"), alt("\x1b")], ["accept-line", ctrl("J"), ctrl("M")], ["kill-line", ctrl("K"), "\x18\x7f"], ["clear-screen", ctrl("L")],
     ["down-line-or-history", ctrl("N")], ["accept-line-and-down-history", ctrl("O")], ["up-line-or-history", ctrl("P")], ["search-backward", ctrl("R")],
     ["search-forward", ctrl("S")], ["transpose-chars", ctrl("T")], ["kill-whole-line", ctrl("U")], ["quoted-insert", ctrl("V")],
-    ["backward-kill-word", ctrl("W"), alt(ctrl("H")), alt("\x7f")], ["yank", ctrl("Y")], ["suspend", ctrl("Z")], ["undo", ctrl("_"), "\x18\x15"], ["redo", "\x18\x12"],
+    ["backward-kill-word", ctrl("W"), alt(ctrl("H")), alt("\x7f")], ["yank", ctrl("Y")], ["suspend", ctrl("Z")], ["undo", ctrl("_"), "\x18\x15"],
+    ["redo", "\x18\x12"],
     ["self-insert", ...PRINTABLE], ["insert-close", ")", "]", "}"], ["match-bracket", "\x18\x02"], ["join", "\x18\n"], ["kill-buffer", "\x18\x0b"],
     ["overwrite-mode", "\x18\x0f"], ["exchange-point-and-mark", "\x18\x18"], ["self-insert-unmeta", alt("\r")], ["copy-prev-word", alt(ctrl("_"))],
     ["neg-argument", alt("-")], ["digit-argument", ...[..."0123456789"].map(d => alt(d))], ["beginning-of-history", alt("<")], ["end-of-history", alt(">")],
-    ["list-choices", alt("="), alt("?")], ["accept-and-hold", alt("a")], ["backward-word", alt("b"), "\x1b[1;5D", "\x1b\x1b[D", "\x1b\x1bOD"], ["capitalize-word", alt("c")],
-    ["kill-word", alt("d"), "\x1b[3;5~"], ["forward-word", alt("f"), "\x1b[1;5C", "\x1b\x1b[C", "\x1b\x1bOC"], ["down-case-word", alt("l")], ["history-search-forward", alt("n")],
+    ["list-choices", alt("="), alt("?")], ["accept-and-hold", alt("a")], ["backward-word", alt("b"), "\x1b[1;5D", "\x1b\x1b[D", "\x1b\x1bOD"],
+    ["capitalize-word", alt("c")],
+    ["kill-word", alt("d"), "\x1b[3;5~"], ["forward-word", alt("f"), "\x1b[1;5C", "\x1b\x1b[C", "\x1b\x1bOC"], ["down-case-word", alt("l")],
+    ["history-search-forward", alt("n")],
     ["history-search-backward", alt("p")], ["transpose-words", alt("t")], ["up-case-word", alt("u")], ["yank-pop", alt("y")], ...ARROWS);
   for (const l of letters) m.bind("do-lowercase-version", ...["\x1b", "\x18"].map(p => p + l).filter(k => m.bound(k) === null && !m.goesOn(k)));
   return kitty(m);
@@ -76,8 +82,10 @@ function kitty(m: KeyMap): KeyMap {
   m.bind("backward-kill-word", "\x1b[127;5u");
   return m;
 }
-const menuKeys = (): KeyMap => new KeyMap(["menu-complete", "\t"], ["reverse-menu-complete", "\x1b[Z", "\x1b[9;2u"], ["accept-line", "\r", "\n", "\x1b[13;2u", "\x1b[13;5u"], ...ARROWS);
-const dumbKeys = (): KeyMap => new KeyMap(["self-insert", ...Array.from({ length: 128 }, (_, i) => String.fromCharCode(i))], ["accept-line", "\r", "\n"], ["beep", ctrl("G")]);
+const menuKeys = (): KeyMap => new KeyMap(["menu-complete", "\t"], ["reverse-menu-complete", "\x1b[Z", "\x1b[9;2u"], ["accept-line", "\r", "\n", "\x1b[13;2u",
+  "\x1b[13;5u"], ...ARROWS);
+const dumbKeys = (): KeyMap => new KeyMap(["self-insert", ...Array.from({ length: 128 }, (_, i) => String.fromCharCode(i))], ["accept-line", "\r", "\n"],
+  ["beep", ctrl("G")]);
 
 export class LineReader {
   readonly buffer = new EditBuffer();
@@ -239,7 +247,8 @@ export class LineReader {
   printAbove(text: string): void {
     const { terminal: t } = this;
     if (this.#reading && !t.dumb) this.display.clear();
-    if (this.#reading && t.dumb) { const n = width(this.#dumbShown.slice(this.#dumbShown.lastIndexOf("\n") + 1), null); t.write("\r" + " ".repeat(n) + "\r"); this.#dumbShown = ""; }
+    if (this.#reading && t.dumb) { const n = width(this.#dumbShown.slice(this.#dumbShown.lastIndexOf("\n") + 1), null); t.write("\r" + " ".repeat(n) + "\r");
+      this.#dumbShown = ""; }
     t.write((text.endsWith("\n") ? text : text + "\n").replaceAll("\n", this.#newLine));
     if (this.#reading) this.#drawNow();
   }
@@ -263,7 +272,8 @@ export class LineReader {
   }
   /** The text as it shows: control characters as ^X, what is marked inverted, what was searched for underlined. */
   #shown(s: string, from: number, search: number): string {
-    const { region, cursor } = this.buffer, lo = region === null ? -1 : Math.min(region, cursor), hi = region === null ? -1 : Math.max(region, cursor), end = search + (this.#search?.length ?? 0);
+    const { region, cursor } = this.buffer, lo = region === null ? -1 : Math.min(region, cursor), hi = region === null ? -1 : Math.max(region, cursor),
+      end = search + (this.#search?.length ?? 0);
     const visible = (t: string, inverse = false): string => t.replace(/[^\x20-\x7e\t\n]/gu, c => {
       const cp = c.codePointAt(0)!, sign = cp < 32 ? "^" + String.fromCharCode(cp + 64) : BIDI.test(c) ? escapeText(c) : null;
       return sign !== null ? (inverse ? UPRIGHT : INVERSE) + sign + (inverse ? INVERSE : UPRIGHT) : wcwidth(cp) < 0 ? "" : c;
@@ -287,7 +297,8 @@ export class LineReader {
     // Only the rows that show are made: those around the cursor's line, up to a screenful on each side.
     const room = Math.max(1, d.room), lines = lineStarts(b.text), at = lines.findLastIndex(s => s <= b.cursor);
     const line = (i: number, upTo = Infinity): string => {
-      const from = lines[i]!, to = Math.min((lines[i + 1] ?? b.text.length + 1) - 1, upTo), before = i === 0 ? prompt : SECOND, tail = before.slice(before.lastIndexOf("\n") + 1);
+      const from = lines[i]!, to = Math.min((lines[i + 1] ?? b.text.length + 1) - 1, upTo), before = i === 0 ? prompt : SECOND,
+        tail = before.slice(before.lastIndexOf("\n") + 1);
       return before + tabbed(this.#shown(b.text.slice(from, to), from, found), withoutColors(tail).length);
     };
     const all: Row[] = [];
@@ -319,7 +330,8 @@ export class LineReader {
   /** One row that shows what is around the cursor. */
   #drawSideways(prompt: string, columns: number): void {
     const b = this.buffer, g = this.terminal.grouping, one = (s: string): string => s.replaceAll("\n", `${INVERSE}\\n${UPRIGHT}`);
-    const before = one(prompt + tabbed(this.#shown(b.beforeCursor, 0, -1), 0)), full = one(prompt + tabbed(this.#shown(b.text, 0, -1), 0)), at = width(before, g), step = Math.floor(columns / 2) + 1;
+    const before = one(prompt + tabbed(this.#shown(b.beforeCursor, 0, -1), 0)), full = one(prompt + tabbed(this.#shown(b.text, 0, -1), 0)),
+      at = width(before, g), step = Math.floor(columns / 2) + 1;
     while (this.#sideways > 0 && at <= this.#sideways + 1) this.#sideways = Math.max(0, this.#sideways - step);
     while (at >= this.#sideways + columns - 1) this.#sideways += step;
     let shown = full;
@@ -596,7 +608,8 @@ export class LineReader {
   }
   #list(some: readonly Candidate[], word: string): void {
     this.#post = () => {
-      const { columns, rows, grouping } = this.terminal, all = menuRows(some, null, word, columns > 0 ? columns : 80, grouping), room = rows - this.#rowsOfText();
+      const { columns, rows, grouping } = this.terminal, all = menuRows(some, null, word, columns > 0 ? columns : 80, grouping),
+        room = rows - this.#rowsOfText();
       if (all.lines.length < room) return all.lines.join("\n");
       // More than fits goes to the screen as text, and the prompt comes again under it.
       this.#post = null;

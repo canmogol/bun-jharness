@@ -30,7 +30,8 @@ export const compactsAt = (c: ContextUsage): string => `compacts at about ${grou
 export const nearlyFull = (c: ContextUsage): boolean => c.tokens >= windowThreshold(c);
 export function context(s: Styler, c: ContextUsage): string {
   const count = `${c.estimated ? "about " : ""}${grouped(c.tokens)} of ${grouped(c.window)} tokens (${Math.round(100 * c.tokens / c.window)}%)`;
-  return s.heading("Context:") + " " + (nearlyFull(c) ? s.warn(count) : s.plain(count)) + s.dim(c.autoCompact ? " · " + compactsAt(c) : " · automatic compaction is off");
+  return s.heading("Context:") + " " + (nearlyFull(c) ? s.warn(count) : s.plain(count)) +
+    s.dim(c.autoCompact ? " · " + compactsAt(c) : " · automatic compaction is off");
 }
 /** A row of /model: the current profile's name as a heading. */
 export function profile(s: Styler, line: string, current: boolean): string {
@@ -42,4 +43,5 @@ export function restore(s: Styler, r: Restore): string {
   if (r.turns.length === 0) return s.dim(message(r));
   return r.done && [r.again, r.blocked, r.notRestorable, r.gitOps].every(l => l.length === 0) ? s.step(message(r)) : s.warn(message(r));
 }
-export const compacted = (s: Styler, said: string): string => said.startsWith("Compacted") ? s.step(said) : said.startsWith("Nothing") ? s.dim(said) : s.error(said);
+export const compacted = (s: Styler, said: string): string => said.startsWith("Compacted") ? s.step(said) : said.startsWith("Nothing") ? s.dim(said) :
+  s.error(said);

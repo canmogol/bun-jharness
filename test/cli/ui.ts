@@ -102,7 +102,8 @@ export class Ui {
   }
   event(agent: string, type: string, body: Fields = {}, turn = 1): void { Speaker.as(agent, () => this.tui.printer.onEvent(event(agent, type, body, turn))); }
   /** Opens a session whose model plays the replies, runs the UI in it to its end, and closes it; `also` runs beside, and `after` before the close. */
-  async run(setup: Setup = {}, { also, after, before }: { also?: () => Promise<void>; after?: (o: Opened) => unknown; before?: (o: Opened) => unknown } = {}): Promise<string> {
+  async run(setup: Setup = {}, { also, after, before }: { also?: () => Promise<void>; after?: (o: Opened) => unknown; before?: (o: Opened) => unknown } =
+    {}): Promise<string> {
     const o = this.opened = await open({ prompter: op => this.tui.prompter.ask(op), ...setup });
     try {
       await before?.(o);

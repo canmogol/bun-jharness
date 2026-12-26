@@ -33,7 +33,8 @@ export async function planted(out: string): Promise<{ plant: string; program(): 
     const at = join(fs.realpathSync(out), "planted"), bin = join(at, "bin");
     fs.mkdirSync(bin, { recursive: true });
     copyPrograms(built, bin);
-    const p = Bun.spawnSync([process.execPath, "build", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--outfile", join(bin, "jharness"), join(at, "src/cli/main.ts")]);
+    const p = Bun.spawnSync([process.execPath, "build", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--outfile",
+      join(bin, "jharness"), join(at, "src/cli/main.ts")]);
     if (p.exitCode !== 0) throw new Error(p.stderr.toString());
     return join(bin, "jharness");
   };

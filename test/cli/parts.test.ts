@@ -27,11 +27,13 @@ import { event, Fake, Ui, wait } from "./ui.ts";
 afterEach(cleanUp);
 
 describe("WaitingLineTest", () => {
-  const line = (thinking = false): { l: WaitingLine; on: (type: string, b?: Fields, agent?: string) => boolean; pass: (ms: number) => void; at: (width: number, who?: string | null) => string | null } => {
+  const line = (thinking = false): { l: WaitingLine; on: (type: string, b?: Fields, agent?: string) => boolean; pass: (ms: number) => void;
+    at: (width: number, who?: string | null) => string | null } => {
     let now = 1_000_000;
     const l = new WaitingLine(thinking);
     l.clock = () => now;
-    return { l, on: (type, b = {}, agent = "main") => l.onEvent(event(agent, type, b)), pass: ms => { now += ms; }, at: (width, who = "sonnet") => l.render(who, 0, true, width) };
+    return { l, on: (type, b = {}, agent = "main") => l.onEvent(event(agent, type, b)), pass: ms => { now += ms; },
+      at: (width, who = "sonnet") => l.render(who, 0, true, width) };
   };
   test("theExampleFromTheRequest", () => {
     const { l, on, pass, at } = line();
@@ -124,10 +126,12 @@ describe("WaitingLineTest", () => {
     on("model.retry", { profile: "local", server: "127.0.0.1:9", reason: "unreachable: Connection refused", attempt: 4, attempts: 5, waitMs: 1000 });
     expect(at(100)).toBe("⠋ local at 127.0.0.1:9 (connection refused) · retry 4 of 5 in 1s · Esc stops · /model switches");
     expect(at(80)).toBe("⠋ local at 127.0.0.1:9 (connection refused) · retry 4 of 5 in 1s · Esc stops");
-    expect(at(140)).toBe("⠋ local at 127.0.0.1:9 can't be reached; is the server running? (connection refused) · retry 4 of 5 in 1s · Esc stops · /model switches");
+    expect(at(140)).toBe("⠋ local at 127.0.0.1:9 can't be reached; is the server running? (connection refused) · retry 4 of 5 in 1s · Esc stops · /model " +
+      "switches");
   });
   test("aRetryIsOneLineInPlace", () => {
-    const { l, on, pass, at } = line(), q = "qwen3.5-9b-mlx", retry = { profile: q, server: "localhost:1234", reason: "HTTP 502", attempt: 3, attempts: 5, waitMs: 4000 };
+    const { l, on, pass, at } = line(), q = "qwen3.5-9b-mlx", retry = { profile: q, server: "localhost:1234", reason: "HTTP 502", attempt: 3, attempts: 5,
+      waitMs: 4000 };
     on("model.request");
     expect(on("model.retry", retry)).toBe(true);
     expect(at(140)).toBe(`⠋ ${q} at localhost:1234 isn't answering properly (HTTP 502) · retry 3 of 5 in 4s · Esc stops · /model switches`);
@@ -202,7 +206,8 @@ describe("StatusLineTest", () => {
     s.plan = true;
     expect(s.line(["mode"])).toBe("plan");
     expect(s.apply(ev("sub-1", "subagent.completed", { stopReason: "done", steps: 1, durationMs: 5 }))).toBe(true);
-    expect(s.snapshot(STATUS_ITEMS)).toMatchObject({ context: { percent: 41 }, agents: { running: 0, held: 1 }, cache: { readTokens: 76_500 }, turn: 3, busy: true, line: expect.stringContaining("1 held") });
+    expect(s.snapshot(STATUS_ITEMS)).toMatchObject({ context: { percent: 41 }, agents: { running: 0, held: 1 }, cache: { readTokens: 76_500 }, turn: 3,
+      busy: true, line: expect.stringContaining("1 held") });
     // A held question of the main agent counts as held; the turn's end clears "working".
     expect(s.apply(ev("main", "question.waiting", { api: "writeFile", summary: "write a.txt" }, 3))).toBe(true);
     expect(s.snapshot(STATUS_ITEMS)).toMatchObject({ agents: { held: 2 } });
@@ -214,7 +219,8 @@ describe("StatusLineTest", () => {
   test("aModelSwitchShowsTheNewWindow", () => {
     const s = shop({ profile: "qwen", model: "qwen3.5-9b", contextWindow: 144_000, contextTokens: 16_000 });
     expect(s.line(STATUS_ITEMS)).toBe("qwen (qwen3.5-9b) · ~11% of 144K · main · ask · shop");
-    expect(s.apply(ev("main", "session.model_changed", { profile: "sonnet", provider: "anthropic", model: "claude-sonnet-5-5", contextWindow: 200_000 }, 3))).toBe(true);
+    expect(s.apply(ev("main", "session.model_changed", { profile: "sonnet", provider: "anthropic", model: "claude-sonnet-5-5", contextWindow: 200_000 },
+      3))).toBe(true);
     expect(s.line(STATUS_ITEMS)).toBe("sonnet (claude-sonnet-5-5) · ~8% of 200K · main · ask · shop");
     expect(s.apply(ev("main", "session.model_changed", { profile: "old", provider: "p", model: "m" }, 4))).toBe(true);
     expect(s.line(STATUS_ITEMS), "an event without a window keeps the last one").toContain("of 200K");
@@ -255,7 +261,8 @@ describe("StatusLineTest", () => {
   });
   test("theLastPaintShowsTheLatestValues", async () => {
     await using o = await open();
-    const painted: string[] = [], line = new StatusLine(o.session, ["turn"], script("function status(s) { return s.line; }"), l => { painted.push(l); }, () => {});
+    const painted: string[] = [], line = new StatusLine(o.session, ["turn"], script("function status(s) { return s.line; }"),
+      l => { painted.push(l); }, () => {});
     for (let i = 1; i <= 12; i++) {
       const first = line.refreshNow();
       line.onEvent(ev("main", "turn.started", { prompt: "p" }, i));
@@ -265,12 +272,15 @@ describe("StatusLineTest", () => {
     line.close();
   });
   const settings = parseSettings("{}", "t");
-  const at = (js: string): string => { const home = dir(temp(), "home"); chmodSync(dir(home, ".jharness"), 0o700); chmodSync(file(join(home, ".jharness/statusline.js"), js), 0o600); return home; };
+  const at = (js: string): string => { const home = dir(temp(), "home"); chmodSync(dir(home, ".jharness"), 0o700);
+    chmodSync(file(join(home, ".jharness/statusline.js"), js), 0o600); return home; };
   const load = (home: string): StatusScript | null => StatusScript.load(home, settings.sandbox, TEST_ENGINE);
   const script = (js: string): StatusScript => load(at(js))!;
-  const once = async (js: string, snapshot: Fields = {}): Promise<Awaited<ReturnType<StatusScript["run"]>>> => { const s = script(js); try { return await s.run(snapshot); } finally { s.close(); } };
+  const once = async (js: string, snapshot: Fields = {}): Promise<Awaited<ReturnType<StatusScript["run"]>>> => { const s = script(js);
+    try { return await s.run(snapshot); } finally { s.close(); } };
   test("theScriptGetsTheSnapshotAndNoApi", async () => {
-    const o = await once("function status(s) { return s.model + ' ' + s.context.percent + '% ' + typeof api + '\\u001b[31m'; }", { model: "q", context: { percent: 12 } });
+    const o = await once("function status(s) { return s.model + ' ' + s.context.percent + '% ' + typeof api + '\\u001b[31m'; }",
+      { model: "q", context: { percent: 12 } });
     expect(o, "escaped for the terminal").toEqual({ line: "q 12% undefined\\e[31m" });
   });
   test("scriptFailuresAreReported", async () => {
@@ -304,7 +314,8 @@ describe("StatusLineTest", () => {
   });
   test("refreshesAreThrottledAndFailuresFallBack", async () => {
     const painted: string[] = [], notices: string[] = [], o = await open({ root: join(temp(), "shop") });
-    const line = new StatusLine(o.session, STATUS_ITEMS, script("function status(s) { throw new Error('bad line'); }"), l => { painted.push(l); }, n => { notices.push(n); });
+    const line = new StatusLine(o.session, STATUS_ITEMS, script("function status(s) { throw new Error('bad line'); }"), l => { painted.push(l); },
+      n => { notices.push(n); });
     o.bus.subscribe(e => line.onEvent(e));
     for (let i = 1; i <= 50; i++) o.bus.publish(main(i), "turn.started", { prompt: "p" + i });
     await until("turn 50 painted", () => painted.at(-1)?.includes("turn 50") ?? false);
@@ -320,7 +331,8 @@ describe("StatusLineTest", () => {
   });
   test("theExampleScriptRuns", async () => {
     const s = script(readFileSync(join(import.meta.dir, "../../examples/statusline.js"), "utf8"));
-    const snapshot = { model: "claude-opus-5-5", plan: true, busy: false, turn: 3, costUsd: 0.4213, branch: "main", detached: false, context: { percent: 41, estimated: false }, agents: { running: 1, held: 1 } };
+    const snapshot = { model: "claude-opus-5-5", plan: true, busy: false, turn: 3, costUsd: 0.4213, branch: "main", detached: false,
+      context: { percent: 41, estimated: false }, agents: { running: 1, held: 1 } };
     const line = "claude-opus-5-5 | 41% | PLAN | 1 running, 1 waiting for you | $0.42 | turn 3";
     expect(await s.run(snapshot)).toEqual({ line: line + " | on main" });
     expect(await s.run({ ...snapshot, branch: null }), "outside git").toEqual({ line });
@@ -432,8 +444,10 @@ describe("TuiPluginRowsTest", () => {
   });
   test("aRowAddedUnderOneAlreadyDrawnLeavesNoBlankRow", async () => {
     let seen: string[] = [];
-    const shows = (text: string) => (): boolean => u.vt.lines.some(l => l.includes(text)), said = (name: string) => (): boolean => { u.tui.printer.onEvent(display(name, name + " ready")); return true; };
-    const u: Ui = new Ui({ columns: 80, rows: 24, keys: [() => u.tui.reader.reading, () => { u.tui.screen.plugins = new PluginRows(3); return true; }, said("alpha"), shows("alpha · alpha ready"),
+    const shows = (text: string) => (): boolean => u.vt.lines.some(l => l.includes(text)),
+      said = (name: string) => (): boolean => { u.tui.printer.onEvent(display(name, name + " ready")); return true; };
+    const u: Ui = new Ui({ columns: 80, rows: 24, keys: [() => u.tui.reader.reading, () => { u.tui.screen.plugins = new PluginRows(3); return true; },
+      said("alpha"), shows("alpha · alpha ready"),
       said("bravo"), shows("bravo · bravo ready"), wait(300), () => { seen = u.vt.lines; return true; }, "/exit\r"] });
     await u.run();
     const b = seen.indexOf("bravo · bravo ready");
@@ -453,11 +467,13 @@ describe("ReviewerStatusTest", () => {
     readonly events: Fields[] = [];
     add(type: string, b: Fields = {}): void { this.events.push({ type, agent: "main", ...b }); }
     ready(model: string, url: string | null, more: Fields = {}): this {
-      this.add("reviewer.ready", { model, url, askBelow: 0.6, denyBelow: 0.02, timeoutMs: 10_000, onError: "ask", checks: true, askBelowByKind: { build: 0.15, write: 0.15 }, ...more });
+      this.add("reviewer.ready", { model, url, askBelow: 0.6, denyBelow: 0.02, timeoutMs: 10_000, onError: "ask", checks: true,
+        askBelowByKind: { build: 0.15, write: 0.15 }, ...more });
       return this;
     }
     loaded(loadMs: number, rssMb: number): void { this.add("reviewer.helper.started", { model: "laya-q8_0", loadMs, rssMb }); }
-    verdict(outcome: string, durationMs: number, inputChars: number): void { this.add("review.verdict", { api: "editFile", kind: "write", confidence: 0.5, outcome, durationMs, inputChars }); }
+    verdict(outcome: string, durationMs: number, inputChars: number): void { this.add("review.verdict", { api: "editFile", kind: "write", confidence: 0.5,
+      outcome, durationMs, inputChars }); }
     failed(error: string, durationMs: number, inputChars: number, waitedMs = 0, outcome = "ask"): void {
       this.add("review.failed", { api: "editFile", kind: "write", error, outcome, durationMs, inputChars, ...waitedMs > 0 && { waitedMs } });
     }
@@ -474,8 +490,10 @@ describe("ReviewerStatusTest", () => {
     l.verdict("deny", 2500, 9800);
     l.add("review.check", { api: "git", check: "push" });
     l.add("review.skipped", { api: "editFile", reason: "a saved rule" });
-    expect(l.lines).toEqual(["Action reviewer: jev-latest at https://api.example.com/v1/systemone", "  asks below 0.60 (0.15 for build, write), denies below 0.02 · rule checks on",
-      "  timeoutMs 10000 · onError ask", "Reviews: 4 (2 allowed, 1 asked, 1 refused) · 0 failed · 1 rule check · 1 skipped", "  Time: median 700 ms, slowest 2.5 s (9,800 characters)",
+    expect(l.lines).toEqual(["Action reviewer: jev-latest at https://api.example.com/v1/systemone",
+      "  asks below 0.60 (0.15 for build, write), denies below 0.02 · rule checks on",
+      "  timeoutMs 10000 · onError ask", "Reviews: 4 (2 allowed, 1 asked, 1 refused) · 0 failed · 1 rule check · 1 skipped",
+      "  Time: median 700 ms, slowest 2.5 s (9,800 characters)",
       "Details: jharness log last --type review. --type reviewer."]);
   });
   test("timeoutsThatDominateGetAHint", () => {
@@ -486,9 +504,12 @@ describe("ReviewerStatusTest", () => {
     l.failed(LATE, 10_002, 9800, 3100);
     l.verdict("keep", 900, 1100);
     expect(l.lines[0]).toBe("Action reviewer: Laya on this machine, ready (loaded in 2.1 s, 610 MB)");
-    expect(l.lines.slice(3, 8)).toEqual(["  Input: 200 characters of request per review until the model is calibrated", "Reviews: 4 (2 allowed, 0 asked, 0 refused) · 2 failed and asked you",
-      "  Time: median 1.1 s, slowest 1.2 s (1,500 characters) · 2 timed out at 10 s · waited up to 3.1 s for the model to load or an earlier review", "  Last failure: editFile: " + LATE,
-      "2 of 4 reviews timed out (10 s); the slowest that finished took 1.2 s with 1,500 characters; one waited 3.1 s before the model saw it. A larger reviewer.timeoutMs (at most 60000) " +
+    expect(l.lines.slice(3, 8)).toEqual(["  Input: 200 characters of request per review until the model is calibrated",
+      "Reviews: 4 (2 allowed, 0 asked, 0 refused) · 2 failed and asked you",
+      "  Time: median 1.1 s, slowest 1.2 s (1,500 characters) · 2 timed out at 10 s · waited up to 3.1 s for the model to load or an earlier review",
+      "  Last failure: editFile: " + LATE,
+      "2 of 4 reviews timed out (10 s); the slowest that finished took 1.2 s with 1,500 characters; one waited 3.1 s before the model saw it. A larger " +
+        "reviewer.timeoutMs (at most 60000) " +
       "gives each more time; a timeout restarts the model, so it doesn't delay the next review."]);
   });
   test("failuresSayWhatOnErrorDid", () => {
@@ -551,7 +572,8 @@ describe("ReviewerStatusTest", () => {
     l.add("reviewer.helper.stopped", { reason: "the session ended" });
     expect(l.lines[0]).toBe(head + "stopped");
     const without = (missing: string): string => new Log().ready("local", null, { missing }).lines[0]!;
-    expect(without("jharness-model-helper is not installed next to jharness")).toBe(head + "can't run: jharness-model-helper is not installed next to jharness");
+    expect(without("jharness-model-helper is not installed next to jharness")).toBe(head +
+      "can't run: jharness-model-helper is not installed next to jharness");
     expect(without("Laya is not downloaded (run jharness models pull laya)")).toBe(head + "not downloaded (run jharness models pull laya)");
   });
   test("countsStartAgainAtEachStart", () => {
@@ -570,14 +592,17 @@ describe("ReviewerStatusTest", () => {
 
 describe("TableTest", () => {
   test("aMarkdownTable", () => {
-    expect(table(["Function", "Description", "File"], [["fn.show(path, from, to)", "numbered lines of a file", ".jharness/functions/show.js"]], 87, null)).toEqual([
-      "| Function                | Description                | File                        |", "| ----------------------- | -------------------------- | --------------------------- |",
+    expect(table(["Function", "Description", "File"], [["fn.show(path, from, to)", "numbered lines of a file", ".jharness/functions/show.js"]], 87,
+      null)).toEqual([
+      "| Function                | Description                | File                        |",
+      "| ----------------------- | -------------------------- | --------------------------- |",
       "| fn.show(path, from, to) | numbered lines of a file   | .jharness/functions/show.js |"]);
   });
   test("everyTableIsAsWideAsTheTerminal", () => {
     for (const width of [60, 100, 200]) {
       const hooks = table(["Hook", "Runs on", "Where"], [["audit", "preTool", "user"]], width, null);
-      for (const l of [...hooks, ...table(["Agent", "Description", "Model", "Where"], [["default", "the built-in agent", "sonnet", "built in"]], width, null)]) expect(l.length).toBe(width - 1);
+      for (const l of [...hooks, ...table(["Agent", "Description", "Model", "Where"], [["default", "the built-in agent", "sonnet", "built in"]], width,
+        null)]) expect(l.length).toBe(width - 1);
       expect(hooks[2]).toMatch(/^\| audit \| preTool .* \| user {2}\|$/);
     }
   });
@@ -630,13 +655,15 @@ describe("ProgressTest", () => {
 describe("MountChoicesTest", () => {
   const places = (): { tmp: string; ws: string; home: string; of: (word: string) => Promise<string[]> } => {
     const tmp = temp(), ws = dir(tmp, "src/app"), home = dir(tmp, "home");
-    for (const d of ["src/lib", "src/Docs", "src/.git-cache", "home/projects/one", "home/pictures", "home/.config", "home/.jharness"]) mkdirSync(join(tmp, d), { recursive: true });
+    for (const d of ["src/lib", "src/Docs", "src/.git-cache", "home/projects/one", "home/pictures", "home/.config", "home/.jharness"]) mkdirSync(join(tmp, d),
+      { recursive: true });
     writeFileSync(join(tmp, "src/notes.txt"), "a file");
     return { tmp, ws, home, of: word => folders(word, ws, home) };
   };
   test("nothingTypedOffersTheWorkspacesNeighbours", async () => {
     const { tmp, of } = places();
-    expect(await of(""), "folders only, sorted, not the workspace or hidden ones").toEqual([join(tmp, "src/Docs") + "/", join(tmp, "src/lib") + "/", "~/", "/"]);
+    expect(await of(""), "folders only, sorted, not the workspace or hidden ones").toEqual([join(tmp, "src/Docs") + "/", join(tmp, "src/lib") + "/",
+      "~/", "/"]);
   });
   test("theHomeFolderAndOnIntoTheChosenOne", async () => {
     const { of } = places();
@@ -665,7 +692,8 @@ describe("ProjectHistoryTest", () => {
     expect(await c.bare(["--home", c.home, "--cwd", ws, "--replay", c.replay("Noted.", "Noted.")], { terminal: t })).toBe(0);
   };
   test("eachProjectHasItsOwnHistory", async () => {
-    const c = new Cli(), a = dir(c.tmp, "a"), b = dir(c.tmp, "b"), [ha, hb] = [historyFile(c.home, a), historyFile(c.home, b)], read = (f: string): string => readFileSync(f, "utf8");
+    const c = new Cli(), a = dir(c.tmp, "a"), b = dir(c.tmp, "b"), [ha, hb] = [historyFile(c.home, a), historyFile(c.home, b)],
+      read = (f: string): string => readFileSync(f, "utf8");
     await run(c, a, "y\nprompt in a\n/exit\n");
     expect(read(ha)).toContain("prompt in a");
     expect(read(ha), "the trust answer isn't history").not.toMatch(/:y$/m);
