@@ -15,6 +15,7 @@ import picocli.CommandLine;
 /** The original's program, once for each line on stdin, {"args": […], "color": …, "typed": … or null}; answers with a line of its exit code and output. */
 public final class Runner {
     public static void main(String[] none) throws Exception {
+        OwnHome.check();
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream answers = System.out;
         System.setOut(System.err);

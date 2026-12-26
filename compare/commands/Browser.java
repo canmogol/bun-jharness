@@ -24,6 +24,7 @@ import org.jline.terminal.impl.ExternalTerminal;
 /** The original's terminal UI with its /view open, for each line {"home", "ws", "replies", "settings"} on stdin; answers with the control link, and ends the session at the next line. */
 public final class Browser {
     public static void main(String[] none) throws Exception {
+        OwnHome.check();
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream answers = System.out;
         System.setOut(System.err);

@@ -324,7 +324,7 @@ describe("the built program on a terminal", () => {
     await until("the shell's prompt", () => plain(p.text.slice(from)).includes("shell$ "));
     expect(p.text.slice(from), "the keys mean again what a shell expects").toContain("\x1b[?2004l");
     p.type("echo $((40+2))\r");
-    await p.shows("42");
+    await until("42 and the shell's next prompt", () => /42\s+shell\$ $/.test(plain(p.text)));
     const back = p.text.length;
     p.type("fg\r");
     await until("the prompt again", () => plain(p.text.slice(back)).includes("> hal"));

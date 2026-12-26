@@ -142,7 +142,7 @@ async function play(s: Side, requests: readonly Request[]): Promise<Omit<Ran, "l
 const USER = join(fs.realpathSync(out), "buser");
 fs.mkdirSync(USER, { recursive: true });
 const java = spawn("java", ["-Duser.home=" + USER, "--enable-native-access=ALL-UNNAMED", "-Dpolyglot.engine.WarnInterpreterOnly=false", "-cp", classes,
-  "dev.jharness.cli.Browser"], { stdio: ["pipe", "pipe", fs.openSync(join(out, "browser.err"), "w")], env: { PATH: process.env["PATH"]! } });
+  "dev.jharness.cli.Browser"], { stdio: ["pipe", "pipe", fs.openSync(join(out, "browser.err"), "w")], env: { PATH: process.env["PATH"]!, LC_ALL: "C.UTF-8", OWN_HOME: USER } });
 const lines = (async function* () { let t = ""; for await (const b of java.stdout!.setEncoding("utf8")) { t += b as string;
   for (let i; (i = t.indexOf("\n")) >= 0; t = t.slice(i + 1)) yield t.slice(0, i); } })();
 const line = async (): Promise<string> => { const { value, done } = await lines.next(); if (done) throw new Error("the original ended; see browser.err");

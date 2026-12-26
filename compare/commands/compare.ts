@@ -181,11 +181,22 @@ function made(kind: string): Case {
 // ---- Both sides
 
 interface Ran { code: number; out: string; err: string }
+/** Nothing is asked of another machine: a download names this program's own server, and no prompt is sent. */
+function onlyHere({ args, files }: Case): void {
+  const text = [...args, ...Object.values(files)].join("\n"), url = args.lastIndexOf("--url");
+  const far = [...text.matchAll(/https?:\/\/([^\s/"']*)/g)].map(m => m[1]!).filter(h => !/^127\.0\.0\.1(:\d+)?$/.test(h) && args.some(a => a.includes("//" + h)));
+  if (far.length > 0) throw new Error("another machine's address: " + far.join());
+  if (args.includes("models") && args.includes("pull") && !args.some(a => a.startsWith("--url=http://127.0.0.1:")) &&
+    !args[url + 1]?.startsWith("http://127.0.0.1:")) throw new Error("a download without this program's address: " + args.join(" "));
+  // After the subcommand these are only errors.
+  const sub = args.findIndex(a => ["log", "models", "tools", "usage", "view"].includes(a));
+  if (sub < 0 || args.slice(0, sub).some(a => /^(-p|--prompt|--model|--resume|--fork)/.test(a))) throw new Error("a session: " + args.join(" "));
+}
 const java = spawn("java", ["-Duser.home=" + user, "--enable-native-access=ALL-UNNAMED", "-cp", classes, "dev.jharness.cli.Runner"],
-  { stdio: ["pipe", "pipe", fs.openSync(join(out, "java.err"), "w")], env: { PATH: process.env["PATH"]!, TZ: process.env["TZ"]! } });
+  { stdio: ["pipe", "pipe", fs.openSync(join(out, "java.err"), "w")], env: { PATH: process.env["PATH"]!, LC_ALL: "C.UTF-8", TZ: process.env["TZ"]!, OWN_HOME: user } });
 const answers = (async function* () { let t = ""; for await (const b of java.stdout!.setEncoding("utf8")) { t += b as string;
   for (let i; (i = t.indexOf("\n")) >= 0; t = t.slice(i + 1)) yield t.slice(0, i); } })();
-const original = async (c: Case): Promise<Ran> => { java.stdin!.write(JSON.stringify(c) + "\n"); const { value, done } = await answers.next();
+const original = async (c: Case): Promise<Ran> => { onlyHere(c); java.stdin!.write(JSON.stringify(c) + "\n"); const { value, done } = await answers.next();
   if (done) throw new Error("the original ended; see java.err"); return JSON.parse(value) as Ran; };
 async function port({ args, color, typed }: Case): Promise<Ran> {
   let o = "", e = "";

@@ -12,7 +12,7 @@ cp=$cp:$(find ~/.m2/repository/$g/js/js-isolate-* -name '*.jar' | sort -V | tail
 mkdir -p "$out/classes"
 out=$(cd "$out" && pwd)
 main="$out/classes/dev/jharness/cli/Runner.class"
-if [ ! "$main" -nt "$here/Runner.java" ] || [ ! "$main" -nt "$here/Browser.java" ]; then
+if [ ! "$main" -nt "$here/Runner.java" ] || [ ! "$main" -nt "$here/Browser.java" ] || [ ! "$main" -nt "$here/OwnHome.java" ]; then
   rm -f "$main"
   javac -nowarn -proc:none -cp "$cp" -d "$out/classes" $(find "$src"/jharness-{events,config,security,net,process,llm,mcp,lsp,sandbox,agent,web,cli}/src/main/java -name '*.java' ! -name module-info.java) "$here"/*.java
   for m in events config process sandbox agent web cli; do [ ! -d "$src/jharness-$m/src/main/resources" ] || cp -r "$src/jharness-$m/src/main/resources/." "$out/classes"; done
