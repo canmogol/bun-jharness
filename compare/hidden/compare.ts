@@ -7,11 +7,11 @@ import { parse, write, type Fields } from "../../src/events/json.ts";
 import { sh } from "../../test/support/git.ts";
 import { Gen } from "../../test/support/gen.ts";
 
-const [theirs = "", ours = "", out = "", seed = "1", rounds = "12"] = process.argv.slice(2), g = new Gen(Number(seed)), base = join(resolve(out), "tree"), ws = base + "/ws", home = base + "/home";
+const [theirs = "", ours = "", out = "", seed = "1", rounds = "16"] = process.argv.slice(2), g = new Gen(Number(seed)), base = join(resolve(out), "tree"), ws = base + "/ws", home = base + "/home";
 const put = (p: string, text: string): void => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
 const NAMES = ["vault", "zorro", "fine", "my own", "notes"];
 const GLOBS = ["vault/**", "vault", "zorro", "zorro.*", "zorro/SKILL.md", "*.key", ".jharness/*/zorro", ".jharness/*/zorro.*", ".jharness/**", ".jharness/skills/*", "/zorro", "**/closed/**", "sub/**", "*.md", "*.js",
-  "{zorro,vault}", "notes*", ".jharness/{skills,agents}/z*", "my own", "lib/x.txt", "secret*"];
+  "{zorro,vault}", "lib/x.txt", "notes*", ".jharness/{skills,agents}/z*", "my own", "secret*"];
 
 function world(deny: readonly string[]): void {
   rmSync(base, { recursive: true, force: true });
@@ -40,7 +40,8 @@ function world(deny: readonly string[]): void {
   }
   sh(ws, "rm", "-q", "--cached", "vault/a.txt");
   put(ws + "/zorro/a.txt", "changed\n");
-  symlinkSync("../none", ws + "/sub/l.key");
+  mkdirSync(ws + "/links");
+  symlinkSync("../none", ws + "/links/l.key");
 }
 function put2(p: string, text: string): string { put(p, text); return p; }
 
@@ -48,7 +49,7 @@ const CALLS = [
   "api.skills()", "api.commands()", "api.functions()", "api.customAgents()", ...["zorro", "fine"].flatMap(n => [`api.skill('${n}')`, ...["a.key", "ok.md", "in/x.txt", "./ok.md", "none"].map(f => `api.skill('${n}', {file: '${f}'})`),
     `api.saveSkill({name: '${n}', description: 'd', body: 'b'})`, `api.deleteCommand('${n}')`, `api.saveCommand({name: '${n}', text: 'x'})`, `api.saveFunction({name: '${n}', description: 'd', code: 'function ${n}() {}'})`,
     `api.deleteFunction('${n}')`, `api.saveAgent({name: '${n}', description: 'd', helpers: 'const x = 1;'})`, `api.deleteAgent('${n}')`]), "api.spawnAgent({task: 'x', agent: 'zorro'})",
-  ...NAMES.flatMap(n => [`api.deleteFolder('${n}')`, `api.git({op: 'switch', branch: 'b-${n.replace(" ", "-")}'})`, `api.readFile('${n}/a.txt')`]), "api.deleteFolder('sub')", "api.deleteFolder('target')", "api.deleteFolder('a')",
+  ...NAMES.flatMap(n => [`api.deleteFolder('${n}')`, `api.git({op: 'switch', branch: 'b-${n.replace(" ", "-")}'})`, `api.readFile('${n}/a.txt')`]), "api.deleteFolder('sub')", "api.deleteFolder('links')", "api.deleteFolder('target')", "api.deleteFolder('a')",
   "api.git({op: 'status'})", "api.git({op: 'diff'})", "api.git({op: 'restore', paths: ['.']})", "api.git({op: 'add', paths: ['.']})", "api.git({op: 'commit', message: 'm'})", "api.git({op: 'log', rev: 'nope'})",
   "api.git({op: 'switch', branch: 'nope'})", "api.grep({pattern: 'word'})", "api.listFiles()", `api.grep({pattern: 'word', path: '${base}/mount'})`, `api.listFiles({path: '${base}/mount'})`, "api.grep({pattern: 'word', path: 'target'})",
   "api.listFiles({path: 'target'})", "api.listFiles({glob: '{'})", "api.grep({pattern: '('})",
@@ -58,7 +59,10 @@ async function told(program: readonly string[], recording: string): Promise<stri
   const p = Bun.spawn([...program, "--home", home, "--cwd", ws, "--replay", recording, "--mode", "auto", "--output", "stream-json", "-p", "go"], { env: { PATH: "/usr/bin:/bin", HOME: home, LC_ALL: "C.UTF-8", XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}` }, stderr: "pipe" });
   const [text, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   if (await p.exited !== 0) throw new Error(`${program[0]} ended with ${p.exitCode}: ${err}${text.slice(-1000)}`);
-  const plain = (s: string): string => s.replace(/(\\*")(durationMs|modified|secs|nanos|human)\1:("[^"]*"|\\"[^"]*\\"|\d+)/g, "$2:0").replace(/(\[[\w-]+) [0-9a-f]{7,40}\]/g, "$1 HASH]");
+  const plain = (s: string): string => s.replace(/(\\*")(durationMs|modified|secs|nanos|human)\1:("[^"]*"|\\"[^"]*\\"|\d+)/g, "$2:0").replace(/(\[[\w-]+) [0-9a-f]{7,40}\]/g, "$1 HASH]")
+    // The original goes through a folder as the disk lists it, so which of the entries that keep `sub` it meets first, a hidden one or
+    // not, is chance; the folders with one such entry tell whether a name is given.
+    .replace(/(sub holds )(sub\/[^",]+\/\.jharness|something hidden from the agent)/g, "$1one of them");
   return text.trim().split("\n").map(l => parse(l) as Fields).flatMap((e): string[] => {
     if (e["type"] === "agent.note") return (e["said"] as string[]).map((s, i) => `${CALLS[i]} → ${plain(s)}`);
     if (e["type"] === "commands.loaded") return [write([e["type"], e["commands"], e["errors"] ?? null])];
@@ -70,7 +74,8 @@ const asked = `const said = [];\nfor (const f of [${CALLS.map(c => `() => ${c}`)
 const recording = put2(join(resolve(out), "recording.jsonl"), [write({ reply: "```js\n" + asked + "\n```" }), ...Array.from({ length: 4 }, () => write({ reply: "Done." }))].join("\n"));
 let same = 0, all = 0, hiddenSaid = 0;
 for (let i = 0; i < Number(rounds); i++) {
-  const deny = Array.from({ length: 1 + g.below(5) }, () => g.of(GLOBS));
+  // Every glob has its turn, two at a time, before chance decides: few lists meet the one place where rg or a definition's folder reads a glob in its own way.
+  const deny = i < GLOBS.length / 2 ? GLOBS.slice(2 * i, 2 * i + 2) : Array.from({ length: 1 + g.below(5) }, () => g.of(GLOBS));
   new DenyList(deny);
   const runs: string[][] = [];
   for (const program of [[resolve(theirs), "-Duser.home=" + home], [resolve(ours)]]) { world(deny); runs.push(await told(program, recording)); }
