@@ -256,8 +256,8 @@ export class Tui {
   #kept: Event[] | null = null;
   readonly #onEvent = (e: Event): void => {
     if (this.#kept !== null) { this.#kept.push(e); return; }
-    // The main agent's events come from its turn or from who caused them; the others speak for themselves.
-    if (e.agent === "main") this.printer.onEvent(e); else Speaker.as(e.agent, () => this.printer.onEvent(e));
+    // Subagents and plugins speak for themselves; the rest comes from the main agent's turn, or from the command that caused it.
+    if (/^(?:sub|plugin)-/.test(e.agent)) Speaker.as(e.agent, () => this.printer.onEvent(e)); else this.printer.onEvent(e);
     this.#change.ring();
   };
   /** Ends at the next event, question or end, or after a moment. */
