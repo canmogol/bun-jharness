@@ -6,6 +6,7 @@ import { DenyList } from "../../src/security/denylist.ts";
 import { FilePolicy, type Target } from "../../src/security/filepolicy.ts";
 import { glob, GlobError } from "../../src/events/glob.ts";
 import * as P from "../../src/events/paths.ts";
+import { atOnce } from "../../src/events/slices.ts";
 import * as Spelling from "../../src/security/spelling.ts";
 import { PathError, Workspace } from "../../src/security/workspace.ts";
 import { Gen } from "../../test/support/gen.ts";
@@ -88,7 +89,7 @@ for (const q of lists) {
   }
   const yes = (): boolean => true;
   answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] [${d.ripgrepGlobs(true).join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
-    only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes), d.namesEntry(q.folder, p, true), d.namesEntry(q.folder, p, false)].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
+    only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes), atOnce(d.namesEntry(q.folder, p, true)), atOnce(d.namesEntry(q.folder, p, false))].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
 }
 for (const q of globs) answers.push([JSON.stringify(q), ((): string => {
   try { const m = glob(q.glob, q.ignoreCase); return q.paths.map(p => bit(timed(q.glob, p, () => m(p)))).join(""); }

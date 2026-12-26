@@ -4,9 +4,8 @@
 import * as ProjectFolder from "../config/projectfolder.ts";
 import type { Source } from "../engine/wire.ts";
 import * as P from "../events/paths.ts";
-import type { DenyList } from "../security/denylist.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { denies, WHY, type Definitions } from "./denieddefinitions.ts";
+import type { DefinitionDeny, Definitions } from "./denieddefinitions.ts";
 import { folder, entries, look, open, shown, stamping, text, Watched, type Loaded, type Scope } from "./extensionfiles.ts";
 import { cut, sorted, WS } from "./javatext.ts";
 
@@ -48,7 +47,7 @@ export function parse(name: string, scope: Scope, content: string): SavedFunctio
 export class FunctionLibrary {
   readonly #files: Watched<SavedFunction>;
   readonly #home: string;
-  readonly #deny: DenyList;
+  readonly #deny: DefinitionDeny;
   /** The workspace, when its functions may load. */
   readonly #project: string | null;
 
@@ -89,7 +88,7 @@ export class FunctionLibrary {
   async describe(): Promise<string[]> { return [...(await this.read()).found.values()].map(f => `  ${line(f)}  (${path(f)})`); }
 }
 
-function* read(scope: Scope, base: string, deny: DenyList, found: Map<string, SavedFunction>, errors: Map<string, string>,
+function* read(scope: Scope, base: string, deny: DefinitionDeny, found: Map<string, SavedFunction>, errors: Map<string, string>,
   denied: Map<string, string>): Generator<void, void> {
   const at = folder(base, "functions");
   try {
@@ -98,7 +97,8 @@ function* read(scope: Scope, base: string, deny: DenyList, found: Map<string, Sa
     for (const file of yield* entries(scope, base, "functions", dir)) {
       yield;
       if (look(dir, file) === null) continue; // gone meanwhile
-      if (denies(deny, "functions", scope, file)) { denied.set(shown(scope, "functions") + file, WHY); continue; }
+      const why = yield* deny.names("functions", scope, file);
+      if (why !== null) { denied.set(shown(scope, "functions") + file, why); continue; }
       const name = file.slice(0, -3);
       try {
         const t = text(dir, file, MAX_FILE_BYTES, { irregular: "isn't a regular file", large: "is larger than 16 KB" });

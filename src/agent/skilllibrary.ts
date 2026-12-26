@@ -9,10 +9,9 @@ import { write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import type { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
-import type { DenyList } from "../security/denylist.ts";
 import * as UserFiles from "../security/userfiles.ts";
 import { NAME } from "./agentdefinition.ts";
-import { deniesFolder, WHY, type Definitions } from "./denieddefinitions.ts";
+import type { DefinitionDeny, Definitions } from "./denieddefinitions.ts";
 import { entries, folder, gather, isFile, look, MAX_ENTRIES, MAX_NAMES, notListed, open, shown, stamping, text, Watched, type Loaded,
   type Scope } from "./extensionfiles.ts";
 import { cut, sorted } from "./javatext.ts";
@@ -57,7 +56,7 @@ export class SkillLibrary {
   readonly #skills: Watched<Skill>;
   readonly #home: string;
   /** The session's: a skill's files are no way around it. */
-  readonly #deny: DenyList;
+  readonly #deny: DefinitionDeny;
   /** The workspace, when its skills may load. */
   readonly #project: string | null;
   /** The helpers of the skills each agent loaded, by agent, then skill, in the order they were loaded: defined before each of its later blocks. */
@@ -157,7 +156,7 @@ export class SkillLibrary {
   }
   /** Whether the deny list names a skill's file, by its path in the skill's folder or, for a project's, in the workspace. */
   #denied(s: Skill, file: string): boolean {
-    return this.#deny.denied(file) || s.scope === "project" && this.#deny.denied(path(s) + file);
+    return this.#deny.file(s.scope, file, path(s) + file);
   }
   /** The skill's files, relative to its folder: no links, no hidden names, none that the deny list names, at most MAX_FILES. */
   *#list(s: Skill): Generator<void, string[]> {
@@ -214,7 +213,7 @@ export class SkillLibrary {
   }
 }
 
-function* read(scope: Scope, base: string, deny: DenyList, found: Map<string, Skill>, errors: Map<string, string>,
+function* read(scope: Scope, base: string, deny: DefinitionDeny, found: Map<string, Skill>, errors: Map<string, string>,
   denied: Map<string, string>): Generator<void, void> {
   const at = folder(base, "skills");
   try {
@@ -224,7 +223,8 @@ function* read(scope: Scope, base: string, deny: DenyList, found: Map<string, Sk
       yield;
       const a = look(dir, name);
       if (!a?.isFolder && !a?.isLink) continue;
-      if (deniesFolder(deny, "skills", scope, base, name, FILES)) { denied.set(path({ scope, name }), WHY); continue; }
+      const why = yield* deny.namesFolder("skills", scope, base, name, FILES);
+      if (why !== null) { denied.set(path({ scope, name }), why); continue; }
       try { found.set(name, parse(name, scope, dir, P.resolve(at, name))); }
       catch (e) { errors.set(path({ scope, name }), (e as Error).message); }
     }

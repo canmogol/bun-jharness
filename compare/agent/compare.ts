@@ -9,7 +9,7 @@ import * as Checks from "../../src/agent/checks.ts";
 import { CommandRunner, commentDescription } from "../../src/agent/commandrunner.ts";
 import { CommandStore } from "../../src/agent/commandstore.ts";
 import * as Change from "../../src/agent/extensionchange.ts";
-import { allErrors, type Definitions } from "../../src/agent/denieddefinitions.ts";
+import { allErrors, DefinitionDeny, type Definitions } from "../../src/agent/denieddefinitions.ts";
 import * as Folders from "../../src/agent/folderinstructions.ts";
 import * as Functions from "../../src/agent/functionlibrary.ts";
 import * as FunctionStores from "../../src/agent/functionstore.ts";
@@ -31,7 +31,6 @@ import * as Stop from "../../src/agent/turnstop.ts";
 import type { RunResult } from "../../src/engine/agentengine.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
 import { write, type Fields } from "../../src/events/json.ts";
-import { DenyList } from "../../src/security/denylist.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { allowAll } from "../../src/security/permissions.ts";
 import { Workspace } from "../../src/security/workspace.ts";
@@ -395,13 +394,13 @@ function scene(): object {
   }
 }
 async function step(s: any, home: string, ws: string, trusted: boolean, bus: EventBus): Promise<string> {
-  const at: Definitions = { home, workspace: ws, trusted, deny: new DenyList(s.deny ?? []) }, origin = () => main(1), arg: string | null = s.arg?.replaceAll("BASE", base) ?? null;
+  const at: Definitions = { home, workspace: ws, trusted, deny: new DefinitionDeny({ deny: s.deny ?? [] }) }, origin = () => main(1), arg: string | null = s.arg?.replaceAll("BASE", base) ?? null;
   const agents = new AgentStores.AgentStore(at, m => m === "m", a => a === "narrow" ? new Set(["readFile", "grep"]) : null, bus, origin);
   const commands = (): Promise<CommandRunner> => CommandRunner.load(at, () => { throw new Error("no script runs here"); }, new EventBus("quiet"), origin);
   switch (s.do) {
     case "agents": return [await agents.list(), ...await Agents.describe(home, ws, trusted, "a"),
       ...await Promise.all(["a", "b", "none"].map(n => tried(async () => Prompt.agentPart(await Agents.resolve(home, ws, trusted, n))))),
-      ...(await Agents.find(home, ws, trusted, at.deny)).map(f => `${f.name} ${f.source} ${f.ignored} ${f.denied}`),
+      ...(await Agents.find(home, ws, trusted, at.deny)).map(f => `${f.name} ${f.source} ${f.ignored} ${f.denied !== null}`),
       ...await Promise.all(["a", "b", "none"].flatMap(n => [true, false].map(user => tried(async () => (await Agents.resolve(home, ws, trusted, n, at.deny, user)).source))))].join("\n");
     case "agent": { const c = await agents.check(arg, s.remove, s.narrow ? "narrow" : "main");
       return write(AgentStores.detail(c)) + c.summary + agents.apply(c); }

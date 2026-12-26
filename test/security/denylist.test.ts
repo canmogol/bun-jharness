@@ -3,7 +3,9 @@ import { BUILD_FOLDERS, BUILT_IN, DenyList, IGNORE_CASE, isBuildFolder } from ".
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { canonical, glob, GlobError } from "../../src/events/glob.ts";
 import * as P from "../../src/events/paths.ts";
+import { atOnce, inSlices } from "../../src/events/slices.ts";
 import { Workspace } from "../../src/security/workspace.ts";
+import { longestWait } from "../support/holds.ts";
 import { all, cleanUp, dir, file, Gen, link, MAC, none, refused, temp } from "../support/help.ts";
 
 afterEach(cleanUp);
@@ -408,11 +410,26 @@ describe("the globs' own matcher", () => {
 
 // Spec 220: whether a deny list names an entry of a folder, or only the folder as a whole.
 describe("DenyListEntryTest", () => {
-  const names = (glob: string, path: string): boolean => list(glob).namesEntry(".jharness/skills", path, true);
+  const names = (glob: string, path: string): boolean => atOnceOr(list(glob).namesEntry(".jharness/skills", path, true));
+  const atOnceOr = (r: unknown): boolean => typeof r === "boolean" ? r : atOnce(r as Generator<void, boolean>);
+  const answer = async (d: DenyList, path: string, workspace: boolean): Promise<boolean> => {
+    const r: unknown = d.namesEntry(".jharness/skills", path, workspace);
+    return typeof r === "boolean" ? r : inSlices(r as Generator<void, boolean>);
+  };
   // A project's list is read before the project is trusted, and each group doubles the choices.
   test("manyBracesDontHoldUpTheAnswer", () => {
     expect(names(".jharness/skills/*" + "{a,}".repeat(40), "release")).toBe(true);
   }, 2000);
+  // Ours. Choices times length is what they take, for each glob, whether it matches or not.
+  test("long globs with choices don't hold up the answer either", async () => {
+    const many = "{a,b}".repeat(9) + "c".repeat(20_000), stars = ".jharness/skills/" + "{*,**}".repeat(9) + "*".repeat(20_000);
+    for (const [globs, path, workspace, is] of [[[many, "?*"], "mine", false, true], [[many, "?*"], "mine", true, true], [[...Array(20).fill(many) as string[], "x"], "x", true, true],
+      [[stars], "release", true, true], [[stars], "release", false, false], [Array.from({ length: 300 }, (_, i) => `.jharness/skills/{a,b}${i}`), "a7", true, true]] as const) {
+      const { longest, took } = await longestWait(async () => { expect(await answer(list(...globs), path, workspace), globs[0]!.slice(0, 30)).toBe(is); });
+      expect(took, `${globs[0]!.slice(0, 30)} ${workspace}`).toBeLessThan(1500);
+      expect(longest, `${globs[0]!.slice(0, 30)} ${workspace}`).toBeLessThan(400);
+    }
+  }, 60_000);
   test("eachChoiceInBracesIsAskedByItself", () => {
     expect(names(".jharness/{skills/*/*,skills/release}", "release")).toBe(true);
     expect(names(".jharness/{skills/*/*,skills/release}", "other")).toBe(false);
@@ -451,4 +468,37 @@ describe("GlobTest", () => {
       open(withCase([glob], false), name);
     }
   });
+});
+
+// Ours. In a build folder each folder above was matched by itself, from its start.
+describe("the folders above a path", () => {
+  test("a deep path in a build folder takes one match", () => {
+    const slow = "{**,a}".repeat(66) + "[!a-z]", yes = (): boolean => true;
+    for (const depth of [600, 2000]) {
+      const path = "a/".repeat(depth) + "target/x.key", d = list(slow), only = DenyList.only([slow, "**/*.key"]), t = performance.now();
+      expect([d.deniedInWorkspace(path, yes), d.inBuildFolder(path, yes), only.deniedInWorkspace(path, yes)]).toEqual([false, true, false]);
+      expect(performance.now() - t, String(depth)).toBeLessThan(1500);
+    }
+  }, 120_000);
+  // What each folder's own answer adds up to, asked of random globs and paths.
+  test("its answer is that of each folder by itself", () => {
+    const g = new Gen(11), GLOB = ["a", "b", "x", "/", "/", "*", "**", "**/", "/**", "?", "[ab]", "{a,b}", "{a/b,x}", ".", "\\/", "target", "\\\\", "\u00e9", "e\u0301"], NAME = ["a", "b", "x", "ab", "target", "node_modules", "a\\b", "\\a", "e\u0301", "x.key"];
+    let hits = 0;
+    for (let i = 0; i < 6000; i++) {
+      const globs = Array.from({ length: 1 + g.below(2) }, () => Array.from({ length: 1 + g.below(5) }, () => g.of(GLOB)).join("")), path = Array.from({ length: 1 + g.below(6) }, () => g.of(NAME)).join("/");
+      const ignoreCase = g.below(3) === 0, at = g.below(4), folder = (p: string): boolean => p.split("/").length > at;
+      let lists: DenyList[];
+      try { lists = [withCase(globs, ignoreCase), DenyList.only(globs)]; }
+      catch (e) { if (!(e instanceof GlobError)) throw e; continue; }
+      for (const d of lists) {
+        const parts = path.split("/"), above = (end: number): boolean => parts.some((_, j) => j < end && d.denied(parts.slice(0, j + 1).join("/")));
+        const build = (end: number): number => parts.findIndex((n, j) => j < end && BUILD_FOLDERS.includes(n) && folder(parts.slice(0, j + 1).join("/")));
+        const inside = build(parts.length), below = build(parts.length - 1), what = `${JSON.stringify(globs)} ${path} ${d === lists[1]}`;
+        if (inside >= 0) hits++;
+        expect(d.inBuildFolder(path, folder), what).toBe(inside >= 0 && !above(inside + 1));
+        expect(d.deniedInWorkspace(path, folder), what).toBe(!d.denied(path) && !above(parts.length - 1) ? false : below < 0 ? d.denied(path) : above(below + 1));
+      }
+    }
+    expect(hits).toBeGreaterThan(2000);
+  }, 60_000);
 });

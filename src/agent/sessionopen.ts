@@ -45,6 +45,7 @@ import { AgentStore } from "./agentstore.ts";
 import { BranchWatch } from "./branchwatch.ts";
 import { Checks } from "./checks.ts";
 import { CommandStore } from "./commandstore.ts";
+import { DefinitionDeny } from "./denieddefinitions.ts";
 import { FolderInstructions } from "./folderinstructions.ts";
 import { FunctionLibrary } from "./functionlibrary.ts";
 import { FunctionStore } from "./functionstore.ts";
@@ -242,13 +243,13 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p),
     hidden: p => files.hiddenAt(p) });
   opening.keep(() => lsp.close());
-  const definitions = { ...at, deny: files.denyList }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
+  const definitionDeny = new DefinitionDeny(settings.files), definitions = { ...at, deny: definitionDeny }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
     folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
 
   const s = new Session({
     ...at, settings, secrets, bus, log, bodies, turns, clock, interactive, profile: first?.name ?? null, agent, permissions, startMode, ws, files, proxy, temp,
       childTmp,
-    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, folders, mcp, lsp, reviewing, theme, resumed: resume,
+    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, definitionDeny, folders, mcp, lsp, reviewing, theme, resumed: resume,
       contextNotice,
     branch, serverWrites, engineOptions: { without, ...engineOptions },
     pluginsOff: !o.plugins ? "plugins are off for this session (--no-plugins, or a -p run)"

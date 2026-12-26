@@ -17,7 +17,7 @@ import { Cancel } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { setup, shownRepo, suggestedSecret } from "./forge.ts";
 import { checkRemote, copied, known, ofRemote, refused } from "./gitconfig.ts";
-import { COMMITTED, GitOutputFilter, HIDDEN, STAGED, type HidesPath } from "./gitoutputfilter.ts";
+import { COMMITTED, GitOutputFilter, HIDDEN, onlyCommits, STAGED, type HidesPath } from "./gitoutputfilter.ts";
 import * as Request from "./gitrequest.ts";
 import { HARDENING, KEEP_IGNORED, NETWORK, STATUS } from "./gitrequest.ts";
 import { answered, ENV, GitRuns, LOCAL } from "./gitruns.ts";
@@ -151,6 +151,9 @@ function sameAsAsked(asked: Question, now: Question): void {
 }
 /** git's words for an object that a partial clone left out. */
 const LACKS = /could not fetch [0-9a-f]{40,64} from promisor remote|lazy fetching disabled/;
+/** The names of commits, branches and remotes that a request gives, both sides of a range by themselves too. */
+const named = (req: Fields): string[] => ["rev", "branch", "ref", "remote", "base", "head"].map(k => req[k]).filter(v => typeof v === "string" && v !== "")
+  .flatMap(v => [v as string, ...(v as string).includes("..") ? (v as string).split(/\.{2,3}/).filter(s => s !== "") : []]);
 const NOTHING_HIDDEN: HidesPath = () => false;
 const DONE = refusedWith(0, "", { timedOut: false, durationMs: 0 });
 /** What is left of a call's time for checking its output: a second at least, so that a call that used it all can say why. */
@@ -206,18 +209,19 @@ export class GitOperations {
   cloneTarget(req: Fields): string { return Request.cloneDir(req, Request.cloneUrl(req), this.#workspace); }
   #switcher(g: GitRuns, hidden: HidesPath | null): GitSwitch { return new GitSwitch(g, this.#workspace, hidden, this.#o.samePlace ?? samePlace); }
   /** Spec 216: a filter whose git runs share the time `t`, with these filter-driver overrides. */
-  #filter(g: GitRuns, op: string, hidden: HidesPath, t: number, filters: readonly string[] = []): GitOutputFilter {
-    return new GitOutputFilter(g.apart(op, t, filters), hidden, this.#workspace.root, this.#runner.outputChars);
+  #filter(g: GitRuns, op: string, hidden: HidesPath, t: number, filters: readonly string[] = [], given: readonly string[] = []): GitOutputFilter {
+    return new GitOutputFilter(g.apart(op, t, filters), hidden, this.#workspace.root, this.#runner.outputChars, given);
   }
   async #workFiles(g: GitRuns, op: string, hidden: HidesPath | null, t: number): Promise<GitWorkFiles> {
     return new GitWorkFiles(g.apart(op, t, await g.filtersOff(t)), hidden ?? NOTHING_HIDDEN, this.#workspace.root, () => g.nested(null));
   }
   /** Every public call that asks git something goes through here, so that no refusal names a file `hidden` hides. */
-  async #telling<T>(hidden: HidesPath | null, call: () => Promise<T>): Promise<T> {
+  async #telling<T>(req: Fields, hidden: HidesPath | null, call: () => Promise<T>): Promise<T> {
     try { return await call(); }
     catch (e) {
       if (!(e instanceof GitSaid)) throw e;
-      const g = this.#runs(), files = new GitWorkFiles(g.apart("check", g.checkTime, []), hidden ?? NOTHING_HIDDEN, this.#workspace.root);
+      const g = this.#runs(), files = new GitWorkFiles(g.apart("check", g.checkTime, []), hidden ?? NOTHING_HIDDEN, this.#workspace.root, undefined,
+        named(req));
       throw await e.shown((words, cutStart) => files.message(words, cutStart));
     }
   }
@@ -233,12 +237,12 @@ export class GitOperations {
   async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null): Promise<ProcessResult> {
     const t0 = performance.now(), op = Request.op(req);
     let r: ProcessResult;
-    try { r = await this.#telling(hidden, () => this.#run(req, hidden, undo, agreed)); }
+    try { r = await this.#telling(req, hidden, () => this.#run(req, hidden, undo, agreed)); }
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }
     if (r.exitCode !== 0 && LACKS.test(r.full)) r = suffixed(r, (await this.#howToFill()).trimStart() + "\n");
     // Spec 216: what commit, switch and pull print about the files they changed, and why a listing failed.
     return hidden === null || !NAMING.includes(op) && !(r.exitCode !== 0 && LISTING.includes(op)) ? r
-      : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0)).withoutHiddenNames(r);
+      : this.#filter(this.#runs(), op, hidden, left(this.timeout(req), t0), [], named(req)).withoutHiddenNames(r);
   }
   /**
    * What the user does in a partial clone, where git would fetch what it lacks in the middle of any operation, by a program or from a host that the repository
@@ -275,9 +279,14 @@ export class GitOperations {
       case "status": case "diff": case "show": {
         if (hidden === null) break;
         // Every git run of it has the repository's filter drivers off, all within the call's time.
-        const f = this.#filter(g, op, hidden, t, await g.filtersOff(t));
+        const f = this.#filter(g, op, hidden, t, await g.filtersOff(t), named(req));
         return op === "status" ? f.status(args) : op === "diff" ? f.diff(args, rev) : f.show(args, rev!);
       }
+    }
+    // A rev is a commit's, never a path: git would take a file's own name for one, and so tell which hidden files there are and what became of them.
+    if (op === "log" && rev !== null) {
+      onlyCommits(rev);
+      return g.local(args.includes("--") ? args : [...args, "--"], t);
     }
     return g.local(args, t);
   }
@@ -604,7 +613,7 @@ export class GitOperations {
   async summary(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<string> { return (await this.question(req, hidden, undo)).text; }
   /** The same with what it stands for; give it back to `run`. */
   question(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null): Promise<Question> {
-    return this.#telling(hidden, () => this.#asks(req, hidden, undo));
+    return this.#telling(req, hidden, () => this.#asks(req, hidden, undo));
   }
   async #asks(req: Fields, hidden: HidesPath | null, undo: Undo | null): Promise<Question> {
     const a = await this.#args(req);
@@ -671,7 +680,7 @@ export class GitOperations {
     catch (e) { if (e instanceof RangeError) return no(`remote "${remote}" is ${withoutUserInfo(raw)}; ${e.message}`); throw e; }
   }
   /** Spec 200: checks a prList or prView request and finds its repository. No token is needed: without one the read goes without it. */
-  pullTarget(req: Fields, hidden: HidesPath | null = null): Promise<PullTarget> { return this.#telling(hidden, () => this.#pullTarget(req)); }
+  pullTarget(req: Fields, hidden: HidesPath | null = null): Promise<PullTarget> { return this.#telling(req, hidden, () => this.#pullTarget(req)); }
   async #pullTarget(req: Fields): Promise<PullTarget> {
     if (!Request.pullRead(req)) throw new RangeError("not a pull request read");
     const op = Request.op(req) as PullTarget["op"];
@@ -681,7 +690,7 @@ export class GitOperations {
     return { op, ...await this.#repository(Request.remote(req), this.timeout(req)), max: list ? Request.listMax(req) : 0, number: list ? 0 : Request.number(req) };
   }
   /** Spec 114: checks a pr request and finds its repository and head branch, by default the current one. */
-  pullRequest(req: Fields, hidden: HidesPath | null = null): Promise<PullRequest> { return this.#telling(hidden, () => this.#pullRequest(req)); }
+  pullRequest(req: Fields, hidden: HidesPath | null = null): Promise<PullRequest> { return this.#telling(req, hidden, () => this.#pullRequest(req)); }
   async #pullRequest(req: Fields): Promise<PullRequest> {
     if (Request.op(req) !== "pr") throw new RangeError("not a pr request");
     this.args(req);

@@ -1,6 +1,7 @@
 // The jharness command. Exit codes: 0 done, 1 a turn that failed or was stopped, 2 a wrong command line, settings or files, 3 an internal error with a crash
 // report (spec 021), and 128 and its number for a signal.
 import type { AgentDefinition } from "../agent/agentdefinition.ts";
+import { DefinitionDeny } from "../agent/denieddefinitions.ts";
 import { resolve as agentNamed } from "../agent/agentdefinition.ts";
 import { Ended, Opening } from "../agent/opening.ts";
 import type { Session } from "../agent/session.ts";
@@ -30,7 +31,6 @@ import { VERSION } from "../events/version.ts";
 import { ReplayProvider } from "../llm/replay.ts";
 import { userHome } from "../process/hostpaths.ts";
 import { changed as changedTools, describeProject, projectHashes } from "../process/tooldefinitions.ts";
-import { DenyList } from "../security/denylist.ts";
 import { TrustStore } from "../security/truststore.ts";
 import { openViewer } from "./browsercontrol.ts";
 import * as Crash from "./crashreport.ts";
@@ -284,7 +284,7 @@ class Main {
     const { o } = this,
       // Its deny list doesn't depend on the command line's layer, which the agent's own model goes into.
       agent = o.agent === undefined ? null : await agentNamed(this.#home, workspace, trusted, o.agent,
-        new DenyList(layers(this.#home, workspace, trusted, {}).settings.files.deny)),
+        new DefinitionDeny(layers(this.#home, workspace, trusted, {}).settings.files)),
       model = o.model ?? agent?.model ?? undefined;
     const layered = layers(this.#home, workspace, trusted, { ...model !== undefined && { model }, ...o.offline && { offline: true }, ...o.mode !== undefined &&
       { permissions: { mode: o.mode } } });

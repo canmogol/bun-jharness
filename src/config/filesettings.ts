@@ -11,11 +11,24 @@ export interface FileSettings {
   readonly mounts: readonly string[];
   /** Globs added to the built-in deny list. */
   readonly deny: readonly string[];
+  /** Those of `deny` that only the project's file has. */
+  readonly projectDeny: readonly string[];
   /** How many days a finished session's saved files for /undo are kept (spec 057); 0 for ever. */
   readonly checkpointDays: number;
 }
+/**
+ * The most globs a project's deny list may have, the longest one, and their length together. Each path the session meets is matched against all of them, also in a
+ * project nobody trusts yet, and a match takes the glob's length times the path's. The user's own list has no limit.
+ */
+const MAX_PROJECT_GLOBS = 500, MAX_PROJECT_GLOB = 500, MAX_PROJECT_CHARS = 20_000;
+export function checkProjectDeny(deny: readonly string[], source: string): void {
+  const has = `${source}: files.deny has `, longest = deny.find(g => g.length > MAX_PROJECT_GLOB), all = deny.reduce((n, g) => n + g.length, 0);
+  if (deny.length > MAX_PROJECT_GLOBS) fail(`${has}${deny.length} globs; a project's deny list may have at most ${MAX_PROJECT_GLOBS}`);
+  if (longest !== undefined) fail(`${has}a glob of ${longest.length} characters; in a project's deny list one may have at most ${MAX_PROJECT_GLOB}`);
+  if (all > MAX_PROJECT_CHARS) fail(`${has}${all} characters in all; a project's deny list may have at most ${MAX_PROJECT_CHARS}`);
+}
 export const MAX_CHECKPOINT_DAYS = 3650;
-export const DEFAULTS: FileSettings = { mounts: [], deny: [], checkpointDays: 30 };
+export const DEFAULTS: FileSettings = { mounts: [], deny: [], projectDeny: [], checkpointDays: 30 };
 
 function mount(v: string, where: string): string {
   let p: string;
@@ -46,5 +59,5 @@ export function parse(n: Node | undefined, source: string): FileSettings {
       else deny.push(v);
     }
   }
-  return { mounts, deny, checkpointDays };
+  return { mounts, deny, projectDeny: [], checkpointDays };
 }

@@ -117,7 +117,7 @@ export function layered(home: string, workspace: string, trusted: boolean, sessi
   // With the home folder as the workspace this is the user's file, not a project's: read once, as theirs.
   const text = ProjectFolder.isUsers(home, workspace, "settings.json") ? null : ProjectFolder.read(pf);
   let project: Obj = text === null ? new Map() : object(text, pf);
-  const { mode } = parseLayer(user, uf, false).permissions;
+  const { permissions: { mode }, files: { deny: mine } } = parseLayer(user, uf, false);
   for (const [name, key] of USER_ONLY) {
     const s = project.get(name), at = key === undefined ? project : isObject(s) ? s : null;
     if (at?.delete(key ?? name)) ignored.push(key === undefined ? name : `${name}.${key}`);
@@ -130,12 +130,14 @@ export function layered(home: string, workspace: string, trusted: boolean, sessi
   if (!trusted || link !== null) project = untrusted(project, trusted ? mode : "plan", ignored);
   // Spec 166 (D-202): a trusted project may only turn on or off servers the user's settings or the shipped ones define.
   else if (servers !== undefined) project.set("languageServers", Servers.projectLayer(servers, Servers.knownNames(user.get("languageServers")), ignored));
-  parseLayer(checkable(project, pf), pf, false);
+  const theirs = parseLayer(checkable(project, pf), pf, false).files.deny;
+  Files.checkProjectDeny(theirs, pf);
   const merged = copyObject(user), over = from(session ?? {}) as Obj;
   merge(merged, project, "");
   merge(merged, over, "");
+  const settings = parseLayer(merged, `${uf} + ${pf}${over.size === 0 ? "" : " + command line"}`, true);
   return {
-    settings: parseLayer(merged, `${uf} + ${pf}${over.size === 0 ? "" : " + command line"}`, true), ignored,
+    settings: { ...settings, files: { ...settings.files, projectDeny: theirs.filter(g => !mine.includes(g)) } }, ignored,
     reason: !trusted ? "the project is not trusted" : link !== null ? P.relativize(workspace, link) + " is a link" : "a project can't set these",
   };
 }

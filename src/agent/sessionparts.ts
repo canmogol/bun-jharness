@@ -7,7 +7,6 @@ import type { EventBus } from "../events/bus.ts";
 import type { HostClock } from "../events/clock.ts";
 import type { ApiServices, Subagents } from "../host/apiservices.ts";
 import type { ModelProvider, OnDelta } from "../llm/modelprovider.ts";
-import type { FilePolicy } from "../security/filepolicy.ts";
 import type { Operation } from "../security/operation.ts";
 import type { Answer, PermissionEngine, Prompter, Reply } from "../security/permissions.ts";
 import type { AgentDefinition } from "./agentdefinition.ts";
@@ -20,12 +19,14 @@ import type { PlanState } from "./planstate.ts";
 import type { SkillLibrary } from "./skilllibrary.ts";
 import type { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
+import type { DefinitionDeny } from "./denieddefinitions.ts";
 import type { Held } from "./heldquestions.ts";
 
 /** The session as its subagents and plugins see it. */
 export interface SessionParts extends Places {
   readonly settings: Settings;
-  readonly files: FilePolicy;
+  /** The deny lists that decide which definitions load. */
+  readonly definitionDeny: DefinitionDeny;
   readonly secrets: Secrets;
   readonly bus: EventBus;
   /** The main agent's; a subagent's follows it. */

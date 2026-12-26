@@ -79,11 +79,11 @@ function withoutAnyNames(glob: string): string {
   while (/^$|^\*$|^\*[*.]*\*$/.test(g.slice(g.lastIndexOf("/") + 1)) && g !== "") g = g.slice(0, Math.max(g.lastIndexOf("/"), 0));
   return g;
 }
-/** The most choices in braces that are asked one by one. */
-const MAX_CHOICES = 1000;
+/** The most choices in braces that are asked one by one, and the most characters they may have together. */
+const MAX_CHOICES = 1000, MAX_CHOICE_CHARS = 50_000;
 /**
- * A valid glob without its braces: one for each choice. Null when there are more than MAX_CHOICES: each group multiplies them, and a
- * project's list is read before the user trusts the project.
+ * A valid glob without its braces: one for each choice. Null when there are more than MAX_CHOICES, or they are too long: each group
+ * multiplies them, and a project's list is read before the user trusts the project.
  */
 function alternatives(glob: string): string[] | null {
   let out = [""], before: string[] | null = null, done: string[] = [];
@@ -98,12 +98,23 @@ function alternatives(glob: string): string[] | null {
     } else if (before && c === "}") {
       out = [...done, ...out];
       [done, before] = [[], null];
-    } else { const part = glob.slice(i, end); out = out.map(o => o + part); }
+    } else {
+      // None is longer than what was read of the glob.
+      if ((done.length + out.length) * end > MAX_CHOICE_CHARS) return null;
+      const part = glob.slice(i, end);
+      out = out.map(o => o + part);
+    }
   }
   return out;
 }
-/** One glob asked about the entries of a folder: by itself, and what of it doesn't name the folder as a whole; null when that is all of it. */
-interface ForEntries { readonly glob: DenyList; readonly anchored: boolean; readonly within: DenyList | null }
+/** One glob asked about the entries of a folder. */
+interface ForEntries {
+  /** By itself. */
+  readonly glob: DenyList;
+  readonly anchored: boolean;
+  /** By folder, what of it doesn't name the folder as a whole; null when that is all of it. Worked out only when an entry needs it. */
+  readonly within: Map<string, DenyList | null>;
+}
 
 export class DenyList {
   /** The globs as written. */
@@ -117,7 +128,10 @@ export class DenyList {
   readonly #named: Pattern[] = [];
   /** The same, matching also everything in it: one match for a path and all its folders, none by itself. */
   readonly #namedWithContents: Pattern[] = [];
-  readonly #forEntries = new Map<string, readonly ForEntries[]>();
+  readonly #forEntries = new Map<string, ForEntries>();
+  /** The globs with '/' as written, matching also everything in what they match: for all folders above a path in one match. */
+  #byPathWithContents: readonly Pattern[] | null = null;
+  readonly #asWritten: (readonly Part[])[] = [];
 
   constructor(extra: readonly string[], { builtIn = true, ignoreCase = IGNORE_CASE, reading = "denied" }: Options = {}) {
     this.#ignoreCase = ignoreCase;
@@ -155,9 +169,12 @@ export class DenyList {
     const m = re(g), meaning = meaningOf(g), read = this.#reading === "denied" && meaning.name !== "";
     // A folder glob also applies below nested folders, e.g. sub/.git/config. All are made before one is added: a glob that fails
     // here adds nothing.
-    const more = g.endsWith("/**") ? [g.slice(0, -3), "**/" + g, "**/" + g.slice(0, -3)].map(re) : [];
+    const also = g.endsWith("/**") ? [g.slice(0, -3), "**/" + g, "**/" + g.slice(0, -3)] : [], more = also.map(re);
     if (!g.includes("/")) this.#byName.push(m);
-    else if (!read || !says(meaning, g)) this.#byPath.push(m, ...more);
+    else if (!read || !says(meaning, g)) {
+      this.#byPath.push(m, ...more);
+      this.#asWritten.push(...[g, ...also].map(parts));
+    }
     if (!read) return;
     // What it means, on top of what it matches as written; the contents of what it names go with it.
     if (meaning.everyLevel && !meaning.name.includes("/")) {
@@ -174,27 +191,35 @@ export class DenyList {
    * Whether some glob names `path`, an entry of `folder`, and not only the folder as a whole. It counts by the path in the folder,
    * unless it is anchored at the workspace's top (/release); and, when `inWorkspace`, by the path from the workspace's top. By that
    * path a glob names the folder as a whole when what follows the folder, or one above it, holds no character of a name
-   * (.jharness/skills/*). Each alternative in braces is asked by itself.
+   * (.jharness/skills/*). Each alternative in braces is asked by itself; a glob with too many of them counts as one for the entries.
    *
    * @param folder a folder's path from the workspace's top
    */
-  namesEntry(folder: string, path: string, inWorkspace: boolean): boolean {
+  *namesEntry(folder: string, path: string, inWorkspace: boolean): Generator<void, boolean> {
     const full = folder + "/" + path;
     if (!this.denied(path) && !(inWorkspace && this.denied(full))) return false;
-    let all = this.#forEntries.get(folder);
-    if (all === undefined) this.#forEntries.set(folder, all = this.globs.map(g => this.#entriesOf(folder, g)));
-    return all.some(({ glob, anchored, within }) => !anchored && glob.denied(path) || inWorkspace && glob.denied(full) && (within?.denied(full) ?? true));
+    for (const written of this.globs) {
+      yield;
+      let one = this.#forEntries.get(written);
+      if (one === undefined) this.#forEntries.set(written, one = { glob: this.#alone([written]), anchored: meaningOf(written).anchored, within: new Map() });
+      if (!one.anchored && one.glob.denied(path)) return true;
+      if (!inWorkspace || !one.glob.denied(full)) continue;
+      let within = one.within.get(folder);
+      if (within === undefined) one.within.set(folder, within = yield* this.#within(folder, written));
+      if (within === null || within.denied(full)) return true;
+    }
+    return false;
   }
-  #entriesOf(folder: string, written: string): ForEntries {
-    const alone = (...globs: string[]): DenyList => new DenyList(globs, { builtIn: false, ignoreCase: this.#ignoreCase, reading: this.#reading });
-    const m = meaningOf(written), choices = alternatives(m.name), glob = alone(written), { anchored } = m;
-    // What can't be asked choice by choice counts as a glob for the entries.
-    if (choices === null) return { glob, anchored, within: null };
-    const names = choices.filter(name => {
+  #alone(globs: readonly string[]): DenyList { return new DenyList(globs, { builtIn: false, ignoreCase: this.#ignoreCase, reading: this.#reading }); }
+  *#within(folder: string, written: string): Generator<void, DenyList | null> {
+    const m = meaningOf(written), choices = alternatives(m.name), names: string[] = [];
+    if (choices === null) return null;
+    for (const name of choices) {
+      yield;
       const top = withoutAnyNames(name);
-      return top !== "" && !alone(withName(m, top)).denied(folder);
-    });
-    return { glob, anchored, within: alone(...names.map(n => withName(m, n))) };
+      if (top !== "" && !this.#alone([withName(m, top)]).denied(folder)) names.push(withName(m, name));
+    }
+    return this.#alone(names);
   }
 
   /**
@@ -235,10 +260,11 @@ export class DenyList {
 
   /**
    * Whether the name is denied with its '\\' read as '/'. An archive made on Windows and unpacked here can leave a file named
-   * secrets\\prod.key, which a rule for secrets/** has to cover. Only a deny list reads more into a name than it says.
+   * secrets\\prod.key, which a rule for secrets/** has to cover. Only a deny list reads more into a name than it says. One that starts
+   * so is still a path in the folder, not one from the disk's top.
    */
   #deniedOnWindows(relative: string): boolean {
-    return this.#reading === "denied" && relative.includes("\\") && this.denied(relative.replaceAll("\\", "/"));
+    return this.#reading === "denied" && relative.includes("\\") && this.denied(asPath(relative));
   }
 
   /** @param relative path relative to the workspace or mount root, '/'-separated */
@@ -282,13 +308,24 @@ export class DenyList {
     return at >= 0 && !this.#folderAboveDenied(parts, at + 1);
   }
 
-  /** Whether one of the first `end` folders, each with the ones above it, is denied. */
+  /**
+   * Whether one of the first `end` folders, each with the ones above it, is denied. Not asked one after the other, as a path may have
+   * thousands: the last one is matched once, by the globs that also match everything in what they match.
+   */
   #folderAboveDenied(parts: readonly string[], end: number): boolean {
-    for (let j = 1; j <= end; j++) if (this.denied(parts.slice(0, j).join("/"))) return true;
-    return false;
+    const last = parts.slice(0, end).join("/");
+    if (last === "") return false;
+    if (last.includes("\0") || !last.isWellFormed()) return true;
+    this.#byPathWithContents ??= this.#asWritten.map(ps => new Pattern([...ps, CONTENTS], this.#ignoreCase));
+    return [last, ...this.#reading === "denied" && last.includes("\\") && asPath(last) !== "" ? [P.of(asPath(last))] : []].some(p => {
+      const forms = this.#forms(p);
+      return any(this.#byPathWithContents!, forms) || any(this.#namedWithContents, forms) || forms.some(f => any(this.#byName, P.names(f)));
+    });
   }
 }
 
+/** A name with '\\' in it as the path that it was on Windows. */
+const asPath = (relative: string): string => relative.replaceAll("\\", "/").replace(/^\/+/, "");
 const odd = (part: string): boolean => part === "" || part === "." || part === "..";
 /** The index of the first of the first `end` parts named as a build folder that `buildFolder` confirms, or -1. */
 const buildFolderAt = (parts: readonly string[], end: number, buildFolder: BuildFolder): number =>

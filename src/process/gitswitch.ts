@@ -40,15 +40,22 @@ const PROJECT_CANDIDATES = [".*", "[^ -~]*", "*/.*", "*/[^ -~]*"];
 function* projectFile(names: string, hidden: HidesPath | null): Generator<void, string | null> {
   for (const entry of names.split("\0")) for (const n of entry.split("\n")) {
     yield;
-    if (Spelling.inAnyProjectFolder(n)) return hidden !== null && hidesNameIn(entry, hidden) ? HIDDEN_FILE : n;
+    if (Spelling.inAnyProjectFolder(n)) return hidden !== null && (yield* hidesNameIn(entry, hidden)) ? HIDDEN_FILE : n;
   }
   return null;
 }
 const HIDDEN_FILE = "a file " + HIDDEN;
-/** Whether the name that ends this entry is hidden; it may start behind any line break, where a warning ends. */
-function hidesNameIn(entry: string, hidden: HidesPath): boolean {
-  for (let at = 0; ; at = entry.indexOf("\n", at) + 1) {
-    if (hidden(entry.slice(at))) return true;
+/** The longest path there is, and the most line breaks that are looked behind for the start of a name. */
+const PATH_MAX = 4096, MAX_BREAKS = 8;
+/**
+ * Whether the name that ends this entry is hidden; it may start behind any line break, where a warning ends. One that no disk could hold, or with more line
+ * breaks than any real one, counts as hidden: each place is asked about by itself, and a commit can hold any name.
+ */
+function* hidesNameIn(entry: string, hidden: HidesPath): Generator<void, boolean> {
+  if (Buffer.byteLength(entry) > PATH_MAX) return true;
+  for (let at = 0, n = 0; ; at = entry.indexOf("\n", at) + 1, n++) {
+    yield;
+    if (n > MAX_BREAKS || hidden(entry.slice(at))) return true;
     if (!entry.includes("\n", at)) return false;
   }
 }

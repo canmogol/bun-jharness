@@ -1,11 +1,10 @@
 // What the tests of the agent's stores share.
 import { join } from "node:path";
-import type { Definitions } from "../../src/agent/denieddefinitions.ts";
+import { NO_MORE, type Definitions } from "../../src/agent/denieddefinitions.ts";
 import type { RunScript } from "../../src/agent/commandrunner.ts";
 import { AgentEngine } from "../../src/engine/agentengine.ts";
 import { PROFILES, type Host } from "../../src/engine/engine.ts";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
-import { DenyList } from "../../src/security/denylist.ts";
 import { defaultGate } from "../../src/security/permissions.ts";
 import { ENGINE } from "../support/engine.ts";
 import { dir, file, temp } from "../support/help.ts";
@@ -16,7 +15,7 @@ export interface Setup extends Definitions { readonly tmp: string; readonly bus:
 export function setup(trusted = true): Setup {
   const tmp = temp(), bus = new EventBus("s-test"), events: Event[] = [];
   bus.subscribe(e => { events.push(e); });
-  return { tmp, home: dir(tmp, "home"), workspace: dir(tmp, "ws"), trusted, deny: new DenyList([]), bus, events, origin: () => main(1),
+  return { tmp, home: dir(tmp, "home"), workspace: dir(tmp, "ws"), trusted, deny: NO_MORE, bus, events, origin: () => main(1),
     of: type => events.filter(e => e.type === type).map(e => e.body) };
 }
 /** Writes a file below base/.jharness. */

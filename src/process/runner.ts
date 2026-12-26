@@ -365,10 +365,12 @@ export interface RunOptions {
   readonly secrets?: readonly string[];
   /** What `process.completed` may hold of run()'s output, which the caller gets whole: for a program that prints what the file policy hides. */
   readonly shown?: (r: ProcessResult) => Promise<string>;
+  /** What `process.started` has for run()'s arguments, when they name what the file policy hides. */
+  readonly shownArgs?: readonly string[];
 }
 /** What the event holds; nothing when that can't be told. */
 const forEvent = (r: ProcessResult, shown: RunOptions["shown"]): Promise<string> | string => shown ? shown(r).catch(() => "") : r.full;
-export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "shown"> {
+export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "shown" | "shownArgs"> {
   /** Characters of output kept, the latest. */
   readonly keepChars: number;
   /** Runs once when it ended, by itself or stopped. */
@@ -442,7 +444,7 @@ export class ProcessRunner {
     }
     this.#publish("process.started", {
       executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
-      ...more, args: [...args],
+      args: [...args], ...more,
     }, by);
     return { exe, argv, cwd, env: childEnv, grants, launch };
   }
@@ -498,8 +500,8 @@ export class ProcessRunner {
 
   /** Runs a program to its end, with stdout and stderr together. */
   async run(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
-    const { env = {}, grants = NO_GRANTS, secrets, shown } = o;
-    const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {});
+    const { env = {}, grants = NO_GRANTS, secrets, shown, shownArgs } = o;
+    const run = await this.#prepare(exe, args, cwd, env, grants, { ...grants.userTemp && { userTemp: true }, ...shownArgs && { args: [...shownArgs] } });
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
     const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
     const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
@@ -574,7 +576,7 @@ export class ProcessRunner {
   }
 
   /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
-  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "shown"> = {}): Promise<Live> {
+  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "shown" | "shownArgs"> = {}): Promise<Live> {
     const { env = {}, grants = NO_GRANTS, secrets } = o;
     const run = await this.#prepare(exe, args, cwd, env, grants, grants.userTemp ? { userTemp: true } : {}, undefined, true);
     return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {

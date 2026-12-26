@@ -3,14 +3,20 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { resolve } from "../../src/agent/agentdefinition.ts";
-import { WHY } from "../../src/agent/denieddefinitions.ts";
+import { DefinitionDeny } from "../../src/agent/denieddefinitions.ts";
 import { extension, extensionNames, extensions } from "../../src/agent/extensionlist.ts";
-import { DenyList } from "../../src/security/denylist.ts";
+import { openSession } from "../../src/agent/sessionopen.ts";
+import { Kept } from "../../src/cli/output.ts";
+import { run as program } from "../../src/cli/program.ts";
+import { layered } from "../../src/config/settings.ts";
+import { ReplayProvider } from "../../src/llm/replay.ts";
+import { TrustStore } from "../../src/security/truststore.ts";
 import { cleanUp, dir, exists, file, temp } from "../support/help.ts";
 import { put, refusal } from "./help.ts";
-import { Asking, jh, js, open, type Opened } from "./opened.ts";
+import { Asking, jh, js, open, TEST_ENGINE, type Opened } from "./opened.ts";
 
 afterEach(cleanUp);
+const USERS = "is on the deny list (files.deny in ~/.jharness/settings.json), so it doesn't load";
 const KINDS = ["skills", "commands", "functions", "agents"];
 interface Folders { readonly tmp: string; readonly home: string; readonly ws: string }
 const folders = (): Folders => { const tmp = temp(); return { tmp, home: dir(tmp, "home"), ws: dir(tmp, "ws") }; };
@@ -54,7 +60,7 @@ describe("DeniedDefinitionsTest", () => {
       expect(read(s.session.logPath), "nor do the events").not.toContain("theirs");
       for (const kind of KINDS) {
         const errors = (await extensions(s.session, kind)).errors.join("\n"), names = await extensionNames(s.session, kind);
-        for (const says of ["hidmine", "theirs", "is on the deny list (files.deny), so it doesn't load"]) expect(errors, kind).toContain(says);
+        for (const says of ["hidmine", "theirs", "is on the deny list (files.deny in ~/.jharness/settings.json), so it doesn't load"]) expect(errors, kind).toContain(says);
         expect(names, kind).not.toContain("theirs");
         expect(names, kind).toContain("fine");
         expect(await extension(s.session, kind, "theirs"), kind).toBeNull();
@@ -139,7 +145,7 @@ describe("DeniedDefinitionsTest", () => {
     define(f.home, "zorro", "the user's");
     put(f.ws, "agents/zorro/agent.json", '{"description": "TEXT-HIDDEN"}');
     await session(f, [".jharness/agents/zorro"], "api.customAgents()", async s => {
-      expect((await extensions(s.session, "agents")).errors).toEqual(["zorro (project): " + WHY]);
+      expect((await extensions(s.session, "agents")).errors).toEqual(["zorro (project): " + USERS]);
       expect(await extensionNames(s.session, "agents")).toContain("zorro");
       expect((await s.session.customAgents()).get("zorro")).toBe("the user's");
       expect(s.model).not.toContain("TEXT-HIDDEN");
@@ -194,7 +200,7 @@ describe("DeniedDefinitionsTest", () => {
     put(f.ws, "agents/withjs/helpers.js", "const x = 1;\n");
     await session(f, ["*.js"], `const t = (name) => { try { return api.spawnAgent({task: 'x', agent: name}); } catch (e) { return e.message.replaceAll(name, 'NAME'); } };
       String(t('withjs') === t('nowhere')) + t('withjs')`, s => expect(s.result).toContain("trueunknown agent"));
-    expect(await refusal(resolve(f.home, f.ws, true, "withjs", new DenyList(["*.js"])))).toBe('agent "withjs" is on the deny list (files.deny), so it doesn\'t load');
+    expect(await refusal(resolve(f.home, f.ws, true, "withjs", new DefinitionDeny({ deny: ["*.js"] })))).toBe('agent "withjs" is on the deny list (files.deny in ~/.jharness/settings.json), so it doesn\'t load');
   });
   test("savingOrDeletingOneIsRefusedWithoutItsText", async () => {
     const f = folders();
@@ -218,7 +224,7 @@ describe("DeniedDefinitionsTest", () => {
   test("anAgentToRunAsIsRefusedWithTheReason", async () => {
     const f = folders();
     define(f.home, "hidmine", "x");
-    expect(await refusal(resolve(f.home, f.ws, true, "hidmine", new DenyList(["hidmine"])))).toBe('agent "hidmine" is on the deny list (files.deny), so it doesn\'t load');
+    expect(await refusal(resolve(f.home, f.ws, true, "hidmine", new DefinitionDeny({ deny: ["hidmine"] })))).toBe('agent "hidmine" is on the deny list (files.deny in ~/.jharness/settings.json), so it doesn\'t load');
     expect((await resolve(f.home, f.ws, true, "hidmine")).name).toBe("hidmine");
   });
 });
@@ -235,5 +241,52 @@ test("a skill's file on the deny list is neither listed nor read, by its path in
     o.join('\\n')`, s => {
     const no = (file: string): string => `err ${file} is on the deny list (secrets, keys and .git internals are off limits)`;
     expect(s.result).toContain(["ok SKILL.md,in/ok.md,ok.md", "ok TEXT-ok.md", no("a.key"), no("in/b.md"), "ok SKILL.md,in/ok.md", no("ok.md"), no("a.key"), no("in/b.md")].join("\n"));
+  });
+});
+
+// Ours. In 0.0.5 a project's list turns the user's own definitions off, whether or not the project is trusted, and no message says whose list it was.
+describe("whose list turns a definition off", () => {
+  const PROJECTS = "is on the deny list (files.deny in the project's .jharness/settings.json), so it doesn't load";
+  /** A session as the program opens it, with the settings files of the home and the project. */
+  async function opened(f: Folders, users: string[], projects: string[], trusted: boolean, body: (s: Opened) => Promise<void>): Promise<void> {
+    put(f.home, "settings.json", JSON.stringify({ files: { deny: users } }));
+    put(f.ws, "settings.json", JSON.stringify({ files: { deny: projects } }));
+    const { settings } = layered(f.home, f.ws, trusted);
+    const session = await openSession({ home: f.home, workspace: f.ws, settings, trusted, engine: TEST_ENGINE, provider: (bus, origin) => ReplayProvider.ofReplies([js("1"), "done"], bus, origin) });
+    try { await body({ session } as Opened); }
+    finally { await session.close(); }
+  }
+  test("a project's list leaves the user's own alone", async () => {
+    const f = folders();
+    define(f.home, "mine", "the user's");
+    for (const trusted of [false, true]) for (const deny of [["*"], ["mine*"], ["*.md", "*.js", "*.json"], ["mine", "**/mine/**"]])
+      await opened(f, [], deny, trusted, async s => expect(await loading(s as Ran, "mine"), `${trusted} ${deny.join()}`).toEqual(KINDS));
+  }, 60_000);
+  test("the user's list counts for both, and the project's for its own", async () => {
+    const f = folders();
+    for (const n of ["both", "ours", "theirs"]) { define(f.home, n + "home", "x"); define(f.ws, n + "ws", "x"); }
+    await opened(f, ["both*", "ours*"], ["both*", "theirs*"], true, async s => {
+      for (const n of ["bothhome", "bothws", "ourshome", "oursws", "theirsws"]) expect(await loading(s as Ran, n), n).toEqual([]);
+      expect(await loading(s as Ran, "theirshome")).toEqual(KINDS);
+      for (const kind of KINDS) {
+        const { errors } = await extensions(s.session, kind), why = (n: string): string | undefined => errors.find(e => e.includes(n))?.replace(/^.*?: /, "");
+        expect([why("bothhome"), why("bothws"), why("oursws"), why("theirsws")], kind).toEqual([USERS, USERS, USERS, PROJECTS]);
+      }
+    });
+  });
+  test("--agent says whose list it was", async () => {
+    const f = folders();
+    define(f.ws, "theirs", "x");
+    define(f.home, "mine", "x");
+    const run = async (name: string): Promise<string> => {
+      const err = new Kept();
+      expect(await program(["--home", f.home, "--cwd", f.ws, "--agent", name, "--replay", file(f.tmp + "/r.jsonl", '{"reply":"done"}'), "-p", "x"], { out: new Kept(), err, color: false, session: { engine: TEST_ENGINE } }), err.text).toBe(2);
+      return err.text;
+    };
+    put(f.home, "settings.json", JSON.stringify({ files: { deny: ["mine"] } }));
+    put(f.ws, "settings.json", JSON.stringify({ files: { deny: ["theirs"] } }));
+    TrustStore.load(f.home).record(f.ws, true);
+    expect(await run("mine")).toContain(`agent "mine" ${USERS}`);
+    expect(await run("theirs")).toContain(`agent "theirs" ${PROJECTS}`);
   });
 });

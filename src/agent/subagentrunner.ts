@@ -178,7 +178,7 @@ export class SubagentRunner implements SessionSubagents {
     if (task === "") fails('spawnAgent needs a "task"');
     if (task.length > MAX_TASK_CHARS) fails(`the task is longer than ${MAX_TASK_CHARS} characters`);
     const { agent = null, model = null, background: bg = null, maxSteps = null, mode: asksMode = null } = req;
-    const def = agent === null ? null : await asked(() => resolve(s.home, s.workspace, s.trusted, asText(agent), s.files.denyList, byUser));
+    const def = agent === null ? null : await asked(() => resolve(s.home, s.workspace, s.trusted, asText(agent), s.definitionDeny, byUser));
     if (model !== null) {
       if (typeof model !== "string" || P.isBlank(model)) fails('"model" must be a profile name from api.models()');
       await asked(() => settings.models.resolve(model as string));

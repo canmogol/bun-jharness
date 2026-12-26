@@ -5,10 +5,11 @@ import { from, writeIndented, type Node } from "../config/jsonread.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
 import { write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import { inSlices } from "../events/slices.ts";
 import { code } from "../events/safefs.ts";
 import { asText } from "../net/jsonfields.ts";
 import * as Agents from "./agentdefinition.ts";
-import { deniesFolder, refuse, type Definitions } from "./denieddefinitions.ts";
+import { refuse, type Definitions } from "./denieddefinitions.ts";
 import { defaultScope, folder, forChange, isFile, look, put, removeIfThere, request, scopeOf, shown, toShow, writable, type Scope } from "./extensionfiles.ts";
 
 const FIELDS = ["name", "description", "prompt", "helpers", "model", "tools", "maxSteps", "mode", "scope"];
@@ -43,7 +44,7 @@ export class AgentStore {
   async list(): Promise<string> {
     const { home, workspace, trusted, deny } = this.at, agents: Fields[] = [], errors: Fields[] = [];
     // Of those that the deny list names only the user's list tells.
-    const all = (await Agents.find(home, workspace, trusted, deny)).filter(f => !f.denied);
+    const all = (await Agents.find(home, workspace, trusted, deny)).filter(f => f.denied === null);
     const read = await Agents.readAll(all.filter(f => !f.ignored));
     for (const f of all) {
       const path = `${shown(f.source, "agents")}${f.name}/`, d = f.ignored ? null : read.shift()!;
@@ -66,11 +67,11 @@ export class AgentStore {
     const names = [".jharness", "agents", name];
     const there = (base: string): boolean => isFile(P.resolve(folder(base, "agents"), name + "/agent.json"));
     // An agent always has an agent.json, so its name decides for a delete too.
-    const denied = (scope: Scope, written: readonly string[] = []): boolean =>
-      deniesFolder(this.at.deny, "agents", scope, this.#base(scope), name, Agents.FILES, new Set([...written, "agent.json"]));
-    const scope = scopeOf(this.at, "agents", asText(q["scope"], defaultScope(this.at, remove, denied("project"), there))),
+    const denied = (scope: Scope, written: readonly string[] = []): Promise<string | null> =>
+      inSlices(this.at.deny.namesFolder("agents", scope, this.#base(scope), name, Agents.FILES, new Set([...written, "agent.json"])));
+    const scope = scopeOf(this.at, "agents", asText(q["scope"], defaultScope(this.at, remove, await denied("project") !== null, there))),
       path = `${shown(scope, "agents")}${name}/`, files = remove ? new Map<string, string>() : filesOf(q);
-    refuse(denied(scope, [...files.keys()]), "agent", name);
+    refuse(await denied(scope, [...files.keys()]), "agent", name);
     using dir = forChange(this.#base(scope), names, false);
     const exists = dir !== null && (look(dir, "agent.json")?.isFile ?? false);
     if (remove) {

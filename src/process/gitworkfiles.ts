@@ -6,7 +6,7 @@ import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { inSlices, pacer } from "../events/slices.ts";
-import { HIDDEN, HIDDEN_LINE, hides, mentions, tokens, type Git, type HidesPath } from "./gitoutputfilter.ts";
+import { HIDDEN, HIDDEN_LINE, hides, mentions, thereIn, tokens, withoutBrokenNames, withoutGiven, type Git, type HidesPath } from "./gitoutputfilter.ts";
 import { MAX_LOOKS, NameChecks, NOT_SHOWN } from "./namechecks.ts";
 import { OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
@@ -83,8 +83,12 @@ export class GitWorkFiles {
   readonly #hidden: HidesPath;
   readonly #root: string;
   readonly #nested: () => Promise<readonly (string | null)[]>;
-  /** @param nested the repositories inside this one, from the top of it (GitRuns.nested) */
-  constructor(git: Git, hidden: HidesPath, root: string, nested: () => Promise<readonly (string | null)[]> = async () => []) {
+  /**
+   * @param nested the repositories inside this one, from the top of it (GitRuns.nested)
+   * @param given what the call itself named: a message may keep that
+   */
+  constructor(git: Git, hidden: HidesPath, root: string, nested: () => Promise<readonly (string | null)[]> = async () => [],
+    private readonly given: readonly string[] = []) {
     this.#nested = nested;
     this.#git = git;
     this.#hidden = hidden;
@@ -339,9 +343,9 @@ export class GitWorkFiles {
     const checks = new NameChecks(hidden, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
     const lines = text.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
-    const all = lines.map(l => l + "\n").join("");
+    const all = await inSlices(withoutBrokenNames(lines.map(l => l + "\n").join(""), p => checks.hides(p), thereIn(this.#root))), { given } = this;
     return inSlices(checks.lines(cutEnd && !text.endsWith("\n") ? all.slice(0, -1) : all, cutStart, cutEnd,
-      function* (l) { return !checks.fits(l) || (yield* mentions(l, p => checks.hides(p))) ? HIDDEN_LINE : l; }));
+      function* (l) { return !checks.fits(l) || (yield* mentions(withoutGiven(l, given), p => checks.hides(p))) ? HIDDEN_LINE : l; }));
   }
 }
 

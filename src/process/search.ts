@@ -47,7 +47,7 @@ export interface Search {
 export interface Hides {
   /** What else in the workspace is hidden, by absolute path, asked for at each search: rg gets it as exclusions too. */
   readonly places: () => readonly string[];
-  /** Whether a result's path is hidden: the event of rg's run then leaves the result out. */
+  /** Whether a result's path is hidden: neither the answer nor the event of rg's run then tells of it, nor any count. */
   readonly hidden: (path: string) => boolean;
 }
 const NOTHING_ELSE: Hides = { places: () => [], hidden: () => false };
@@ -59,7 +59,7 @@ const NOTHING_ELSE: Hides = { places: () => [], hidden: () => false };
 export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () =>
   [], hides?: Hides): Search {
   const rg = resolve("rg", ws.root);
-  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny, hides) : new WalkSearch(ws, timeouts.rg, deny, mounts);
+  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny, hides) : new WalkSearch(ws, timeouts.rg, deny, mounts, hides);
 }
 
 /**
@@ -127,9 +127,14 @@ export class RipgrepSearch implements Search {
 
   /** @param open whether it is a search in a build folder, decided once for its arguments and its grants alike */
   #args(first: readonly string[], glob: string | null, dir: string, open: boolean, last: readonly string[]): string[] {
-    const places = this.#hides.places().map(p => "!/" + this.#ws.relative(p).replace(/[\\*?[\]{}!]/g, "\\$&"));
-    return checked([...first, ...glob === null ? [] : globs([glob]), ...globs(places),
+    return checked([...first, ...glob === null ? [] : globs([glob]), ...globs(this.#placeGlobs()),
       ...open ? [] : globs(this.#deny.ripgrepGlobs(!P.startsWith(dir, this.#ws.root)).map(g => "!" + g)), ...last]);
+  }
+  #placeGlobs(): string[] { return this.#hides.places().map(p => "!/" + this.#ws.relative(p).replace(/[\\*?[\]{}!]/g, "\\$&")); }
+  /** The arguments as the start event has them: each exclusion of a hidden place is told, and not which place it is. */
+  #told(args: readonly string[]): string[] {
+    const places = new Set(this.#placeGlobs());
+    return args.map((a, i) => args[i - 1] === "-g" && places.has(a) ? HIDDEN_PLACE : a);
   }
   grepArgs(pattern: string, at: string, { glob = null, ignoreCase = false }: GrepOptions = {}, open = this.inBuildFolder(at),
     without: readonly string[] = []): string[] {
@@ -145,9 +150,19 @@ export class RipgrepSearch implements Search {
       open, ["--", display(this.#ws, dir)]);
   }
 
+  /** Asks the file policy about each path of one search once, though its event and its answer both do. */
+  #asker(): (path: string) => boolean {
+    const asked = new Map<string, boolean>();
+    return p => {
+      let is = asked.get(p);
+      if (is === undefined) asked.set(p, is = this.#hides.hidden(p));
+      return is;
+    };
+  }
   /** @param event what the event of the run may hold */
   async #run(args: readonly string[], open: boolean, event: (r: ProcessResult) => Generator<void, string>): Promise<ProcessResult> {
-    const r = await this.#runner.run(this.#rg, args, this.#ws.root, this.#timeoutMs, { grants: grantsFor(open), shown: r => inSlices(event(r)) });
+    const r = await this.#runner.run(this.#rg, args, this.#ws.root, this.#timeoutMs,
+      { grants: grantsFor(open), shown: r => inSlices(event(r)), shownArgs: this.#told(args) });
     if (r.timedOut) throw new OperationException(`rg timed out after ${Math.floor(this.#timeoutMs / 1000)} s`);
     return r;
   }
@@ -159,9 +174,11 @@ export class RipgrepSearch implements Search {
     return this.#grep(this.grepArgs(pattern, this.#ws.root, {}, false, [...new Set(folders)].sort()), max, false);
   }
   async #grep(args: readonly string[], max: number, open: boolean): Promise<Matches> {
-    const r = await this.#run(args, open, r => shownMatches(r, this.#hides.hidden));
-    if (r.exitCode === 2 && !r.full.includes("\"type\":\"match\"")) throw new OperationException("rg failed: " + clip(r.output));
-    return inSlices(found(r, max));
+    const hidden = this.#asker(), r = await this.#run(args, open, r => shownMatches(r, hidden)), all = await inSlices(found(r, max, hidden));
+    // Only by what may be shown, and in rg's words but for its counts: else a hidden file's match would tell itself by the missing error.
+    if (r.exitCode === 2 && all.matches.length === 0)
+      throw new OperationException("rg failed: " + (clip(r.output.split("\n").filter(l => !l.startsWith("{")).join("\n").trim()) || "it couldn't look into everything"));
+    return all;
   }
 
   async listFiles(dir: string, { glob = null, max = DEFAULT_MAX, givenInBuildFolder = false }: ListOptions = {}): Promise<Listing> {
@@ -169,28 +186,31 @@ export class RipgrepSearch implements Search {
     // With --no-messages rg says nothing about a folder that isn't there.
     if (!F.isDirectory(dir)) throw new OperationException("rg failed: no such folder: " + shown);
     const open = givenInBuildFolder && this.inBuildFolder(dir);
-    const r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", this.#hides.hidden));
+    const hidden = this.#asker(), r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", hidden));
     // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk)
     // leaves the rest listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the
     // cut-off end of output too long to keep.
     const { full } = r, end = full.lastIndexOf("\0") + 1, tail = full.slice(end);
     if (r.exitCode === 2 && !P.isBlank(tail) && !r.fullTruncated) throw new OperationException("rg failed: " + clip(tail));
-    return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2));
+    return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2, hidden));
   }
 }
 
+/** What the start event has in place of the exclusion of a hidden place. */
+export const HIDDEN_PLACE = "!(a place hidden from the agent)";
 /** The most files an event tells of: asking the file policy about one takes some 0.1 ms, and the call waits for it. */
 export const EVENT_FILES = 1000;
 export const MORE = `(rg found more; an event holds the first ${EVENT_FILES} files at most)\n`;
 /** Whether rg ended by itself with an error, which it prints before any result. */
 const failed = (r: ProcessResult): boolean => !r.timedOut && r.exitCode === 2;
 /**
- * What the event of a search may hold: the lines about files the file policy shows, and the count at the end. rg escapes line breaks, so a line is one record.
- * One that can't be read (cut off, or a path that isn't UTF-8) is left out.
+ * What the event of a search may hold: the lines about files the file policy shows, and at the end how many there are; rg's own counts are of the hidden ones
+ * too. rg escapes line breaks, so a line is one record. One that can't be read (cut off, or a path that isn't UTF-8) is left out.
  */
 function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<void, string> {
   const lines = r.full.split("\n"), asked = new Map<string, boolean>();
   if (failed(r) && !lines.some(l => l.startsWith("{"))) return r.full;
+  const stats = { matched_lines: 0, matches: 0, searches_with_match: 0 };
   let out = "";
   for (const line of lines) {
     yield;
@@ -199,7 +219,7 @@ function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<voi
     catch { continue; }
     const path: unknown = j?.data?.path?.text;
     if (typeof path !== "string") {
-      if (j?.type === "summary") out += line + "\n";
+      if (j?.type === "summary") out += JSON.stringify({ data: { stats }, type: "summary" }) + "\n";
       continue;
     }
     let hides = asked.get(path);
@@ -207,7 +227,10 @@ function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<voi
       if (asked.size === EVENT_FILES) return out + MORE;
       asked.set(path, hides = hidden(plain(path)));
     }
-    if (!hides) out += line + "\n";
+    if (hides) continue;
+    out += line + "\n";
+    if (j.type === "match") { stats.matched_lines++; stats.matches += j.data.submatches?.length ?? 1; }
+    else if (j.type === "begin") stats.searches_with_match++;
   }
   return out;
 }
@@ -224,7 +247,8 @@ function* shownPaths(r: ProcessResult, prefix: string, hidden: Hides["hidden"]):
   }
   return out + (paths.length > EVENT_FILES ? MORE : "");
 }
-function* found(r: ProcessResult, max: number): Generator<void, Matches> {
+/** Hidden results are dropped before they are counted: `truncated` would else tell that there are some. */
+function* found(r: ProcessResult, max: number, hidden: Hides["hidden"]): Generator<void, Matches> {
   const matches: Match[] = [], { full } = r;
   for (let at = 0, next: number; at < full.length; at = next + 1) {
     next = full.indexOf("\n", at);
@@ -234,19 +258,21 @@ function* found(r: ProcessResult, max: number): Generator<void, Matches> {
     let j: any;
     try { j = parse(full.slice(at, next)); }
     catch { continue; } // the cut-off end of output too long to keep
-    if (j?.type !== "match") continue;
+    if (j?.type !== "match" || hidden(plain(String(j.data.path?.text ?? "")))) continue;
     if (matches.length >= max) return { matches, truncated: true };
     const { path, line_number, lines } = j.data as { path?: Fields; line_number?: number | null; lines?: Fields };
     matches.push({ path: plain(String(path?.["text"] ?? "")), line: line_number ?? 0, text: clip(String(lines?.["text"] ?? "")) });
   }
   return { matches, truncated: r.fullTruncated };
 }
-function* listed(text: string, prefix: string, max: number, cut: boolean): Generator<void, Listing> {
+function* listed(text: string, prefix: string, max: number, cut: boolean, hidden: Hides["hidden"]): Generator<void, Listing> {
   const files: string[] = [];
   for (let at = 0, n = 0, next: number; at < text.length; at = next + 1) {
     next = text.indexOf("\0", at);
     if (++n % STEP === 0) yield;
     if (!text.startsWith(prefix, at)) continue;
+    yield;
+    if (hidden(plain(text.slice(at, next)))) continue;
     if (files.length >= max) return { files, truncated: true };
     files.push(plain(text.slice(at, next)));
   }

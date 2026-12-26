@@ -3,10 +3,11 @@
 import type { EventBus, Origin } from "../events/bus.ts";
 import { utf8, write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import { inSlices } from "../events/slices.ts";
 import { unified } from "../host/diffs.ts";
 import { asText } from "../net/jsonfields.ts";
 import type { PermissionGate } from "../security/permissions.ts";
-import { denies, refuse, type Definitions } from "./denieddefinitions.ts";
+import { refuse, type Definitions } from "./denieddefinitions.ts";
 import { defaultScope, folder, forChange, isFile, notOther, put, request, scopeOf, toShow, writable, type Scope } from "./extensionfiles.ts";
 import { MAX_FILE_BYTES, MAX_FUNCTIONS, NAME, parse, path, type FunctionLibrary } from "./functionlibrary.ts";
 
@@ -51,10 +52,10 @@ export class FunctionStore {
       remove ? ["name", "scope"] : ["name", "description", "code", "scope"], false);
     const name = asText(q["name"]).replace(/^fn\./, ""), file = name + ".js";
     if (!NAME.test(name)) throw new Error('"name" is a lower-case letter, then letters and digits, at most 40 (it becomes fn.NAME)');
-    const denied = (scope: Scope): boolean => denies(this.at.deny, "functions", scope, file);
-    const scope = scopeOf(this.at, "functions", asText(q["scope"], defaultScope(this.at, remove, denied("project"),
+    const denied = (scope: Scope): Promise<string | null> => inSlices(this.at.deny.names("functions", scope, file));
+    const scope = scopeOf(this.at, "functions", asText(q["scope"], defaultScope(this.at, remove, await denied("project") !== null,
       base => isFile(P.resolve(folder(base, "functions"), file))))), shown = path({ name, scope });
-    refuse(denied(scope), "function", name);
+    refuse(await denied(scope), "function", name);
     const before = ((): string | null => {
       using dir = forChange(this.#base(scope), FOLDER, false);
       return dir && notOther(dir, file) && toShow(dir, file);
