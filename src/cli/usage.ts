@@ -1,6 +1,9 @@
 // Token use and cost (spec 049), added up from model.completed events.
 import { double, Num, type Fields } from "../events/json.ts";
-import { asCount } from "../net/jsonfields.ts";
+import { grouped } from "../agent/javatext.ts";
+import { asCount, asText } from "../net/jsonfields.ts";
+import { eachEvent } from "./logevents.ts";
+import { textTable } from "./table.ts";
 
 /** One agent's numbers, or all of them. */
 export class Tally {
@@ -27,3 +30,36 @@ export class Tally {
 }
 /** Dollars to six places, as they go into JSON. */
 export const millionths = (dollars: number): number => Math.round(dollars * 1e6) / 1e6;
+
+export const dollars = (d: number): string => "$" + (d < 1 ? d.toFixed(4) : d.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+/** $0.0123 or $4.56; - without a price; with a + when some requests had none. */
+const costText = (t: Tally): string => t.requests > t.unpriced ? dollars(t.cost) + (t.unpriced > 0 ? "+" : "") : "-";
+
+/** A session's use, in all and by agent in the order they first asked a model. */
+export class Usage {
+  readonly total = new Tally();
+  readonly agents = new Map<string, Tally>();
+  add(type: string, agent: string, body: Fields): void {
+    if (type !== "model.completed") return;
+    this.total.add(body);
+    const who = agent === "" ? "main" : agent;
+    let t = this.agents.get(who);
+    if (!t) this.agents.set(who, t = new Tally());
+    t.add(body);
+  }
+  /** That of a session's log, or an error when it can't be read. */
+  static async ofLog(path: string): Promise<Usage> {
+    const u = new Usage();
+    await eachEvent(path, e => u.add(asText(e["type"]), asText(e["agent"], "main"), e));
+    return u;
+  }
+}
+/** A row for each key, and one for all of them when there are several. */
+export function usageTable(first: string, rows: ReadonlyMap<string, Tally>, total: Tally): string[] {
+  const row = (name: string, t: Tally): string[] => [name, ...[t.requests, t.input, t.output, t.cacheRead, t.cacheWrite].map(grouped), costText(t)];
+  return textTable([first, "REQUESTS", "INPUT", "OUTPUT", "CACHE-READ", "CACHE-WRITE", "COST"], ...[...rows].map(([k, t]) => row(k, t)), ...rows.size > 1 ? [row("total", total)] : []);
+}
+/** What INPUT counts, and how to give requests a price. */
+export const usageNotes = ({ unpriced }: Tally): string[] => ["INPUT is the whole prompt, cached tokens included.", ...unpriced === 0 ? [] : [unpriced === 1
+  ? '1 request has no price: set "price" in its model profile, in US dollars per million tokens.'
+  : `${unpriced} requests have no price: set "price" in their model profiles, in US dollars per million tokens.`]];

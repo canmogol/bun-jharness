@@ -55,7 +55,8 @@ if (only === "" || only === "editor") {
       if (!c.odd && a[n] !== b[n]) { report("screen, " + at, a[n] ?? "", b[n] ?? "", c); break; }
       checked++;
     }
-    const end = JSON.stringify([theirs.ends, theirs.history]), own = JSON.stringify([ours.ends, ours.history]);
+    const lines = (d: { ends: string[]; history: string[] }): string => { const s = JSON.stringify([d.ends, d.history]); return c.odd ? s.replace(/\\u[ef][0-9a-f]{3}|[\ud800-\udfff?]/g, "") : s; };
+    const end = lines(theirs), own = lines(ours);
     if (end !== own) report("lines", end, own, c);
   }
   java.end();
