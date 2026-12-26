@@ -18,7 +18,7 @@ import { allowAll, Caller, Unattended, type Reply } from "../../src/security/per
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
 import { put } from "./help.ts";
-import { js } from "./opened.ts";
+import { Asking, js } from "./opened.ts";
 import { held, openSubs, quiet, waits, type OpenedSubs, type WithSubs } from "./subs.ts";
 
 afterEach(cleanUp);
@@ -253,6 +253,13 @@ describe("questions for connections", () => {
     s.agents.attend("sub-1");
     expect(await Promise.all([1, 2, 3].map(() => connect(s, "sub-1")))).toEqual([true, true, true]);
     expect(s.ask.ops).toHaveLength(1);
+  });
+  test("a foreground subagent's is asked at once", async () => {
+    await using s = await openSubs({ interactive: true, subs: { "sub-1": [js(`try { api.http({url: 'http://${HOST}/'}) } catch (e) { e.message }`), "done"] },
+      replies: [js("api.spawnAgent({task: 'x'})"), "ok"], ask: new Asking("deny") });
+    await s.turn("go");
+    expect(s.ask.apis).toEqual(["network"]);
+    expect(s.of("subagent.waiting")).toEqual([]);
   });
   test("stopping or closing a subagent ends the one that waits", async () => {
     await using s = await started({ "sub-1": [SPIN], "sub-2": ["done"] });
