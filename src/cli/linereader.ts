@@ -60,7 +60,7 @@ function emacs(): KeyMap {
     ["backward-kill-word", ctrl("W"), alt(ctrl("H")), alt("\x7f")], ["yank", ctrl("Y")], ["suspend", ctrl("Z")], ["undo", ctrl("_"), "\x18\x15"], ["redo", "\x18\x12"],
     ["self-insert", ...PRINTABLE], ["insert-close", ")", "]", "}"], ["match-bracket", "\x18\x02"], ["join", "\x18\n"], ["kill-buffer", "\x18\x0b"],
     ["overwrite-mode", "\x18\x0f"], ["exchange-point-and-mark", "\x18\x18"], ["self-insert-unmeta", alt("\r")], ["copy-prev-word", alt(ctrl("_"))],
-    ["neg-argument", alt("-")], ["digit-argument", ...Array.from("0123456789", d => alt(d))], ["beginning-of-history", alt("<")], ["end-of-history", alt(">")],
+    ["neg-argument", alt("-")], ["digit-argument", ...[..."0123456789"].map(d => alt(d))], ["beginning-of-history", alt("<")], ["end-of-history", alt(">")],
     ["list-choices", alt("="), alt("?")], ["accept-and-hold", alt("a")], ["backward-word", alt("b"), "\x1b[1;5D", "\x1b\x1b[D", "\x1b\x1bOD"], ["capitalize-word", alt("c")],
     ["kill-word", alt("d"), "\x1b[3;5~"], ["forward-word", alt("f"), "\x1b[1;5C", "\x1b\x1b[C", "\x1b\x1bOC"], ["down-case-word", alt("l")], ["history-search-forward", alt("n")],
     ["history-search-backward", alt("p")], ["transpose-words", alt("t")], ["up-case-word", alt("u")], ["yank-pop", alt("y")], ...ARROWS);
