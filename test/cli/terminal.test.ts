@@ -1,6 +1,6 @@
 // The terminal: its keys and the Esc watcher, its output, the rows at the bottom, lines above the prompt, and questions that are answered from elsewhere.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AboveWriter, Speaker } from "../../src/cli/abovewriter.ts";
 import { Display } from "../../src/cli/display.ts";
@@ -305,21 +305,26 @@ const PTY = "import fcntl, os, pty, struct, sys, termios\npid, fd = pty.fork()\n
   "while True:\n    try:\n        b = os.read(fd, 65536)\n    except OSError:\n        break\n    if not b:\n        break\n    os.write(1, " +
     "b)\nos.waitpid(pid, 0)";
 /** Runs terminal-child.ts on a real terminal, whose output stays in a pipe until it is read. */
-function child(how: string): { note: () => string; output: ReadableStream<Uint8Array>; [Symbol.asyncDispose](): Promise<void> } {
+function child(how: string): { file: string; reader: (signal: "SIGSTOP" | "SIGCONT") => void; note: () => string; output: ReadableStream<Uint8Array>;
+  [Symbol.asyncDispose](): Promise<void> } {
   const file = join(temp(), "result.txt"), p = Bun.spawn(["python3", "-I", "-c", PTY, process.execPath, join(import.meta.dir, "terminal-child.ts"), file, how],
     { env: { PATH: process.env["PATH"], TERM: "xterm-256color", LANG: "C.UTF-8" }, stdout: "pipe", stderr: "inherit" });
-  return { note: () => existsSync(file) ? readFileSync(file, "utf8") : "", output: p.stdout,
+  return { file, reader: signal => { process.kill(p.pid, signal); }, note: () => existsSync(file) ? readFileSync(file, "utf8") : "", output: p.stdout,
     async [Symbol.asyncDispose]() { p.kill("SIGKILL"); await p.exited; } };
 }
 
 describe("BufferedTerminalTest", () => {
   test("theSystemTerminalOnAStalledPtyDoesNotStallTheAgent", async () => {
-    // Nobody reads the pipe behind the terminal, so once both are full, the terminal has stopped reading.
+    // What reads the terminal is stopped, so once it is full, nothing takes more.
     await using c = child("stalled");
+    await until("the program", () => c.note().includes("terminal live"), 30_000);
+    c.reader("SIGSTOP");
+    writeFileSync(c.file + ".go", "");
     await until("the agent's writes to return", () => c.note().includes("wrote "), 30_000);
     expect(c.note()).toContain("terminal live");
     expect(Number(/wrote (\d+)/.exec(c.note())![1])).toBeLessThan(5000);
     expect(c.note()).not.toContain("drained");
+    c.reader("SIGCONT");
     const text = await new Response(c.output).text(), numbers = [...text.matchAll(/line (\d{4}) /g)].map(m => Number(m[1]));
     expect(numbers, "every line arrives, in order").toEqual([...Array(2048).keys()]);
     expect(c.note()).toContain("drained");

@@ -110,6 +110,8 @@ public final class Editor {
             }
         });
         r.unsetOpt(LineReader.Option.COMPLETE_MATCHER_TYPO);
+        // The port sends what was typed: no !! stands for something else, and a backslash stays. Both go with this one option.
+        r.setOpt(LineReader.Option.DISABLE_EVENT_EXPANSION);
         r.setVariable(LineReader.WORDCHARS, Tui.WORDCHARS);
         r.setVariable(LineReader.SECONDARY_PROMPT_PATTERN, ". ");
         r.getWidgets().put("jharness-newline", () -> {

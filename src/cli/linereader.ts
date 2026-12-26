@@ -162,7 +162,7 @@ export class LineReader {
       if (this.#dropped) return { interrupted: b.text };
       const line = b.text;
       if (keep) h.add(line);
-      return { line: unescaped(line), erased: this.#erase = this.eraseSent?.(line) ?? false };
+      return { line, erased: this.#erase = this.eraseSent?.(line) ?? false };
     } catch (e) {
       if (e instanceof Interrupted) return { interrupted: b.text };
       if (e instanceof Ended) return { end: true };
@@ -180,7 +180,6 @@ export class LineReader {
   interrupt(): void { if (this.#reading) this.terminal.input.interrupt(); }
 
   async #step(): Promise<void> {
-    await this.#breath.take();
     const { buffer: b } = this, k = await this.#binding();
     if (b.text === "" && k.keys[0] === ctrl("D")) throw new Ended();
     this.#argument = false;
@@ -201,6 +200,7 @@ export class LineReader {
   /** Runs a widget by its name. */
   async run(name: string): Promise<boolean | void> { const w = this.widgets.get(name); return w ? w() : false; }
   async #binding(local: KeyMap | null = null): Promise<Binding> {
+    await this.#breath.take();
     const k = await readBinding(this.terminal.input, this.keys, local);
     if (k === INTERRUPTED) throw new Interrupted();
     if (typeof k === "number") throw new Ended();
@@ -442,11 +442,8 @@ export class LineReader {
     add("complete-word", () => this.#complete(false));
     add("list-choices", () => this.#complete(true));
   }
-  #accept(): void {
-    const { buffer: b } = this, meant = this.history.expand(b.text);
-    if (meant !== null && meant !== b.text) b.set(meant);
-    this.#sent = true;
-  }
+  /** What is sent is what is on the screen: no `!!` stands for something else, and a backslash is one. */
+  #accept(): void { this.#sent = true; }
   clearScreen(): void {
     this.terminal.write("\x1b[H\x1b[2J");
     this.display.cleared();
@@ -464,12 +461,15 @@ export class LineReader {
   }
   /** What the terminal says was pasted goes in as text, whatever keys it looks like. */
   async #paste(): Promise<void> {
-    const { input } = this.terminal, { buffer: b } = this, { text, interrupted } = await input.pasted(), from = b.cursor;
+    const { input } = this.terminal, { buffer: b } = this, { text, interrupted } = await input.pasted();
+    await this.#breath.take();
+    const from = b.cursor;
     // The next read ends.
     if (interrupted) input.interrupt();
     b.insert(text.replace(/\r\n?/g, "\n"));
     this.#marked = false;
     b.region = b.mark = from;
+    await this.#breath.take();
   }
 
   // ---- The history
@@ -559,16 +559,14 @@ export class LineReader {
 
   /** Tab, or with `list` only what there is to choose from. */
   async #complete(list: boolean): Promise<boolean> {
-    const { buffer: b } = this, meant = this.history.expand(b.text);
-    if (meant === null) return false;
-    if (meant !== b.text) { b.set(meant); return true; }
+    const { buffer: b } = this;
     const typed = b.text, cursor = b.cursor, w = split(typed, cursor), all = await this.completer(w);
     // Asked of the disk, it may have taken a while; what was typed meanwhile waits, but the read may be over.
     if (b.text !== typed || b.cursor !== cursor) return true;
     const some = matching(all, w.word);
     if (some.length === 0) return false;
     if (list) { this.#list(some, w.word); return true; }
-    const put = (c: Candidate): string => escape(c.value, c.complete, w.quote);
+    const put = (c: Candidate): string => c.typed ?? escape(c.value, c.complete, w.quote);
     b.to(cursor + w.rawLength - w.rawCursor);
     if (some.length === 1 && some[0]!.value !== "") {
       b.backspace(w.rawLength);
@@ -580,7 +578,7 @@ export class LineReader {
     let current = w.word;
     if (common.startsWith(current) && common !== current) {
       b.backspace(w.rawLength);
-      b.insert(escape(common, false, w.quote));
+      b.insert(some.every(c => c.typed !== undefined) ? common : escape(common, false, w.quote));
       this.redisplay();
       current = common;
     }
@@ -699,5 +697,3 @@ function same(line: string, i: number, term: string): boolean {
   }
   return true;
 }
-/** A sent line without the backslashes that escape something: \! is an exclamation mark that means nothing. */
-const unescaped = (line: string): string => line.replace(/\\([^]?)/g, (_, c: string) => c === "\n" ? "" : c);
