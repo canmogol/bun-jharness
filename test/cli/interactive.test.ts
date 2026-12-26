@@ -287,6 +287,57 @@ describe("the built program on a terminal", () => {
       if (folder !== "") expect(existsSync(folder), "its temp folder is gone").toBe(false);
     }
   }, 60_000);
+  test("a key pressed before the program reads keys does what it says: Enter sends, and answers nothing", async () => {
+    const { argv } = made("Hello.");
+    await using p = new Pty(argv);
+    // Between its first question to the terminal and the prompt the terminal is as the shell had it, and makes a line end of Enter.
+    await until("its first question", () => p.text.includes("\x1b[c"));
+    await until("the terminal as the shell had it", () => p.restored);
+    p.type("say hello\r");
+    await p.shows("Hello.");
+    p.type("\x04");
+    expect(await p.code()).toBe(0);
+    const c = new Cli();
+    await using q = new Pty([PROGRAM, "--home", c.home, "--cwd", c.ws, "--replay", c.replay("Hi.")]);
+    await until("its first question", () => q.text.includes("\x1b[c"));
+    q.type("y\r");
+    await q.shows("don't trust: ");
+    await Bun.sleep(300);
+    expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
+    // A signal ends the question at once, and is no answer.
+    const start = performance.now();
+    q.process.kill("SIGTERM");
+    expect(await q.code()).toBe(143);
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
+    expect(existsSync(join(c.home, ".jharness/sessions")), "and no session opens").toBe(false);
+  }, 40_000);
+  test("a signal ends every question at once, and a closed window at the trust question answers nothing", async () => {
+    const hooks = (c: Cli): void => { file(join(c.ws, ".jharness/tools/go.json"), '{"executable":"go","proxy":"env","operations":{"vet":{"args":["vet"]}}}'); };
+    const at: Record<string, (p: Pty) => Promise<void>> = { "Use the project's tools": async () => {},
+      "Turn on auto mode?": async p => { p.type("n\r"); await p.shows("/help for commands"); await until("the prompt", () => p.raw); p.type("/mode auto\r"); },
+      "[y] once": async p => { p.type("n\r"); await p.shows("/help for commands"); await until("the prompt", () => p.raw); p.type("write\r"); } };
+    for (const [question, go] of Object.entries(at)) for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+      const { c, argv } = made(js("api.writeFile('n.txt', 'x')"));
+      hooks(c);
+      await using p = new Pty(argv);
+      await p.shows("Use the project's tools");
+      await go(p);
+      await p.shows(question);
+      await Bun.sleep(200);
+      const start = performance.now();
+      p.process.kill(signal);
+      expect(await p.code(), question).toBe(code);
+      expect(performance.now() - start, `${signal} at ${question}`).toBeLessThan(3000);
+      expect(existsSync(join(c.ws, "n.txt"))).toBe(false);
+    }
+    const c = new Cli();
+    await using p = new Pty([PROGRAM, "--home", c.home, "--cwd", c.ws, "--replay", c.replay("Hi.")]);
+    await p.shows("don't trust: ");
+    p.terminal.close();
+    await p.code();
+    expect(TrustStore.load(c.home).trusted(c.ws)).toBeNull();
+  }, 90_000);
   test("a closed window ends it", async () => {
     const { argv } = made(SPIN);
     await using p = new Pty(argv);

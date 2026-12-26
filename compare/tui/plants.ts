@@ -12,6 +12,7 @@ const PLANTS: Record<string, [file: string, from: string, to: string]> = {
   // For the whole program.
   words: ["cli/commands.ts", "say(`Unknown command", "say(`No command"],
   color: ["cli/commandstyle.ts", 's.heading(label) + " "', 's.step(label) + " "'],
+  empty: ["cli/display.ts", "    let out = SAVE + \"\\x1b[r\" + RESTORE;", "    let out = SAVE + \"\\x1b[r\\x1b[2J\" + RESTORE;"],
   above: ["cli/tui.ts", "this.#out.ruleBeforeNext(this.#rule());\n      if (!t", ";\n      if (!t"],
 };
 export async function planted(out: string): Promise<{ plant: string; program(): Promise<string>; load(module: string): Promise<Record<string, unknown>> }> {

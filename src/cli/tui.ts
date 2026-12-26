@@ -145,7 +145,8 @@ export class Tui {
       blocks: this.styler.blocks.map(b => b.number).reverse() });
     this.#bindKeys();
     terminal.onStop(() => this.#suspend());
-    terminal.input.onEscape = () => { this.#escaped = this.busy && this.session ? this.session.loop.turnGeneration : null; };
+    terminal.onDropped(() => { this.#drawAnew(); this.prompter.askAgain(); });
+    terminal.input.onEscape = () => { this.#escaped = this.busy && this.session ? this.session.loop.turnGeneration : "none"; };
   }
 
   // ---- What is printed
@@ -225,14 +226,17 @@ export class Tui {
   }
   #commanding = false;
   async #suspend(): Promise<void> {
-    const { reader: { display }, terminal, screen } = this;
-    display.close();
-    terminal.write("\r\n");
-    await terminal.stop();
-    display.restart();
-    screen.redraw();
+    this.reader.display.close();
+    this.terminal.write("\r\n");
+    await this.terminal.stop();
+    this.#drawAnew();
+  }
+  /** Draws what is at the bottom on a screen that holds something else now, or only a part of what was written. */
+  #drawAnew(): void {
+    this.reader.display.restart();
+    this.screen.redraw();
     this.reader.redrawAll();
-    if (this.#prompting) terminal.write(MODIFY_KEYS_ON);
+    if (this.#prompting) this.terminal.write(MODIFY_KEYS_ON);
   }
   /** Puts text into the prompt at the cursor, with spaces around it, or into the next one; it is never sent by itself. */
   insertText(text: string): void {
@@ -389,7 +393,7 @@ export class Tui {
   end(): void {
     this.ending = true;
     this.prompter.endAsking();
-    if (this.#prompting) this.reader.interrupt();
+    this.terminal.input.stop();
     this.#change.ring();
   }
 
@@ -653,7 +657,7 @@ export class Tui {
   // ---- Stopping
 
   /** The turn that ran when an Esc came in: a moment passes until it is known as one, and another turn may have started by then. */
-  #escaped: number | null = null;
+  #escaped: number | "none" | null = null;
   /** The turn that a stop may stop now, or null: a second Esc right after one that let a queued message start was meant for the turn before. */
   mayStop(s: Session): number | null {
     if (this.#afterStop !== null && performance.now() - this.#afterStop < (this.o.stopAgainMs ?? 1000)) return null;

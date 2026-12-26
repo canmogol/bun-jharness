@@ -13,8 +13,12 @@ export interface Brings {
   readonly unlisted: readonly Kind[];
 }
 const yesNo = { y: true, yes: true, n: false, no: false };
-/** The end of the input means no. */
-export async function askTrust(tui: Tui, workspace: string, { tools, hooks, skills, plugins, unlisted }: Brings): Promise<boolean> {
+/** Null when the input ended before an answer, as when the window was closed: nobody said no. */
+export async function askTrust(tui: Tui, workspace: string, brings: Brings): Promise<boolean | null> {
+  const said = await tui.prompter.choose("[y] trust  [n] don't trust: ", yesNo, "Please answer y or n.", () => show(tui, workspace, brings));
+  return said ?? (tui.terminal.input.ended ? null : false);
+}
+function show(tui: Tui, workspace: string, { tools, hooks, skills, plugins, unlisted }: Brings): void {
   const say = (s: string): void => tui.say(tui.wrap(tui.oneLine(s)));
   say(`Do you trust ${workspace}?`);
   say("Trusting it lets its .jharness/settings.json loosen JHarness rules (permission mode, sandbox limits, mounts, models).");
@@ -29,10 +33,12 @@ export async function askTrust(tui: Tui, workspace: string, { tools, hooks, skil
   if (unlisted.length > 0) say(`Its ${unlisted.map(k => `.jharness/${k}/`).join(", ")} can't be listed, so nothing in there loads now, and JHarness asks ` +
     `again at the next start.`);
   say("Untrusted projects can only make JHarness stricter.");
-  return await tui.prompter.choose("[y] trust  [n] don't trust: ", yesNo, "Please answer y or n.") ?? false;
 }
 export async function askProjectTools(tui: Tui, changed: readonly ProjectTool[]): Promise<boolean> {
-  tui.say(tui.wrap("This project's tools are new or changed since you last confirmed them (.jharness/tools/):"));
-  for (const t of changed) tui.say(tui.wrap(tui.oneLine("  " + projectToolLine(t))));
-  return await tui.prompter.choose("Use the project's tools this session? [y] yes  [n] no, only mine: ", yesNo, "Please answer y or n.") ?? false;
+  const show = (): void => {
+    tui.say(tui.wrap("This project's tools are new or changed since you last confirmed them (.jharness/tools/):"));
+    for (const t of changed) tui.say(tui.wrap(tui.oneLine("  " + projectToolLine(t))));
+  };
+  return await tui.prompter.choose("Use the project's tools this session? [y] yes  [n] no, only mine: ", yesNo, "Please answer y or n.",
+    show) ?? false;
 }

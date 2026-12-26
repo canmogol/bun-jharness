@@ -221,17 +221,20 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |
 | Terminal UI: a window that gets narrower | Pieces of the old rule stay under the prompt; a line of the conversation above it may go | The prompt's rows are taken away whole | The original counts the rows as they were before the terminal wrapped them again |
 | Terminal UI: typed text wider than the window | Each row ends with a line end | The terminal wraps it | Copied, it is one line again |
-| Terminal UI: bidi controls and other invisible characters in the input | Written to the terminal | Shown as `\u202e` | What is sent should be what is seen |
+| Terminal UI: characters in the input that don't show: C1 controls, DEL, bidi controls, spaces without a width, tags | Written to the terminal, or left out | Shown by number, `\u202e`, `\x9b`, `\u{e0041}`; joiners and variation selectors stay as they are, as letters and emoji need them | What is sent should be what is seen |
 | Terminal UI: a paste with Windows line ends | Each becomes two line ends | One | A mistake of the original's |
-| Terminal UI: a question that comes up while something is pasted | What is left of the paste is typed into the question, and a `y` with its line end answers it | The paste is taken whole first, and comes back in the prompt | Security: nothing typed before a question may answer it |
+| Terminal UI: a question that comes up while something is pasted | What is left of the paste is typed into the question, and a `y` with its line end answers it | It waits for the end of the paste, however long that pauses, and the paste comes back in the prompt | Security: nothing typed before a question may answer it |
+| Terminal UI: keys typed while the program starts | Lost | Kept for the first prompt, where Enter sends; when a question comes first, they are text in the prompt after it | No typed key is lost (D-190), and none answers a question that didn't show yet |
+| Terminal UI: a question that a terminal which stopped reading lost, with over 8 MB of output waiting | Can still be answered, unseen | Asked again; no answer counts until all of the question went out. The status and the prompt are drawn anew too | Security: nobody can approve what they didn't see |
+| Terminal UI: the window is closed at the trust question | Saved as "not trusted" | Nothing is saved, and the next start asks again. Ctrl-C and Ctrl-D still mean no | Nobody answered |
+| Terminal UI: the end on a terminal that takes nothing for 2 s | What gives it back waits behind the rest, and may never come | The rest is dropped for it | The shell gets a terminal that works |
 | Terminal UI: line ends in a question's summary, in the names of agents and folders | Left out, or a line of their own | Shown as `\n` | Security: a name can't look like a question of JHarness's |
 | Terminal UI: questions of subagents and plugins | The agent is named when `/answer` or `/switch` asks | Always named | Who asks is part of the question |
-| Terminal UI: `/answer NAME yes`, `no` or `always` | "NAME yes isn't waiting" | Answers the question that was shown last for NAME; refused when that one is over | Rows can show a question without asking it |
 | Terminal UI: a file, plan or diff over 256 KB in a question | Whole | Without its middle, and it says how much | It would hold the terminal for long |
 | Terminal UI: Shift+Tab while a question is asked | The mode changes, and the main prompt is drawn in the question's place, though the question goes on | The question stays | A mistake of the original's |
 | Terminal UI: Esc or Ctrl-C while a command of the user's own or `/compact` runs | Nothing, until it ends by itself | Ends it | Nothing should run that can't be stopped |
 | Terminal UI: Ctrl-C while a session opens | Ends the program at once | In order, with 130: what was started ends | Nothing is left behind |
-| Terminal UI: an Esc just as a turn ends, with a message queued | May stop the queued message's turn | Stops only the turn that ran when the key came in | The user meant that one |
+| Terminal UI: an Esc just before a turn starts, or as one ends with a message queued | May stop the turn that comes next | Stops only the turn that ran when the key came in | The user meant that one, or none |
 | Terminal UI: the trust question when a folder of the project can't be listed | Not said | It names the folders, and a yes isn't kept, so the next start asks again | Nobody could see what is in them |
 | Terminal UI: `/extensions reload` while agents work | "… when this turn ends" | Names the agents it waits for too | It waits for them |
 | Terminal UI: a crash report's line while the screen is up | Written over it | A line above the prompt | One screen, one writer |

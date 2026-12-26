@@ -16,7 +16,21 @@ function fill(words: readonly string[], head: string, hang: string, wide: number
   return [...out, line];
 }
 /** As Java's split(" +"): a line's spaces at its start give an empty word. */
-const words = (s: string): string[] => s.replace(/ +$/, "").split(/ +/);
+function words(s: string): string[] {
+  let end = s.length;
+  // As in `strip`: a pattern for the end would try every run of spaces before it, each to its end.
+  while (s[end - 1] === " ") end--;
+  return s.slice(0, end).split(/ +/);
+}
+/** Where the text of a row of /help begins and its name ends: two spaces, a name, two or more spaces, the text. Null when the line is no such row. */
+export function helpRow(line: string): { readonly name: number; readonly text: number } | null {
+  if (!/^ {2}\S/.test(line)) return null;
+  for (const { index, 0: gap } of line.slice(2).matchAll(/\s+/g)) if (gap.length > 1) {
+    const text = 2 + index + gap.length;
+    return text < line.length ? { name: 2 + index, text } : null;
+  }
+  return null;
+}
 const lines = (text: string, columns: number, wrap: (line: string, wide: number) => string[]): string =>
   columns <= 0 ? text : text.split("\n").flatMap(l => l.length <= columns - 1 ? [l] : wrap(l, columns - 1)).join("\n");
 
@@ -24,8 +38,8 @@ const lines = (text: string, columns: number, wrap: (line: string, wide: number)
 export const wrapText = (text: string, columns: number): string => lines(text, columns, (l, wide) => fill(words(strip(l)), indentOf(l), indentOf(l), wide));
 /** /help: a description goes on under itself; one that starts past half the window is wrapped as a whole, two spaces further in. */
 export const wrapHelp = (text: string, columns: number): string => lines(text, columns, (l, wide) => {
-  const indent = indentOf(l), row = /^( {2}\S.*?\s{2,})(\S.*)$/.exec(l), [head, body] = row && row[1]!.length <= wide / 2 ? [row[1]!, row[2]!] : [indent,
-    stripLeading(l)];
+  const indent = indentOf(l), row = helpRow(l), [head, body] = row && row.text <= wide / 2 ? [l.slice(0, row.text), l.slice(row.text)] :
+    [indent, stripLeading(l)];
   return fill(words(body), head, " ".repeat(head.length > indent.length ? head.length : indent.length + 2), wide).map(x => x.trimEnd());
 });
 

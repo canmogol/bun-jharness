@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { abroad, made, refusal, Runs, type Case } from "../../compare/tui/program.ts";
+import { abroad, alike, made, refusal, Runs, type Case, type Rest } from "../../compare/tui/program.ts";
 import { cleanUp, file, Gen, temp } from "../support/help.ts";
 
 afterEach(cleanUp);
@@ -36,5 +36,16 @@ describe("compare/tui", () => {
     }
     expect(existsSync(ran)).toBe(false);
     expect(readdirSync("/tmp").filter(f => f.startsWith(`jhc-guard${process.pid}`)), "not even its folder was made").toEqual([]);
+  });
+  test("a screen that lost its text is not alike, however it was resized", () => {
+    const c: Case = { ...good, rows: 6, steps: [{ size: [40, 6] }], settings: { ui: {} } }, rest = (...l: string[]): Rest => ({ lines: l.join("\n"),
+      plain: l.join("\n"), cursor: "0,0" });
+    const whole = rest("a", "b", "c", "─────", "> ", "status"), alikes = (o: Rest): boolean => alike(c, 1, whole, o) && alike(c, 1, o, whole);
+    expect(alikes(rest("b", "c", "─────", "", "> ", "status")), "one row went off the top for an empty one").toBe(true);
+    expect(alikes(rest("", "", "", "", "", ""))).toBe(false);
+    expect(alikes(rest("", "", "", "", "", "status")), "only the last row").toBe(false);
+    expect(alikes(rest("", "", "", "", "> ", "status"))).toBe(false);
+    expect(alikes(rest("a", "b", "", "─────", "> ", "status")), "a row in the middle").toBe(false);
+    expect(alike(c, 1, rest(""), rest("")), "both of them").toBe(false);
   });
 });

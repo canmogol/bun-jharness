@@ -144,9 +144,8 @@ export class Commands {
       case "/hook-from-rule": await this.#hookFromRule(s, arg); break;
       case "/mode": await this.#mode(s, arg); break;
       case "/answer": {
-        // With an answer after the name, it is for the question that was shown last.
-        const [name, ...given] = words(arg), who = subagentFor(all, name ?? "", l => tui.warn(l));
-        if (who !== null) await tui.talk.answer(s, [who, ...given].join(" "));
+        const who = subagentFor(all, arg, l => tui.warn(l));
+        if (who !== null) await tui.talk.answer(s, who);
         break;
       }
       case "/agents": case "/stop": case "/close": case "/follow": case "/switch": {
@@ -265,9 +264,8 @@ export class Commands {
     if (!MODES.includes(name)) { tui.warn("Usage: /mode [ask|accept-edits|plan|auto]"); return; }
     // What is typed already doesn't turn it on.
     if (name === "auto" && s.mode !== "auto") {
-      if (tui.live) await tui.prompter.takeTyped();
-      const r = await tui.reader.readLine(() => "Turn on auto mode? Every change then runs without asking you. [y] yes  [n] no: ", { keep: false });
-      if (!("line" in r) || !/^(y|yes)$/i.test(strip(r.line))) { tui.warn(`The mode stays ${s.mode}.`); return; }
+      const said = await tui.prompter.read("Turn on auto mode? Every change then runs without asking you. [y] yes  [n] no: ");
+      if (said === null || !/^(y|yes)$/i.test(strip(said))) { tui.warn(`The mode stays ${s.mode}.`); return; }
     }
     try { if (!s.switchMode(name, "user")) tui.dim(`The mode is already ${name}.`); else void tui.screen.statusLine?.refreshNow(); }
     catch (e) { tui.error(message(e)); }

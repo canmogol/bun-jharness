@@ -225,10 +225,11 @@ class Main {
           names = async (kind: Kind, of: typeof projectHooks): Promise<string[]> => cant.includes(kind) ? [] : of(home, workspace);
         const [tools, hooks, skills, plugins] = await Promise.all([describeProject(home, workspace), names("hooks", projectHooks),
           names("skills", projectSkills), names("plugins", projectPlugins)]);
-        trusted = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
-        // A signal is no answer, and what nobody could show isn't trusted for good.
+        const said = await askTrust(tui, workspace, { tools, hooks, skills, plugins, unlisted: cant });
+        // A signal and a closed window are no answer, and what nobody could show isn't trusted for good.
         if (tui.ending) throw new Ended();
-        if (!trusted || cant.length === 0) store.record(workspace, trusted, hashes);
+        trusted = said ?? false;
+        if (said === false || said && cant.length === 0) store.record(workspace, trusted, hashes);
       } else if (trusted) {
         const changed = changedTools(hashes, confirmed);
         if (changed.length > 0) projectTools = await askProjectTools(tui, (await describeProject(home, workspace)).filter(t => changed.includes(t.name)));

@@ -9,7 +9,6 @@ import { EditBuffer } from "./editbuffer.ts";
 import type { History } from "./history.ts";
 import { alt, ctrl, EOF, INTERRUPTED, KeyInput, KeyMap, readBinding, type Binding } from "./keys.ts";
 import { Menu, menuRows } from "./menu.ts";
-import { escape as escapeText } from "./terminalsafe.ts";
 import { commonStart, escape, matching, split, type Candidate, type Words } from "./words.ts";
 import { cutTo, dropColumns, rows as splitRows, wcwidth, width, withoutColors, type Row } from "./width.ts";
 
@@ -22,6 +21,10 @@ export interface Terminal extends Screen {
   readonly echoes: boolean;
   /** Takes the keys one by one, not echoed; the answer gives the terminal back as it was. */
   raw(): () => void;
+  /** Whether what was written has gone out, waiting `ms` at most. */
+  flushed(ms: number): Promise<boolean>;
+  /** Grows with each write that a terminal which stopped reading never gets. */
+  readonly drops: number;
 }
 /** How a read ended: with a line; by Ctrl-C or `interrupt`, with what was typed; or because no more can come. */
 export type Read = { readonly line: string; /** It left the screen when it was sent (`eraseSent`). */ readonly erased: boolean } | {
@@ -136,8 +139,10 @@ export class LineReader {
    * @param prompt its last line is where the text goes; asked again when the window changes
    * @param initial text that is there already, for the user to edit
    * @param keep whether the line goes into the history
+   * @param shown runs once the prompt is written, before the first key is read
    */
-  async readLine(prompt: () => string, { initial = "", keep = true }: { initial?: string; keep?: boolean } = {}): Promise<Read> {
+  async readLine(prompt: () => string, { initial = "", keep = true, shown }: { initial?: string; keep?: boolean; shown?: () => Promise<void> } = {}):
+    Promise<Read> {
     if (this.#reading) throw new Error("a line is being read already");
     const { buffer: b, history: h, terminal: t } = this;
     this.#prompt = prompt;
@@ -158,6 +163,7 @@ export class LineReader {
       if (!t.dumb) t.write(APP_KEYS + PASTE_ON);
       this.#from = from;
       this.redisplay();
+      await shown?.();
       while (!this.#sent && !this.#dropped) await this.#step();
       if (this.#dropped) return { interrupted: b.text };
       const line = b.text;
@@ -275,7 +281,7 @@ export class LineReader {
     const { region, cursor } = this.buffer, lo = region === null ? -1 : Math.min(region, cursor), hi = region === null ? -1 : Math.max(region, cursor),
       end = search + (this.#search?.length ?? 0);
     const visible = (t: string, inverse = false): string => t.replace(/[^\x20-\x7e\t\n]/gu, c => {
-      const cp = c.codePointAt(0)!, sign = cp < 32 ? "^" + String.fromCharCode(cp + 64) : BIDI.test(c) ? escapeText(c) : null;
+      const cp = c.codePointAt(0)!, sign = cp < 32 ? "^" + String.fromCharCode(cp + 64) : HIDDEN.test(c) ? named(cp) : null;
       return sign !== null ? (inverse ? UPRIGHT : INVERSE) + sign + (inverse ? INVERSE : UPRIGHT) : wcwidth(cp) < 0 ? "" : c;
     });
     if (region === null && search < 0) return visible(s);
@@ -289,6 +295,9 @@ export class LineReader {
     }
     return out;
   }
+  /** The lines of the last drawing that nothing was marked in, by their text. */
+  #wrapped: { readonly columns: number; readonly grouping: Terminal["grouping"]; readonly prompt: string; readonly rows: ReadonlyMap<string,
+    readonly Row[]> } = { columns: 0, grouping: null, prompt: "", rows: new Map() };
   #drawNow(): void {
     const { terminal: t, buffer: b, display: d } = this, g = t.grouping, columns = t.columns > 0 ? t.columns : Infinity;
     const prompt = this.#prompt(), found = this.#search ? b.text.indexOf(this.#search) : -1;
@@ -296,24 +305,31 @@ export class LineReader {
     if (t.rows > 0 && t.rows < FEW_ROWS) { this.#drawSideways(prompt, columns); return; }
     // Only the rows that show are made: those around the cursor's line, up to a screenful on each side.
     const room = Math.max(1, d.room), lines = lineStarts(b.text), at = lines.findLastIndex(s => s <= b.cursor);
-    const line = (i: number, upTo = Infinity): string => {
+    const was = this.#wrapped, kept = was.columns === columns && was.grouping === g && was.prompt === prompt ? was.rows : null,
+      rows = new Map<string, readonly Row[]>(), marked = b.region !== null || found >= 0;
+    this.#wrapped = { columns, grouping: g, prompt, rows };
+    // A line stays as it was wrapped until its text changes: a long one takes a while.
+    const line = (i: number, upTo = Infinity): readonly Row[] => {
       const from = lines[i]!, to = Math.min((lines[i + 1] ?? b.text.length + 1) - 1, upTo), before = i === 0 ? prompt : SECOND,
-        tail = before.slice(before.lastIndexOf("\n") + 1);
-      return before + tabbed(this.#shown(b.text.slice(from, to), from, found), withoutColors(tail).length);
+        tail = before.slice(before.lastIndexOf("\n") + 1), text = b.text.slice(from, to), key = (i === 0 ? "0" : "1") + text;
+      const made = marked ? undefined : rows.get(key) ?? kept?.get(key);
+      const all = made ?? splitRows(before + tabbed(this.#shown(text, from, found), withoutColors(tail).length), columns, g);
+      if (!marked) rows.set(key, all);
+      return all;
     };
     const all: Row[] = [];
     let first = at;
     // The cursor's own row: what stands before it on its line, wrapped.
-    const own = splitRows(line(at), columns, g), ahead = splitRows(line(at, b.cursor), columns, g), end = ahead.at(-1)!;
+    const own = line(at), ahead = line(at, b.cursor), end = ahead.at(-1)!;
     let row = ahead.length - 1, column = end.width;
     if (column >= columns) { row++; column = 0; }
     all.push(...own);
-    while (first > 0 && row < room) { const more = splitRows(line(--first), columns, g); all.unshift(...more); row += more.length; }
+    while (first > 0 && row < room) { const more = line(--first); all.unshift(...more); row += more.length; }
     let last = at;
-    while (last < lines.length - 1 && all.length - row <= room) all.push(...splitRows(line(++last), columns, g));
+    while (last < lines.length - 1 && all.length - row <= room) all.push(...line(++last));
     const post = this.#post?.() ?? null;
     if (post !== null) {
-      while (last < lines.length - 1) all.push(...splitRows(line(++last), columns, g));
+      while (last < lines.length - 1) all.push(...line(++last));
       all.push(...splitRows(post, columns, g));
     }
     // The cursor stands after a full row.
@@ -672,8 +688,12 @@ export class LineReader {
   }
 }
 
-/** With these in it, a line would show in another order than it is sent. */
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/**
+ * What would not show, or would show the line in another order than it is sent: DEL and the C1 controls, bidi controls, spaces without a width, and tags.
+ * Joiners and variation selectors stay, as they belong to letters and emoji.
+ */
+const HIDDEN = /[\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
+const named = (cp: number): string => cp < 0xa0 ? "\\x" + cp.toString(16) : cp > 0xffff ? `\\u{${cp.toString(16)}}` : "\\u" + cp.toString(16).padStart(4, "0");
 function lineStarts(text: string): number[] {
   const at = [0];
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) at.push(i + 1);

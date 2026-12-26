@@ -80,7 +80,7 @@ describe("TuiTest", () => {
     const u = new Ui({ input: "maybe\ny\nn\n" }), tmp = temp();
     expect(await askTrust(u.tui, tmp, NO_TRUST)).toBe(true);
     expect(await askTrust(u.tui, tmp, NO_TRUST)).toBe(false);
-    expect(await askTrust(u.tui, tmp, NO_TRUST), "end of input means no").toBe(false);
+    expect(await askTrust(u.tui, tmp, NO_TRUST), "the end of the input is no answer").toBeNull();
     for (const s of [`Do you trust ${tmp}?`, "loosen JHarness rules", "Please answer y or n."]) expect(u.screen).toContain(s);
   });
   test("ctrlDQuits", async () => {
@@ -522,15 +522,19 @@ describe("TuiTest", () => {
   });
   test("theTrustQuestionWrapsForTheWindow", async () => {
     const u = new Ui({ columns: 100, rows: 30 });
+    const said = askTrust(u.tui, temp(), NO_TRUST);
+    await until("the question", () => u.tui.reader.reading);
     u.term.input.type("n\r");
-    expect(await askTrust(u.tui, temp(), NO_TRUST)).toBe(false);
+    expect(await said).toBe(false);
     // One column is kept free, so that no line reaches the last one.
     expect(u.screen).toContain("loosen JHarness rules (permission mode, sandbox\nlimits, mounts, models).");
   });
   test("aStartUpErrorWrapsForTheWindow", async () => {
     const c = new Cli(), t = new Fake(false, { columns: 100, rows: 30 });
+    const ended = c.bare(["--home", c.home, "--cwd", c.ws], { terminal: t });
+    await until("the question", () => t.text.includes("don't trust: "));
     t.input.type("n\r");
-    expect(await c.bare(["--home", c.home, "--cwd", c.ws], { terminal: t })).toBe(2);
+    expect(await ended).toBe(2);
     expect(c.err).toContain("jharness: no model selected");
     for (const l of c.err.split("\n")) expect(l.length).toBeLessThan(100);
     expect(c.err.replace(/\s+/g, " "), "cut between words").toContain("profiles are defined in");
