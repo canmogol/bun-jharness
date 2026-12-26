@@ -3,14 +3,15 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [master, port]
+    branches: [master]
   workflow_dispatch:
     inputs:
       all: { description: "Also on Linux ARM64 and macOS", type: boolean, default: false }
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  # A run on all systems, by hand, doesn't end the pull request's own.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   test:
