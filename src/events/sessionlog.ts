@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { toLine, type Event } from "./bus.ts";
 import { isDirectory, reason } from "./files.ts";
 import { parse, utf8 } from "./json.ts";
-import { lock } from "./libc.ts";
+import { lock, unlock } from "./libc.ts";
 import * as P from "./paths.ts";
 import * as RealPath from "./realpath.ts";
 import { bytes } from "./safefs.ts";
@@ -71,7 +71,13 @@ function sink(fd: number): Sink {
   const s: Sink = { write: b => { writeAll(fd, b); force(); }, close: () => {
     closed = true;
     // The program is at its end, and nobody types.
-    try { if (busy) fsyncSync(fd); } finally { closeSync(fd); }
+    try { if (busy) fsyncSync(fd); }
+    catch { /* The program ends, and the lines are with the system. */ }
+    finally {
+      // The one beside may still be under way, and would keep the session taken.
+      unlock(fd);
+      closeSync(fd);
+    }
   } };
   return s;
 }

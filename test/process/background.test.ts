@@ -263,7 +263,8 @@ describe("ProxyRetryTest", () => {
 });
 
 describe("ProxyNetworkTest", () => {
-  const java = resolve("java", null);
+  // macOS has one that only says where to get Java.
+  const found = resolve("java", null), java = found && Bun.spawnSync([found.path, "-version"]).exitCode === 0 ? found : null;
   // Maven and Gradle are JVMs: with the build tools' JAVA_TOOL_OPTIONS, a JVM reaches the proxy too.
   test.if(java !== null)("aJvmReachesTheProxyWithTheBuildToolOptions", async () => {
     file(ws + "/Get.java", `import java.net.*;

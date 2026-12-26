@@ -219,7 +219,8 @@ describe("BackgroundProcessApiTest", () => {
     // Who tells the agent is the loop; this is what it is told by.
     builds.onProcessExit = p => { ended.push(`${p.id} ${p.agent} ${p.process.exitCode}`); };
     expect(await fx.ok("const p = JSON.parse(api.tool('ticker', {op: 'serve', background: true, waitFor: 'ready', timeoutMs: 60000})); [p.id, p.status, p.matched, p.output.trim()].join(' ')", s))
-      .toStartWith("p1 running true starting\nready");
+      // Apple's python3, which finds the real one, complains first where it may not write.
+      .toMatch(/^p1 running true (python3: error: couldn't create cache file .*\n)*starting\nready/);
     expect(await fx.ok(`const l = JSON.parse(api.processes()), o = JSON.parse(api.processOutput({id: 'p1', from: 0}));
       [l.length, l[0].op, o.output.includes('ready'), o.next === o.outputChars,
         JSON.parse(api.stopProcess('p1')).status].join(' ')`, s)).toBe("1 serve true true stopped");

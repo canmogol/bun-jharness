@@ -64,6 +64,23 @@ describe("SessionLogTest", () => {
       expect(read(log.path).length).toBe(53);
     } finally { SessionLog.force = real; }
   });
+  test("a log that is closed gives its session back, also while the disk is still asked", async () => {
+    const real = SessionLog.force, t = temp(), home = join(t, "home"), ws = dir(t, "ws"), held: { kill(): void; exited: Promise<number> }[] = [];
+    // As a call under way does, a program that has the same open file keeps it open.
+    SessionLog.force = fd => { held.push(Bun.spawn(["/bin/sleep", "20"], { stdio: ["ignore", "ignore", fd] })); };
+    try {
+      const log = SessionLog.open(home, ws, "s-again"), bus = new EventBus("s-again");
+      bus.subscribe(log.accept);
+      turn(bus, 1, "one");
+      expect(held.length).toBe(1);
+      expect(() => SessionLog.open(home, ws, "s-again")).toThrow("is open in another jharness");
+      log.close();
+      SessionLog.open(home, ws, "s-again").close();
+    } finally {
+      SessionLog.force = real;
+      for (const p of held) { p.kill(); await p.exited; }
+    }
+  });
   test("foldersAre0700AndFileIs0600", () => {
     const t = temp(), home = join(t, "home"), log = SessionLog.open(home, dir(t, "ws"), "s-perm");
     log.close();

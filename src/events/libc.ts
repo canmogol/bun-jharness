@@ -82,7 +82,7 @@ export function clearStartBlock(): void {
   for (let i = 1; i < argc; i++) clear(at(argv, i));
 }
 
-let flock: ((fd: number) => number) | null = null;
+let flock: ((fd: number, how: number) => number) | null = null;
 /**
  * Takes the whole file that `fd` is open on for this open descriptor alone, without waiting. The system gives it back when the descriptor closes, so also when
  * the program is killed. "taken" when another descriptor has it, in this program or another; "unsupported" where the file system has no such locks.
@@ -90,15 +90,17 @@ let flock: ((fd: number) => number) | null = null;
 export function lock(fd: number): "ours" | "taken" | "unsupported" {
   if (flock === null) {
     const { symbols } = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { flock: { args: ["i32", "i32"], returns: "i32" } });
-    flock = own => symbols.flock(own, 6); // LOCK_EX | LOCK_NB
+    flock = (own, how) => symbols.flock(own, how);
   }
   const mac = process.platform === "darwin", { errno } = mac ? macOpen() : linux ??= openLinux();
   for (;;) {
-    if (flock(fd) === 0) return "ours";
+    if (flock(fd, 6) === 0) return "ours"; // LOCK_EX | LOCK_NB
     const e = read.i32(errno, 0);
     if (e !== EINTR) return e === (mac ? 35 : 11) ? "taken" : "unsupported"; // EWOULDBLOCK
   }
 }
+/** Gives back what `lock` took. Closing alone does so later, when a call under way still uses the descriptor. */
+export function unlock(fd: number): void { flock?.(fd, 8); } // LOCK_UN
 
 /** What a call that takes a folder's descriptor and one name in it failed with: the errors callers tell apart, by number (sys/errno.h). */
 const ERRNO: Record<number, string> = {
