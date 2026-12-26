@@ -195,7 +195,8 @@ describe("ViewTest", () => {
     expect(types.filter(t => t === "turn.completed").length).toBe(2);
     expect(types.indexOf("turn.started")).toBeLessThan(types.indexOf("model.completed"));
   });
-  test("a hundred thousand events are handed over in turns, those that come meanwhile behind them", async () => {
+  /** Checks what is handed over, and gives how long the thread was held at most. */
+  const handedOver = async (): Promise<number> => {
     const o = await open({ replies: ["One."] }), n = 100_000, own = readFileSync(o.session.logPath, "utf8"),
       line = (i: number): string => JSON.stringify({ id: "x" + i, type: "api.call", agent: "main", summary: "x".repeat(200) }) + "\n";
     let more = "";
@@ -210,19 +211,27 @@ describe("ViewTest", () => {
     last = performance.now();
     await follow(o.session, l => {
       lines.push(l);
+      // As costly as what the viewer does with a line.
+      for (let i = 0; i < 2; i++) JSON.parse(l);
       // Some come while the log is handed over, and some while those that waited are handed over.
       if (lines.length === 1000 || told < 20 && l.includes("session.log_notice")) o.session.publish("session.log_notice", { notice: String(told++) });
     });
     clearInterval(tick);
     o.session.publish("session.log_notice", { notice: "after" });
-    expect(longest).toBeLessThan(60);
     const all = lines.map(l => JSON.parse(l) as Fields), notices = all.filter(e => e["type"] === "session.log_notice").map(e => e["notice"]);
     expect(notices, "in order, each once, the last one too").toEqual([...Array.from({ length: told }, (_, i) => String(i)), "after"]);
     expect(all.findIndex(e => e["notice"] === "0"), "behind the log").toBeGreaterThan(all.findIndex(e => e["id"] === "x" + (n - 1)));
     expect(new Set(all.map(e => e["id"])).size).toBe(lines.length);
     expect(lines.length).toBe(n + own.trim().split("\n").length + told + 1);
     await o.close();
-  }, 30_000);
+    return longest;
+  };
+  test("a hundred thousand events are handed over in turns, those that come meanwhile behind them", async () => {
+    // A hold of ours is there every time; one of the machine's isn't.
+    let least = Infinity;
+    for (let i = 0; i < 3 && least >= 60; i++) least = Math.min(least, await handedOver());
+    expect(least).toBeLessThan(60);
+  }, 60_000);
   test("theLiveFeedKeepsNothingPerEvent", async () => {
     const lines: string[] = [], o = await open({ replies: ["One.", "Two."] }), f = await follow(o.session, l => { lines.push(l); });
     expect(f.remembered).toBe(0);

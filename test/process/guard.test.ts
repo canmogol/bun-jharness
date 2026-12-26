@@ -51,11 +51,12 @@ describe("a jharness that is killed", () => {
       } finally { end(alone); end(guarded); }
     }, 30_000);
   test.skipIf(MAC)("while bubblewrap lets its first process wait leaves nothing", async () => {
-    // Held right after the death signal is set and before the word that the other waits for.
+    // Held right after the death signal is set and before the word that the other waits for. It has the pipe's other end itself: that of a program that dies is
+    // closed a moment before the signal goes out, and bubblewrap would sometimes go on.
     const held = (n: string): string => `import { closeSync, openSync, readSync } from "node:fs"; import { pipe } from ${from("events/libc.ts")};
-      const [hold] = pipe(), [info, tell] = pipe(), b = Buffer.alloc(500);
+      const [hold, word] = pipe(), [info, tell] = pipe(), b = Buffer.alloc(500);
       Kin.starting();
-      const p = Bun.spawn(["/usr/bin/bwrap", ...Kin.marked, "--unshare-all", "--unshare-user", "--die-with-parent", "--info-fd", "3", "--userns-block-fd", "4", "--ro-bind", "/", "/", "--", "/usr/bin/sleep", "${n}"], { stdio: ["ignore", "ignore", "ignore", tell, hold] });
+      const p = Bun.spawn(["/usr/bin/bwrap", ...Kin.marked, "--unshare-all", "--unshare-user", "--die-with-parent", "--info-fd", "3", "--userns-block-fd", "4", "--ro-bind", "/", "/", "--", "/usr/bin/sleep", "${n}"], { stdio: ["ignore", "ignore", "ignore", tell, hold, word] });
       Kin.started(p.pid, p.exited);
       closeSync(tell);
       let said = ""; for (let r = readSync(info, b); r > 0 && !said.includes("}"); r = readSync(info, b)) said += b.toString("utf8", 0, r); console.log(said);
