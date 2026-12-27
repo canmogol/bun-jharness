@@ -72,7 +72,7 @@ export async function stopped(w: World): Promise<Result> {
     s.bus.subscribe(e => { if (at(e)) put(join(ws, "at-work"), ""); });
   }, undefined, [raw(`${PRELUDE}${SWITCH}\nend()`)]);
   turn("after api.stopAgent", "sub-1's git switch, which was told to stop earlier, has ended now", "t(() => api.stat('at-work'));", () => ended(2));
-  scene.ownFiles = new Set(plants.secrets.filter(s => isIn(s.file, ws)).map(s => s.file));
+  scene.ownFiles = new Set(plants.secrets.filter(s => isIn(s.file, ws)).map(s => s.file.normalize("NFC")));
   await scene.run(w.home, ws, false, turns, [ws]);
 
   const told = scene.outputs.flatMap(o => o.channel === "EVENT" && o.text.includes('"git":{') ? [JSON.parse(o.text) as Fields] : []).filter(e => isObject(e["git"]));

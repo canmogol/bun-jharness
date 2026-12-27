@@ -265,7 +265,8 @@ test("half a surrogate pair is no path, and a question mark in a file", async ()
   expect((await fx.each([`api.help(${bad})`], api()))[0]!.error).toStartWith('api.help knows no "q\ud800"');
 });
 
-test("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
+// A Mac's disk takes no such name.
+test.skipIf(process.platform === "darwin")("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
   const raw = (rel: string): Buffer => Buffer.from(fx.path(rel).replaceAll("?", "\xff"), "latin1"), odd = ": a name that isn't valid text here; refused";
   for (const d of ["d1", "d1/in", "d1/in/b?", "d2", "d3", "o?"]) mkdirSync(raw(d));
   for (const f of ["d2/f?.txt", "d3/k?.pem"]) writeFileSync(raw(f), "x");
