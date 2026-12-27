@@ -55,9 +55,13 @@ jobs:
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      # Without it the leak tests can't show that a search names nothing hidden.
+      - name: ripgrep
+        if: runner.os == 'macOS'
+        run: command -v rg || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet ripgrep
       - name: Build tools only their owner can change
         run: |
-          for t in npm node mvn gradle; do
+          for t in npm node mvn gradle rg; do
             f=$(readlink -f "$(command -v $t)") || continue
             sudo chmod go-w "$f" "$(dirname "$f")"
           done
