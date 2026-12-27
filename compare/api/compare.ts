@@ -229,7 +229,7 @@ async function answers(q: Session): Promise<string[]> {
     try {
       const r = await checkpoints.restore(turn - 1, false);
       // An intended difference: the port says where it stopped, the original only that it did. The files must be the same.
-      said.push(r.notes.some(n => n.endsWith("; the undo stopped there.")) ? "undo failed: cannot restore checkpoint" : "undo " + message(r));
+      said.push(r.notes.some(n => n.includes("; the undo stopped there.")) ? "undo failed: cannot restore checkpoint" : "undo " + message(r));
     }
     catch (e) { said.push("undo failed: " + (e as Error).message); }
     said.push(snapshot("undone"));

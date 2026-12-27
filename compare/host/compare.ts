@@ -205,14 +205,16 @@ function history(): Json[][] {
     return [["hold", a], ["hold", b], ...saved(t, a), ["delete", a, false], after(a), ...saved(t, b), ["delete", b, false], ["give", a, b, more], after(b), ...saved(t, a), ["give", b, a, ""],
       after(a), ["moved", t, [[a, b], [b, a]]]];
   };
+  /** At times in a folder that can't be written, where an undo stops half way. */
+  const undo = (keep: number, force: boolean): Json[][] => chance(3) ? [["chmod", "d", 0o500], ["restore", keep, force], ["chmod", "d", 0o700]] : [["restore", keep, force]];
   for (const n of FILES) if (chance(2)) all.push(["put", n, "first\n"]);
   const turns = 1 + g.below(4), withUser = !chance(6);
   for (let t = 1; t <= turns; t++) for (let i = 1 + g.below(4); i > 0; i--) {
     all.push(...agent(t));
     if (withUser && chance(3)) all.push(user());
   }
-  for (let i = 1 + g.below(3); i > 0; i--) all.push(["restore", g.below(turns), false], ...chance(2) ? [user()] : [], ...chance(3) ? agent(turns + 1) : [], ["turns"]);
-  all.push(["restore", g.below(turns), chance(2)], ["restore", 0, true], ["turns"]);
+  for (let i = 1 + g.below(3); i > 0; i--) all.push(...undo(g.below(turns), false), ...chance(2) ? [user()] : [], ...chance(3) ? agent(turns + 1) : [], ["turns"]);
+  all.push(...undo(g.below(turns), chance(2)), ["restore", 0, true], ["turns"]);
   return all;
 }
 const held = new Map<string, Plain.Kept>(), STOPPED = "E: cannot restore checkpoint: stopped";
@@ -262,7 +264,7 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
     case "restore": {
       const r = await cp.restore(one, two);
       // An intended difference: where the original ends in an error that names nothing, the port says where it stopped. The files must be the same.
-      if (r.notes.some(n => n.endsWith("; the undo stopped there."))) return STOPPED;
+      if (r.notes.some(n => n.includes("; the undo stopped there."))) return STOPPED;
       const blocked = r.blocked.map(b => `${b.file} ${b.kind} ${b.at} ${C.todo(b, s => `<${s}>`)};`).join("");
       return `${C.message(r)}\n${C.browserMessage(r)}\n${r.done}${[r.restored, r.conflicts, r.notRestorable, r.gitOps, r.turns, r.notes, r.again].map(list).join("")}${blocked}`;
     }
