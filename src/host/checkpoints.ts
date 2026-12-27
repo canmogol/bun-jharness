@@ -293,6 +293,8 @@ export class Checkpoints {
   readonly #gitFiles = new Map<number, Set<string>>();
   /** In the order they were saved. */
   readonly #unread: Unread[] = [];
+  /** The files that a git may change now, or later as it couldn't be ended: for each its `settle`'s stamps. */
+  readonly #gits = new Set<ReadonlyMap<string, string | null>>();
   #blobs = 0;
   /** Numbers the deny-listed files saved, so each masked name is its own. */
   #masked = 0;
@@ -431,23 +433,32 @@ export class Checkpoints {
       this.#record(turn);
     });
   }
+  /** Called right before git may change these files, which all have a copy: until `settle` says that it has ended, no undo writes them unasked. */
+  gitStarts(stamps: ReadonlyMap<string, string | null>): void { this.#gits.add(stamps); }
   /**
    * Records what git left of files that `beforeChange` was called for. One with the stamp it had is as it was, and isn't read; its entry goes when the copy is
    * this change's. The others are read, but only until `signal` is aborted: the rest wait until something needs them, so that Esc ends the turn at once.
    *
    * @param stamps each file's `stampOf` right before it was saved
    * @param saved those whose copy this change made
-   * @returns the files that changed, each as its entry names it
+   * @param gone whether git has ended; else it may still change any of them, so every copy stays and what it left counts as unknown
+   * @returns the files that changed, each as its entry names it; null when that isn't known, also because the turn was undone meanwhile
    */
-  settle(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, signal?: AbortSignal): Promise<string[]> {
-    return this.#run(() => this.#settling(turn, stamps, saved, signal));
+  settle(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, signal?: AbortSignal, gone = true): Promise<string[] | null> {
+    if (gone) this.#gits.delete(stamps);
+    return this.#run(() => this.#settling(turn, stamps, saved, gone, signal));
   }
-  *#settling(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, signal?: AbortSignal): Generator<void, string[]> {
+  *#settling(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, gone: boolean, signal?: AbortSignal): Generator<void, string[] | null> {
     const changed: string[] = [];
+    let known = gone;
     for (const [file, before] of stamps) {
       yield;
       const e = this.#turns.get(turn)?.get(file), stamp = stampOf(file), first = saved.has(file);
-      if (e === undefined) continue;
+      if (e === undefined) { known = false; continue; }
+      if (!gone) {
+        this.#unread.push({ turn, file, stamp: null, first });
+        continue;
+      }
       if (before !== null && before === stamp) {
         if (first) this.#drop(turn, file);
         continue;
@@ -457,7 +468,7 @@ export class Checkpoints {
     }
     yield* this.#readRest(signal);
     this.#record(turn);
-    return changed;
+    return known ? changed : null;
   }
   *#readRest(signal?: AbortSignal): Generator<void, void> {
     const turns = new Set<number>();
@@ -687,6 +698,9 @@ export class Checkpoints {
     let blocked: Blocked[] = [], allAsLeft = true;
     /** What each file holds before the undo. */
     const states = new Map<Undone, string>();
+    /** Those that git may still change. */
+    const inGit = new Set([...this.#gits].flatMap(g => [...g.keys()]).map(p => this.#id(p))), changing: string[] = [];
+    const goesOn = (): string => `A git that was told to stop may still change ${changing.join(", ")}: wait until it has ended.`;
     for (const [id, f] of files) {
       yield;
       const { first, last, name, shown } = f, p = last.path;
@@ -714,6 +728,11 @@ export class Checkpoints {
       // The user may have put the text back in the meantime: then nothing is lost with this file, unless the undo changes that one too.
       const back = from !== null && (yield* this.#holds(from.path, now));
       if (back && !files.has(this.#id(from.path)) && !others.onlyInCopy(id)) conflict = false;
+      // Its copy may be all there is of the file soon, though it has its old text now.
+      if (inGit.has(id)) {
+        conflict = true;
+        changing.push(shown);
+      }
       if (!conflict) {
         if (others.gone(id)) gone.push(shown);
         continue;
@@ -725,7 +744,7 @@ export class Checkpoints {
       if (b !== null) blocked.push(b);
     }
     // Another file that changed since makes the next /undo stop too.
-    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, notes: inCopies.length === 0 || !allAsLeft ? []
+    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, notes: changing.length > 0 ? [goesOn()] : inCopies.length === 0 || !allAsLeft ? []
       : [`Someone else's text in ${inCopies.join(", ")} was saved by a later turn: /undo, one turn at a time, may bring that text back.`] });
     // A copy that can't be read stops the undo here, before anything is written.
     for (const f of files.values()) if (f.first.blob !== null && !already.has(f)) {
@@ -775,7 +794,8 @@ export class Checkpoints {
             notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
           // Where the disk ignores letter case, what is replaced keeps the spelling it had.
           const now = this.#nameOnDisk(path);
-          if (baseName(now) !== baseName(path)) Plain.respell(this.workspace, path, now.slice(now.lastIndexOf("/") + 1));
+          // A link that took its place meanwhile has the name of what it leads to, which is another file.
+          if (baseName(now) !== baseName(path) && Spelling.same(now, path)) Plain.respell(this.workspace, path, now.slice(now.lastIndexOf("/") + 1));
         }
         done(f);
       } catch (x) {
@@ -800,15 +820,17 @@ export class Checkpoints {
       notes.push(`Left as ${held.length === 1 ? "it is" : "they are"} until the other files are back: ${held.join(", ")}.`);
       again.push(...held);
     }
-    // Where the agent swapped the texts of two files, the one that is back took the other's place. When that one couldn't go back, the user should know.
+    // Where the agent moved a file or swapped the texts of two, the one that is back took the other's place. When that one couldn't go back, the user
+    // should know, unless a file is known to have its text. When none went back, all is as it was.
     for (const f of waiting) texts.add(states.get(f)!);
-    const had = new Set(states.values()), copies = waiting.map(f => f.first).filter(e => e.blob !== null && had.has(e.before) && !texts.has(e.before));
+    const copies = restored.length === 0 ? [] : waiting.map(f => f.first).filter(e => e.blob !== null && !texts.has(e.before));
     if (copies.length > 0) notes.push(`What ${copies.map(e => e.display).join(", ")} had before is only in ${copies.length === 1 ? "its saved copy" : "their saved copies"} until then.`);
     // Named in the order the turns changed them.
     const nth = new Map([...files.values()].flatMap(f => f.displays).map((n, i) => [n, i])), order = (a: string, b: string): number => nth.get(a)! - nth.get(b)!;
     for (const l of [restored, notRestorable, again, overwrote]) l.sort(order);
     blocked.sort((a, b) => order(a.file, b.file));
     if (overwrote.length > 0) notes.unshift(`Overwrote changes made since the agent's edit: ${overwrote.join(", ")}.`);
+    if (changing.length > 0) notes.push(goesOn());
     if (gone.length > 0)
       notes.push(`${gone.join(", ")} changed before the agent deleted or replaced ${gone.length === 1 ? "it" : "them"} in the same turn; that change wasn't saved.`);
     if (again.length === 0) for (const t of turns) {

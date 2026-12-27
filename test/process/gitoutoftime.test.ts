@@ -195,18 +195,19 @@ describe("GitOutOfTimeTest", () => {
       expect([HEAD(), left], `after ${n}`).toEqual(made
         ? ["ref: refs/heads/up\n", [{ op: "switch", stopped: true, files: true, user: "HEAD is on up, so the switch was made.",
           agent: "HEAD is on up, so the switch was made." }]]
-        : ["ref: refs/heads/work\n", [{ op: "switch", stopped: true, files: false, user: "", agent: "Nothing was changed." }]]);
+        : ["ref: refs/heads/work\n", [{ op: "switch", stopped: true, files: false, user: "", agent: "Nothing was changed.", later: "Nothing was changed." }]]);
       if (n > 60) throw new Error("it never switches");
     }
   });
 
   // What it does next can't be read before it: neither "No commit was made." nor "Nothing was changed." would stay true.
   test("a stopped git that doesn't go is said to be still at work", async () => {
-    here("branch", "-q", "-f", "up", "origin/up");
     file(ws + "/a.txt", "mine\n");
     for (const [req, command, files, may, at] of [[COMMIT, COMMITS, false, "the repository", "log"], [PLAIN, SWITCH, true, "files", "status"],
       [{ op: "add", paths: ["a.txt"] }, "update-index --add", false, "the repository", "status"],
-      [{ op: "restore", paths: ["a.txt"] }, "restore --", true, "files", "status"]] as const) for (const late of [false, true]) {
+      // The branch moves before the switch begins.
+      [UPDATE, "update-ref -m", false, "the repository", "status"], [{ op: "restore", paths: ["a.txt"] }, "restore --", true, "files", "status"]] as const) for (const late of [false, true]) {
+      here("branch", "-q", "-f", "up", req === UPDATE ? "HEAD" : "origin/up");
       const stop = new AbortController(), left: Left[] = [], after: string[] = [], g = await git({ runner: r => {
         const real = r.run.bind(r);
         // It has begun, and then neither the question nor the kill ends it; Esc may come when its time was up already.
@@ -218,12 +219,14 @@ describe("GitOutOfTimeTest", () => {
           return Promise.reject(late ? new StillRunning("git") : new StoppedRunning("git"));
         };
       } });
-      const e = await Cancel.by(stop.signal, () => failure(() => g.run(req, () => false, null, null, l => { left.push(l); }))), what = JSON.stringify(req);
+      const gone: boolean[] = [], undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: x => { gone.push(x); return -1; } };
+      const e = await Cancel.by(stop.signal, () => failure(() => g.run(req, () => false, undo, null, l => { left.push(l); }))), what = JSON.stringify(req);
       expect(e, what).toBeInstanceOf(Interrupted);
       const said = `was told to stop but hasn't ended, and may still change ${may}: look at `;
       expect(left, what).toEqual([{ op: String(req.op), stopped: true, running: true, files, user: `${said}git ${at}${GO_ON}`,
         agent: `${said}api.git({op: "${at}"})${GO_ON}` }]);
       expect(after, "nothing is read of the repository").toEqual([]);
+      expect(gone, "whether git has ended").toEqual(req.op === "restore" ? [false] : []);
     }
   });
 
@@ -251,7 +254,7 @@ describe("GitOutOfTimeTest", () => {
     for (const [changed, agent] of [[1, `1 of 2 files was restored, perhaps not all in full: look at api.git({op: "status"})${GO_ON}`], [0, "No file was restored."]] as const) {
       const undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: () => changed };
       // The user reads of them among the turn's changes, which /undo reverts.
-      expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["."] }, reached, undo)).toMatchObject({ files: false, user: "", agent });
+      expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["."] }, reached, undo)).toMatchObject({ files: false, user: "", agent, later: agent.replace('api.git({op: "status"})', "git status") });
     }
   });
 

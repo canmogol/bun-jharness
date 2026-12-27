@@ -474,8 +474,7 @@ export class SubagentRunner implements SessionSubagents {
     const run = this.#find(name), open = run.live !== null;
     if (await this.stop(name)) {
       // Its files are the main agent's too, and its own conversation is the only other place that says so.
-      const left = running(run) ? [name + " was told to stop but hasn't ended yet, and may still change files."]
-        : this.s.loop.gitSteps?.stoppedOf(name, this.s.turns.agent) ?? [];
+      const left = this.s.loop.gitSteps?.stoppedAgent(name, !running(run)) ?? [];
       return write({ agent: name, status: run.status, ...left.length > 0 && { message: left.join(" ") } });
     }
     if (run.byUser && open) fails(name + " was started by the user (/a-NAME); leave it to them");

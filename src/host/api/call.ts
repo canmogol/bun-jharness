@@ -36,7 +36,10 @@ export const json = async (v: unknown): Promise<string> => (await inSlices(writi
 /** Text for events and messages, cut when agent code made it that long: it goes into the log several times. */
 const shown = (s: string): string => s.length > CHUNK ? s.slice(0, chunkEnd(s, 0)) + "…" : s;
 
+let made = 0;
 export class Call {
+  /** Tells it from the process's other calls. */
+  readonly id = ++made;
   readonly origin: Origin;
   /** Spec 165: the workspace folders that the call works in, for its api.call. */
   #folders = new Set<string>();
@@ -49,6 +52,7 @@ export class Call {
   }
   readonly #unheard = (): Fields => { this.#late = true; return {}; };
 
+  get late(): boolean { return this.#late; }
   get root(): string { return this.s.files.workspace.root; }
   get turn(): number { return this.origin.turn; }
   publish(type: HostType, body: Fields): void { this.s.bus.publish(this.origin, type, body); }
@@ -88,9 +92,9 @@ export class Call {
   /**
    * Asks the hooks and the gate, runs the body, and tells everyone how it ended. The body runs only after the gate's yes.
    *
-   * @param more what the body adds to the call's api.call, however it ends
+   * @param more what the body adds to the call's api.call, however it ends; asked then, as the call may be `late` by that time
    */
-  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>, more: Fields = {}): Promise<Answer> {
+  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>, more: () => Fields = () => ({})): Promise<Answer> {
     const { api, s: { hooks = null, gate } } = this, { agent } = this.origin, folders = [...this.#folders];
     this.#folders = new Set();
     summary = shown(summary);
@@ -123,10 +127,10 @@ export class Call {
       if (value.length > MAX_VALUE) throw new ApiError(`the result has ${value.length} characters; a call returns up to ${MAX_VALUE}`);
     } catch (e) {
       const error = this.said(e);
-      await ended("error", null, error, { error, ...more, ...where });
+      await ended("error", null, error, { error, ...more(), ...where });
       return { error };
     }
-    await ended("ok", value, null, { ...more, ...where });
+    await ended("ok", value, null, { ...more(), ...where });
     return { value };
   }
 

@@ -482,6 +482,8 @@ export class StillRunning extends OperationException {
 export class StoppedRunning extends Interrupted {
   constructor(name: string) { super(name + " was told to stop but hasn't ended even though it was killed"); }
 }
+/** Whether the failure says that its process couldn't be ended. */
+export const goesOnAfter = (e: unknown): boolean => [e, (e as Error).cause].some(x => x instanceof StoppedRunning || x instanceof StillRunning);
 /** Waits for a run that ends when `ended` settles, also because the call was cancelled; says whether that came within its time. */
 export type Waiting = (ended: Promise<unknown>, args: readonly string[], timeoutMs: number) => Promise<boolean>;
 

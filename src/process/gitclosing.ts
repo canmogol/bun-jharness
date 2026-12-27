@@ -45,6 +45,8 @@ export interface Left {
   readonly user: string;
   /** The same for the agent. */
   readonly agent: string;
+  /** What the user is told once the turn is over, when that is more: nothing else names the files then that a restore changed. */
+  readonly later?: string;
 }
 /** What there is to say of a call that was stopped while its git goes on: nothing of the repository, which may change yet. */
 export function goesOn(op: string, files: boolean): Left {
@@ -142,6 +144,8 @@ export class GitClosing {
   /** Whether a pull's fetch was started, which moves the remote's branches as they come. */
   #fetching = false;
   #stands: ((now: Repository) => Promise<string>) | null = null;
+  /** Whether a step under way changes the repository before the one noted last begins. */
+  #prepares = false;
   /** For a restore whose files were saved: how many differ from their copies, or -1; of how many; how many had none. */
   #restored = { changed: -1, saved: 0, unsaved: 0 };
   /** Where HEAD goes: to this branch, or with its branch to this commit. */
@@ -172,7 +176,9 @@ export class GitClosing {
    *
    * @param elsewhere whether HEAD is known to be elsewhere now
    */
-  switchesTo(branch: string, elsewhere = false): void { [this.#writes, this.#begun, this.#branch, this.#fromElsewhere] = [true, false, branch, elsewhere]; }
+  switchesTo(branch: string, elsewhere = false): void { 
+    [this.#writes, this.#begun, this.#prepares, this.#branch, this.#fromElsewhere] = [true, false, false, branch, elsewhere];
+  }
   /** A step that makes this branch at the current commit and moves HEAD to it; it changes no file. */
   makesBranch(branch: string): void { this.switchesTo(branch); this.#makes = true; }
   /** A step that moves HEAD, and its branch, to this commit, once all files are changed. */
@@ -185,10 +191,11 @@ export class GitClosing {
   locksIndex(): void { this.#writes = true; }
   /** git has started on the step noted last. */
   begins(): void { this.#begun = true; }
+  get begun(): boolean { return this.#begun; }
   /** A pull has gone to the remote, before it merges anything. */
   fetches(): void { this.#fetching = true; }
-  /** What to say of a call that is stopped from here on, whether or not its next step has begun. */
-  standsAs(what: (now: Repository) => Promise<string>): void { this.#stands = what; }
+  /** What to say of a call that is stopped from here on, where a lesser step changes the repository, whether or not its next step has begun. */
+  standsAs(what: (now: Repository) => Promise<string>): void { [this.#stands, this.#prepares] = [what, true]; }
   /** What a restore left: of `saved` files so many changed, -1 when that isn't known, and `unsaved` more were never saved. */
   restored(changed: number, saved: number, unsaved: number): void { this.#restored = { changed, saved, unsaved }; }
   /** The time of the step that comes now, when it isn't the call's own. */
@@ -211,15 +218,15 @@ export class GitClosing {
    * @param gone whether git has ended
    */
   async stopped(now: Repository, gone: boolean): Promise<Left> {
-    if (!gone && this.#begun) return goesOn(this.#op, this.#op === "restore" ? this.#done === "restored" : this.#changesFiles);
+    if (!gone && (this.#begun || this.#prepares)) return goesOn(this.#op, this.#op === "restore" ? this.#done === "restored" : this.#begun && this.#changesFiles);
     this.#repository = now;
     // What was asked before may have been stopped too.
     this.#after = this.#ours = null;
     const stands = await this.#stands?.(now) ?? "", begun = this.#begun, lock = begun && this.#writes ? await now.lock() : null;
-    const left = async (reader: Reader): Promise<string> => [begun ? await this.#state(reader) : this.#fetching ? ONLY_FETCHED : "", stands,
-      lock === null ? "" : lockLine(lock, reader)].filter(s => s !== "").join(" ");
-    return { op: this.#op, stopped: true, files: begun && this.#changesFiles, user: await left("user"),
-      agent: await left("agent") || (!begun && CHANGING.includes(this.#op) ? "Nothing was changed." : "") };
+    const left = async (reader: Reader, whole = true): Promise<string> => [begun ? await this.#state(reader, whole) : this.#fetching ? ONLY_FETCHED : "", stands,
+      lock === null ? "" : lockLine(lock, reader)].filter(s => s !== "").join(" ") || (whole && !begun && CHANGING.includes(this.#op) ? "Nothing was changed." : "");
+    const user = await left("user", false), later = await left("user");
+    return { op: this.#op, stopped: true, files: begun && this.#changesFiles, user, agent: await left("agent"), ...later !== user && { later } };
   }
   /** What a call that ended by itself, with this result of git's or none, may have done to files that /undo has no copy of. */
   ended(r: Ended | null): Left {
@@ -271,7 +278,8 @@ export class GitClosing {
     const line = [...said, ...this.#notes].filter(s => s !== "").join(" "), lock = this.#writes && r.exitCode !== 0 ? await this.#repository.lock() : null;
     return (line === "" ? "" : line + "\n") + (lock === null ? "" : lockLine(lock, "agent") + "\n");
   }
-  async #state(reader: Reader): Promise<string> {
+  /** @param whole also of files that count as the turn's changes, which are named and which /undo reverts */
+  async #state(reader: Reader, whole = true): Promise<string> {
     switch (this.#op) {
       case "switch": return this.#writes ? this.#moved("the switch was made", reader) : "";
       case "pull": return this.#writes ? this.#moved("the pull is done", reader) : ONLY_FETCHED;
@@ -290,8 +298,7 @@ export class GitClosing {
         const { changed, saved, unsaved } = this.#restored, n = Math.max(this.#count, changed);
         if (changed < 0 || unsaved > 0)
           return `${count(n, "file")} ${n === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${lookAtStatus(reader)}`;
-        // For the user nothing: these files count as the turn's changes, which are named and which /undo reverts.
-        if (reader === "user") return "";
+        if (!whole) return "";
         return changed === 0 ? "No file was restored."
           : `${changed} of ${count(saved, "file")} ${changed === 1 ? "was" : "were"} restored, perhaps not all in full: ${lookAtStatus(reader)}`;
       }

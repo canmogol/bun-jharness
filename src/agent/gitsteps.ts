@@ -3,11 +3,13 @@
 // inside whose step it works. One that hasn't ended when its run does is told as such, by the `git` object of the run's end; what it left is told once it has.
 import type { Event } from "../events/bus.ts";
 import { isObject, type Fields } from "../events/json.ts";
-import { asBool, asText, items } from "../net/jsonfields.ts";
+import { asBool, asInt, asText, items } from "../net/jsonfields.ts";
 
 interface Call {
   readonly agent: string;
   readonly op: string;
+  /** Tells calls apart that ended after their run, or 0. */
+  readonly id: number;
   readonly stopped: boolean;
   /** For a stopped call, whether its git goes on all the same. */
   readonly running: boolean;
@@ -21,8 +23,8 @@ interface Call {
   readonly restored: readonly string[];
 }
 const call = (agent: string, g: Fields): Call => ({
-  agent, op: asText(g["op"]), stopped: asBool(g["stopped"]), running: asBool(g["running"]), files: asBool(g["files"]), left: asText(g["left"]), leftForAgent: asText(g["leftForAgent"]),
-  restored: items(g["restored"]).map(f => asText(f)),
+  agent, op: asText(g["op"]), id: asInt(g["call"]), stopped: asBool(g["stopped"]), running: asBool(g["running"]), files: asBool(g["files"]),
+  left: asText(g["left"]), leftForAgent: asText(g["leftForAgent"]), restored: items(g["restored"]).map(f => asText(f)),
 });
 /** git switch, or for another agent's call sub-1's git switch. */
 const name = (c: Call, reader: string): string => `${c.agent === reader ? "" : c.agent + "'s "}git ${c.op}`;
@@ -32,8 +34,10 @@ export class GitSteps {
   readonly #turns = new Map<string, Call[]>();
   readonly #steps = new Map<string, Call[]>();
   readonly #foreground = new Set<string>();
-  /** An agent whose git went on when its run ended, to those who were told so. */
-  readonly #goingOn = new Map<string, readonly string[]>();
+  /** Subagents that api.stopAgent stopped and that haven't ended: the main agent is told what their git leaves. */
+  readonly #followed = new Set<string>();
+  /** The calls whose git went on when their run ended, by id, with those who are told what it left. */
+  readonly #goingOn = new Map<number, { readonly agent: string; readonly readers: Set<string> }>();
   /** What each agent is still to be told of such calls. */
   readonly #late = new Map<string, string[]>();
   /** Gets what the user is told of one that has ended. */
@@ -45,7 +49,10 @@ export class GitSteps {
       case "turn.started": this.#turns.delete(agent); this.#steps.delete(agent); break;
       case "loop.code": this.#steps.delete(agent); break;
       case "subagent.started": case "subagent.continued": if (!asBool(b["background"])) this.#foreground.add(agent); break;
-      case "subagent.completed": this.#foreground.delete(agent); break;
+      case "subagent.completed":
+        this.#foreground.delete(agent);
+        if (this.#followed.delete(agent)) for (const s of this.stoppedOf(agent, this.main)) this.#tell(this.main, s);
+        break;
       case "api.call": case "sandbox.run_completed": {
         const g = b["git"];
         if (!isObject(g)) break;
@@ -53,19 +60,28 @@ export class GitSteps {
         // Nothing of a step or turn that runs now.
         if (asBool(b["late"])) { this.#ended(c); break; }
         const readers = this.#foreground.has(agent) ? [agent, this.main] : [agent];
-        if (type === "sandbox.run_completed") this.#goingOn.set(agent, readers);
+        if (type === "sandbox.run_completed") this.#goingOn.set(c.id, { agent, readers: new Set(readers) });
         for (const of of readers) for (const all of [this.#turns, this.#steps]) all.set(of, [...all.get(of) ?? [], c]);
       }
     }
   };
-  /** A call whose run ended before it. */
+  /** A call whose run ended before it. Of one that nobody was told of, such as a git log, there is nothing to say. */
   #ended(c: Call): void {
-    const readers = this.#goingOn.get(c.agent) ?? [];
-    this.#goingOn.delete(c.agent);
-    const says = (reader: string, left: string): string => `${name(c, reader)}, which was told to stop earlier, `
-      + (c.running ? left : `has ended now${left === "" ? "." : ": " + left}`);
-    for (const r of readers) this.#late.set(r, [...this.#late.get(r) ?? [], `[${says(r, c.leftForAgent)}]`]);
-    if (readers.length > 0) this.onLate(says(this.main, c.left));
+    const told = this.#goingOn.get(c.id);
+    if (told === undefined) return;
+    this.#goingOn.delete(c.id);
+    const says = (reader: string, left: string): string => name(c, reader)
+      + (c.running ? " " + left : `, which was told to stop earlier, has ended now${left === "" ? "." : ": " + left}`);
+    for (const r of told.readers) this.#tell(r, says(r, c.leftForAgent));
+    this.onLate(says(this.main, c.left));
+  }
+  #tell(reader: string, said: string): void { this.#late.set(reader, [...this.#late.get(reader) ?? [], `[${said}]`]); }
+  /** What a subagent's git left that api.stopAgent stopped, for its result. What isn't known yet, the main agent is told later. */
+  stoppedAgent(agent: string, ended: boolean): string[] {
+    for (const g of this.#goingOn.values()) if (g.agent === agent) g.readers.add(this.main);
+    if (ended) return this.stoppedOf(agent, this.main);
+    this.#followed.add(agent);
+    return [agent + " was told to stop but hasn't ended yet, and may still change files."];
   }
   /** What the agent hasn't been told yet of calls that ended after their turn; each is told once. */
   late(agent: string): string {

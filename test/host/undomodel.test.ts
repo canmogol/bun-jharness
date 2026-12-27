@@ -87,6 +87,7 @@ class Run {
       stamps.set(this.file(n), stamp);
     }
     if (saves < all.length) return cp.unchanged(turn, stamps.keys(), saved);
+    cp.gitStarts(stamps);
     if (withUser && changes > 0 && g.below(6) === 0) this.#adds(g.of(all.slice(0, changes)), "after its copy");
     for (const [i, n] of all.slice(0, changes).entries()) {
       const half = i === changes - 1 && g.below(4) === 0;
@@ -95,7 +96,23 @@ class Run {
       this.put(n, half ? head[n]!.slice(0, head[n]!.length >> 1) : head[n]!);
     }
     if (g.below(4) > 0) stop.abort();
-    await cp.settle(turn, stamps, saved, stop.signal);
+    // One that couldn't be ended may write the others at any time.
+    const gone = g.below(12) > 0;
+    if (!gone) {
+      this.log.push("and goes on");
+      this.userActed = true;
+      this.goingOn.push(...all.slice(changes));
+    }
+    await cp.settle(turn, stamps, saved, stop.signal, gone);
+  }
+  /** Files that a git which goes on may still write. */
+  readonly goingOn: string[] = [];
+  lateGit(): void {
+    const n = this.goingOn.shift();
+    if (n === undefined) return;
+    this.log.push(`that git writes ${n}`);
+    rmSync(this.at(n), { force: true });
+    this.put(n, this.starts[0]![n]!);
   }
 
   async agent(): Promise<void> {
@@ -246,10 +263,12 @@ describe("UndoModelTest", () => {
           if (git && g.below(3) === 0) await r.git(withUser); else await r.agent();
           // Right after a restore that was stopped nothing has read yet what git left.
           if (withUser && g.below(git ? 3 : 4) === 0) r.user();
+          if (git && g.below(3) === 0) r.lateGit();
         }
       }
       // The user may act on a refusal, then try again.
       for (let tries = 0; tries < 3 && r.cp.turns().length > 0; tries++) {
+        if (g.below(3) === 0) r.lateGit();
         const keep = g.below(turns), before = r.files(), copies = r.inCopies(keep), force = g.below(4) === 0;
         const done = await r.cp.restore(keep, force), after = r.files();
         const told = `seed ${seed}: ${r.log.join(", ")}, ${force ? "forced " : ""}back to ${keep}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}: ${message(done)}`;
@@ -267,6 +286,7 @@ describe("UndoModelTest", () => {
         const unnamed = Object.entries(before).filter(([n]) => !done.conflicts.some(c => c === n || any && same(c, n))).map(([, s]) => s).join("");
         expect(lost(markers(unnamed)), "in a file before: " + told).toEqual([]);
         if (!r.userDropped && done.conflicts.length === 0) expect(lost(copies), "in a copy before: " + told).toEqual([]);
+        expect(done.conflicts.length > 0 || r.goingOn.length === 0 || !r.goingOn.some(n => done.restored.includes(n)), "git may still write it: " + told).toBeTrue();
         if (!r.userActed) expect(after, told).toEqual(r.starts[keep]!);
         break;
       }

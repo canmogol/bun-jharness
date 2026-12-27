@@ -4,6 +4,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
+import { diskForTests } from "../../src/events/files.ts";
 import * as C from "../../src/host/checkpoints.ts";
 import { bits, isLink, isThere, mkfifo, text, toLink, watching } from "../support/files.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
@@ -120,6 +121,37 @@ describe("CheckpointsTest", () => {
     // One turn at a time the text comes back.
     const forced = await cp.restore(1, true);
     expect([forced.done, text(at("c.txt"))]).toEqual([true, "v1 and mine"]);
+  });
+
+  // A git that couldn't be ended may still write any of its files, also one that has its old text so far.
+  test("every copy stays while a git that was told to stop goes on, and /undo asks", async () => {
+    for (const f of ["done.txt", "to come.txt"]) put(f, "mine");
+    const stamps = new Map(["done.txt", "to come.txt"].map(f => [at(f), C.stampOf(at(f))]));
+    for (const f of ["done.txt", "to come.txt"]) await cp.beforeChange(1, at(f), f);
+    cp.gitStarts(stamps);
+    replaced("done.txt", "git's");
+    const both = ["done.txt", "to come.txt"], undone = async (force = false): Promise<C.Restore> => cp.restore(0, force);
+    expect((await undone()).conflicts, "while it is waited for").toEqual(both);
+    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort(), false)).toBeNull();
+    expect(copies()).toBe(2);
+    const no = await undone();
+    expect(no.conflicts).toEqual(both);
+    expect(C.message(no)).toContain("A git that was told to stop may still change done.txt, to come.txt: wait until it has ended.");
+    replaced("to come.txt", "git's");
+    expect(await undone(true)).toMatchObject({ done: true, restored: both });
+    expect(both.map(f => text(at(f)))).toEqual(["mine", "mine"]);
+  });
+  test("a restore that ends after its turn was undone claims nothing", async () => {
+    put("a.txt", "mine");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);
+    await cp.beforeChange(1, at("a.txt"), "a.txt");
+    cp.gitStarts(stamps);
+    replaced("a.txt", "git's");
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort())).toBeNull();
+    // It has ended, so the next turn's undo asks nobody.
+    await agentWrites(2, "a.txt", "agent's");
+    expect(await cp.restore(1, false)).toMatchObject({ done: true, conflicts: [] });
   });
 
   // Spec 234: a file whose save fails isn't changed then, so nothing of it stays, not even when only the list failed.
@@ -991,6 +1023,37 @@ describe("Checkpoints", () => {
       await cp.restore(0, true);
       expect(text(at("big"))).toBe("v0");
     }
+  });
+  test("a moved file that was edited and can't go back is only in its copy too", async () => {
+    put("a", "text a");
+    put("b", "text b");
+    await agentWrites(1, "b", "text a");
+    await cp.beforeChange(1, at("a"), "a");
+    rmSync(at("a"));
+    await cp.afterChange(1, at("a"));
+    await agentWrites(1, "b", "text a, edited");
+    mkdirSync(at("a"));
+    const r = await cp.restore(0, true);
+    expect([r.done, r.restored, text(at("b"))]).toEqual([false, ["b"], "text b"]);
+    expect(r.notes).toEqual(["What a had before is only in its saved copy until then."]);
+  });
+  // The name on the disk is asked by the path, and that of a link is what it leads to.
+  test("a link in the restored file's place gives no name to rename", async () => {
+    put("c.txt", "v0");
+    put("other.txt", "mine");
+    await agentWrites(1, "c.txt", "v1");
+    let swapped = false;
+    diskForTests(p => {
+      if (!swapped && p === at("c.txt") && text(p) === "v0") {
+        swapped = true;
+        rmSync(p);
+        symlinkSync("other.txt", p);
+      }
+      return p;
+    });
+    try { await cp.restore(0, false); } finally { diskForTests(null); }
+    expect([swapped, isThere(at("other.txt")), isLink(at("c.txt"))]).toEqual([true, true, true]);
+    expect(text(at("other.txt"))).toBe("mine");
   });
   test("an undo that couldn't finish says which texts are only in their copies", async () => {
     // Two files that swapped their texts: one goes back over the other's, which then can't.

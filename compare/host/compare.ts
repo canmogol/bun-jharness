@@ -248,7 +248,7 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
         fs.mkdirSync(P.parent(at)!, { recursive: true });
         fs.writeFileSync(at, text);
       }
-      return `${saved} ${list(await cp.settle(one, new Map([[at, stamp]]), new Set(saved ? [at] : [])))}`;
+      return `${saved} ${list(await cp.settle(one, new Map([[at, stamp]]), new Set(saved ? [at] : [])) ?? [])}`;
     }
     case "after": await cp.afterChange(one, at); return "ok";
     case "hold": {

@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLoop } from "../../src/agent/agentloop.ts";
+import { GitSteps } from "../../src/agent/gitsteps.ts";
 import type { SubagentRunner } from "../../src/agent/subagentrunner.ts";
 import { filesLine, type TurnResult } from "../../src/agent/turnstop.ts";
-import type { Fields } from "../../src/events/json.ts";
+import type { Event } from "../../src/events/bus.ts";
+import { isObject, type Fields } from "../../src/events/json.ts";
 import { allowAll } from "../../src/security/permissions.ts";
 import { repository, sh, tryGit } from "../support/git.ts";
 import { cleanUp, temp } from "../support/help.ts";
@@ -112,10 +114,10 @@ describe("GitStopTest", () => {
   });
 
   /** Lets git's calls end only when it is called; a stopped run waits half a second for them. */
-  function endless(s: Opened): () => void {
+  function endless(s: Opened, op: string | null = null, heardMs = 500): () => void {
     const { git } = s.session.services, real = git!.run.bind(git!), go = Promise.withResolvers<void>();
-    git!.run = async (...a) => { try { return await real(...a); } finally { await go.promise; } };
-    Object.assign(s.session.services, { heardMs: 500 });
+    git!.run = async (...a) => { try { return await real(...a); } finally { if (op === null || a[0]["op"] === op) await go.promise; } };
+    Object.assign(s.session.services, { heardMs });
     return go.resolve;
   }
   const GOING = "was told to stop but hasn't ended, and may still change files: look at ", GIT_STATUS = 'api.git({op: "status"}) before you go on.';
@@ -152,6 +154,60 @@ describe("GitStopTest", () => {
     await s.turn("more");
     expect(s.loop.conversation.find(m => m.content.endsWith("more"))!.content).toContain(`[sub-1's git switch, ${ENDED}${HALF}${GIT_STATUS}]`);
   });
+
+  test("each such call is told for itself", async () => {
+    await using s = await opened(SWITCH, "api.git({op: 'log'})", "1");
+    const go = endless(s, "switch"), log = endless(s, "log"), late = (): number => s.of("api.call").filter(b => b["late"] === true).length;
+    await esc(s, () => holds(0, "other"));
+    s.bus.subscribe(e => { if (e.type === "process.started" && JSON.stringify(e.body["args"]).includes('"log"')) s.loop.interrupt(); });
+    expect((await s.turn("go")).stopReason).toBe("interrupted");
+    log();
+    await until("the log's end", () => late() === 1);
+    expect(s.of("api.call").find(b => b["late"] === true)!["git"], "it has something to say too").toMatchObject({ op: "log", stopped: true });
+    expect(s.of("session.log_notice")).toEqual([]);
+    go();
+    await until("the switch's end", () => late() === 2);
+    await s.turn("more");
+    expect(s.of("session.log_notice").map(b => b["notice"])).toEqual([`git switch, ${ENDED}${HALF}git status before you go on.`]);
+    expect(s.loop.conversation.find(m => m.content.endsWith("more"))!.content).toContain(`[git switch, ${ENDED}${HALF}${GIT_STATUS}]`);
+  });
+  // The turn's end, which names the files, is over then.
+  test("a late restore is told to the user too", async () => {
+    writeFileSync(join(ws, name(0)), "mine");
+    await using s = await opened("api.git({op: 'restore', paths: ['f00000.txt']})");
+    const go = endless(s);
+    await esc(s, () => holds(0, "main"));
+    go();
+    await until("git's end", () => s.of("session.log_notice").length > 0);
+    expect(s.of("session.log_notice")[0]!["notice"]).toMatch(/^git restore, which was told to stop earlier, has ended now: (1 of 1 file was restored|No file was restored)/);
+  });
+  test("one that can't be ended at all is told without a contradiction", () => {
+    const g = new GitSteps("main"), said: string[] = [], git = { op: "switch", call: 7, stopped: true, running: true, files: true, left: "goes on.", leftForAgent: "goes on." };
+    g.onLate = s => { said.push(s); };
+    const on = (type: string, body: Fields): void => g.onEvent({ type, agent: "main", body } as Event);
+    on("sandbox.run_completed", { git });
+    on("turn.started", {});
+    on("api.call", { late: true, git });
+    expect([said, g.late("main"), g.late("main")]).toEqual([["git switch goes on."], "[git switch goes on.]", ""]);
+  });
+
+  // It waits 5 seconds for the subagent, whose own wait for git may be over before or after.
+  test.each([[500, `sub-1's git switch, ${ENDED}`], [60_000, "sub-1's git switch was stopped: "]] as const)(
+    "after api.stopAgent the main agent is told once how a git ended that took longer (%p)", async (heardMs, ended) => {
+      const start = "const a = JSON.parse(api.spawnAgent({task: 'switch', background: true})).agent;\n";
+      await using s = await opened(`${start}while (!JSON.parse(api.stat('stop-it')).exists) {}\napi.stopAgent(a)`, SWITCH, "1", "1", "1", "1");
+      const go = endless(s, "switch", heardMs), turn = s.turn("go");
+      await until("the switch", () => holds(0, "other"), 60_000);
+      writeFileSync(join(ws, "stop-it"), "");
+      await turn;
+      const told = (what: string): number => s.loop.conversation.filter(m => m.content.includes(what)).length;
+      expect(told(heardMs === 500 ? `sub-1's git switch ${GOING}` : "sub-1 was told to stop but hasn't ended yet, and may still change files.")).toBe(1);
+      expect(told(HALF)).toBe(0);
+      go();
+      await until("the subagent's end", () => s.of("api.call").some(b => isObject(b["git"]) && !("running" in b["git"])) && s.of("subagent.completed").length === 1);
+      for (const p of ["more", "and more"]) await s.turn(p);
+      expect(told(`[${ended}${HALF}${GIT_STATUS}]`)).toBe(1);
+    });
 
   test("api.stopAgent says what a background subagent's git left", async () => {
     const start = "const a = JSON.parse(api.spawnAgent({task: 'switch', background: true})).agent;\n";

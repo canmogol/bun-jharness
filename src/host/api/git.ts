@@ -51,15 +51,17 @@ class GitUndo implements Git.Undo {
         if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.add(t.path);
         this.#files.set(t.path, stamp);
       }
+      this.checkpoints.gitStarts(this.#files);
     } catch (e) {
       // git doesn't start without every copy, so none is needed. Why the save ended counts, above all that the user stopped it.
       await this.checkpoints.unchanged(this.c.turn, this.#files.keys(), this.#saved).catch((x: unknown) => { (e as Error).cause ??= x; });
       throw e;
     }
   }
-  async settle(): Promise<number> {
-    this.changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal);
-    return this.changed.length;
+  async settle(gone: boolean): Promise<number> {
+    const changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal, gone);
+    this.changed = changed ?? [];
+    return changed?.length ?? -1;
   }
   done(): void { this.#letGo(); }
 }
@@ -87,20 +89,21 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
-  const more: Fields = {};
+  let left: Left | null = null;
   /** What the call's result can't tell a turn that the user stops, for its event; `git.restored` are files that /undo brings back. */
-  const noted = ({ op, stopped, running, files, user, agent }: Left): Fields => {
+  const noted = ({ op, stopped, running, files, user, agent, later = user }: Left): Fields => {
     const restored = undo?.changed ?? [];
     if (!stopped && !files && restored.length === 0) return {};
     if (files) checkpoints?.gitChangedFiles(c.turn, op);
-    return { git: { op, stopped, ...running && { running }, files, ...stopped && { left: user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
+    return { git: { op, ...c.late && { call: c.id }, stopped, ...running && { running }, files,
+      ...stopped && { left: c.late ? later : user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
   };
   const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
     if (kind === "git-write") await checkpoints?.touchedGit(c.turn, op === "switch" && asBool(a["update"]) ? "switch with update" : op);
     let r: ProcessResult;
     // The question comes along: git does what it said, or nothing.
-    try { r = await c.outside(() => git.run(a, hidden, undo, asked, l => { Object.assign(more, noted(l)); })); }
+    try { r = await c.outside(() => git.run(a, hidden, undo, asked, l => { left = l; })); }
     finally { undo?.done(); }
     // Spec 134: a missing or refused token says how the user fixes it, to the agent and in the user's view.
     const hint = r.exitCode !== 0 && Git.network(a) ? await c.outside(() => git.credentialHint(a, r)) : null;
@@ -116,7 +119,7 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
       try { return await ran(); }
       finally { letGo(); }
     }, 0, () => noted(goesOn(op, CHANGES_FILES.has(op) && !stages)));
-  }, more);
+  }, () => left ? noted(left) : {});
 }
 
 /** Spec 134: a git or git host's call failed for want of a token, or with one that was refused. Names the target, key and secret's name only. */

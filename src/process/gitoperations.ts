@@ -28,7 +28,7 @@ import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownA
 import { inTime, LOOKING_AT_HEAD, OperationException, OutOfTime } from "./operationexception.ts";
 import { samePlace } from "./otherspellings.ts";
 import type { Grants, ProxyRoute } from "./policy.ts";
-import { proxyRefused, StillRunning, StoppedRunning, type ProcessResult, type ProcessRunner } from "./runner.ts";
+import { goesOnAfter, proxyRefused, type ProcessResult, type ProcessRunner } from "./runner.ts";
 
 export { checkCount, kind, network, operations, pullRead } from "./gitrequest.ts";
 
@@ -67,8 +67,10 @@ export interface Undo {
   /**
    * Notes what git left of the saved files, however it ended; called once after `save`. For a cancelled call it returns without reading them. Gives how many
    * changed, or -1 when that isn't known.
+   *
+   * @param gone whether git has ended; one that couldn't be ended may still change any of them
    */
-  settle?(): number | Promise<number>;
+  settle?(gone: boolean): number | Promise<number>;
 }
 /** Spec 114: a pull request to open, checked, with the repository from the remote's push URL and the adapter for its host (spec 172). */
 export interface PullRequest {
@@ -251,9 +253,8 @@ export class GitOperations {
         left(closing.ended(null));
         throw e;
       }
-      const gone = ![e, (e as Error).cause].some(x => x instanceof StoppedRunning || x instanceof StillRunning);
       // Its lookups are the only git that still runs then, but for one that can't be ended, and they change nothing.
-      left(await Cancel.aside(() => closing.stopped(this.#reading(this.#runs(AFTER_A_STOP)), gone)));
+      left(await Cancel.aside(() => closing.stopped(this.#reading(this.#runs(AFTER_A_STOP)), !goesOnAfter(e))));
       throw e instanceof Interrupted ? e : new Interrupted("interrupted while running git", { cause: e });
     }
   }
@@ -381,18 +382,18 @@ export class GitOperations {
     }
     const s = await this.#toRestore(w, paths, undo), links = new Set(s.links), kept = s.files.filter(f => !links.has(f));
     const saved = undo !== null && kept.length > 0;
-    const settle = async (): Promise<void> => {
-      if (saved) closing.restored(await undo.settle?.() ?? -1, kept.length, s.links.length + s.tooBig.length);
+    const settle = async (gone: boolean): Promise<void> => {
+      if (saved) closing.restored(await undo.settle?.(gone) ?? -1, kept.length, s.links.length + s.tooBig.length);
     };
     if (saved) await undo.save(kept);
     let r: ProcessResult;
     try { r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t, closing); }
     catch (e) {
       // Why the restore ended counts, above all that the user stopped it.
-      await settle().catch((x: unknown) => { (e as Error).cause ??= x; });
+      await settle(!closing.begun || !goesOnAfter(e)).catch((x: unknown) => { (e as Error).cause ??= x; });
       throw e;
     }
-    await settle();
+    await settle(true);
     return s.tooBig.length === 0 ? r : suffixed(r,
       `/undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB, so it wasn't saved.\n`);
   }
