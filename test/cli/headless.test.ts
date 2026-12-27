@@ -18,12 +18,13 @@ import { write, type Fields } from "../../src/events/json.ts";
 import { ignored } from "../../src/events/libc.ts";
 import { pathFor } from "../../src/events/sessionlog.ts";
 import { VERSION } from "../../src/events/version.ts";
-import { descriptorBindsForTests } from "../../src/process/childsandbox.ts";
+import { bubblewrapForTests } from "../../src/process/childsandbox.ts";
 import { descendants, stillRuns } from "../../src/process/runner.ts";
 import { seed } from "../../src/process/tooldefinitions.ts";
 import { ProjectRules } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { js } from "../agent/opened.ts";
+import { bubblewrap } from "../support/bubblewraps.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
 import { Gen } from "../support/gen.ts";
 import { fair, longestWait } from "../support/holds.ts";
@@ -337,11 +338,22 @@ describe("MainTest", () => {
   }, 30_000);
   test.skipIf(MAC)("anOldBubblewrapIsSaidOnStderr", async () => {
     const c = new Cli();
-    descriptorBindsForTests("bubblewrap 0.6.1");
+    bubblewrapForTests(bubblewrap("0.6.1", ["--clearenv"]));
     try {
       expect(await c.run("--replay", c.replay("Hi."), "-p", "hi")).toBe(0);
       expect(c.err.split("jharness: The OS sandbox can't bind paths by descriptor")).toHaveLength(2);
-    } finally { descriptorBindsForTests(undefined); }
+      expect(c.err).not.toContain("can't run any code");
+    } finally { bubblewrapForTests(); }
+  });
+  // RHEL 9's. Processes run in its sandbox, but the engine doesn't start: without this line each step would fail for no reason that is told.
+  test.skipIf(MAC)("a bubblewrap that agent code can't start with is said, with what to do", async () => {
+    const c = new Cli();
+    bubblewrapForTests(bubblewrap("0.4.1", []));
+    try {
+      expect(await c.run("--replay", c.replay("Hi."), "-p", "hi")).toBe(0);
+      expect(c.err).toContain("jharness: The agent can't run any code here, so it can't do its work: bubblewrap 0.4 has no --clearenv, which agent code's sandbox needs; "
+        + "install bubblewrap 0.5 or later");
+    } finally { bubblewrapForTests(); }
   });
   test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
     const c = new Cli(), r = c.replay("hi");

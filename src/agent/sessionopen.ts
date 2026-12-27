@@ -200,9 +200,9 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   publish("sandbox.os", { mechanism: sandbox.mechanism, available: sandbox.available, tmp: sandbox.policy.tmp, ...!sandbox.available &&
     { reason: sandbox.reason } });
   // The engine's processes start through bubblewrap too: without it no turn can do anything, and each would cost its price.
-  const without = engineOptions.without ?? (sandbox.available || sandbox.mechanism !== "bubblewrap" ? null : await opening.during(noEngine()));
+  const without = engineOptions.without ?? (sandbox.mechanism !== "bubblewrap" ? null : await opening.during(sandbox.available ? sandbox.engineLacks() : noEngine()));
   if (without !== null) notice("The agent can't run any code here, so it can't do its work: " + without);
-  // Spec 201: too old to bind by descriptor.
+  // Spec 201: it can't bind by descriptor.
   const binds = await sandbox.descriptorBindNotice();
   if (binds !== null) notice(binds);
   const { outputChars } = settings.timeouts, runner = new ProcessRunner(bus, origin, outputChars, sandbox),
