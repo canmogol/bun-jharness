@@ -66,6 +66,11 @@ describe("ViewerAgentCardsTest", () => {
     }
     has(app, 'act("agent.close", { name: a.name })', 'case "subagent.closed":');
   });
+  test("a stop is no error of the model's: the turn's own line says it", () => {
+    const steps: unknown[][] = [], show = new Function("ev", "step", between(app, 'case "model.error":', "break;").slice('case "model.error":'.length));
+    for (const message of ["interrupted", "gave up"]) show({ message }, (_: unknown, ...a: unknown[]) => steps.push(a));
+    expect(steps).toEqual([["model error: gave up", "bad"]]);
+  });
   test("everyStatusHasAPill", () => {
     for (const [status, cls, label] of [["running", "running", "running"], ["waiting", "waiting", "waiting"], ["done", "done", "done"],
       ["stopped", "stopped", "stopped"], ["interrupted", "stopped", "interrupted"],

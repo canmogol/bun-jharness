@@ -50,6 +50,42 @@ describe("LetterCaseTest", () => {
   const spell = (from: string, to: string): void => { renameSync(fx.path(from), fx.path("between.tmp")); renameSync(fx.path("between.tmp"), fx.path(to)); };
   const TWO_MOVES = "api.moveFile('price.js', 'tmp.js'); api.moveFile('tmp.js', 'Price.js');";
 
+  test("/diff shows the old name as deleted and the new one as new", async () => {
+    await js(TWO_MOVES);
+    expect(names()).toEqual(["Price.js"]);
+    const d = await cp.diff(cp.turns().at(-1)!);
+    expect(d).toContain("-text\n");
+    expect(d).toContain("+text\n");
+    expect(d.indexOf("price.js")).toBeGreaterThanOrEqual(0);
+    expect(d.indexOf("Price.js")).toBeGreaterThan(0);
+  });
+  test("/diff shows a change by another spelling once, as a change", async () => {
+    await js("api.writeFile('PRICE.js', 'other\\n')");
+    expect(await cp.diff(cp.turns().at(-1)!)).toMatch(/-text\n\+other\n/);
+  });
+  /** The names of a diff's files: old, new, each once. */
+  const shown = async (): Promise<string[]> => [...(await cp.diff(cp.turns().at(-1)!)).matchAll(/^(?:---|\+\+\+) (.*)$/gm)].map(m => m[1]!);
+  const moves = (...to: string[]): string => to.map((n, i) => `api.moveFile('${i === 0 ? "price.js" : to[i - 1]}', '${n}');`).join(" ");
+  test("/diff names only what the disk has or had", async () => {
+    await js(moves("tmp.js", "Price.js", "tmp.js", "price.js"));
+    expect(names()).toEqual(["price.js"]);
+    expect(await shown(), "back under its name").toEqual([]);
+    await js("api.writeFile('price.js', 'other\\n')");
+    expect(await shown(), "and changed").toEqual(["a/price.js", "b/price.js"]);
+  });
+  test("/diff shows the last of three spellings", async () => {
+    await js(moves("tmp.js", "Price.js", "tmp.js", "PRICE.js"));
+    expect(names()).toEqual(["PRICE.js"]);
+    expect(await shown()).toEqual(["a/price.js", "/dev/null", "/dev/null", "b/PRICE.js"]);
+  });
+  test("/diff shows a file that was made and respelled in one turn once", async () => {
+    await js("api.writeFile('new.js', 'new\\n'); api.moveFile('new.js', 'tmp.js'); api.moveFile('tmp.js', 'New.js')");
+    expect(await shown()).toEqual(["/dev/null", "b/New.js"]);
+    fx.turn = 2;
+    await js("api.writeFile('one.js', 'one\\n'); api.writeFile('ONE.js', 'two\\n')");
+    expect(await shown(), "written by another spelling").toEqual(["/dev/null", "b/one.js"]);
+    expect(await cp.diff(2)).toContain("+two\n");
+  });
   test("aMoveToAnotherLetterCaseOfItsNameSaysHow", async () => {
     expect(sameFile(fx.path("Price.js"), fx.path("price.js"))).toBe("from and to are the same file" + HOW);
     expect(await refused("api.moveFile('price.js', 'Price.js')")).toContain("from and to are the same file" + HOW);

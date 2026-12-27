@@ -1152,7 +1152,8 @@ function jharnessFollowing(following, y, lastY, gap) {
         break;
       }
       case "model.error":
-        step(ev, "model error: " + ev.message, "bad");
+        // Of a stop, the turn's own line says where it stood.
+        if (ev.message !== "interrupted") step(ev, "model error: " + ev.message, "bad");
         break;
       case "model.retry":
         // Spec 171: names the profile and the server; the terminal words the cause.

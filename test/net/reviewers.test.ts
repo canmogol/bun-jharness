@@ -13,6 +13,8 @@ import { MAX_CHARS, redact, summaryFor } from "../../src/net/reviewsummary.ts";
 import * as R from "../../src/net/rulechecks.ts";
 import { failure, systemOneReviewer } from "../../src/net/systemonereviewer.ts";
 import type { Kind, Operation } from "../../src/security/operation.ts";
+import { noPrompter, PermissionEngine } from "../../src/security/permissions.ts";
+import { ProjectRules } from "../../src/security/projectrules.ts";
 import { parse } from "../config/help.ts";
 import { temp } from "../support/help.ts";
 import { proxied } from "../support/proxied.ts";
@@ -188,6 +190,11 @@ describe("LocalReviewerTest", () => {
       const v = await reviewer(ask).review(PUSH, "main");
       expect(v.outcome).toBe("ask");
       expect(v.reason).toStartWith("the action reviewer failed (");
+      const gate = new PermissionEngine("auto", ProjectRules.load(temp(), temp()), noPrompter, bus, () => main(1));
+      gate.reviewer = reviewer(ask);
+      const { reason } = await gate.decide(PUSH);
+      expect(reason, "with no one to ask").toContain(": the action reviewer failed (");
+      expect(reason).not.toContain("you are asked");
       expect((await reviewer(ask, { onError: "deny" }).review(PUSH, "main")).outcome).toBe("deny");
     }
     const errors = of("review.failed").map(b => b["error"]);
@@ -197,7 +204,7 @@ describe("LocalReviewerTest", () => {
   test("aRuleCheckAsksWithoutTheModel", async () => {
     const r = reviewer(says(noul(0.99)), { checks: true });
     starts("main", 1, "Look at the README and tell me how to build");
-    expect(await r.review(PUSH, "main")).toEqual({ outcome: "ask", confidence: -1, reason: "rule check push: this pushes to origin, and the request doesn't ask for a push" });
+    expect(await r.review(PUSH, "main")).toEqual({ outcome: "ask", confidence: -1, ruleCheck: true, reason: "rule check push: this pushes to origin, and the request doesn't ask for a push" });
     expect(sent, "the model isn't asked").toEqual([]);
     expect(of("review.check")).toEqual([{ api: "git", kind: "git-write", check: "push", outcome: "ask" }]);
     expect(of("review.verdict")).toEqual([]);

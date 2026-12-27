@@ -20,7 +20,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.all && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 80 # GitHub's Macs take 45 for the tests alone
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

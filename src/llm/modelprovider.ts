@@ -44,6 +44,11 @@ export class ModelException extends Error {
   constructor(message: string, readonly retryable = false) { super(message); }
 }
 
+/** The provider's safety filter refused the request, or cut its reply off after some text. */
+export class Declined extends ModelException {}
+/** The stop reasons of a request that the provider's safety filter refused or cut off: Anthropic's, and that of OpenAI and those like it. */
+export const DECLINED: readonly string[] = ["refusal", "content_filter"];
+
 export type OnDelta = (text: string) => void;
 export abstract class ModelProvider {
   /** openai-compatible or anthropic. */

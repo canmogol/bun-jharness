@@ -16,7 +16,7 @@ The same as the original: [what JHarness can do, and its commands](assets/guide.
 
 ## Install
 
-There is no release yet. The [user guide](docs/user-guide.md#install) says how to install one, and [docs/releasing.md](docs/releasing.md) how one is made.
+There are [previews](https://github.com/canmogol/bun-jharness/releases) for Linux x86-64, Linux ARM64 and macOS on Apple silicon. The [user guide](docs/user-guide.md#install) says how to install one, and [docs/releasing.md](docs/releasing.md) how one is made.
 
 ## Build
 

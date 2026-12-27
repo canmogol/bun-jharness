@@ -27,6 +27,8 @@ export interface RunResult {
   /** What the code wrote to the console. */
   readonly output: string;
   readonly durationMs: number;
+  /** The system let no engine start, so none of the code ran. */
+  readonly unstarted?: true;
 }
 /** The text the agent loop sends back to the model. */
 export function forModel(r: RunResult): string {
@@ -61,7 +63,7 @@ export class AgentEngine {
     const bad = t.status !== "ok";
     const r: RunResult = {
       status: t.status, value: bad ? null : t.value, error: bad ? this.#message(t) : null, line: bad ? t.line : 0, limit: t.limit || null,
-      output: t.output, durationMs: Math.floor(t.ms),
+      output: t.output, durationMs: Math.floor(t.ms), ...t.unstarted && { unstarted: true },
     };
     if (t.limit === "wallClock") this.#publish("sandbox.watchdog", { step: "context_close", wallClockMs: this.profile.limits.wallMs });
     if (r.status === "limit") this.#publish("sandbox.limit_exceeded", { limit: r.limit, message: r.error });

@@ -61,7 +61,7 @@ export class ReplayProvider extends ModelProvider {
   /** The same recording, consumed in the same order, with another agent's events under its name (spec 030). */
   override forAgent(origin: () => Origin): ModelProvider { return new ReplayProvider(this.#of, this.bus, origin); }
   /** Spec 133: ends a paced reply's wait. */
-  override cancel(): void { this.#of.cut.abort(new ModelException("replay cancelled")); }
+  override cancel(): void { this.#of.cut.abort(new ModelException("interrupted")); }
 
   override stream(request: ChatRequest, onDelta: OnDelta): Promise<ChatReply> { return this.#of.turn.run(() => this.#play(request, onDelta)); }
   async #play(request: ChatRequest, onDelta: OnDelta): Promise<ChatReply> {

@@ -252,6 +252,34 @@ describe("ReviewerGateTest", () => {
     await allowed(reviewed("accept-edits", "once", "ask").decide(W), true, "the user can still say yes");
     expect(asked.length).toBe(2);
   });
+  test("with no one to ask, a question of the reviewer's names it, and --mode isn't the advice", async () => {
+    const { reason } = await reviewed("auto", "nobody", "ask").decide(W);
+    expect(reason).toContain("the action reviewer asked, and no one could answer");
+    expect(reason).toContain("reviewer says ask");
+    expect(reason).not.toContain("--mode");
+    expect((await reviewed("ask", "nobody", "keep").decide(W)).reason, "a question of the mode's").toStartWith("no one could answer, as this run has no prompt (allow it");
+  });
+  test("a question of the reviewer's that nobody saw in the background names it, and a mode isn't the advice", async () => {
+    const e = reviewed("auto", "unattended", "ask"), { reason } = await e.decide(W);
+    expect(reason).toStartWith("the action reviewer asked, and no one answered while this ran in the background (");
+    expect(reason).toEndWith(": reviewer says ask: write a.txt");
+    expect(reason).toContain("saved rule");
+    expect(reason).not.toContain("permission mode");
+    expect((await reviewed("ask", "unattended", "keep").decide(W)).reason, "a question of the mode's").toStartWith(Unattended.REASON);
+  });
+  test("a saved rule is the advice only where it answers the reviewer", async () => {
+    for (const a of ["nobody", "unattended"] as const) {
+      const said = async (o: Operation, v: Partial<Verdict> = {}): Promise<string> => {
+        const e = engine("auto", a);
+        e.reviewer = { review: async () => ({ ...verdict("ask"), ...v }) };
+        return (await e.decide(o)).reason;
+      };
+      expect(await said(W), "the model's question").toContain("saved rule");
+      expect(await said(W, { ruleCheck: true }), "a rule check asks despite one").not.toContain("saved rule");
+      expect(await said(op("saveAgent", "config", "save agent x")), "none is ever saved").not.toContain("saved rule");
+      expect(await said(W, { reason: "it failed, so you are asked", cause: "it failed" })).toEndWith(": it failed: write a.txt");
+    }
+  });
   test("aSavedRuleSkipsTheReviewersQuestion", async () => {
     const e = reviewed("ask", "always", "keep");
     await allowed(e.decide(W), true);

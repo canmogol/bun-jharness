@@ -8,6 +8,8 @@ import { capital, cut, oneLine } from "./javatext.ts";
 
 /** The reason of a request offline mode refused. */
 export const OFFLINE = "offline";
+/** The start of the reason of a request that the provider's safety filter refused; its stop reason follows. */
+export const DECLINED = "declined: ";
 /** The server's own words after the status, in a provider's message (… returned HTTP 404: no such model). */
 const SAID = /returned HTTP [0-9]{3}: ([^]*?)(?: \(gave up after [0-9]+ attempts\))?(?=\u0085?$)/;
 
@@ -40,6 +42,8 @@ export function what(reason: string | null, message: string | null): string {
   // Spec 163: the egress proxy couldn't connect to the server.
   const unreachable = after("unreachable: ");
   if (unreachable !== null) return /^connection refused$/i.test(unreachable) ? CONNECTION["ConnectException"]! : `can't be reached (${unreachable})`;
+  const declined = after(DECLINED);
+  if (declined !== null) return `declined to answer (stop reason: ${declined})`;
   if (r === OFFLINE) return "isn't allowed in offline mode, which reaches only models on this machine or a private IP address, and hosts an allow rule names";
   if (r === "stalled") return "stopped sending for longer than responseTimeout (stream stalled)";
   if (r.startsWith("stream")) return `cut the reply off (${after("stream: ") ?? "stream error"})`;

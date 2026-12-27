@@ -94,6 +94,17 @@ export interface Verdict {
   readonly confidence: number;
   /** One line for the user and the model. */
   readonly reason: string;
+  /** The reason without what it says of being asked, for a question that no one could answer. */
+  readonly cause?: string;
+  /** A rule check asks, which a saved rule doesn't answer. */
+  readonly ruleCheck?: true;
+}
+/** Why a question of the reviewer's got no answer. A permission mode never answers one, and a saved rule only the model's. */
+function unanswered({ kind }: Operation, { reason, cause = reason, ruleCheck }: Verdict, background: boolean): string {
+  const rule = kind === "config" || ruleCheck ? "" : "; or allow it with a saved rule";
+  return "the action reviewer asked, and " + (background
+    ? `no one answered while this ran in the background (the user can /switch to the subagent to answer${rule}, or run the subagent in the foreground)`
+    : `no one could answer, as this run has no prompt (run jharness in a terminal to answer it${rule})`) + ": " + cause;
 }
 /**
  * The optional action reviewer (spec 038, D-031, constitution Article VII), asked about each state-changing operation that the
@@ -146,7 +157,7 @@ export class PermissionEngine implements PermissionGate {
       const saved = op.kind !== "config" && this.#rules.allows(op);
       const v = saved ? r.checks?.(op, caller) ?? null : await r.review(op, caller);
       if (v?.outcome === "deny") return deny(`${v.reason}: ${op.summary}`);
-      if (v?.outcome === "ask") return this.#ask({ ...op, detail: { ...op.detail, review: { reason: v.reason, confidence: v.confidence } } });
+      if (v?.outcome === "ask") return this.#ask({ ...op, detail: { ...op.detail, review: { reason: v.reason, confidence: v.confidence } } }, v);
       if (saved) {
         this.#publish("review.skipped", { api: op.api, kind: op.kind, reason: "saved project rule" });
         return allow("saved project rule");
@@ -164,7 +175,8 @@ export class PermissionEngine implements PermissionGate {
     const o = this.#origin(), c = Caller.current();
     this.#bus.publish(c === "main" ? o : { agent: c, turn: o.turn }, type, body);
   }
-  async #ask(op: Operation): Promise<Decision> {
+  /** @param review the reviewer's verdict, when it is the one that asks */
+  async #ask(op: Operation, review: Verdict | null = null): Promise<Decision> {
     this.#publish("permission.asked", { api: op.api, kind: op.kind, summary: op.summary });
     const { answer, by = null } = await this.#prompter(op);
     // Nobody waits for the answer any more, so an "always" saves no rule: the question it was given to went with its run.
@@ -182,8 +194,8 @@ export class PermissionEngine implements PermissionGate {
       }
       case "once": return allow("approved by the user", by);
       case "deny": return deny("denied by the user: " + op.summary, by);
-      case "nobody": return deny(`${NOBODY_REASON}: ${op.summary}`, by);
-      case "unattended": return deny(`${Unattended.REASON}: ${op.summary}`, by);
+      case "nobody": return deny(`${review === null ? NOBODY_REASON : unanswered(op, review, false)}: ${op.summary}`, by);
+      case "unattended": return deny(`${review === null ? Unattended.REASON : unanswered(op, review, true)}: ${op.summary}`, by);
     }
   }
 }

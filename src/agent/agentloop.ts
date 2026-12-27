@@ -19,7 +19,7 @@ import { strip } from "../events/paths.ts";
 import type { ApiServices } from "../host/apiservices.ts";
 import { outcome, todo, type Checkpoints, type Restore } from "../host/checkpoints.ts";
 import { runJs } from "../host/hostapi.ts";
-import { assistant, chat, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
+import { assistant, chat, Declined, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
   type OnDelta } from "../llm/modelprovider.ts";
 import { Cancel, Interrupted } from "../process/cancel.ts";
 import { Caller } from "../security/permissions.ts";
@@ -556,7 +556,8 @@ export class AgentLoop {
       this.#liveTurns.delete(this.turnCounter.current);
       return true;
     };
-    let last = "", partial = "", continued = 0, nudges = 0, checkTries = 0, checksFailed = false, checksGaveUp = false;
+    // Why the turn's code hasn't run at all: the system lets no engine start.
+    let unstarted: string | null = null, last = "", partial = "", continued = 0, nudges = 0, checkTries = 0, checksFailed = false, checksGaveUp = false;
     const end = (stopReason: TurnResult["stopReason"], error: string | null = null): Promise<TurnResult> =>
       this.#end({ reply: last, stopReason, steps: this.#steps, error });
     const streamed: OnDelta = d => { partial += d; onDelta(d); };
@@ -574,10 +575,13 @@ export class AgentLoop {
       try { reply = await this.#stream(chat(this.system, this.#conversation), streamed); }
       catch (e) {
         if (!(e instanceof ModelException)) throw e;
-        const stopped = this.#interrupted;
+        const stopped = this.#interrupted, declined = !stopped && e instanceof Declined;
         // Spec 171: the user switched models while this request waited to be sent again; the new one gets it.
         if (this.#switched && !stopped) continue;
-        const unanswered = this.#steps === 0 && partial === "", kept = stopped && partial !== "";
+        // A refused request leaves the conversation also when some text came: it would be refused again with the next message.
+        const unanswered = this.#steps === 0 && (partial === "" || declined), kept = stopped && partial !== "";
+        // What came before the refusal was read and paid for.
+        if (declined && partial !== "") last = partial;
         // A reply that was stopped while it streamed stays as far as it came.
         if (kept) this.#conversation.push(assistant(last = partial));
         return this.#end({ reply: last, stopReason: stopped ? "interrupted" : "error", steps: this.#steps, error: stopped ? null : e.message },
@@ -592,7 +596,8 @@ export class AgentLoop {
       if (code !== null) {
         if (this.#steps >= this.maxSteps) return end("max_steps", `the turn reached agent.maxSteps (${this.maxSteps})`);
         nudges = 0;
-        await this.#step(code);
+        const r = await this.#step(code);
+        unstarted = r.unstarted && (this.#steps === 1 || unstarted !== null) ? r.error : null;
         if (this.#interrupted) return end("interrupted");
         continue;
       }
@@ -621,14 +626,14 @@ export class AgentLoop {
         } else if (ran) checksFailed = false;
       }
       const more = continued < MAX_CONTINUES ? await this.stopHook?.onStop(this.agent, this.turnCounter.current, last, this.#steps, continued) ?? null : null;
-      if (more === null || this.#interrupted) return end("done");
+      if (more === null || this.#interrupted) return unstarted === null ? end("done") : end("no_action", unstarted);
       continued++;
       this.#conversation.push(user("A stop hook asks you to go on before you finish:\n" + more));
     }
   }
 
   /** Runs a reply's code and adds what the model reads of it to the conversation. */
-  async #step({ code, ignored, fenceMissing }: JsBlocks.Found): Promise<void> {
+  async #step({ code, ignored, fenceMissing }: JsBlocks.Found): Promise<RunResult> {
     const step = ++this.#steps, { agent } = this;
     this.#publish("loop.code", { step, lines: lineCount(code), ...ignored > 0 && { ignoredBlocks: ignored }, ...fenceMissing && { fence: "missing" } });
     // Left from outside a step, such as a command's calls.
@@ -640,12 +645,14 @@ export class AgentLoop {
       ...r.status !== "ok" && { error: cut(r.error ?? said, ERROR_CHARS), line: r.line } });
     if (this.#interrupted) {
       const git = this.gitSteps?.ofStoppedStep(agent) ?? "";
-      return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${git}${folders}${this.#hookNotes()}`);
+      this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${git}${folders}${this.#hookNotes()}`);
+      return r;
     }
     // The folder files, the checks and diagnostics, and what the hooks said come after the cap, so that it cuts none of them.
     const found = await feedback?.afterStep(this.turnCounter.origin(), step, () => this.#interrupted) ?? "";
     this.#tell(RESULT_PREFIX + capped(said, this.resultChars) + ignoredNote(ignored) + folders + found + this.#hookNotes() +
       (this.#interrupted ? "\n\nThe user stopped this turn with Esc." : ""));
+    return r;
   }
   /** A message from the host in the middle of a turn, with the user's notes. */
   #tell(text: string): void {

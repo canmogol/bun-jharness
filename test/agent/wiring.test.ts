@@ -224,6 +224,16 @@ describe("McpSessionTest", () => {
     expect(s.asked(1)).toContain("token length 6");
     expect(text(s.session.logPath), "the secret is never logged").not.toContain("abcdef");
   });
+  test.skipIf(NO_PYTHON)("/extensions mcp names a server's tools", async () => {
+    const tmp = temp(), script = join(tmp, "ws/fake_mcp_server.py");
+    await using s = await open({ ...at(tmp), settings: python("fake", [script]), prompter: new Asking().prompter, before: () => {
+      copyFileSync(join(import.meta.dir, "../mcp/fake_mcp_server.py"), script);
+    } });
+    const names = s.session.mcp.servers.get("fake")!.tools.map(t => (t as ReadonlyMap<string, unknown>).get("name") as string);
+    expect(names).toContain("env");
+    expect((await extensions(s.session, "mcp")).rows).toEqual([["fake", names.join(", "), "stdio"]]);
+    expect((await extension(s.session, "mcp", "fake"))!.tools.map(([n]) => n)).toEqual(names);
+  });
   test.skipIf(NO_PYTHON)("aTokenAFailedServerPrintsIsRedactedFromItsError", async () => {
     await using s = await run(python("leaky", ["-c", "import os, sys; sys.stderr.write('my token is ' + os.environ['FAKE_TOKEN'] + ' ok'); sys.exit(3)"], TOKEN), LIST, "tok-5f3a9c2e71");
     all(s.asked(1), ["leaky false", "my token is *** ok"]);
@@ -710,6 +720,7 @@ describe("HomeWorkspaceTest", () => {
     expect(s.session.takeStartNotices()).toContain("The agent can't run any code here, so it can't do its work: bubblewrap says no");
     await s.turn("go");
     expect(s.asked(1)).toContain("agent code can't run here: bubblewrap says no");
+    expect(s.of("turn.completed"), "nothing was done").toMatchObject([{ stopReason: "no_action", error: "agent code can't run here: bubblewrap says no" }]);
   });
   test("each notice is kept for the screen or goes to it", async () => {
     await using s = await open();

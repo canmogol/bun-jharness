@@ -930,20 +930,28 @@ export class Checkpoints {
   diff(turn: number, signal?: AbortSignal): Promise<string> { return this.#run(() => this.#diffing(turn), signal); }
   *#diffing(turn: number): Generator<void, string> {
     let out = "";
-    for (const e of this.#turns.get(turn)?.values() ?? []) {
+    const all = this.#turns.get(turn) ?? new Map<string, Entry>(), seen = new Set<string>();
+    for (const e of all.values()) {
       yield;
-      const d = yield* this.#diffOf(e);
+      seen.add(e.path);
+      // On a disk that ignores letter case the file may have another spelling by now, one that the turn changed too.
+      const now = this.#nameOnDisk(e.path), other = now === e.path ? undefined : all.get(now);
+      // That one shows the whole change when it came first.
+      if (other && seen.has(now)) continue;
+      // Else this name is gone, though it still leads to the file.
+      const d = yield* this.#diffOf(e, other !== undefined && !(e.existed && other.existed));
       out += typeof d === "string" ? d : `${oneLine(e.display)}: ${d.none}, no diff\n`;
     }
     return out;
   }
-  *#diffOf(e: Entry): Generator<void, string | { none: string }> {
+  *#diffOf(e: Entry, gone: boolean): Generator<void, string | { none: string }> {
     if (e.tooLarge) return { none: "over 10 MB" };
     if (e.hidden) return { none: "on the deny list" };
     let before: Buffer | null, after: Buffer | null;
     try { before = e.blob === null ? null : this.#copied(e); }
     catch { return { none: "its saved copy can't be read" }; }
-    try {
+    if (gone) after = null;
+    else try {
       using f = Plain.openForReading(this.workspace, e.path);
       const { size } = f;
       if (size > MAX_BYTES) return { none: "over 10 MB now" };

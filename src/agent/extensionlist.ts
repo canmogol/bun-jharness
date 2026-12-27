@@ -1,7 +1,8 @@
 // What /extensions shows (spec 081): the rows of each kind, and one extension whole.
 import { ConfigError } from "../config/check.ts";
 import { forges as allForges } from "../net/forges.ts";
-import { asText, at } from "../net/jsonfields.ts";
+import { asText, at } from "../process/serverjson.ts";
+import type { Exact } from "../events/json.ts";
 import { read as readUri } from "../config/uri.ts";
 import { FILES as AGENT_FILES, find, loads, notListed, read, readAll } from "./agentdefinition.ts";
 import { allErrors } from "./denieddefinitions.ts";
@@ -27,7 +28,7 @@ export interface ExtensionDetail {
 }
 export const KINDS = ["agents", "commands", "functions", "skills", "plugins", "hooks", "mcp", "git"] as const;
 const lines = (errors: Iterable<readonly [string, string]>): string[] => [...errors].map(([f, e]) => `${f}: ${e}`);
-const toolNames = (tools: readonly unknown[]): string => tools.map(t => asText(at(t, "name"))).join(", ");
+const toolNames = (tools: readonly Exact[]): string => tools.map(t => asText(at(t, "name"))).join(", ");
 const LANG: Readonly<Record<string, string>> = { json: "json", js: "js", md: "markdown" };
 
 export async function extensions(s: Session, kind: string): Promise<Extensions> {

@@ -115,6 +115,14 @@ describe("ProvidersTest", () => {
     stub.enqueue(sse(S.ANTHROPIC_CUT));
     expect(await fails(p)).toContain("message_stop");
   });
+  test("a request that the provider's safety filter refuses is an error, once, and its cost is known", async () => {
+    stub.enqueue(sse(S.ANTHROPIC_OK.replace('"stop_reason":"end_turn"', '"stop_reason":"refusal"')), sse(S.OPENAI_OK.replace('"finish_reason":"stop"', '"finish_reason":"content_filter"')));
+    expect(await fails(claude())).toBe("the model declined to answer (stop reason: refusal)");
+    expect(await fails(openAi())).toBe("the model declined to answer (stop reason: content_filter)");
+    expect(stub.requests).toHaveLength(2);
+    expect(kit.of("model.completed")).toMatchObject([{ stopReason: "refusal", inputTokens: 25, outputTokens: 4 }, { stopReason: "content_filter" }]);
+    expect(kit.of("model.error").map(b => b["reason"])).toEqual(["declined: refusal", "declined: content_filter"]);
+  });
   test("missingKeyAndUnreachableServer", async () => {
     expect(await fails(claude({}, null))).toBe("set the environment variable TEST_KEY for model profile p");
     expect(stub.requests).toEqual([]);
