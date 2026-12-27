@@ -50,6 +50,19 @@ describe("LetterCaseTest", () => {
   const spell = (from: string, to: string): void => { renameSync(fx.path(from), fx.path("between.tmp")); renameSync(fx.path("between.tmp"), fx.path(to)); };
   const TWO_MOVES = "api.moveFile('price.js', 'tmp.js'); api.moveFile('tmp.js', 'Price.js');";
 
+  test("/diff shows the old name as deleted and the new one as new", async () => {
+    await js(TWO_MOVES);
+    expect(names()).toEqual(["Price.js"]);
+    const d = await cp.diff(cp.turns().at(-1)!);
+    expect(d).toContain("-text\n");
+    expect(d).toContain("+text\n");
+    expect(d.indexOf("price.js")).toBeGreaterThanOrEqual(0);
+    expect(d.indexOf("Price.js")).toBeGreaterThan(0);
+  });
+  test("/diff shows a change by another spelling once, as a change", async () => {
+    await js("api.writeFile('PRICE.js', 'other\\n')");
+    expect(await cp.diff(cp.turns().at(-1)!)).toMatch(/-text\n\+other\n/);
+  });
   test("aMoveToAnotherLetterCaseOfItsNameSaysHow", async () => {
     expect(sameFile(fx.path("Price.js"), fx.path("price.js"))).toBe("from and to are the same file" + HOW);
     expect(await refused("api.moveFile('price.js', 'Price.js')")).toContain("from and to are the same file" + HOW);

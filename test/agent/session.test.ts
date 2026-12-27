@@ -614,6 +614,10 @@ describe("TurnStopTest", () => {
     expect(forPrint(s.notice)).toEndWith(PRINT_HINT);
     error("offline");
     expect(t.describe({ stopReason: "error", steps: 0 }, true, false)!.notice).toEndWith(OFFLINE_HINT);
+    error("declined: refusal");
+    const no = t.describe({ stopReason: "error", steps: 0 }, true, false)!.notice;
+    expect(no).toContain("qwen at localhost:1234 declined to answer (stop reason: refusal)");
+    expect([no, forPrint(no)].map(x => x.slice(x.indexOf("Say it")))).toEqual(["Say it in other words, or switch with /model NAME.", "Say it in other words, or run again with --model NAME."]);
     expect(t.describe({ stopReason: "done", steps: 0 }, false, false)).toBeNull();
   });
 });

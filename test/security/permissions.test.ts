@@ -252,6 +252,13 @@ describe("ReviewerGateTest", () => {
     await allowed(reviewed("accept-edits", "once", "ask").decide(W), true, "the user can still say yes");
     expect(asked.length).toBe(2);
   });
+  test("with no one to ask, a question of the reviewer's names it, and --mode isn't the advice", async () => {
+    const { reason } = await reviewed("auto", "nobody", "ask").decide(W);
+    expect(reason).toContain("the action reviewer asked, and no one could answer");
+    expect(reason).toContain("reviewer says ask");
+    expect(reason).not.toContain("--mode");
+    expect((await reviewed("ask", "nobody", "keep").decide(W)).reason, "a question of the mode's").toStartWith("no one could answer, as this run has no prompt (allow it");
+  });
   test("aSavedRuleSkipsTheReviewersQuestion", async () => {
     const e = reviewed("ask", "always", "keep");
     await allowed(e.decide(W), true);

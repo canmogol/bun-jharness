@@ -17,7 +17,7 @@ import { Cancelled, check, client, CONNECT_TIMED_OUT, TimedOut, TUNNEL_FAILED, t
   type HttpResponse } from "../net/httpclient.ts";
 import * as Probe from "./contextprobe.ts";
 import * as Events from "./modelevents.ts";
-import { ModelException, ModelProvider, type ChatReply, type ChatRequest, type OnDelta } from "./modelprovider.ts";
+import { DECLINED, ModelException, ModelProvider, type ChatReply, type ChatRequest, type OnDelta } from "./modelprovider.ts";
 
 /** Waits before a retry (spec 020); false when the wait ended because the request was cancelled. Tests give one that doesn't wait. */
 export type RetryWait = (ms: number) => Promise<boolean>;
@@ -158,6 +158,8 @@ export abstract class HttpProvider extends ModelProvider {
             // Spec 214: the model that answered, when the response names another one (a safeguard's fallback).
             ...by && !by.startsWith(this.model) && { answeredBy: by },
           });
+          // Without this a refused request looks like an empty answer.
+          if (DECLINED.includes(r.stopReason)) throw new Failure(`the model declined to answer (stop reason: ${r.stopReason})`, "declined: " + r.stopReason, false);
           return r;
         } catch (e) {
           if (!(e instanceof Failure)) throw e;

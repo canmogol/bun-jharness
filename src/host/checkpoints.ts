@@ -932,18 +932,25 @@ export class Checkpoints {
     let out = "";
     for (const e of this.#turns.get(turn)?.values() ?? []) {
       yield;
-      const d = yield* this.#diffOf(e);
+      const d = yield* this.#diffOf(e, this.#respelled(e, turn));
       out += typeof d === "string" ? d : `${oneLine(e.display)}: ${d.none}, no diff\n`;
     }
     return out;
   }
-  *#diffOf(e: Entry): Generator<void, string | { none: string }> {
+  /** Whether the file went to another letter case of its name in this turn, on a disk that ignores it: read by its old name, it would seem unchanged. */
+  #respelled(e: Entry, turn: number): boolean {
+    if (!e.existed) return false;
+    const now = this.#nameOnDisk(e.path);
+    return now !== e.path && this.#turns.get(turn)?.get(now)?.existed === false;
+  }
+  *#diffOf(e: Entry, gone: boolean): Generator<void, string | { none: string }> {
     if (e.tooLarge) return { none: "over 10 MB" };
     if (e.hidden) return { none: "on the deny list" };
     let before: Buffer | null, after: Buffer | null;
     try { before = e.blob === null ? null : this.#copied(e); }
     catch { return { none: "its saved copy can't be read" }; }
-    try {
+    if (gone) after = null;
+    else try {
       using f = Plain.openForReading(this.workspace, e.path);
       const { size } = f;
       if (size > MAX_BYTES) return { none: "over 10 MB now" };

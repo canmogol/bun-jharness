@@ -62,6 +62,8 @@ export interface Result {
   cpuMs: number;
   /** Most memory the worker had in use, files included, as far as the watcher saw. */
   peakMB: number;
+  /** No worker started, so none of the code ran. */
+  unstarted?: true;
 }
 
 export interface Options {
@@ -416,6 +418,7 @@ export class Engine {
         else x?.kill();
       }
       this.#notice();
+      if (!w && !why) r.unstarted = true;
       if (!w && !why && this.#o.without) throw new Error("agent code can't run here: " + this.#o.without);
       if (!w && !why) throw new Error(MAC || Bun.which("bwrap", { PATH: "/usr/bin:/bin" }) ? "the engine's process did not start"
         : "agent code needs bubblewrap, and /usr/bin/bwrap isn't there; install it with your system's package manager");

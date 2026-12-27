@@ -51,6 +51,9 @@ export interface Reply { readonly answer: Answer; readonly by?: string }
 export type Prompter = (op: Operation) => Promise<Reply>;
 export const NOBODY_REASON =
   "no one could answer, as this run has no prompt (allow it with a saved rule or --mode, or run jharness in a terminal)";
+/** The same for a question of the reviewer's, which --mode can't answer. */
+const nobodyForReviewer = (reason: string): string =>
+  `the action reviewer asked, and no one could answer, as this run has no prompt (run jharness in a terminal to answer it): ${reason}`;
 /** No one to ask (headless): every question is denied. */
 export const noPrompter: Prompter = async () => ({ answer: "nobody" });
 
@@ -146,7 +149,7 @@ export class PermissionEngine implements PermissionGate {
       const saved = op.kind !== "config" && this.#rules.allows(op);
       const v = saved ? r.checks?.(op, caller) ?? null : await r.review(op, caller);
       if (v?.outcome === "deny") return deny(`${v.reason}: ${op.summary}`);
-      if (v?.outcome === "ask") return this.#ask({ ...op, detail: { ...op.detail, review: { reason: v.reason, confidence: v.confidence } } });
+      if (v?.outcome === "ask") return this.#ask({ ...op, detail: { ...op.detail, review: { reason: v.reason, confidence: v.confidence } } }, v.reason);
       if (saved) {
         this.#publish("review.skipped", { api: op.api, kind: op.kind, reason: "saved project rule" });
         return allow("saved project rule");
@@ -164,7 +167,8 @@ export class PermissionEngine implements PermissionGate {
     const o = this.#origin(), c = Caller.current();
     this.#bus.publish(c === "main" ? o : { agent: c, turn: o.turn }, type, body);
   }
-  async #ask(op: Operation): Promise<Decision> {
+  /** @param review why the reviewer asks, when it does */
+  async #ask(op: Operation, review: string | null = null): Promise<Decision> {
     this.#publish("permission.asked", { api: op.api, kind: op.kind, summary: op.summary });
     const { answer, by = null } = await this.#prompter(op);
     // Nobody waits for the answer any more, so an "always" saves no rule: the question it was given to went with its run.
@@ -182,7 +186,7 @@ export class PermissionEngine implements PermissionGate {
       }
       case "once": return allow("approved by the user", by);
       case "deny": return deny("denied by the user: " + op.summary, by);
-      case "nobody": return deny(`${NOBODY_REASON}: ${op.summary}`, by);
+      case "nobody": return deny(`${review === null ? NOBODY_REASON : nobodyForReviewer(review)}: ${op.summary}`, by);
       case "unattended": return deny(`${Unattended.REASON}: ${op.summary}`, by);
     }
   }

@@ -28,7 +28,10 @@ if [ -n "$helper" ]; then
   cp "$helper" "$dir/jharness-model-helper"
   chmod 755 "$dir/jharness-model-helper"
 fi
-cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$root/README.md" "$dir/"
+cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$dir/"
+# The README's files aren't in the archive: its links go to this version's on GitHub.
+version=$(sed -n 's/^  "version": "\(.*\)",*$/\1/p' "$root/package.json")
+sed -E "s#\]\(([a-z]+/)#](https://github.com/canmogol/bun-jharness/blob/v$version/\1#g" "$root/README.md" > "$dir/README.md"
 # Spec 199: the license texts and the libraries' own license files that THIRD-PARTY-NOTICES.md links to.
 cp -R "$root/third-party-licenses" "$dir/"
 tar -C "$work" -czf "$out/jharness-$target.tar.gz" "jharness-$target"
