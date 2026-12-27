@@ -304,6 +304,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | The status line after `/undo` and `/rewind` | The size of the conversation before it, until the next request | The size that `/context` says | Release test, F-04 |
 | `/copy` and a code block that the reply didn't close | Unknown until the next message; `/copy code` takes the one before | Known when the turn ends | It put the wrong text on the clipboard (release test, F-05) |
 | The waiting line's row | Goes at the next frame, up to 0.125 s after the wait; it stays empty under a prompt that was drawn meanwhile | Goes before a reply, a step's result and the turn's end are printed | Release test, F-08 |
+| The waiting line after a `/compact` that failed | Goes on under the prompt, with "Esc stops" | Goes | Nothing is waited for |
 | Notices of a queued message and of subagents | Broken by the terminal, inside a word | Broken between words | As other notices (release test, F-07) |
 | `/network allow https://HOST`, also in a rules file | "bad port", or "Invalid IP address literal: https:" | "give the host alone, without https:// and a path" | Release test, F-09 |
 | `jharness -p` with an empty prompt | Sent to the model, whose server refuses it | "the prompt after -p is empty", exit code 2 | A script's unset variable (release test, F-10) |
