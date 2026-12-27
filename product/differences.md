@@ -10,6 +10,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
 | Agent code: `e.stack` | The agent's own lines | Lines of the engine's program follow, such as `at eval_ (…jharness-engine…)` | Names and line numbers only; a hook that leaves them out would be handed the program's own functions |
 | Agent code: `console.trace` | Not a function | Writes its text, as `console.log` does | It does no harm |
+| `api.help("jharness")`: its first sentence | "one native executable" | Names both programs | The engine is a program of its own (D-301) |
 | Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
 | Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
 | Agent code: nesting | About 15,000 calls of a small function, fewer of larger ones; syntax tree limit of 100 | About 45,000 to 69,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
@@ -133,6 +134,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A name with more than 64 addresses | All are checked | Refused | Bounded work; no real name has so many |
 | `api.fetch`: `timeoutMs` and Esc | End the request only | Also the reading of the page | A hostile page could go on for long |
 | `api.fetch`: a link whose address, or whose page's `<base>`, is over 8192 characters | With its address | Its text only | A small page could become gigabytes; api.fetch takes no longer URL |
+| `api.fetch`: a link that starts with `FTP://`, `MAILTO:` or another scheme in capitals | As the page has it | The scheme in lower case | Bun's URL writes it so; it is the same address |
 | Interim (1xx) answers before the real one | More than 8 are an error | More than 20 are | Another client |
 | A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
 | A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
