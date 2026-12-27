@@ -296,7 +296,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Browser: Undo while background subagents run | Goes on | Refused until they end, as Rewind and Compact | It would race what they write |
 | Browser: Stop while one of the user's commands runs for the page and no turn does | "No turn is running." | Stops the command | A script that hangs had nothing else to stop it |
 | Browser: the state while the user's commands are read, whose scripts may take long | Waits for them | After 0.3 s it is sent with the commands as they were read last | Questions don't wait for a script |
-| Browser: the user's commands | In the folder's order | By name | The folder's order is chance |
+| Browser and `api.commands()`: the user's commands | In the folder's order | By name | The folder's order is chance |
 | Dictation from the browser: a page that goes away | Its recording is dropped at the next request | After 30 seconds by itself | No audio stays in memory |
 | Dictation from the browser: a second `stop` while the first one runs | Gives the same text, and logs it twice | Refused: the recording is stopping | One end for each recording |
 | Dictation: what whisper-cli writes | All of its text file, also through a link | Up to 256 KB of a plain file, without control characters | It runs in the sandbox, and may have written anything |

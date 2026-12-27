@@ -19,7 +19,8 @@ import { find, newName, newText, TEXT, unique } from "./leaksearch.ts";
 import { complete, HOLDERS, judge, kinds, leakText, NO_PROBE, NO_PROCESS, place, PROCESS_CALLERS, search, type Outcome, type Result } from "./leaksuite.ts";
 import { FINISH, raw, World } from "./world.ts";
 
-const MINUTES = 60_000, PLACES = ["PROJECT", "HOME", "MOUNT", "REMOTE", "WEB", "STOPPED"] as const;
+/** WEB is the last: the program's own requests go through the proxy of the session that opened last. */
+const MINUTES = 60_000, PLACES = ["PROJECT", "HOME", "MOUNT", "REMOTE", "STOPPED", "WEB"] as const;
 /** Those that failed, or were skipped for another reason than a program that isn't here. */
 const wrong = (all: readonly Outcome[]): string[] => all.filter(o => o.status === "fail" || o.status === "skip" && !o.detail.endsWith("is not installed")).map(o => `${o.id}: ${o.detail}`);
 
