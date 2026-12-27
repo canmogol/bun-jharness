@@ -179,8 +179,8 @@ function permissionsOf(path: string): number | null {
   return a?.isFile ? a.permissions : null;
 }
 /**
- * What the disk says of a file without reading it: another one, or the same with another text or other permission bits, has another stamp. Null when it can't be
- * looked at, which counts as changed.
+ * What the disk says of a file without reading it: another one, or the same with another text or other permission bits, has another stamp.
+ * Null when it can't be looked at, which counts as changed.
  */
 export function stampOf(path: string): string | null {
   try {

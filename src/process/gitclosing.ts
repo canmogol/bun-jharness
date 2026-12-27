@@ -49,7 +49,8 @@ export type Ended = Pick<ProcessResult, "exitCode" | "full" | "timedOut">;
 
 /** Who reads the lines: the agent has api.git, the user git itself. */
 type Reader = "agent" | "user";
-const look = (reader: Reader, at: string, before: string): string => `look at ${reader === "user" ? "git " + at : `api.git({op: "${at}"})`} before you ${before}.`;
+const look = (reader: Reader, at: string, before: string): string =>
+  `look at ${reader === "user" ? "git " + at : `api.git({op: "${at}"})`} before you ${before}.`;
 const lookAtStatus = (reader: Reader): string => look(reader, "status", "go on");
 const ONLY_FETCHED = "Nothing was merged; the fetch may have updated the remote's branches.";
 const CHANGING = ["switch", "pull", "restore", "add", "commit", "push", "clone"];
@@ -277,7 +278,8 @@ export class GitClosing {
       case "add": case "restore": {
         if (this.#done === null) return "";
         const { changed, saved, unsaved } = this.#restored, n = Math.max(this.#count, changed);
-        if (changed < 0 || unsaved > 0) return `${count(n, "file")} ${n === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${lookAtStatus(reader)}`;
+        if (changed < 0 || unsaved > 0)
+          return `${count(n, "file")} ${n === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${lookAtStatus(reader)}`;
         // For the user nothing: these files count as the turn's changes, which are named and which /undo reverts.
         if (reader === "user") return "";
         return changed === 0 ? "No file was restored."

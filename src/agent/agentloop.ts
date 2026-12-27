@@ -634,7 +634,10 @@ export class AgentLoop {
     const r = await this.#execute(code), folders = await this.#folderText(), said = resultText(r);
     this.#publish("loop.result", { step, status: r.status, ...r.limit !== null && { limit: r.limit },
       ...r.status !== "ok" && { error: cut(r.error ?? said, ERROR_CHARS), line: r.line } });
-    if (this.#interrupted) return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${this.gitSteps?.ofStoppedStep(agent) ?? ""}${folders}${this.#hookNotes()}`);
+    if (this.#interrupted) {
+      const git = this.gitSteps?.ofStoppedStep(agent) ?? "";
+      return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${git}${folders}${this.#hookNotes()}`);
+    }
     // The folder files, the checks and diagnostics, and what the hooks said come after the cap, so that it cuts none of them.
     const found = await feedback?.afterStep(this.turnCounter.origin(), step, () => this.#interrupted) ?? "";
     this.#tell(RESULT_PREFIX + capped(said, this.resultChars) + ignoredNote(ignored) + folders + found + this.#hookNotes() +

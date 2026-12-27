@@ -1,6 +1,6 @@
-// Spec 234: what the git calls of the running turns left on disk, from the `git` object of their api.call events: a call that the user stops gives its agent no
-// result, and a file that git changed has no file.changed. One for a session; what a foreground subagent's calls left counts for the main agent too, inside whose
-// step it works.
+// Spec 234: what the git calls of the running turns left on disk, from the `git` object of their api.call events: a call that the user stops gives its agent
+// no result, and a file that git changed has no file.changed. One for a session; what a foreground subagent's calls left counts for the main agent too,
+// inside whose step it works.
 import type { Event } from "../events/bus.ts";
 import { isObject, type Fields } from "../events/json.ts";
 import { asBool, asText, items } from "../net/jsonfields.ts";
@@ -63,6 +63,6 @@ export class GitSteps {
 export function forUser(calls: readonly Call[], agent: string, changed: boolean): string {
   const ended = unique(calls.filter(c => !c.stopped && c.files).map(c => (c.agent === agent ? "The agent's " : "") + name(c, agent)))
     .replaceAll(" and The agent's", " and the agent's");
-  return [ended === "" ? "" : `${ended} may have changed files${changed ? " too" : ""}, which /undo doesn't revert.`,
-    ...calls.filter(c => c.stopped && c.left !== "").map(c => (c.agent === agent ? "" : name(c, agent) + " was stopped: ") + c.left)].filter(s => s !== "").join(" ");
+  const stopped = calls.filter(c => c.stopped && c.left !== "").map(c => (c.agent === agent ? "" : name(c, agent) + " was stopped: ") + c.left);
+  return [...ended === "" ? [] : [`${ended} may have changed files${changed ? " too" : ""}, which /undo doesn't revert.`], ...stopped].join(" ");
 }

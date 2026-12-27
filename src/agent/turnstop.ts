@@ -138,7 +138,8 @@ export class TurnStop {
     const e = this.#lastError;
     if (r.stopReason !== "interrupted" && (r.stopReason !== "error" || e === null)) return null;
     const notice = r.stopReason === "interrupted" ? this.where(partialKept) : `${failed(e!)} ${asText(e!["reason"]) === OFFLINE ? OFFLINE_HINT : HINT}`;
-    const calls = this.git.ofTurn(this.agent), filesChanged = new Set([...this.#files, ...calls.flatMap(c => c.restored)]).size, gitFiles = calls.some(c => c.files);
+    const calls = this.git.ofTurn(this.agent), gitFiles = calls.some(c => c.files);
+    const filesChanged = new Set([...this.#files, ...calls.flatMap(c => c.restored)]).size;
     // "No files changed." is said only when nothing the turn ran may have changed one.
     const line = filesChanged === 0 && gitFiles ? "" : filesLine(filesChanged, r.steps), said = forUser(calls, this.agent, filesChanged > 0);
     return { notice, after: unsent ? KEPT : [line, said].filter(s => s !== "").join(" "), unsent, filesChanged, gitFiles, stoppedAt: this.#phase };
