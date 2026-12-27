@@ -234,12 +234,16 @@ const HAPPENS: (() => Fields)[] = [
     body: { api: g.of(["writeFile", " "]), summary: g.of(["", "write  a\n b", "s".repeat(70)]) } }), () => ({ type: "permission.decided", body: {} }),
   () => ({ type: "question.wait_ended", body: { outcome: g.of(["asked", "answered"]) } }), () => ({ type: "file.changed", body: { path: g.of(["a", "b"]) } }),
     () => ({ type: "subagent.started", body: { background: g.below(4) === 0 } }), () => ({ type: "subagent.completed", body: {} }),
-    () => ({ type: "STOP", body: {} }),
+    () => ({ type: "STOP", body: {} }), () => ({ type: "subagent.continued", body: { background: g.below(4) === 0 } }),
+  ...Array(5).fill(() => ({ type: "api.call", body: { api: "git", status: "ok", ...maybe(9, () => ({ git: { op: g.of(["switch", "pull", "restore", "clone"]),
+    stopped: g.below(3) === 0, files: g.below(2) === 0, ...maybe(2, () => ({ left: g.of(["", "HEAD is on a."]), leftForAgent: g.of(["", "HEAD is on b."]) })),
+    ...maybe(2, () => ({ restored: some(3, () => g.of(["a", "b", "c"])) })) } })) } })),
 ];
-await ask("stop", 3000, () => ({ events: some(14, () => ({ agent: g.below(4) ? "main" : g.of(["sub-1", "sub-2"]), ...g.of(HAPPENS)() })) }), q => {
-  const t = new Stop.TurnStop("main", new GitSteps("main"));
+await ask("stop", 6000, () => ({ events: some(20, () => ({ agent: g.below(4) ? "main" : g.of(["sub-1", "sub-2"]), ...g.of(HAPPENS)() })) }), q => {
+  const steps = new GitSteps("main"), t = new Stop.TurnStop("main", steps);
   let b = "";
-  for (const e of q.events) { if (e.type === "STOP") t.stopping(); else t.onEvent(e); b += t.where(b.length % 2 === 0) + "\n"; }
+  for (const e of q.events) { if (e.type === "STOP") t.stopping(); else { steps.onEvent(e); t.onEvent(e); } b += t.where(b.length % 2 === 0) + "\n"; }
+  for (const agent of ["main", "sub-1"]) b += steps.ofStoppedStep(agent) + "\n";
   for (const stopReason of ["interrupted", "error", "done"] as const) for (let i = 0; i < 2;
     i++) { const s = t.describe({ stopReason, steps: i }, i === 0, false); b += (s ? Stop.forPrint(write(Stop.fields(s))) : "null") + "\n"; }
   return b;

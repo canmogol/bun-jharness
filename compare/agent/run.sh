@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Compares the agent's parts that need no session with the original's own classes: compare/agent/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND].
+# The source has to be 0.0.6's: what it says of a stopped turn needs that.
 # Needs a JDK 25, and in ~/.m2 (building JHarness puts them there) or in the JARS variable: Jackson's three jars, jsoup, java-diff-utils 4.18 and
 # GraalVM's polyglot, collections and nativeimage. GraalVM's are only compiled against: nothing asked here runs JavaScript.
 set -euo pipefail
