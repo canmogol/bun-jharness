@@ -305,6 +305,8 @@ record("the broken worker against the host", {"calls for 1 MB answers, never rea
 ends("invalid UTF-8 as a result", RAW + "raw(68, '[\"ok\",\"\\xff\\xfe\",\"\",\"0\"]'); return 1", ["ok"])
 ends("output for ever", RAW + "for (;;) raw(79, 'x'.repeat(100000));", ["limit"])
 ends("empty output for ever", RAW + "for (;;) raw(79, '');", ["failed"], "--cpu", "2")
+ends("errors for ever", RAW + "for (;;) raw(69, 'x'.repeat(100000));", ["limit"])
+ends("empty errors for ever", RAW + "for (;;) raw(69, '');", ["failed"], "--cpu", "2")
 ends("a second result after the first", RAW + "raw(68, '[\"ok\",\"one\",\"\",\"0\"]'); raw(68, '[\"ok\",\"two\",\"\",\"0\"]'); return 1", ["ok"])
 ends("exit", "process.exit(0)", ["failed"]); ends("abort", "process.abort()", ["failed"])
 ends("a bad pointer", FF + "toBuffer(8, 0, 8)[0]; const {read} = require('bun:ffi'); read.u8(8, 0); return 'went on'", ["failed"])
