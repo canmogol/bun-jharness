@@ -12,7 +12,7 @@ out=$(cd "$out" && pwd)
 box=dev/jharness/sandbox
 if [ ! "$out/classes/$box/Answers.class" -nt "$here/Answers.java" ]; then
   main() { echo "$src/jharness-$1/src/main/java/dev/jharness/$1"; }
-  javac -nowarn -proc:none -cp "$cp" -d "$out/classes" "$(main events)"/*.java "$(main config)/Environment.java" "$(main security)"/*.java \
+  javac -nowarn -proc:none -cp "$cp" -d "$out/classes" "$(main events)"/*.java "$(main config)/Environment.java" $(ls "$(main config)/Glob.java" 2>/dev/null) "$(main security)"/*.java \
     "$(main lsp)"/{NonBlockingFolder,Posix}.java "$(main sandbox)"/{Diffs,Reads,PlainFiles,Checkpoints,OthersText,ApiDocs}.java "$here"/standins/*.java "$here/Answers.java"
   cp "$src/jharness-sandbox/src/main/resources/$box/api.d.ts" "$out/classes/$box/"
 fi
