@@ -525,10 +525,11 @@ export async function namesIn(git: Git, text: string, hides: HidesPath, onDisk: 
     if (ask.length === MAX_ASKED || (chars += n.length) > MAX_ASKED_CHARS) break;
     ask.push(n);
   }
+  // Either way a name is one and no pattern; from a folder further down, only the first form counts from the top.
   if (ask.length > 0) for (const args of [["ls-files", "-z", "--full-name", "--", ...ask.map(n => ":(top,literal)" + n)],
     ...["HEAD", ...target === null ? [] : [target]].map(c => ["ls-tree", "-z", "--full-tree", "--name-only", c, "--", ...ask])]) {
     try {
-      const r = await git.run(false, args);
+      const r = await git.run(args[0] === "ls-tree", args);
       if (r.exitCode === 0 && !r.timedOut) for (const n of tokens(r.stdout, true, "git " + args[0]!)) known.add(n.toString());
     } catch (e) { if (!(e instanceof OperationException)) throw e; } // out of time: what isn't known isn't shown
   }
@@ -560,6 +561,8 @@ function* toAsk(text: string, hides: HidesPath, onDisk: (name: string) => boolea
         need = isListed(lines[i]) && hides(name(i, j));
       }
     }
+    // git cuts a message that gets too long, in the middle of a name, which then is no path at all.
+    need ||= gone.includes(end - 1) && lines[end]?.startsWith("Aborting") === true;
     // A name may go on in what looks like git's next words.
     for (let i = Math.max(at, end - MAX_BREAKS); i < end; i++) for (let j = end; isListed(lines[i]) && j < Math.min(lines.length, i + MAX_BREAKS + 1); j++) {
       yield;

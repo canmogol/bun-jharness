@@ -227,6 +227,34 @@ describe("git's names of hidden files", () => {
       expect(events.filter(e => e.type === "process.started" && /:\(top,literal\)gone|--full-tree/.test(String(e.body["args"]))), deny).toHaveLength(asks);
     }
   });
+  test("a hidden name that git cut off with the end of its message comes out in no part", async () => {
+    const secret = "m-secret-merger-with-acme-corp-in-march.txt", far = Array.from({ length: 7 }, (_, i) => `${`${i}`.repeat(180)}/${"d".repeat(180)}/${"e".repeat(199)}/f${i}.txt`), names = [...far, secret];
+    for (const v of ["1", "2"]) {
+      for (const n of names) file(`${ws}/${n}`, v + "\n");
+      sh(ws, "add", "-A");
+      sh(ws, "commit", "-q", "-m", v);
+      if (v === "1") sh(ws, "branch", "-f", "older");
+    }
+    for (const n of names) file(`${ws}/${n}`, "3\n");
+    const said = await told({ op: "switch", branch: "older" }, secret);
+    expect(said).toContain("overwritten by checkout");
+    // git's words stop where its buffer of 4,096 characters is full.
+    expect(said).toContain("Aborting");
+    expect(said).not.toContain("Please commit");
+    expect(said).not.toContain("m-secret");
+  });
+  test("a name that reads as a pattern of git's hides no other removed file", async () => {
+    const names = [":(glob)x", "what?.txt", "b.txt"];
+    for (const v of ["1", "2"]) {
+      for (const n of names) file(`${ws}/${n}`, v + "\n");
+      sh(ws, "add", "-A");
+      sh(ws, "commit", "-q", "-m", v);
+      if (v === "1") sh(ws, "branch", "-f", "older");
+    }
+    sh(ws, "--literal-pathspecs", "rm", "-q", "--", ...names);
+    const said = await told({ op: "switch", branch: "older" }, "zz*");
+    for (const n of names) expect(said).toContain(`\t${n}\n`);
+  });
   // P5.
   test("a hidden name of several lines that only the index has comes out in no part", async () => {
     for (const name of ["b.txt\nPlease zz-hid.txt", "b.txt\n\nzz-hid.txt", "b.txt\nerror: zz-hid.txt", "b.txt\n\tzz-hid.txt"]) {
@@ -388,5 +416,7 @@ describe("what a search tells of hidden files", () => {
     expect(await (await s("./creds2/zz-1.t")).listFiles(root)).toEqual({ files: [], truncated: true });
     expect(JSON.stringify(events)).not.toContain("zz-1.t\"");
     expect((await failure(async () => (await s("rg: error parsing glob")).listFiles(root))).message).toBe("rg failed: rg: error parsing glob");
+    // An older rg doesn't say its name first.
+    expect((await failure(async () => (await s("error parsing glob")).listFiles(root))).message).toBe("rg failed: error parsing glob");
   });
 });

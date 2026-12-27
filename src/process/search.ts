@@ -272,8 +272,8 @@ class Records implements OutputFilter {
     this.#shown ||= fate === true;
     return typeof fate === "string" ? fate : (fate ?? !this.#any) ? record : "";
   }
-  /** Without its end it is rg's words when no record came, and else a record cut off; a path can't be told from other words but by how rg starts its own. */
-  end(): string { return this.failed || this.#any || (this.ender === "\n" ? this.#open.startsWith("{") : !this.#open.startsWith("rg: ")) ? "" : this.#open; }
+  /** Without its end it is rg's words when no record came, and else a record cut off; a path can't be told from other words but by how rg starts its own; an older one leaves its name out. */
+  end(): string { return this.failed || this.#any || (this.ender === "\n" ? this.#open.startsWith("{") : !/^(?:rg: |error parsing glob)/.test(this.#open)) ? "" : this.#open; }
   /** rg ends with 0 when it found something, and with 1 when it didn't. */
   exitCode(own: number): number { return own === 0 || own === 1 ? this.#shown ? 0 : 1 : own; }
 }
