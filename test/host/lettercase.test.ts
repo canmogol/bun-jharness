@@ -216,6 +216,12 @@ describe("LetterCaseTest", () => {
     isBack();
     expect(text(fx.path("d/z"))).toBe("z");
   });
+  test("a file of the agent's that someone respelled goes when forced", async () => {
+    await js("api.writeFile('New.js', 'new'); api.moveFile('New.js', 'tmp.js'); api.moveFile('tmp.js', 'NEW.js')");
+    spell("NEW.js", "new.js");
+    await stopsThenForced(0);
+    isBack();
+  });
   test("a folder that can't be written leaves the only file where it is, under its new name", async () => {
     fx.write("d/a.js", "a");
     await js("api.moveFile('d/a.js', 'd/tmp.js'); api.moveFile('d/tmp.js', 'd/A.js')");

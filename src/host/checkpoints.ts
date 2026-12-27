@@ -764,8 +764,9 @@ export class Checkpoints {
       try {
         const path = e.existed ? f.name : f.last.path, there = isThere(path);
         if (!e.existed) {
-          // Two names that no change showed to be one: this one now leads to what is back already.
-          if (there && (this.#spellings.get(Spelling.key(path))!.size === 1 || this.#named(path))) Plain.remove(this.workspace, path, true);
+          // Of two names that no change showed to be one, this one may lead to what is back already.
+          const isBack = [...this.#spellings.get(Spelling.key(path))!].some(p => files.get(p)?.first.existed && files.get(p) !== f && oneEntry(files.get(p)!.name, path));
+          if (there && !isBack) Plain.remove(this.workspace, path, true);
         } else {
           if (Plain.restore(this.workspace, path, this.#copied(e), !there, wanted.get(f)!))
             notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
