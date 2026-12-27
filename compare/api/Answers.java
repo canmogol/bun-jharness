@@ -429,7 +429,7 @@ public final class Answers {
         if (cp != null) {
             try {
                 said.add("undo " + cp.restore(turn - 1, false).message());
-            } catch (java.io.UncheckedIOException e) {
+            } catch (IllegalStateException e) {
                 said.add("undo failed: " + e.getMessage());
             }
             snapshot("undone");

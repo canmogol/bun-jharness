@@ -54,7 +54,7 @@ public final class Answers {
             case "charset" -> charset(q.get("name").asText());
             case "lenient" -> new String(Base64.getDecoder().decode(q.get("data").asText()), StandardCharsets.UTF_8);
             case "docs" -> docs(q);
-            case "scene", "history" -> scene(q, n);
+            case "scene", "history", "case" -> scene(q, n);
             default -> throw new IllegalStateException("what?");
         };
     }
@@ -134,6 +134,22 @@ public final class Answers {
 
     // --- files and checkpoints
 
+    /** Where a disk that ignores case finds a path; no folder has more than one other spelling of a name here. */
+    static Path disk(Path root, Path p) {
+        if (!p.startsWith(root) || p.equals(root)) {
+            return p;
+        }
+        Path folder = disk(root, p.getParent()), same = folder.resolve(p.getFileName());
+        if (Files.exists(same, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(folder)) {
+            return same;
+        }
+        try (var l = Files.list(folder)) {
+            return l.filter(e -> dev.jharness.security.Spelling.same(e.getFileName().toString(), p.getFileName().toString())).findFirst().orElse(same);
+        } catch (IOException e) {
+            return same;
+        }
+    }
+
     /** What "hold" read, until "give" writes it: the two halves of a move. None that is too large, as in HostApi. */
     static final Map<String, PlainFiles.Kept> held = new HashMap<>();
 
@@ -151,7 +167,7 @@ public final class Answers {
             j.setAll(e.body());
             out.append("event ").append(Json.write(j)).append('\n');
         });
-        Checkpoints cp = new Checkpoints(root, ws, bus, () -> Origin.main(1));
+        Checkpoints cp = new Checkpoints(root, ws, bus, () -> Origin.main(1), q.get("kind").asText().equals("case") ? p -> disk(ws, p) : p -> p);
         for (JsonNode op : q.get("ops")) {
             String r;
             try {

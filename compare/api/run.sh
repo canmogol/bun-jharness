@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compares the api with the original's own HostApi on random sessions: compare/api/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND].
-# The source is 0.0.5's or later. KIND is files, git, services, code, moves, or purpose: sessions in which both sides must differ, as the port refuses what the original does.
+# The source is 0.0.6's or later. KIND is files, git, services, code, moves, or purpose: sessions in which both sides must differ, as the port refuses what the original does.
 # Needs a JDK 25, git, rg, python3, the OS sandbox, and Jackson's three jars, jsoup and java-diff-utils 4.18 in ~/.m2 (building JHarness puts
 # them there), or in the JARS variable. GraalVM's annotation and AgentIsolate have stand-ins.
 set -euo pipefail

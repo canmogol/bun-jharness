@@ -165,7 +165,7 @@ describe("CheckpointsTest", () => {
     chmodSync(at("shut.txt"), 0);
     expect(await cp.diff(1)).toBe("gone.png: deleted, not UTF-8 text, no diff\nchanged.png: not UTF-8 text, no diff\nlatin.txt: not UTF-8 text, no diff\n"
       + "lost.txt: its saved copy can't be read, no diff\nnew.png: new, not UTF-8 text, no diff\nshut.txt: can't be read now, no diff\n"
-      + "grown.txt: over 10 MB now, no diff\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1,1 @@\n+last\n");
+      + "grown.txt: over 10 MB now, no diff\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1 @@\n+last\n");
   });
   // A folder that can't be written holds up its own files only; the turn stays, and a second try finishes it.
   test("aFileThatCantBeWrittenKeepsTheTurnAndTheOthersGoBack", async () => {
@@ -273,7 +273,7 @@ describe("CheckpointsTest", () => {
     rmSync(at("src"), { recursive: true });
     mkfifo(at("src"));
     const start = performance.now();
-    expect(await cp.diff(1)).toContain("src/f0.txt: not a plain file any more, no diff\n");
+    expect(await cp.diff(1)).toContain("src/f0.txt: not a plain file any more, or in a folder that can't be read, no diff\n");
     await agentWrites(2, "other.txt", "o1");
     expect((await cp.restore(1, false)).done).toBe(true);
     expect(text(at("other.txt"))).toBe("o0");
@@ -817,7 +817,7 @@ describe("Checkpoints", () => {
     expect(cp.turns()).toEqual([1]);
     put("a", "1");
     await cp.forgetUnchanged(1, at("a"));
-    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, true]);
+    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, false]);
   });
   test("a change between two of the agent's makes the file a conflict", async () => {
     await changed("a.txt");
@@ -953,7 +953,7 @@ describe("Checkpoints", () => {
       rmSync(copy); mkfifo(copy);
       for (const call of [() => cp.restore(0, false), () => cp.diff(1), () => cp.forgetUnchanged(1, f)]) await call().then(() => console.log("done"), e => console.log("refused: " + (e.cause?.message ?? e.message)));`;
     const child = Bun.spawnSync([process.execPath, "-e", script, root, ws], { env: {}, stderr: "inherit", timeout: 10_000 });
-    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(2) + "done\n");
+    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n" + "done\n".repeat(2));
   }, 20_000);
   test("a copy is private, whatever was there before", async () => {
     chmodSync(file(join(root, "1/blobs/1"), "old"), 0o666);

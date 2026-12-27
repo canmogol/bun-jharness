@@ -9,6 +9,7 @@ import { CHUNK, inSlices, pacer } from "../../events/slices.ts";
 import { decoded } from "../../lsp/workspaceedits.ts";
 import { DEFAULT_MAX, MAX } from "../../process/search.ts";
 import type { Target } from "../../security/filepolicy.ts";
+import * as Spelling from "../../security/spelling.ts";
 import { Interrupted } from "../../events/cancel.ts";
 import { MAX_BYTES, wrote, type Wrote } from "../checkpoints.ts";
 import { locked } from "../filelocks.ts";
@@ -383,6 +384,18 @@ export function* find(text: string, part: string): Generator<void, { first: numb
   return { first, count };
 }
 
+/**
+ * Why a move of a file to itself is refused. Only when both are one entry of its folder, in another letter case on a disk that ignores it, does the way round
+ * help; a link to the file is a name of its own.
+ * @param to the new name as given
+ * @param file the file's real path, with its name as the disk has it
+ */
+export function sameFile(to: string, file: string): string {
+  const [given, name] = [to, file].map(p => p.slice(p.lastIndexOf("/") + 1).normalize("NFC")) as [string, string];
+  const respelled = given !== name && Spelling.same(given, name) && !(there(to)?.isLink ?? false);
+  return "from and to are the same file"
+    + (respelled ? "; to change only the letter case of a name, move the file to another name first, then to the new one" : "");
+}
 /** Moves or renames one file (spec 079), decided like a write of both paths. The target must not exist; /undo brings both back. */
 export async function moveFile(c: Call, from: string | null, to: string | null): Promise<Answer> {
   if (from === null || to === null) throw new ApiError("moveFile needs from and to");
@@ -391,7 +404,7 @@ export async function moveFile(c: Call, from: string | null, to: string | null):
   c.touch(b);
   if (F.isRealDirectory(a.path)) throw new ApiError(source + " is a folder; moveFile moves one file");
   const { size } = plainFile(a.path, source);
-  if (a.path === b.path) throw new ApiError("from and to are the same file");
+  if (a.path === b.path) throw new ApiError(sameFile(P.normalize(P.resolve(c.root, to)), a.path));
   if (F.isThere(b.path)) throw new ApiError(target + " already exists; delete it first or pick another name");
   if (size > MAX_BYTES) throw new ApiError(`${source} is ${size} bytes; moveFile moves up to ${MAX_BYTES}, so that undo can bring it back`);
   const text = await currentText(c, a.path), diff = text === null ? "" : await Diffs.unified(target, null, text, c.signal);
