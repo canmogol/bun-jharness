@@ -637,8 +637,9 @@ export class Checkpoints {
       if (now === e.before) {
         if (!e.existed || want === null || want === bits) already.add(p);
         // The agent itself left the file so, and someone else's text may be in a later copy. When the agent left another text, a partial
-        // undo or the user put this one back: it counts as restored.
-        conflict = left && others.onlyInCopy(p);
+        // undo or the user put this one back: it counts as restored. What a stopped git left may be this very text and isn't known, so the file
+        // that seems to hold theirs doesn't.
+        conflict = left ? others.onlyInCopy(p) : leftBy(entries[0]!) === CHANGED_SINCE && (others.onlyInCopy(p) || others.heldBy(p));
       } else conflict = !left || others.heldBy(p) || others.onlyInCopy(p) || others.bitsChanged(p);
       const from = conflict && left && !others.bitsChanged(p) ? others.onlyFrom(p, now) : null;
       // The user may have put the text back in the meantime: then nothing is lost with this file, unless the undo changes that one too.

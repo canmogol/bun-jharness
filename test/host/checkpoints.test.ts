@@ -102,6 +102,26 @@ describe("CheckpointsTest", () => {
       expect([text(at("git.txt")), text(at("place.txt")), isThere(at("back.txt"))]).toEqual(["mine", "mine", false]);
     });
 
+  // The restore put back the very text the undo wants, so only the later turn's copy has the user's. What git left wasn't read before the file changed again.
+  test.each(["touch", "chmod", "save"])("a text that only the copy of a stopped restore has is named after a %s", async how => {
+    put("c.txt", "v0");
+    await agentWrites(1, "c.txt", "v1");
+    put("c.txt", "v1 and mine");
+    const stamps = new Map([[at("c.txt"), C.stampOf(at("c.txt"))]]);
+    await cp.beforeChange(2, at("c.txt"), "c.txt");
+    replaced("c.txt", "v0");
+    expect(await cp.settle(2, stamps, new Set(stamps.keys()), AbortSignal.abort())).toEqual(["c.txt"]);
+    await Bun.sleep(20);
+    if (how === "touch") utimesSync(at("c.txt"), new Date(), new Date());
+    else if (how === "chmod") chmodSync(at("c.txt"), 0o600);
+    else put("c.txt", "v0");
+    expect(await cp.restore(0, false)).toMatchObject({ done: false, conflicts: ["c.txt"] });
+    expect(copies()).toBe(2);
+    // One turn at a time the text comes back.
+    const forced = await cp.restore(1, true);
+    expect([forced.done, text(at("c.txt"))]).toEqual([true, "v1 and mine"]);
+  });
+
   // Spec 234: a file whose save fails isn't changed then, so nothing of it stays, not even when only the list failed.
   test("aSaveThatFailsAtItsListLeavesNothing", async () => {
     put("a.txt", "v0");

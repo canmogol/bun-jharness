@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main } from "../../src/events/bus.ts";
 import { Checkpoints, message, rootFor, stampOf } from "../../src/host/checkpoints.ts";
@@ -54,8 +54,12 @@ class Run {
   }
   #start(): Files { return this.starts[this.random.below(this.starts.length)]!; }
 
-  /** Spec 234: api.git restore of some files, which Esc may stop while copies are saved, while git is at work, or before what git left was read. */
-  async git(): Promise<void> {
+  /**
+   * Spec 234: api.git restore of some files, which Esc may stop while copies are saved, while git is at work, or before what git left was read. The user may
+   * change a file until git does. What they change later, or in one that git then doesn't get to, is taken for git's until git ends (docs/user-guide.md), so
+   * that isn't done here.
+   */
+  async git(withUser = false): Promise<void> {
     const { cp, turn, random: g } = this, head = this.starts[0]!, stop = new AbortController(), stamps = new Map<string, string | null>(), saved = new Set<string>();
     const all: string[] = [];
     // One that someone else changed after the agent is left as it is.
@@ -64,11 +68,18 @@ class Run {
     this.log.push(`agent restores ${all.join(" ")}, ${saves < all.length ? `stopped after ${saves} copies` : `stopped after ${changes} files`}`);
     for (const n of all.slice(0, saves)) {
       const stamp = stampOf(this.file(n));
+      if (withUser && g.below(6) === 0) this.#adds(n, "before its copy");
       if (await this.#before(n)) saved.add(this.file(n));
       stamps.set(this.file(n), stamp);
     }
     if (saves < all.length) return cp.unchanged(turn, stamps.keys(), saved);
-    for (const n of all.slice(0, changes)) { rmSync(this.file(n), { force: true }); this.put(n, head[n]!); }
+    if (withUser && changes > 0 && g.below(6) === 0) this.#adds(g.of(all.slice(0, changes)), "after its copy");
+    for (const [i, n] of all.slice(0, changes).entries()) {
+      const half = i === changes - 1 && g.below(4) === 0;
+      if (half) this.log.push(`${n} is half written`);
+      rmSync(this.file(n), { force: true });
+      this.put(n, half ? head[n]!.slice(0, head[n]!.length >> 1) : head[n]!);
+    }
     if (g.below(4) > 0) stop.abort();
     await cp.settle(turn, stamps, saved, stop.signal);
   }
@@ -132,10 +143,33 @@ class Run {
     return cp.moved(turn, moves);
   }
 
-  user(): void {
-    const there = this.#pick(true), what = this.random.below(10), { log } = this;
+  #adds(name: string, when: string): void {
     this.userActed = true;
-    if (there === null || what < 2) {
+    this.log.push(`user adds to ${name} ${when}`);
+    this.put(name, `${isThere(this.file(name)) ? this.read(name) : ""} <user${++this.#texts}>`);
+  }
+  /** What changes no text: a touch, or the same text saved again. Or another text of the same size, with the file's time put back. */
+  #sameSize(name: string): void {
+    const { log } = this, path = this.file(name), had = this.read(name), mark = `<user${this.#texts + 1}>`, { atime, mtime } = statSync(path), how = this.random.below(3);
+    if (how === 0) {
+      log.push("user touches " + name);
+      utimesSync(path, new Date(), new Date());
+    } else if (how === 1 || had.length < mark.length) {
+      log.push("user saves the same text in " + name);
+      this.put(name, had);
+    } else {
+      log.push("user writes as much to " + name);
+      this.#texts++;
+      this.userDropped = true;
+      this.put(name, mark.padEnd(had.length));
+      utimesSync(path, atime, mtime);
+    }
+  }
+  user(): void {
+    const there = this.#pick(true), what = this.random.below(12), { log } = this;
+    this.userActed = true;
+    if (there !== null && what >= 10) this.#sameSize(there);
+    else if (there === null || what < 2) {
       const n = this.random.of(NAMES);
       log.push("user writes " + n);
       this.userDropped ||= isThere(this.file(n));
@@ -171,7 +205,7 @@ class Run {
 }
 
 /**
- * Spec 231: random turns of the agent's writes, moves and deletions with the user's edits, deletions and put-backs in between, then an undo that isn't forced.
+ * Spec 231: random turns of the agent's writes, moves and deletions with the user's edits, deletions and put-backs in between, then an undo, forced or not.
  * Every text of the user's is a marker of its own, so a lost one shows. The seeds are fixed: a failure names its sequence and repeats.
  */
 describe("UndoModelTest", () => {
@@ -187,15 +221,16 @@ describe("UndoModelTest", () => {
         r.starts.push(r.files());
         r.log.push("turn " + r.turn);
         for (let i = 1 + g.below(4); i > 0; i--) {
-          if (git && g.below(3) === 0) await r.git(); else await r.agent();
+          if (git && g.below(3) === 0) await r.git(withUser); else await r.agent();
           // Right after a restore that was stopped nothing has read yet what git left.
           if (withUser && g.below(git ? 3 : 4) === 0) r.user();
         }
       }
       // The user may act on a refusal, then try again.
       for (let tries = 0; tries < 3 && r.cp.turns().length > 0; tries++) {
-        const keep = g.below(turns), before = r.files(), copies = r.inCopies(keep), done = await r.cp.restore(keep, false), after = r.files();
-        const told = `seed ${seed}: ${r.log.join(", ")}, back to ${keep}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}: ${message(done)}`;
+        const keep = g.below(turns), before = r.files(), copies = r.inCopies(keep), force = g.below(4) === 0;
+        const done = await r.cp.restore(keep, force), after = r.files();
+        const told = `seed ${seed}: ${r.log.join(", ")}, ${force ? "forced " : ""}back to ${keep}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}: ${message(done)}`;
         if (!done.done) {
           refused++;
           expect(r.userActed, "nobody else changed anything: " + told).toBe(true);
@@ -206,8 +241,10 @@ describe("UndoModelTest", () => {
         }
         ran++;
         const kept = markers(JSON.stringify(after)), lost = (of: Set<string>): string[] => [...of.difference(kept)];
-        expect(lost(markers(JSON.stringify(before))), "in a file before: " + told).toEqual([]);
-        if (!r.userDropped) expect(lost(copies), "in a copy before: " + told).toEqual([]);
+        // A forced one names each file whose text it took.
+        const unnamed = Object.entries(before).filter(([n]) => !done.conflicts.includes(n)).map(([, s]) => s).join("");
+        expect(lost(markers(unnamed)), "in a file before: " + told).toEqual([]);
+        if (!r.userDropped && done.conflicts.length === 0) expect(lost(copies), "in a copy before: " + told).toEqual([]);
         if (!r.userActed) expect(after, told).toEqual(r.starts[keep]!);
         break;
       }
