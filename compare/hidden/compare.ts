@@ -62,6 +62,12 @@ async function told(program: readonly string[], recording: string): Promise<stri
   const plain = (s: string): string => s.replace(/(\\*")(durationMs|modified|secs|nanos|human)\1:("[^"]*"|\\"[^"]*\\"|\d+)/g, "$2:0").replace(/(\[[\w-]+) [0-9a-f]{7,40}\]/g, "$1 HASH]")
     // The original goes through a folder as the disk lists it, so which of the entries that keep `sub` it meets first, a hidden one or
     // not, is chance; the folders with one such entry tell whether a name is given.
+    // Ours counts what is shown, and gives rg's words for a failure without its counts.
+    .replace(/(rg failed: )(?:\{.*?"type\\*":\\*"summary\\*"\}|it couldn't look into everything)/g, "$1COUNTS")
+    .replace(/\{(\\*")data\1:\{(?:(?!\1data\1:).)*?\1stats\1:.*?\1type\1:\1summary\1\}/g, "SUMMARY")
+    .replace(/\(files\.deny in ~\/\.jharness\/settings\.json\)/g, "(files.deny)")
+    // git gets a rev of log as nothing but a rev.
+    .replace(/fatal: ambiguous argument 'nope': unknown revision or path not in the working tree\.\\+nUse '--' to separate paths from revisions, like this:\\+n'git <command> \[<revision>\.\.\.\] -- \[<file>\.\.\.\]'/g, "fatal: bad revision 'nope'")
     .replace(/(sub holds )(sub\/[^",]+\/\.jharness|something hidden from the agent)/g, "$1one of them");
   return text.trim().split("\n").map(l => parse(l) as Fields).flatMap((e): string[] => {
     if (e["type"] === "agent.note") return (e["said"] as string[]).map((s, i) => `${CALLS[i]} → ${plain(s)}`);
