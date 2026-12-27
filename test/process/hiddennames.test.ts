@@ -103,13 +103,13 @@ describe("git's names of hidden files", () => {
     expect(said).not.toMatch(/plan|first|tabbed/);
   });
 
-  // L2: why a listing failed went by an older check, which knew names in quotes only.
+  // L2: why a listing failed went by an older check, which knew a name in quotes or as one word, and no escapes.
   test("a failed status, diff or show names no hidden file", async () => {
     const config = ws + "/.git/config", own = readFileSync(config, "utf8");
-    for (const f of ["vault/my plan", ".git/modules/vault/x/config"]) for (const [op, command] of [["status", "status -z"], ["diff", "diff --name-only"], ["show", "show --format="]] as const) {
+    for (const f of ["vault/my plan", ".git/modules/vault/x/config", "my plan.txt", "\\\"m\\\\303\\\\274-plan.txt\\\""]) for (const [op, command] of [["status", "status -z"], ["diff", "diff --name-only"], ["show", "show --format="]] as const) {
       writeFileSync(config, own);
       const g = await gitIn(ws, { sandbox: at!, exe: stub(ws, command, `echo "fatal: bad config line 1 in file ${f}" >&2; exit 128`) });
-      const e = await failure(() => g.run({ op, ...op === "show" && { rev: "HEAD" } }, policyFor(ws, home, ["vault/**"])));
+      const e = await failure(() => g.run({ op, ...op === "show" && { rev: "HEAD" } }, policyFor(ws, home, ["vault/**", "my plan.txt", "m\u00fc-*.txt"])));
       expect(e.message, `${op} ${f}`).toContain(`git ${op} failed (exit 128)`);
       expect(e.message, `${op} ${f}`).not.toMatch(/vault|plan/);
     }
