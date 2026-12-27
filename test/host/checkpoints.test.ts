@@ -57,6 +57,81 @@ async function restoreHeld(keep: number, force: boolean, after: string): Promise
 function release(): void { rmSync(at("src")); renameSync(at("src.held"), at("src")); }
 
 describe("CheckpointsTest", () => {
+  /** What git does to a file: another one takes its place. */
+  const replaced = (name: string, content: string): void => { rmSync(at(name)); put(name, content); };
+  /** Another text of the same length in the same file: neither its identity nor its size shows it. */
+  async function inPlace(name: string, content: string, timeBack: boolean): Promise<void> {
+    const { size, atime, mtime } = statSync(at(name));
+    expect(size, name).toBe(content.length);
+    await Bun.sleep(20); // a file system may count time in steps of some milliseconds
+    writeFileSync(at(name), content);
+    // Only the time of the change itself still shows it.
+    if (timeBack) utimesSync(at(name), atime, mtime);
+  }
+  const copies = (): number => isThere(root) ? readdirSync(root, { recursive: true }).filter(n => /blobs\/\d+$/.test(String(n))).length : 0;
+
+  // Spec 234: after an interrupt the files git changed aren't read until something needs it; then the outcome is the same, and one that changed meanwhile isn't
+  // taken for what git left.
+  test.each([false, true].flatMap(interrupt => [false, true].flatMap(later => [false, true].map(timeBack => [interrupt, later, timeBack] as const))))(
+    "afterAnInterruptFilesAreReadOnlyWhenNeeded %p %p %p", async (interrupt, later, timeBack) => {
+      const names = ["same.txt", "git.txt", "place.txt", "back.txt"], stop = new AbortController();
+      put("same.txt", "same");
+      put("git.txt", "mine");
+      put("place.txt", "mine");
+      const before = new Map(names.map(n => [at(n), C.stampOf(at(n))]));
+      for (const n of names) await cp.beforeChange(1, at(n), n);
+      replaced("git.txt", "git's");
+      await inPlace("place.txt", "gits", timeBack);
+      put("back.txt", "git's");
+      if (interrupt) stop.abort();
+      expect(await cp.settle(1, before, new Set(before.keys()), stop.signal)).toEqual(["git.txt", "place.txt", "back.txt"]);
+      expect(copies(), "the file that stayed needs none").toBe(2);
+      if (later) {
+        await inPlace("git.txt", "user!", timeBack);
+        const r = await cp.restore(0, false);
+        expect([r.done, r.conflicts, text(at("git.txt"))]).toEqual([false, ["git.txt"], "user!"]);
+        expect((await cp.restore(0, true)).done).toBeTrue();
+      } else expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["git.txt", "place.txt", "back.txt"] });
+      expect([text(at("git.txt")), text(at("place.txt")), isThere(at("back.txt"))]).toEqual(["mine", "mine", false]);
+    });
+
+  // Spec 234: a file whose save fails isn't changed then, so nothing of it stays, not even when only the list failed.
+  test("aSaveThatFailsAtItsListLeavesNothing", async () => {
+    put("a.txt", "v0");
+    put("b.txt", "b");
+    for (const turn of [1, 2]) {
+      if (turn === 2) await agentWrites(turn, "a.txt", "v1");
+      const had = copies(), list = join(root, String(turn), "manifest.json");
+      rmSync(list, { force: true });
+      mkdirSync(join(list, "in the way"), { recursive: true });
+      await expect(cp.beforeChange(turn, at("b.txt"), "b.txt")).rejects.toThrow("cannot save checkpoint for b.txt");
+      expect([copies(), cp.turns()]).toEqual([had, turn === 1 ? [] : [2]]);
+      rmSync(list, { recursive: true });
+    }
+    // Their own edit of the file isn't the undo's business.
+    put("b.txt", "mine");
+    expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["a.txt"] });
+    expect(text(at("b.txt"))).toBe("mine");
+  });
+
+  // Spec 234: an interrupted save drops its own copies only; what the turn had stays, and can be undone.
+  test("whatWasSavedForNothingIsDropped", async () => {
+    put("a.txt", "v0");
+    put("b.txt", "b");
+    await agentWrites(1, "a.txt", "v1");
+    expect(await cp.beforeChange(1, at("a.txt"), "a.txt")).toBeFalse();
+    expect(await cp.beforeChange(1, at("b.txt"), "b.txt")).toBeTrue();
+    expect(copies()).toBe(2);
+    await cp.unchanged(1, [at("a.txt"), at("b.txt")], new Set([at("b.txt")]));
+    expect(copies()).toBe(1);
+    expect(JSON.parse(readFileSync(join(root, "1/manifest.json"), "utf8")).files).toHaveLength(1);
+    expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["a.txt"] });
+    expect(text(at("a.txt"))).toBe("v0");
+    await cp.beforeChange(2, at("b.txt"), "b.txt");
+    await cp.unchanged(2, [at("b.txt")], new Set([at("b.txt")]));
+    expect(cp.turns(), "a turn without entries is none").toEqual([]);
+  });
+
   test("undoRestoresTheLastTurnAndRemovesCreatedFiles", async () => {
     put("a.txt", "v0");
     await agentWrites(1, "a.txt", "v1");
@@ -449,7 +524,7 @@ describe("Checkpoints", () => {
     expect(cp.turns()).toEqual([1]);
     put("a", "1");
     await cp.forgetUnchanged(1, at("a"));
-    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, true]);
+    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, false]);
   });
   test("a change between two of the agent's makes the file a conflict", async () => {
     await changed("a.txt");

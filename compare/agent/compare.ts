@@ -27,6 +27,7 @@ import * as State from "../../src/agent/sessionstate.ts";
 import * as Skills from "../../src/agent/skilllibrary.ts";
 import { SkillStore } from "../../src/agent/skillstore.ts";
 import * as Prompt from "../../src/agent/systemprompt.ts";
+import { GitSteps } from "../../src/agent/gitsteps.ts";
 import * as Stop from "../../src/agent/turnstop.ts";
 import type { RunResult } from "../../src/engine/agentengine.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
@@ -236,7 +237,7 @@ const HAPPENS: (() => Fields)[] = [
     () => ({ type: "STOP", body: {} }),
 ];
 await ask("stop", 3000, () => ({ events: some(14, () => ({ agent: g.below(4) ? "main" : g.of(["sub-1", "sub-2"]), ...g.of(HAPPENS)() })) }), q => {
-  const t = new Stop.TurnStop("main");
+  const t = new Stop.TurnStop("main", new GitSteps("main"));
   let b = "";
   for (const e of q.events) { if (e.type === "STOP") t.stopping(); else t.onEvent(e); b += t.where(b.length % 2 === 0) + "\n"; }
   for (const stopReason of ["interrupted", "error", "done"] as const) for (let i = 0; i < 2;

@@ -26,6 +26,8 @@ export class ApiError extends Error {}
 
 /** The longest text one call returns, in UTF-16 units. As JSON it may be six times as long, which the engine still takes. */
 export const MAX_VALUE = 16 << 20;
+/** How long the end of a run waits for a call that is `heard` out: git has some seconds to go, and then says what it left. */
+const HEARD_MS = 30_000;
 /** The most fields of a request object; no method knows more than a few. */
 const MAX_FIELDS = 1000;
 
@@ -53,6 +55,13 @@ export class Call {
     try { return await body(); }
     finally { this.clock.resume(); }
   }
+  /** The same for what still has something to say when the run is stopped, so that the run's end waits longer for it. */
+  async heard<T>(body: () => Later<T>): Promise<T> {
+    const { endMs } = this.clock;
+    this.clock.endMs = HEARD_MS;
+    try { return await this.outside(body); }
+    finally { this.clock.endMs = endMs; }
+  }
   /** The same for what may not notice the run's end, as questions: then nobody waits for it any more. */
   asking<T>(body: () => Later<T>): Promise<T> {
     return this.outside(async () => {
@@ -64,8 +73,12 @@ export class Call {
     });
   }
 
-  /** Asks the hooks and the gate, runs the body, and tells everyone how it ended. The body runs only after the gate's yes. */
-  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>): Promise<Answer> {
+  /**
+   * Asks the hooks and the gate, runs the body, and tells everyone how it ended. The body runs only after the gate's yes.
+   *
+   * @param more what the body adds to the call's api.call, however it ends
+   */
+  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>, more: Fields = {}): Promise<Answer> {
     const { api, s: { hooks = null, gate } } = this, { agent } = this.origin, folders = [...this.#folders];
     this.#folders = new Set();
     summary = shown(summary);
@@ -98,10 +111,10 @@ export class Call {
       if (value.length > MAX_VALUE) throw new ApiError(`the result has ${value.length} characters; a call returns up to ${MAX_VALUE}`);
     } catch (e) {
       const error = this.said(e);
-      await ended("error", null, error, { error, ...where });
+      await ended("error", null, error, { error, ...more, ...where });
       return { error };
     }
-    await ended("ok", value, null, where);
+    await ended("ok", value, null, { ...more, ...where });
     return { value };
   }
 

@@ -12,7 +12,8 @@ import { OperationException } from "../../process/operationexception.ts";
 import type { ProcessResult } from "../../process/runner.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
-import { MAX_BYTES, type Checkpoints } from "../checkpoints.ts";
+import type { Left } from "../../process/gitclosing.ts";
+import { MAX_BYTES, stampOf, type Checkpoints } from "../checkpoints.ts";
 import { lock } from "../filelocks.ts";
 import { ApiError, json, message, type Answer, type Call } from "./call.ts";
 import { MAX_DELETE_FILES } from "./files.ts";
@@ -23,9 +24,12 @@ const GITHUB = "github.com";
 class GitUndo implements Git.Undo {
   readonly maxFiles = MAX_DELETE_FILES;
   readonly maxBytes = MAX_BYTES;
-  readonly #files: string[] = [];
+  /** Each file and what the disk said of it right before it was saved. */
+  readonly #files = new Map<string, string | null>();
   /** Those that this call saved first; a file saved earlier in the turn keeps that copy whatever git does. */
-  readonly #saved: string[] = [];
+  readonly #saved = new Set<string>();
+  /** The files git changed, by name. */
+  changed: readonly string[] = [];
   /** Lets go of the files, which no other agent changes until git is done with them. */
   #letGo: () => void = () => {};
   constructor(private readonly c: Call, private readonly checkpoints: Checkpoints) {}
@@ -38,19 +42,24 @@ class GitUndo implements Git.Undo {
       all.push(this.c.s.files.write(n));
     }
     this.#letGo = await lock(all.map(t => t.path), this.c.signal);
-    for (const t of all) {
-      this.c.live();
-      if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.push(t.path);
-      this.#files.push(t.path);
+    try {
+      for (const t of all) {
+        this.c.live();
+        const stamp = stampOf(t.path);
+        if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.add(t.path);
+        this.#files.set(t.path, stamp);
+      }
+    } catch (e) {
+      // git doesn't start without every copy, so none is needed. Why the save ended counts, above all that the user stopped it.
+      await this.checkpoints.unchanged(this.c.turn, this.#files.keys(), this.#saved).catch((x: unknown) => { (e as Error).cause ??= x; });
+      throw e;
     }
   }
-  /** Records what git left. */
-  async done(): Promise<void> {
-    try {
-      for (const p of this.#files) await this.checkpoints.afterChange(this.c.turn, p);
-      for (const p of this.#saved) await this.checkpoints.forgetUnchanged(this.c.turn, p);
-    } finally { this.#letGo(); }
+  async settle(): Promise<number> {
+    this.changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal);
+    return this.changed.length;
   }
+  done(): void { this.#letGo(); }
 }
 
 export async function git(c: Call, request: string | null): Promise<Answer> {
@@ -76,13 +85,21 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
+  const more: Fields = {};
+  /** What the call's result can't tell a turn that the user stops, for its event; `git.restored` are files that /undo brings back. */
+  const noted = ({ op, stopped, files, user, agent }: Left): Fields => {
+    const restored = undo?.changed ?? [];
+    if (!stopped && !files && restored.length === 0) return {};
+    if (files) checkpoints?.gitChangedFiles(c.turn, op);
+    return { git: { op, stopped, files, ...stopped && { left: user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
+  };
   const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
     if (kind === "git-write") await checkpoints?.touchedGit(c.turn, op === "switch" && asBool(a["update"]) ? "switch with update" : op);
     let r: ProcessResult;
     // The question comes along: git does what it said, or nothing.
-    try { r = await c.outside(() => git.run(a, hidden, undo, asked)); }
-    finally { await undo?.done(); }
+    try { r = await c.outside(() => git.run(a, hidden, undo, asked, l => { Object.assign(more, noted(l)); })); }
+    finally { undo?.done(); }
     // Spec 134: a missing or refused token says how the user fixes it, to the agent and in the user's view.
     const hint = r.exitCode !== 0 && Git.network(a) ? await c.outside(() => git.credentialHint(a, r)) : null;
     if (hint) credentialsNeeded(c, hint);
@@ -92,10 +109,12 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     if (kind !== "git-write") return ran();
     // One git at a time may write, from the check that it does what its question said to its end: else what another agent adds in between is committed too.
     // It is asked for before the files' own locks, which a restore takes, and whoever has one of those never waits for this one.
-    const letGo = await c.outside(() => lock(["git " + c.root], c.signal));
-    try { return await ran(); }
-    finally { letGo(); }
-  });
+    return c.heard(async () => {
+      const letGo = await lock(["git " + c.root], c.signal);
+      try { return await ran(); }
+      finally { letGo(); }
+    });
+  }, more);
 }
 
 /** Spec 134: a git or git host's call failed for want of a token, or with one that was refused. Names the target, key and secret's name only. */

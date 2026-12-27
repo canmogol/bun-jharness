@@ -123,9 +123,11 @@ export class GitRuns {
    * A local git write with the repository's filter drivers turned off.
    *
    * @param lookup the time to find them, when it isn't the write's own
+   * @param closing hears when the write begins
    */
-  async local(args: readonly string[], timeoutMs: number, given: Grants = LOCAL, lookup = timeoutMs): Promise<ProcessResult> {
-    return this.run([...HARDENING, ...await this.filtersOff(lookup), ...args], timeoutMs, { grants: given });
+  async local(args: readonly string[], timeoutMs: number, given: Grants = LOCAL, lookup = timeoutMs, closing?: GitClosing): Promise<ProcessResult> {
+    const filters = await this.filtersOff(lookup);
+    return this.run([...HARDENING, ...filters, ...args], timeoutMs, { grants: given, ...closing && { onStart: () => closing.begins() } });
   }
   /**
    * The time a step gets that changes files in the working tree: a switch, a merge or a restore. Cut short it leaves them half changed, so a call that asks for
@@ -136,7 +138,7 @@ export class GitRuns {
   changeFiles(args: readonly string[], timeoutMs: number, closing: GitClosing): Promise<ProcessResult> {
     const step = this.stepTime(timeoutMs);
     closing.gets(step);
-    return this.local(args, step, LOCAL, timeoutMs);
+    return this.local(args, step, LOCAL, timeoutMs, closing);
   }
 
   /** Runs that read standard output apart and share this time, for the call `op`. */
@@ -250,6 +252,8 @@ export class GitRuns {
       return message === undefined ? null : { parents: parents.split(" ").filter(Boolean), message };
     }, null);
   }
+  /** The commit a branch points at, null when there is no such branch; undefined when git can't say. */
+  branch(name: string): Promise<string | null | undefined> { return orElse(() => this.commitOf("refs/heads/" + name), undefined); }
   /** Where git's lock on the index is, when one is there. git says where: a linked worktree has its index elsewhere. */
   async lock(): Promise<string | null> {
     return orElse(async () => {

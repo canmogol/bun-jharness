@@ -27,13 +27,34 @@ export interface Repository {
   lock(): Promise<string | null>;
   /** A commit's parents and its message; null when git gives no answer. */
   commit(hash: string): Promise<Made | null>;
+  /** The commit a branch points at, null when there is no such branch; undefined when git gives no answer. */
+  branch(name: string): Promise<string | null | undefined>;
   /** What there is of a clone in this folder, which exists. */
   clone(folder: string): Promise<Clone>;
+}
+/** What a call left behind that its result doesn't reach the agent with, or that /undo can't bring back (spec 234). */
+export interface Left {
+  readonly op: string;
+  /** Whether the user stopped the call. */
+  readonly stopped: boolean;
+  /** Whether it may have changed files on disk that /undo has no copy of. */
+  readonly files: boolean;
+  /** For a stopped call, what there is to say of it, in words for the user; may be empty. */
+  readonly user: string;
+  /** The same for the agent. */
+  readonly agent: string;
 }
 /** How a git ended, with nothing of its text replaced or added. */
 export type Ended = Pick<ProcessResult, "exitCode" | "full" | "timedOut">;
 
-const LOOK = "look at api.git({op: \"status\"}) before you go on.";
+/** Who reads the lines: the agent has api.git, the user git itself. */
+type Reader = "agent" | "user";
+const look = (reader: Reader, at: string, before: string): string => `look at ${reader === "user" ? "git " + at : `api.git({op: "${at}"})`} before you ${before}.`;
+const lookAtStatus = (reader: Reader): string => look(reader, "status", "go on");
+const ONLY_FETCHED = "Nothing was merged; the fetch may have updated the remote's branches.";
+const CHANGING = ["switch", "pull", "restore", "add", "commit", "push", "clone"];
+/** git's first line when a switch or merge had nothing to do. */
+const THERE_ALREADY = /^Already (?:on '|up to date\.)/;
 export const brief = (hash: string): string => hash.slice(0, 12);
 const HEADS = "refs/heads/";
 const words = (message: string): string => message.replace(/\s+/g, " ").trim();
@@ -83,6 +104,9 @@ function firstLine(text: string): string {
   return "";
 }
 
+const lockLine = (lock: string, reader: Reader): string => `${clean(lock, 4096)} is there: another git is running, or one that was stopped left it. Git can't`
+  + ` change files or commit until it is gone. JHarness doesn't delete it; ${reader === "user" ? "you" : "the user"} may, once no git runs.`;
+
 const CLONED: Readonly<Record<Clone, string>> = {
   complete: "is there and complete, so the clone was made.",
   // api.git works on the workspace's own repository only.
@@ -91,12 +115,26 @@ const CLONED: Readonly<Record<Clone, string>> = {
   unfinished: "is there and unfinished: ask the user to delete it before you clone again.",
   unknown: "is there; it may be complete or unfinished: ask the user to look before you clone again.",
 };
+const CLONED_FOR_USER: Readonly<Record<Clone, string>> = {
+  complete: CLONED.complete,
+  "no files": "is there with its commits, but not all its files are checked out: git reset --hard in it does that.",
+  "no commit": "is there without a commit, so it is unfinished, or the remote is empty.",
+  unfinished: "is there and unfinished: delete it before it is cloned again.",
+  unknown: "is there; it may be complete or unfinished.",
+};
 
 export class GitClosing {
   readonly #op: string;
-  readonly #repository: Repository;
+  #repository: Repository;
   #ms: number;
   #writes = false;
+  /** Whether git was started on the step noted last, which changes something. */
+  #begun = false;
+  /** Whether a pull's fetch was started, which moves the remote's branches as they come. */
+  #fetching = false;
+  #stands: ((now: Repository) => Promise<string>) | null = null;
+  /** For a restore whose files were saved: how many differ from their copies, or -1; of how many; how many had none. */
+  #restored = { changed: -1, saved: 0, unsaved: 0 };
   /** Where HEAD goes: to this branch, or with its branch to this commit. */
   #branch: string | null = null;
   #commit: string | null = null;
@@ -125,17 +163,25 @@ export class GitClosing {
    *
    * @param elsewhere whether HEAD is known to be elsewhere now
    */
-  switchesTo(branch: string, elsewhere = false): void { [this.#writes, this.#branch, this.#fromElsewhere] = [true, branch, elsewhere]; }
+  switchesTo(branch: string, elsewhere = false): void { [this.#writes, this.#begun, this.#branch, this.#fromElsewhere] = [true, false, branch, elsewhere]; }
   /** A step that makes this branch at the current commit and moves HEAD to it; it changes no file. */
   makesBranch(branch: string): void { this.switchesTo(branch); this.#makes = true; }
   /** A step that moves HEAD, and its branch, to this commit, once all files are changed. */
-  movesTo(commit: string): void { [this.#writes, this.#commit] = [true, commit]; }
+  movesTo(commit: string): void { [this.#writes, this.#begun, this.#commit] = [true, false, commit]; }
   /** A commit on top of this, with this message. */
   commitsOn(head: Head | null, message: string): void { [this.#writes, this.#before, this.#message] = [true, head, message]; }
   /** Steps that each stage, unstage or restore some files: `word` is "staged", "unstaged" or "restored". */
   changesFiles(word: string): void { [this.#writes, this.#done] = [true, word]; }
   /** A command that takes git's lock on the index, though it changes nothing yet, such as an add's dry run. */
   locksIndex(): void { this.#writes = true; }
+  /** git has started on the step noted last. */
+  begins(): void { this.#begun = true; }
+  /** A pull has gone to the remote, before it merges anything. */
+  fetches(): void { this.#fetching = true; }
+  /** What to say of a call that is stopped from here on, whether or not its next step has begun. */
+  standsAs(what: (now: Repository) => Promise<string>): void { this.#stands = what; }
+  /** What a restore left: of `saved` files so many changed, -1 when that isn't known, and `unsaved` more were never saved. */
+  restored(changed: number, saved: number, unsaved: number): void { this.#restored = { changed, saved, unsaved }; }
   /** The time of the step that comes now, when it isn't the call's own. */
   gets(ms: number): void { this.#ms = ms; }
   /** The longest time a step of this call got so far. */
@@ -148,6 +194,38 @@ export class GitClosing {
   add(sentence: string): void { this.#notes.push(sentence); }
 
   // ---- What became of it ----
+
+  /**
+   * What a call left that the user stopped, once git has ended.
+   *
+   * @param now reads the repository
+   */
+  async stopped(now: Repository): Promise<Left> {
+    this.#repository = now;
+    // What was asked before may have been stopped too.
+    this.#after = this.#ours = null;
+    const stands = await this.#stands?.(now) ?? "", begun = this.#begun, lock = begun && this.#writes ? await now.lock() : null;
+    const left = async (reader: Reader): Promise<string> => [begun ? await this.#state(reader) : this.#fetching ? ONLY_FETCHED : "", stands,
+      lock === null ? "" : lockLine(lock, reader)].filter(s => s !== "").join(" ");
+    return { op: this.#op, stopped: true, files: begun && this.#changesFiles, user: await left("user"),
+      agent: await left("agent") || (!begun && CHANGING.includes(this.#op) ? "Nothing was changed." : "") };
+  }
+  /** What a call that ended by itself, with this result of git's or none, may have done to files that /undo has no copy of. */
+  ended(r: Ended | null): Left {
+    const none = r !== null && this.#op !== "restore"
+      && (r.exitCode === 0 ? THERE_ALREADY.test(firstLine(r.full)) : !r.timedOut && !killed(r) && !this.inDoubt(r));
+    return { op: this.#op, stopped: false, files: this.#begun && this.#changesFiles && !none, user: "", agent: "" };
+  }
+  /** Whether the step changes files that /undo has no copy of. */
+  get #changesFiles(): boolean {
+    switch (this.#op) {
+      case "switch": return !this.#makes;
+      case "pull": return this.#writes;
+      case "clone": return true;
+      case "restore": return this.#done === "restored" && (this.#restored.changed < 0 || this.#restored.unsaved > 0);
+      default: return false;
+    }
+  }
 
   /** Where HEAD is now that git has ended, or null when git can't say; read once, so that all that is done and said of it agrees. */
   head(): Promise<Head | null> { return this.#after ??= this.#repository.head(); }
@@ -175,19 +253,17 @@ export class GitClosing {
   /** The lines for this result, each with its line break; empty when there is nothing to say. */
   async lines(r: Ended): Promise<string> {
     const said: string[] = [];
-    if (r.timedOut) said.push(`Time ran out (${this.#ms} ms), so git was stopped.`, await this.#state());
+    if (r.timedOut) said.push(`Time ran out (${this.#ms} ms), so git was stopped.`, await this.#state("agent"));
     // It failed on its way, or was ended from outside, perhaps when its work was done.
     else if (this.#writes && killed(r) || this.inDoubt(r) || r.exitCode !== 0 && this.#fromElsewhere && onBranch(await this.head(), this.#branch!))
-      said.push(await this.#state());
+      said.push(await this.#state("agent"));
     const line = [...said, ...this.#notes].filter(s => s !== "").join(" "), lock = this.#writes && r.exitCode !== 0 ? await this.#repository.lock() : null;
-    return (line === "" ? "" : line + "\n") + (lock === null ? ""
-      : `${clean(lock, 4096)} is there: another git is running, or one that was stopped left it. Git can't change files or commit until it is gone.`
-        + " JHarness doesn't delete it; the user may, once no git runs.\n");
+    return (line === "" ? "" : line + "\n") + (lock === null ? "" : lockLine(lock, "agent") + "\n");
   }
-  async #state(): Promise<string> {
+  async #state(reader: Reader): Promise<string> {
     switch (this.#op) {
-      case "switch": return this.#writes ? this.#moved("the switch was made") : "";
-      case "pull": return this.#writes ? this.#moved("the pull is done") : "Nothing was merged.";
+      case "switch": return this.#writes ? this.#moved("the switch was made", reader) : "";
+      case "pull": return this.#writes ? this.#moved("the pull is done", reader) : ONLY_FETCHED;
       case "commit": {
         if (this.#before === undefined) return "";
         if (await this.committed()) return `The commit was made: ${brief((await this.head())!.commit!)}.`;
@@ -195,25 +271,32 @@ export class GitClosing {
         if (this.#before !== null && now !== null) return now.commit === this.#before.commit ? "No commit was made."
           : (now.commit === null ? "HEAD moved to a branch without a commit meanwhile, so whether this call's was made isn't known:"
             : `HEAD moved to ${brief(now.commit)} meanwhile, and that commit isn't known to be this call's:`)
-              + " look at api.git({op: \"log\"}) before you commit again.";
-        return "Whether the commit was made couldn't be read: look at api.git({op: \"log\"}) before you commit again.";
+              + " " + look(reader, "log", "commit again");
+        return "Whether the commit was made couldn't be read: " + look(reader, "log", "commit again");
       }
-      case "add": case "restore":
-        return this.#done === null ? ""
-          : `${count(this.#count, "file")} ${this.#count === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${LOOK}`;
+      case "add": case "restore": {
+        if (this.#done === null) return "";
+        const { changed, saved, unsaved } = this.#restored, n = Math.max(this.#count, changed);
+        if (changed < 0 || unsaved > 0) return `${count(n, "file")} ${n === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${lookAtStatus(reader)}`;
+        // For the user nothing: these files count as the turn's changes, which are named and which /undo reverts.
+        if (reader === "user") return "";
+        return changed === 0 ? "No file was restored."
+          : `${changed} of ${count(saved, "file")} ${changed === 1 ? "was" : "were"} restored, perhaps not all in full: ${lookAtStatus(reader)}`;
+      }
       case "push": return "The remote may have taken the push: fetch before you push again.";
       case "clone": {
         const { path, shown } = this.#folder!;
-        return `${shown} ${F.isThere(path) ? CLONED[await this.#repository.clone(path)] : "isn't there: nothing was cloned."}`;
+        if (!F.isThere(path)) return shown + " isn't there: nothing was cloned.";
+        return `${shown} ${(reader === "user" ? CLONED_FOR_USER : CLONED)[await this.#repository.clone(path)]}`;
       }
       default: return "";
     }
   }
   /** git moves HEAD last, so when it is where it should be, all is done. */
-  async #moved(so: string): Promise<string> {
+  async #moved(so: string, reader: Reader): Promise<string> {
     const h = await this.head();
-    if (h === null) return "Where HEAD is couldn't be read, and files may be half changed: " + LOOK;
+    if (h === null) return "Where HEAD is couldn't be read, and files may be half changed: " + lookAtStatus(reader);
     const there = this.#branch !== null ? onBranch(h, this.#branch) : h.commit === this.#commit;
-    return `HEAD is ${shown(h)}${there ? `, so ${so}.` : ", and files may be half changed: " + LOOK}`;
+    return `HEAD is ${shown(h)}${there ? `, so ${so}.` : ", and files may be half changed: " + lookAtStatus(reader)}`;
   }
 }

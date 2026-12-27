@@ -10,6 +10,7 @@ import type { Fields } from "../../src/events/json.ts";
 import { Cancel } from "../../src/process/cancel.ts";
 import { js, logged, type Setup } from "../agent/opened.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
+import { commitFile, repository, sh } from "../support/git.ts";
 import { until } from "../support/until.ts";
 import { GatedModel, HalfwayModel } from "./gated.ts";
 import { plain, times, Ui, wait, type Key } from "./ui.ts";
@@ -194,6 +195,21 @@ describe("TuiBrowserControlTest", () => {
       await b.until("the other branch", s => s["branch"] === "feature-y");
     });
   });
+  // Spec 234: files that git changed aren't in the turn's diff, so /diff says that there may be some, here and there.
+  test("theDiffSaysWhenGitMayHaveChangedFiles", async () => {
+    const note = "The agent's git switch may have changed files in the last turn, which /diff doesn't show: look at git status and git log.";
+    const u = await steered({ settings: '{"permissions": {"mode": "auto"}}', replies: [js("api.git({op: 'switch', branch: 'other'})"), "Switched it."],
+      before: ({ root }) => { repository(root); commitFile(root, "b.txt"); sh(root, "branch", "other"); } }, async (b, u) => {
+      u.term.input.type("go\r");
+      await until("the turn's end", u.shows("Switched it."));
+      await b.until("the turn's end", s => !s.busy);
+      expect(await b.act("diff")).toEqual(ok(note));
+      u.term.input.type("/diff\r");
+      await until("the note", u.shows("/diff doesn't show"));
+    });
+    expect(plain(u.term.text)).toContain(note);
+    expect(plain(u.term.text)).not.toContain("No file changes in the last turn.");
+  }, 30_000);
   test("thePanelsStartAnAgentAndChangeTodos", async () => {
     const u = await steered({ replies: ["Checked everything."], before: ({ home }) =>
       { file(join(home, ".jharness/agents/jack/agent.json"), '{"description":"checks things"}'); } }, async b => {

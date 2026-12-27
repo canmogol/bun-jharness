@@ -156,6 +156,8 @@ export class SubagentRunner implements SessionSubagents {
     const summary = asText(body["summary"]);
     r.current = cardLine(P.isBlank(summary) ? asText(body["api"]) : summary, CARD_LINE);
   };
+  /** For tests: a subagent's loop. */
+  loopOf(name: string): AgentLoop | null { return this.#find(name).live?.loop ?? null; }
   #find(name: string): Run {
     return this.#runs.get(name) ?? fails(`no subagent ${name} in this session${this.#runs.size === 0 ? "" : ` (known: ${[...this.#runs.keys()].join(", ")})`}`);
   }
@@ -273,6 +275,7 @@ export class SubagentRunner implements SessionSubagents {
     l.stepFeedback = parent.stepFeedback;
     // Spec 214: the run's --max-cost covers its requests too, also when it is set later.
     l.requestGate = () => parent.requestGate();
+    l.gitSteps = parent.gitSteps;
     // Spec 164: it runs the checks only with checks.subagents; else main's cover its changes.
     if (parent.checks?.runsFor(name)) l.checks = parent.checks;
     l.folders = s.folders;

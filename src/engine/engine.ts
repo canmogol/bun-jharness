@@ -31,6 +31,11 @@ export class Clock {
   #since = 0;
   #depth = 0;
   readonly #start = performance.now();
+  /**
+   * How long a stopped run waits for the call under way. Calls end by themselves when their run does; this is for one that doesn't notice. The host gives more
+   * to one that has something to say then, such as what git left.
+   */
+  endMs = 2000;
   pause(): void { if (this.#depth++ === 0) this.#since = performance.now(); }
   resume(): void { if (this.#depth > 0 && --this.#depth === 0) this.#paused += performance.now() - this.#since; }
   get isPaused(): boolean { return this.#depth > 0; }

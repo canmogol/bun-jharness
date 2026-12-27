@@ -7,11 +7,13 @@ import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
 import { CLOSE, Ending, FINISH } from "../../src/cli/ending.ts";
+import { HeadlessResult } from "../../src/cli/headless.ts";
 import { help, parse } from "../../src/cli/options.ts";
 import { Kept, Lines, output } from "../../src/cli/output.ts";
 import { dollars } from "../../src/cli/usage.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
+import { EventBus, main } from "../../src/events/bus.ts";
 import { write, type Fields } from "../../src/events/json.ts";
 import { ignored } from "../../src/events/libc.ts";
 import { pathFor } from "../../src/events/sessionlog.ts";
@@ -389,6 +391,21 @@ const PROGRAM = join(import.meta.dir, "../../bin/here/jharness");
 /** $2 and $10 per million tokens: 10,000 input and 1,000 output tokens cost $0.03 a request. */
 const priced = (price?: Fields): Fields => ({ model: "c", models: { c: { provider: "anthropic", model: "claude-sonnet-5-5", ...price && { price } } } }), PRICED = priced({ input: 2, output: 10 });
 const step = (reply = js('"step"'), inputTokens = 10_000, more: Fields = { outputTokens: 1000 }): Fields => ({ reply, inputTokens, ...more });
+// Spec 234: the result of a headless run names what git restored, and says when it may have changed more.
+describe("HeadlessResultTest", () => {
+  test("whatGitChangedCounts", () => {
+    const bus = new EventBus("s"), r = new HeadlessResult("s"), call = (git: Fields): void => { bus.publish(main(1), "api.call", { api: "git", status: "ok", git }); };
+    bus.subscribe(r.onEvent);
+    call({ op: "restore", stopped: false, files: false, restored: ["a.txt"] });
+    const o = r.result({ reply: "ok", stopReason: "done", steps: 1, error: null }, "ok", 0);
+    expect(o["filesChanged"]).toEqual(["a.txt"]);
+    for (const k of ["gitMayHaveChangedFiles", "notice"]) expect(o).not.toHaveProperty(k);
+    call({ op: "switch", stopped: true, files: true });
+    expect(r.result({ reply: "", stopReason: "interrupted", steps: 1, error: null, notice: "Stopped step 1.", after: "HEAD is on main.", unsent: false }, "", 1))
+      .toMatchObject({ gitMayHaveChangedFiles: true, notice: "Stopped step 1. HEAD is on main." });
+  });
+});
+
 describe("MaxCostTest", () => {
   const capped = async (cap: string, replies: readonly Fields[], settings = PRICED): Promise<[Cli, number]> => {
     const c = new Cli();

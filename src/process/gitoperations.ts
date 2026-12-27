@@ -13,10 +13,10 @@ import { parse as parseRemote } from "../net/gitremote.ts";
 import * as Spelling from "../security/spelling.ts";
 import type { Workspace } from "../security/workspace.ts";
 import { callTimeout } from "./calltimeout.ts";
-import { Cancel } from "./cancel.ts";
+import { Cancel, Interrupted } from "./cancel.ts";
 import type { Executable } from "./executables.ts";
 import { setup, shownRepo, suggestedSecret } from "./forge.ts";
-import { GitClosing, killed, type Head } from "./gitclosing.ts";
+import { GitClosing, killed, type Ended, type Head, type Left, type Repository } from "./gitclosing.ts";
 import { checkRemote, copied, known, ofRemote, refused } from "./gitconfig.ts";
 import { COMMITTED, GitOutputFilter, HIDDEN, STAGED, type HidesPath } from "./gitoutputfilter.ts";
 import * as Request from "./gitrequest.ts";
@@ -59,8 +59,16 @@ export interface Undo {
    * whoever's text it holds now would be lost.
    */
   changedSince(file: string): boolean | Promise<boolean>;
-  /** Saves these workspace-relative files; called once, right before git changes them. What it throws stops the call. */
+  /**
+   * Saves these workspace-relative files; called once, right before git changes them. What it throws stops the call, also because that was cancelled; then it
+   * keeps nothing of what it saved.
+   */
   save(files: readonly string[]): void | Promise<void>;
+  /**
+   * Notes what git left of the saved files, however it ended; called once after `save`. For a cancelled call it returns without reading them. Gives how many
+   * changed, or -1 when that isn't known.
+   */
+  settle?(): number | Promise<number>;
 }
 /** Spec 114: a pull request to open, checked, with the repository from the remote's push URL and the adapter for its host (spec 172). */
 export interface PullRequest {
@@ -125,6 +133,8 @@ interface Plan extends Question {
 
 /** Spec 216: ops whose output names changed files (`create mode ...`, `M\tpath`), with no file text. */
 const NAMING = ["commit", "switch", "pull"];
+/** The most time each lookup gets that says what a stopped call left: the user waits for the turn to end. */
+const AFTER_A_STOP = 2000;
 /** Spec 227: the most characters of a commit message a question shows. */
 const MESSAGE_SHOWN = 200;
 /** One line for each branch of the remote; a repository can have tens of thousands. */
@@ -193,7 +203,14 @@ export class GitOperations {
     this.#secretNames = new Map(Object.entries(o.secretNames ?? {}).map(([k, v]) => [keyText(parseKey(k)), v]));
   }
 
-  #runs(): GitRuns { return new GitRuns(this.#runner, this.#git, this.#workspace, Math.min(this.#o.timeoutMs, this.#max)); }
+  /** @param most the most time that a lookup may take */
+  #runs(most = Infinity): GitRuns { return new GitRuns(this.#runner, this.#git, this.#workspace, Math.min(this.#o.timeoutMs, this.#max, most)); }
+  /** How what a call left is read. */
+  #reading(g: GitRuns): Repository {
+    return {
+      head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder), commit: hash => g.made(hash), branch: name => g.branch(name),
+    };
+  }
   /** The time a request may take, in ms: its timeoutMs, within the limit, or the default. */
   timeout(req: Fields): number { return callTimeout(req, this.#o.timeoutMs, this.#max); }
   /** The argv after the hardening prefix, validated. */
@@ -216,17 +233,39 @@ export class GitOperations {
   /**
    * Runs a request. Spec 216 (D-250): status, diff and show leave out every path `hidden` hides, and what the others print about such files is left
    * out too; null leaves the output as git wrote it. Spec 227: `undo` saves the files a restore changes. `agreed` is
-   * the question the user said yes to, null when none was asked.
+   * the question the user said yes to, null when none was asked. Spec 234: `left` gets what the call left, once, however it ends: before `Interrupted` is
+   * thrown for one that the user stopped, by when git has ended.
    */
-  async run(req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null): Promise<ProcessResult> {
+  async run(
+    req: Fields, hidden: HidesPath | null = null, undo: Undo | null = null, agreed: Question | null = null, left: (l: Left) => void = () => {},
+  ): Promise<ProcessResult> {
+    const closing = new GitClosing(Request.op(req), this.timeout(req), this.#reading(this.#runs()));
+    let own: Ended | null = null;
+    try {
+      const r = await this.#ran(req, hidden, undo, agreed, closing, x => { own = x; });
+      left(closing.ended(own));
+      return r;
+    } catch (e) {
+      // Whatever fails once the call is stopped, it is a stopped one.
+      if (!(e instanceof Interrupted) && !Cancel.cancelled()) {
+        left(closing.ended(null));
+        throw e;
+      }
+      // Its lookups are the only git that still runs then, and they change nothing.
+      left(await Cancel.aside(() => closing.stopped(this.#reading(this.#runs(AFTER_A_STOP)))));
+      throw e instanceof Interrupted ? e : new Interrupted("interrupted while running git", { cause: e });
+    }
+  }
+  /** @param git gets git's own result, with nothing replaced */
+  async #ran(
+    req: Fields, hidden: HidesPath | null, undo: Undo | null, agreed: Question | null, closing: GitClosing, git: (r: Ended) => void,
+  ): Promise<ProcessResult> {
     const t0 = performance.now(), op = Request.op(req), g = this.#runs();
-    const closing = new GitClosing(op, this.timeout(req), {
-      head: () => g.headNow(), lock: () => g.lock(), clone: folder => g.cloneIn(folder), commit: hash => g.made(hash),
-    });
     let r: ProcessResult;
     try { r = await this.#run(req, hidden, undo, agreed, closing); }
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }
     const own = r;
+    git(own);
     if (r.exitCode !== 0 && LACKS.test(r.full)) r = suffixed(r, (await this.#howToFill()).trimStart() + "\n");
     // Spec 216: what commit, switch and pull print about the files they changed.
     if (hidden !== null && NAMING.includes(op)) r = await this.#filter(g, op, hidden, left(closing.ms, t0)).withoutHiddenNames(r);
@@ -252,7 +291,7 @@ export class GitOperations {
     if (agreed) sameAsAsked(agreed, plan ?? await this.question(req, hidden, undo));
     if (op === "pull") return this.#pull(plan!, hidden, t, closing);
     if (op === "clone") closing.clones(P.resolve(this.#workspace.root, args.at(-1)!), args.at(-1)!);
-    if (plan) return this.#network(plan, t);
+    if (plan) return this.#network(plan, t, () => closing.begins());
     const g = this.#runs();
     if (WRITES.includes(op)) await g.checkFolder();
     const staged = Request.bool(req, "staged"), rev = typeof req["rev"] === "string" ? req["rev"] : null;
@@ -315,7 +354,9 @@ export class GitOperations {
   }
   async #toRestore(w: GitWorkFiles, paths: readonly string[], undo: Undo | null): Promise<Selection> {
     const limits: RestoreLimits = undo ?? { maxFiles: Infinity, maxBytes: Infinity, changedSince: () => false };
-    const s = await w.toRestore(paths, { maxFiles: limits.maxFiles, maxBytes: limits.maxBytes, changedSince: f => limits.changedSince(f) }), turn = pacer();
+    // It may read the file.
+    const changedSince = (f: string): boolean | Promise<boolean> => { Cancel.check("git restore"); return limits.changedSince(f); };
+    const s = await w.toRestore(paths, { maxFiles: limits.maxFiles, maxBytes: limits.maxBytes, changedSince }), turn = pacer();
     for (const f of s.files) {
       await turn();
       if (Spelling.inAnyProjectFolder(f)) no(configMessage("restoring " + paths.join(" "), f, "restore it"));
@@ -338,8 +379,19 @@ export class GitOperations {
       return this.#changed(g, u, [[["reset", "-q", "--"], u.files]], DONE, "unstaged", "unstage", t, closing, await g.gitOnly());
     }
     const s = await this.#toRestore(w, paths, undo), links = new Set(s.links), kept = s.files.filter(f => !links.has(f));
-    if (undo && kept.length > 0) await undo.save(kept);
-    const r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t, closing);
+    const saved = undo !== null && kept.length > 0;
+    const settle = async (): Promise<void> => {
+      if (saved) closing.restored(await undo.settle?.() ?? -1, kept.length, s.links.length + s.tooBig.length);
+    };
+    if (saved) await undo.save(kept);
+    let r: ProcessResult;
+    try { r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t, closing); }
+    catch (e) {
+      // Why the restore ended counts, above all that the user stopped it.
+      await settle().catch((x: unknown) => { (e as Error).cause ??= x; });
+      throw e;
+    }
+    await settle();
     return s.tooBig.length === 0 ? r : suffixed(r,
       `/undo can't bring back ${names(s.tooBig)}: over ${Math.floor(undo!.maxBytes / 2 ** 20)} MB, so it wasn't saved.\n`);
   }
@@ -353,7 +405,7 @@ export class GitOperations {
     const step = g.stepTime(t);
     let all = first, before = 0, deadline = 0;
     const ran = (args: readonly string[]): Promise<ProcessResult> => {
-      if (done !== "restored") return g.local(args, t, given);
+      if (done !== "restored") return g.local(args, t, given, t, closing);
       if (before === 0) {
         deadline = performance.now() + step;
         return g.changeFiles(args, t, closing);
@@ -361,7 +413,7 @@ export class GitOperations {
       // Files are changed already, so the lookup has this time too.
       const left = Math.floor(deadline - performance.now());
       if (left <= 0) throw OutOfTime.while(step, "changing files");
-      return g.local(args, left);
+      return g.local(args, left, LOCAL, left, closing);
     };
     for (const [command, files] of steps) for (const group of groups(files)) {
       closing.changesFiles(done);
@@ -391,7 +443,7 @@ export class GitOperations {
     const t0 = performance.now(), nested = (await g.nested(null)).length > 0;
     // Without anything staged git prints a status, for which it looks into other repositories; it isn't asked then. A merge may be committed as it is.
     const none = nested && await g.objectOf("MERGE_HEAD") === null && (await this.#filter(g, "commit", NOTHING_HIDDEN, t).count(STAGED))?.all === 0;
-    const r = none ? refusedWith(1, "", { timedOut: false, durationMs: 0 }) : await g.local(args, t, await g.gitOnly());
+    const r = none ? refusedWith(1, "", { timedOut: false, durationMs: 0 }) : await g.local(args, t, await g.gitOnly(), t, closing);
     if (hidden === null && !none) return r;
     const made = r.exitCode === 0 || (r.timedOut || killed(r)) && await closing.committed();
     if (!made && r.exitCode !== 1) return r;
@@ -426,7 +478,7 @@ export class GitOperations {
    * configuration is the user's.
    */
   async #pull(plan: Plan, hidden: HidesPath | null, t: number, closing: GitClosing): Promise<ProcessResult> {
-    const f = await this.#network(plan, t);
+    const f = await this.#network(plan, t, () => closing.fetches());
     if (f.exitCode !== 0) return f;
     const g = this.#runs(), to = await this.#fetchedToMerge(g);
     await this.#switcher(g, hidden).refuseConfigChange(to, "pulling from " + plan.remote!, "pull");
@@ -606,7 +658,8 @@ export class GitOperations {
     return r.exitCode === 0 && !r.timedOut ? this.#reads = known(r.full) : known("");
   }
 
-  async #network(plan: Plan, t: number): Promise<ProcessResult> {
+  /** @param begins called right after git has gone to the remote */
+  async #network(plan: Plan, t: number, begins: () => void): Promise<ProcessResult> {
     const { op, url, remote, alias } = plan;
     const route = this.#runner.sandbox.route() ?? no(`git ${op} needs the egress proxy, and this session has none`), g = this.#runs();
     const filters = op === "clone" ? [] : await g.filtersOff(t),
@@ -624,7 +677,7 @@ export class GitOperations {
     // A clone makes a folder in the workspace; the others write in git's own alone.
     const may = { ...remote === null ? LOCAL : await g.gitOnly(), network: true };
     const r = await this.#runner.retryingProxyRefusals(this.#git.name, t, r => r.full.includes(refused) || proxyRefused(r.full, route.port),
-      left => g.run([...HARDENING, ...NETWORK, ...filters, ...plan.args], left, { env, grants: may, secrets }));
+      left => g.run([...HARDENING, ...NETWORK, ...filters, ...plan.args], left, { env, grants: may, secrets, onStart: begins }));
     if (remote === null) return r;
     const named = (x: string): string => x.replaceAll(alias + "://url", url).replaceAll(alias, remote),
       done = { ...r, output: named(r.output), full: named(r.full) };

@@ -65,7 +65,7 @@ export async function spawnAgent(c: Call, request: string | null): Promise<Answe
   const agent = optText(a, "agent"), model = optText(a, "model");
   const summary = `spawn ${agent !== null ? "agent " + agent : "a subagent"}${model !== null ? " on " + model : ""}: ${oneLine(task)}`;
   const detail: Fields = { agent: agent ?? "default", ...model !== null && { model } };
-  return c.run("agent", summary, detail, () => c.outside(() => all.spawn(a)));
+  return c.run("agent", summary, detail, () => c.heard(() => all.spawn(a)));
 }
 /** The model profiles that spawnAgent can run a subagent with. */
 export async function models(c: Call): Promise<Answer> {
@@ -87,5 +87,5 @@ export async function stopAgent(c: Call, name: string | null): Promise<Answer> {
 export async function messageAgent(c: Call, request: string | null): Promise<Answer> {
   const all = subagentsOf(c, "message other agents"), a = await c.args(request), name = optText(a, "agent"), message = optText(a, "message");
   if (name === null || P.isBlank(name)) throw new ApiError('messageAgent needs an "agent", such as sub-2 from api.agents()');
-  return c.run("agent", `message ${name}: ${oneLine(message ?? "")}`, { agent: name }, () => c.outside(() => all.message(a)));
+  return c.run("agent", `message ${name}: ${oneLine(message ?? "")}`, { agent: name }, () => c.heard(() => all.message(a)));
 }

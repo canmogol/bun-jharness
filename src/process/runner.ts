@@ -496,8 +496,10 @@ export interface RunOptions {
    * killed at once, with all it started. For git's own runs only.
    */
   readonly askFirst?: boolean;
+  /** For `run`: called once the program has started. */
+  readonly onStart?: () => void;
 }
-export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirst"> {
+export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirst" | "onStart"> {
   /** Characters of output kept, the latest. */
   readonly keepChars: number;
   /** Runs once when it ended, by itself or stopped. */
@@ -656,7 +658,9 @@ export class ProcessRunner {
     const { grants, secrets } = o;
     const run = await this.#prepare(exe, args, cwd, o, grants?.userTemp ? { userTemp: true } : {});
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
-    const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
+    const c = this.#start(run, false, true);
+    o.onStart?.();
+    const capture = new Capture(this.outputChars);
     const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
     // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
     const { timedOut, gone } = await this.#wait(c, run, timeoutMs, () => {
@@ -731,7 +735,7 @@ export class ProcessRunner {
   }
 
   /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
-  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "askFirst"> = {}): Promise<Live> {
+  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "askFirst" | "onStart"> = {}): Promise<Live> {
     const { grants, secrets } = o;
     const run = await this.#prepare(exe, args, cwd, o, grants?.userTemp ? { userTemp: true } : {}, undefined, true);
     return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {

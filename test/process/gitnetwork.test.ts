@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { Fields } from "../../src/events/json.ts";
 import { basic, kind, toJson, type CredentialHint, type GitOperations } from "../../src/process/gitoperations.ts";
+import type { Left } from "../../src/process/gitclosing.ts";
 import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
@@ -295,6 +296,26 @@ describe("GitNetworkTest", () => {
     expect(c.output).toContain("c isn't there: nothing was cloned.");
   });
 
+  // Spec 234: a pull stopped in its fetch, or after it, merges nothing, but the remote's branches may have moved.
+  test("aStoppedPullSaysThatItMayHaveFetched", async () => {
+    const a = await clone("a"), b = await clone("b"), old = sh(a, "rev-parse", "HEAD"), reached = a + "/.git/reached";
+    file(b + "/README.md", "new\n");
+    sh(b, "commit", "-q", "-am", "new");
+    await ok(await srv.ops(b), PUSH);
+    const said = "Nothing was merged; the fetch may have updated the remote's branches.", FETCH = "fetch --no-recurse-submodules";
+    // Right after the last lookup before the fetch, during it, and after it.
+    for (const [command, instead, says] of [["--name-only --list", "exec sleep 60", null], [FETCH, "exec sleep 60", said], ["rev-parse --git-path FETCH_HEAD", "exec sleep 60", said]] as const) {
+      rmSync(reached, { force: true });
+      const exe = stub(a, command, `: > '${reached}'; ${instead}`), stop = new AbortController(), left: Left[] = [];
+      const g = await srv.ops(a, { exe }), thrown = Cancel.by(stop.signal, () => failure(() => g.run(PULL, () => false, null, null, l => { left.push(l); })));
+      await until(command, () => existsSync(reached));
+      stop.abort();
+      expect(await thrown, command).toBeInstanceOf(Interrupted);
+      expect(left, command).toEqual([{ op: "pull", stopped: true, files: false, user: says ?? "", agent: says ?? "Nothing was changed." }]);
+      expect(sh(a, "rev-parse", "HEAD"), command).toBe(old);
+    }
+  });
+
   // Later git has several processes of its own, one of them in the middle of the pack that never ends.
   test("a clone that waits for the rest of the pack leaves nothing when it is stopped, by its time or by Esc", async () => {
     const reached = ws + "/reached", ended = Promise.withResolvers<void>();
@@ -339,7 +360,7 @@ describe("GitNetworkTest", () => {
 
     const FETCH = "fetch --no-recurse-submodules", MERGE = "merge --ff-only";
     expect((await outOfTime(a, FETCH, "REACHED", { op: "fetch" })).output).toBe("Time ran out (60000 ms), so git was stopped.\n");
-    expect((await outOfTime(a, FETCH, "REACHED", PULL)).output).toContain("Nothing was merged.");
+    expect((await outOfTime(a, FETCH, "REACHED", PULL)).output).toContain("Nothing was merged; the fetch may have updated the remote's branches.");
     expect((await outOfTime(a, MERGE, "echo half > README.md; REACHED", PULL)).output).toContain("HEAD is on main, and files may be half changed");
     expect(sh(a, "rev-parse", "HEAD")).toBe(old);
     sh(a, "checkout", "-q", "README.md");
@@ -393,7 +414,7 @@ describe("GitNetworkTest", () => {
     expect(readFileSync(a + "/README.md", "utf8")).toBe("new\n");
     const r = await (await srv.ops(a, { waiting: async (ended, args) => !args.includes("fetch") && within(ended, 60_000) })).run(pull, () => false);
     expect(r.timedOut).toBeTrue();
-    expect(r.output).toContain("Time ran out (7 ms), so git was stopped. Nothing was merged.");
+    expect(r.output).toContain("Time ran out (7 ms), so git was stopped. Nothing was merged;");
   });
 
   // The upstream is set by a git of its own here, once the push is done: whatever becomes of that one, the push isn't said to have failed.
