@@ -102,7 +102,7 @@ export class GitOutputFilter {
     const err = P.strip(r.stderr), checks = new NameChecks(p => this.hides(p), this.#git.deadline, MAX_LOOKS);
     // Whole or not at all: one line that names a hidden file, or can't be checked, keeps the message out.
     const there = thereIn(this.#top || this.#root, this.#root);
-    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), there)) !== err;
+    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), there, this.#given)) !== err;
     for (const line of err.split("\n")) {
       if (names) break;
       names = !checks.fits(line) || (yield* mentions(withoutGiven(line, this.#given), p => checks.hides(p))) || checks.missed;
@@ -475,14 +475,15 @@ const QUOTES = "'\"", MAX_NAME = 4096;
  * messages, so the rest of such a name looks like a line, or a name, of its own, which no glob for the whole one matches.
  *
  * @param there whether there is something of this name on the disk
+ * @param given names that the call gave: a message may keep them
  */
-export function* withoutBrokenNames(text: string, hides: HidesPath, there: (name: string) => boolean): Generator<void, string> {
+export function* withoutBrokenNames(text: string, hides: HidesPath, there: (name: string) => boolean, given: readonly string[]): Generator<void, string> {
   const lines = text.split("\n"), out: string[] = [];
   for (let i = 0; i < lines.length;) {
     yield;
     const line = lines[i]!, listed = line.startsWith("\t") && !WITH_STATE.test(line);
     if (listed) i = yield* listOf(lines, i, out, hides, there);
-    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, there);
+    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, there, given);
     else { out.push(line); i++; }
   }
   return out.join("\n");
@@ -525,7 +526,8 @@ function* listOf(lines: readonly string[], at: number, out: string[], hides: Hid
   return i;
 }
 /** One of git's messages, from line `at`, with the lines that go on with it; gives the line after them. */
-function* messageOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean): Generator<void, number> {
+function* messageOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean,
+  given: readonly string[]): Generator<void, number> {
   let end = at + 1, quote = openQuote(lines[at]!, null);
   // Inside quotes anything may be a line of the name, up to where they close; when they never do, up to the next message.
   while (end < lines.length && (quote !== null || !isNext(lines[end]!))) {
@@ -544,7 +546,7 @@ function* messageOf(lines: readonly string[], at: number, out: string[], hides: 
     name += "\n" + lines[j]!;
     if (j >= end && there(name) && hides(name)) end = j + 1;
   }
-  const whole = lines.slice(at, end).join("\n");
+  const whole = lines.slice(at, end).map(l => withoutGiven(l, given)).join("\n");
   if (end - at > MAX_BREAKS + 1 || end - at > 1 && (whole.length > MAX_NAME || (yield* mentions(whole, hides))) || unsure(whole, there)) out.push(HIDDEN_LINE);
   else out.push(...lines.slice(at, end));
   return end;
@@ -580,7 +582,7 @@ const LISTED_LINE = new RegExp(`^\\t${ANY}+$`);
 
 function* withoutNames(text: string, cutStart: boolean, cutEnd: boolean, checks: NameChecks, given: readonly string[],
   there: (name: string) => boolean): Generator<void, string> {
-  return yield* checks.lines(yield* withoutBrokenNames(text, p => checks.hides(p), there), cutStart, cutEnd, function* (l) {
+  return yield* checks.lines(yield* withoutBrokenNames(text, p => checks.hides(p), there, given), cutStart, cutEnd, function* (l) {
     if (NOT_ABOUT_FILES.test(l)) return l;
     if (!checks.fits(l)) return null;
     if (fileNames(l).length > 0) return namesHiddenFile(l, p => checks.hides(p)) ? null : l;

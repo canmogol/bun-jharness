@@ -120,6 +120,9 @@ describe("git's names of hidden files", () => {
     expect(await told({ op: "log", rev: "release-9" }, "release*")).toContain("release-9");
     expect(await told({ op: "log", rev: "main..release-9" }, "release*")).toContain("release-9");
     expect(await told({ op: "switch", branch: "release-9" }, "release*")).toContain("invalid reference: release-9");
+    // In a message of several lines too.
+    const g = await gitIn(ws, { sandbox: at!, exe: stub(ws, "switch", "printf '%b' \"fatal: ambiguous argument 'release-9': unknown\\nUse '--' to separate them\\n\" >&2; exit 128") });
+    expect((await g.run({ op: "switch", branch: "release-9" }, policyFor(ws, home, ["release*"]))).full).toContain("'release-9': unknown\nUse '--'");
     // But not one that only holds it.
     commitFile(ws, "plan b.key", "x\n");
     expect(await told({ op: "log", rev: "plan" }, "plan*")).not.toContain("plan b");
