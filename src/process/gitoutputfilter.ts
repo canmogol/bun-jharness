@@ -19,7 +19,7 @@ import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { inSlices } from "../events/slices.ts";
 import { MAX_LOOKS, NameChecks } from "./namechecks.ts";
-import { inTime, OperationException } from "./operationexception.ts";
+import { cutOff, inTime, OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
 import { FULL_OUTPUT_CHARS, type ProcessResult, type Separate } from "./runner.ts";
 
@@ -106,7 +106,7 @@ export class GitOutputFilter {
   }
   *#why(what: string, r: Separate, err: string, checks: NameChecks, known: Names): Generator<void, OperationException> {
     // Whole or not at all: one line that names a hidden file, or can't be checked, keeps the message out.
-    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), known, this.#given)) !== err;
+    let names = checks.missed || cutOff(r, r.stderr) || (yield* withoutBrokenNames(err, p => checks.hides(p), known, this.#given)) !== err;
     for (const line of err.split("\n")) {
       if (names) break;
       names = !checks.fits(line) || (yield* mentions(withoutGiven(line, this.#given), p => checks.hides(p))) || checks.missed;
@@ -127,7 +127,8 @@ export class GitOutputFilter {
       // Without a repository the names in git's message can only be the workspace's.
       if (this.#outside) [this.#top, this.#prefix] = [this.#root, ""];
       const checks = new NameChecks(p => this.hides(p), this.#git.deadline, this.#outside ? MAX_LOOKS : 0);
-      const said = P.strip(await inSlices(checks.lines(P.strip(r.stderr), false, r.stderr.length >= FULL_OUTPUT_CHARS,
+      const cut = r.stderr.length >= FULL_OUTPUT_CHARS || cutOff(r, r.stderr);
+      const said = P.strip(await inSlices(checks.lines(P.strip(cut ? asOneLine(r.stderr) : r.stderr), false, cut,
         l => this.#line(l, checks)))), found = r.timedOut ? "git was still looking for the repository" : "git found no repository";
       return answer(r.exitCode === 0 ? 128 : r.exitCode, (said || found) + "\n", r.timedOut);
     }
@@ -217,21 +218,23 @@ export class GitOutputFilter {
    * file text. A line that can't be checked, within NameChecks' bounds or because git can't say where the workspace is, isn't shown.
    *
    * @param target the branch that a switch goes to, whose files git may name too
+   * @param made the new folder of a clone, from which its names count
    */
-  async withoutHiddenNames(r: ProcessResult, target: string | null = null): Promise<ProcessResult> {
-    let found: boolean;
-    try { found = await this.#repository() === null; }
-    catch (e) {
-      if (!(e instanceof OperationException)) throw e;
-      found = false; // out of time
+  async withoutHiddenNames(r: ProcessResult, target: string | null = null, made: string | null = null): Promise<ProcessResult> {
+    let found = made !== null;
+    if (made !== null) this.#top = made;
+    else {
+      try { found = await this.#repository() === null; }
+      catch (e) { if (!(e instanceof OperationException)) throw e; } // out of time
     }
     // No repository: git's message, whose names can only be the workspace's.
     if (this.#outside) found = true;
-    const checks = new NameChecks(p => this.hides(p), this.#git.deadline, found ? MAX_LOOKS : 0), all = r.full;
+    const checks = new NameChecks(p => this.hides(p) || made !== null && this.#hidden(p), this.#git.deadline, found ? MAX_LOOKS : 0), all = r.full;
+    const cut = cutOff(r, all), text = (s: string): string => cut ? asOneLine(s) : s;
     const same = !r.truncated && r.output === all, at = all.length - r.output.length;
     const whole = !r.truncated || !r.fullTruncated && at > 0 && all.endsWith(r.output) && all[at - 1] === "\n";
-    const there = await this.#names(all, checks, target), part = same ? null : await inSlices(withoutNames(r.output, !whole, false, checks, this.#given, there));
-    const full = await inSlices(withoutNames(all, false, r.fullTruncated, checks, this.#given, there)), output = part ?? full;
+    const there = await this.#names(all, checks, target), part = same ? null : await inSlices(withoutNames(text(r.output), !whole, cut, checks, this.#given, there));
+    const full = await inSlices(withoutNames(text(all), false, r.fullTruncated || cut, checks, this.#given, there)), output = part ?? full;
     return full === all && output === r.output ? r : { ...r, output, full };
   }
 
@@ -493,6 +496,38 @@ export function* withoutBrokenNames(text: string, hides: HidesPath, names: Names
   }
   return out.join("\n");
 }
+/** What a server says, in lines of its own, which git may fill up with spaces. */
+const SERVERS = /^remote: ?/;
+/** What a server says of a file that is too large, as GitHub does: the only words in which it's certain where the name ends. */
+const TOO_LARGE_FILE = /^((?:error|warning): File )((?:(?!\n(?:error|warning): )[^]){1,4096}?)( is [\d.]+ MB; this (?:exceeds|is larger than) GitHub's [^\n]*)$/gm;
+/** A branch that wasn't pushed, up to the reason, which the server words. */
+const REJECTED = /^( ! \[[^\]]+\] +\S+ -> \S+ \()(.*)\)$/;
+/** The text with what a server says freed of hidden names that go on over several of its lines, and with the reason kept where only the name has to go. */
+function* withoutServersNames(text: string, hides: HidesPath, names: Names, given: readonly string[]): Generator<void, string> {
+  const lines = text.split("\n"), out: string[] = [];
+  for (let i = 0; i < lines.length;) {
+    yield;
+    let end = i;
+    while (end < lines.length && SERVERS.test(lines[end]!)) end++;
+    if (end === i) { out.push(lines[i++]!); continue; }
+    const told = lines.slice(i, end), said = told.map(l => l.replace(SERVERS, "").trimEnd()).join("\n");
+    const named = said.replace(TOO_LARGE_FILE, (all, before: string, name: string, after: string) => filesNamed(name).some(hides) ? `${before}(a file ${HIDDEN})${after}` : all);
+    const shown = yield* withoutBrokenNames(named, hides, names, given);
+    out.push(...shown === said ? told : shown.split("\n").map(l => "remote: " + l));
+    i = end;
+  }
+  return out.join("\n");
+}
+/**
+ * A text that was cut off, with the lines at its end that may belong to one name as one line, which then isn't shown: without the rest of the name nobody can
+ * say what they are.
+ */
+export function asOneLine(text: string): string {
+  const lines = text.split("\n");
+  let from = lines.length - 1;
+  while (from > 0 && lines.length - from <= MAX_BREAKS && !isNext(lines[from]!)) from--;
+  return [...lines.slice(0, from), lines.slice(from).join(" ")].join("\n");
+}
 const isListed = (line: string | undefined): line is string => line !== undefined && line.startsWith("\t") && !WITH_STATE.test(line);
 /** Whether a line behind a listed name neither lists another nor ends the list: then it goes on with the name. */
 const goesOn = (line: string | undefined): boolean => line !== undefined && !AFTER_LIST.test(line) && !isNext(line);
@@ -623,7 +658,8 @@ function* messageOf(lines: readonly string[], at: number, out: string[], hides: 
     if (j >= end && there(name) && hides(name)) end = j + 1;
   }
   const whole = lines.slice(at, end).map(l => withoutGiven(l, given)).join("\n");
-  if (end - at > MAX_BREAKS + 1 || end - at > 1 && (whole.length > MAX_NAME || (yield* mentions(whole, hides))) || unsure(whole, there)) out.push(HIDDEN_LINE);
+  // A name in one of the lines alone is that line's matter.
+  if (end - at > MAX_BREAKS + 1 || end - at > 1 && (whole.length > MAX_NAME || (yield* mentions(whole, p => p.includes("\n") && hides(p)))) || unsure(whole, there)) out.push(HIDDEN_LINE);
   else out.push(...lines.slice(at, end));
   return end;
 }
@@ -652,13 +688,16 @@ export const thereIn = (...folders: readonly string[]) => (name: string): boolea
  * a hidden file goes: git words its messages in too many ways to list those that could.
  */
 const NOT_ABOUT_FILES = new RegExp(`^(?:\\[${ANY}+ [0-9a-f]{4,64}\\] |HEAD is now at |Previous HEAD position was |On branch |Switched to |Already on |Your branch |Reset branch `
-  + `|branch '|Fast-forwarded |From https:| [*+!t-] \\[|   [0-9a-f]+\\.\\.| \\* (?:branch|tag) |  [0-9a-f]{4,64} )${ANY}*$`);
+  + `|branch '|Fast-forwarded |(?:From|To) https:| [*+!t-] \\[|   [0-9a-f]+\\.\\.| \\* (?:branch|tag) |  [0-9a-f]{4,64} )${ANY}*$`);
 /** A file git lists under "would be overwritten by checkout:", or in the status a commit of nothing prints. */
 const LISTED_LINE = new RegExp(`^\\t${ANY}+$`);
 
 function* withoutNames(text: string, cutStart: boolean, cutEnd: boolean, checks: NameChecks, given: readonly string[],
   there: Names): Generator<void, string> {
-  return yield* checks.lines(yield* withoutBrokenNames(text, p => checks.hides(p), there, given), cutStart, cutEnd, function* (l) {
+  const hides = (p: string): boolean => checks.hides(p);
+  return yield* checks.lines(yield* withoutBrokenNames(yield* withoutServersNames(text, hides, there, given), hides, there, given), cutStart, cutEnd, function* (l) {
+    const [, ref, why] = REJECTED.exec(l) ?? [];
+    if (why !== undefined && (!checks.fits(l) || (yield* mentions(why, hides)))) return `${ref!}for a reason that names a file ${HIDDEN})`;
     if (NOT_ABOUT_FILES.test(l)) return l;
     if (!checks.fits(l)) return null;
     if (fileNames(l).length > 0) return namesHiddenFile(l, p => checks.hides(p)) ? null : l;

@@ -3,6 +3,7 @@
 // counts, branches, commits, the clone's folder and the lock's path only, so they name no file that is hidden from the agent.
 import * as F from "../events/files.ts";
 import { clean, count } from "./gitworkfiles.ts";
+import { killed } from "./operationexception.ts";
 import type { ProcessResult } from "./runner.ts";
 
 /** Where HEAD is. */
@@ -78,10 +79,7 @@ export const onBranch = (h: Head | null, branch: string): boolean => h !== null 
 const shown = ({ ref, commit }: Head): string =>
   ref === null ? "at " + brief(commit!) : "on " + clean(ref.startsWith(HEADS) ? ref.slice(HEADS.length) : ref, 300);
 
-/**
- * Whether a signal ended git, which then had no say: exit code 128 + N, N up to 64. git itself uses 129, for wrong arguments, and 255, for an ordinary error.
- */
-export const killed = (r: { readonly exitCode: number }): boolean => r.exitCode > 129 && r.exitCode <= 128 + 64;
+export { killed };
 
 /**
  * How git's output begins when it refuses a switch or merge before it changes any file. Its messages are in English here (LC_ALL). Only its first line counts,
@@ -216,6 +214,8 @@ export class GitClosing {
   did(files: number): void { this.#count += files; }
   /** A clone into this folder, which isn't there yet. */
   clones(path: string, as: string): void { this.#folder = { path, shown: clean(as, 300) }; }
+  /** The new folder of a clone, or null. */
+  get folder(): string | null { return this.#folder?.path ?? null; }
   /** A sentence to add, about what the call knows. */
   add(sentence: string): void { this.#notes.push(sentence); }
 
