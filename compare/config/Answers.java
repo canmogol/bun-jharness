@@ -29,7 +29,9 @@ public final class Answers {
         try {
             return c.get();
         } catch (ConfigException | IllegalArgumentException e) {
-            if (e instanceof java.nio.file.InvalidPathException) {
+            // A mount like that is refused in one place, and in another the original dies of it.
+            if (e instanceof java.nio.file.InvalidPathException
+                    || String.valueOf(e.getMessage()).endsWith(": path contains a NUL character")) {
                 return "bad path";
             }
             return "no: " + e.getMessage();
