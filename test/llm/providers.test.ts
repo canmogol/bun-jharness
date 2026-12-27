@@ -249,6 +249,12 @@ describe("ModelRetryTest", () => {
     expect(await fails(claude({ retryMaxWait: "30s" }))).toContain("; the server asks to wait 600 s, longer than retryMaxWait (30 s)");
     expect(kit.waited).toEqual([]);
     expect(kit.of("model.error")).toHaveLength(1);
+    // For ever, in Java's spelling and as a number too large for one: named as the longest time there is, and never waited for.
+    for (const [name, wait] of [["retry-after-ms", "Infinity"], ["retry-after-ms", "1e999"], ["retry-after", "9".repeat(400)]] as const) {
+      stub.enqueue(LIMITED({ [name]: wait }));
+      expect(await fails(claude())).toContain("; the server asks to wait 9223372036854776 s, longer than retryMaxWait (60 s)");
+    }
+    expect(kit.waited).toEqual([]);
   });
   test("givesUpAfterTheProfilesRetries", async () => {
     stub.enqueue(json(503, "{}"), json(503, "{}"), json(503, "{}"));
