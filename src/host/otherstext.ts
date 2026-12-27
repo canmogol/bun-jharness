@@ -14,6 +14,8 @@ export interface Change {
   readonly bits: boolean;
   /** The text is known to be someone else's though the states don't say so, as when both files were too large. */
   readonly others: boolean;
+  /** The path as the disk had it right before: in another spelling, maybe, where the disk ignores letter case. */
+  readonly as: string;
   /** When the file has the only copy of a text that someone else changed or removed elsewhere while it was moved here: the file it came from. */
   readonly only: Source | null;
   /** The state the agent left; null when the change failed and recorded nothing. */
@@ -40,7 +42,7 @@ export class Steps {
   readonly #of = new Map<string, Change[]>();
 
   add(c: Pick<Change, "path" | "found"> & Partial<Change>): void {
-    const change = { first: false, bits: false, others: false, only: null, left: null, moved: false, nr: ++this.#count, ...c }, all = this.#of.get(c.path);
+    const change = { first: false, bits: false, others: false, as: c.path, only: null, left: null, moved: false, nr: ++this.#count, ...c }, all = this.#of.get(c.path);
     this.#all.add(change);
     if (all) all.push(change);
     else this.#of.set(c.path, [change]);

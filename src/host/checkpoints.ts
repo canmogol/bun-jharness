@@ -332,11 +332,11 @@ export class Checkpoints {
     let t = this.#turns.get(turn);
     if (t === undefined) this.#turns.set(turn, t = new Map());
     this.#meet(file);
-    const had = t.get(file);
+    const disk = this.#nameOnDisk(file), as = Spelling.same(disk, file) ? disk : file, had = t.get(file);
     if (had !== undefined) {
       const { state, saved } = yield* this.#stateOf(file), changed = !asLeft(had, state), sameText = state === leftBy(had);
       if (changed) t.set(file, { ...had, mixed: true, mixedText: had.mixedText || !sameText && state !== ABSENT });
-      this.#stepsOf(turn).add({ path: file, found: saved, bits: changed && sameText, others: saved === TOO_LARGE && had.after !== null && !sameText });
+      this.#stepsOf(turn).add({ path: file, found: saved, bits: changed && sameText, others: saved === TOO_LARGE && had.after !== null && !sameText, as });
       return false;
     }
     if (hidden) display = `${display.slice(0, display.lastIndexOf("/") + 1)}(file on the deny list ${++this.#masked})`;
@@ -360,7 +360,7 @@ export class Checkpoints {
         others = earlier != null && earlier !== (yield* this.#hashOf(file));
       }
       t.set(file, { display, path: file, existed, before, blob, after: null, tooLarge, hidden, permissions, afterPermissions: null, mixed: false, mixedText: false });
-      this.#stepsOf(turn).add({ path: file, found: before, first: true, others });
+      this.#stepsOf(turn).add({ path: file, found: before, first: true, others, as });
       this.#writeManifest(turn);
       this.bus.publish(this.origin(), "checkpoint.saved", { path: display, checkpointTurn: turn, existed, tooLarge });
       return true;
@@ -700,8 +700,9 @@ export class Checkpoints {
       if (now === first.before) {
         if (isBack && (!first.existed || want === null || want === bits)) already.add(f);
         // The agent itself left the file so, and someone else's text may be in a later copy. When the agent left another text, a partial
-        // undo or the user put this one back: it counts as restored.
-        conflict = left && others.onlyInCopy(id);
+        // undo or the user put this one back: it counts as restored. What a stopped git left may be this very text and isn't known, so the file
+        // that seems to hold theirs doesn't.
+        conflict = left ? others.onlyInCopy(id) : leftBy(last) === CHANGED_SINCE && (others.onlyInCopy(id) || others.heldBy(id));
       } else conflict = !left || others.heldBy(id) || others.onlyInCopy(id) || others.bitsChanged(id);
       // Under another spelling it may be someone else's file by now, so it isn't removed or respelled unasked.
       if ((!first.existed || respelled && !isBack) && now !== ABSENT) conflict ||= !this.#named(p);
@@ -833,10 +834,10 @@ export class Checkpoints {
     /** For files with several spellings: the change before, and the name to give back. */
     const names = new Map<string, { path: string; left: string; name: string }>();
     for (const t of turns) for (const s of this.#stepsOf(t)) {
-      if (!("path" in s) || !this.#oneFile.has(s.path) && (this.#spellings.get(Spelling.key(s.path))?.size ?? 0) < 2) continue;
+      if (!("path" in s) || s.as === s.path && !this.#oneFile.has(s.path) && (this.#spellings.get(Spelling.key(s.path))?.size ?? 0) < 2) continue;
       const id = this.#id(s.path), was = names.get(id), left = s.left ?? s.found;
       // It went on under another spelling, though the agent had left it there: someone else's, which stays.
-      const name = was === undefined ? s.path : was.path !== s.path && was.left !== ABSENT && was.name === was.path ? s.path : was.name;
+      const name = was === undefined || s.as !== was.path && was.left !== ABSENT && was.name === was.path ? s.as : was.name;
       names.set(id, { path: s.path, left, name });
     }
     for (const [id, all] of entries) {
