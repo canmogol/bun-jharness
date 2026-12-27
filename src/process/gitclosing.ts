@@ -37,12 +37,20 @@ export interface Left {
   readonly op: string;
   /** Whether the user stopped the call. */
   readonly stopped: boolean;
+  /** For a stopped call, whether its git hasn't ended all the same. */
+  readonly running?: true;
   /** Whether it may have changed files on disk that /undo has no copy of. */
   readonly files: boolean;
   /** For a stopped call, what there is to say of it, in words for the user; may be empty. */
   readonly user: string;
   /** The same for the agent. */
   readonly agent: string;
+}
+/** What there is to say of a call that was stopped while its git goes on: nothing of the repository, which may change yet. */
+export function goesOn(op: string, files: boolean): Left {
+  const said = (reader: Reader): string =>
+    `was told to stop but hasn't ended, and may still change ${files ? "files" : "the repository"}: ${look(reader, op === "commit" ? "log" : "status", "go on")}`;
+  return { op, stopped: true, running: true, files, user: said("user"), agent: said("agent") };
 }
 /** How a git ended, with nothing of its text replaced or added. */
 export type Ended = Pick<ProcessResult, "exitCode" | "full" | "timedOut">;
@@ -197,11 +205,13 @@ export class GitClosing {
   // ---- What became of it ----
 
   /**
-   * What a call left that the user stopped, once git has ended.
+   * What a call left that the user stopped.
    *
    * @param now reads the repository
+   * @param gone whether git has ended
    */
-  async stopped(now: Repository): Promise<Left> {
+  async stopped(now: Repository, gone: boolean): Promise<Left> {
+    if (!gone && this.#begun) return goesOn(this.#op, this.#op === "restore" ? this.#done === "restored" : this.#changesFiles);
     this.#repository = now;
     // What was asked before may have been stopped too.
     this.#after = this.#ours = null;

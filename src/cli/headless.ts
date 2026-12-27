@@ -35,7 +35,7 @@ export class HeadlessResult {
     switch (type) {
       case "model.completed": this.#usage.add(b); break;
       case "file.changed": this.#files.add(asText(b["path"])); break;
-      case "api.call": {
+      case "api.call": case "sandbox.run_completed": {
         const g = b["git"];
         if (!isObject(g)) break;
         for (const f of items(g["restored"])) this.#files.add(asText(f));

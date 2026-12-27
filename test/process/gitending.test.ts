@@ -4,7 +4,7 @@ import type { Event } from "../../src/events/bus.ts";
 import * as Kin from "../../src/events/kin.ts";
 import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import type { Executable } from "../../src/process/executables.ts";
-import { askThenKill, Child, descendants, listed, listedForTests, StillRunning, stillRuns, Stop, type Listed, type ProcessResult, type ProcessRunner,
+import { askThenKill, Child, descendants, listed, listedForTests, StillRunning, stillRuns, Stop, StoppedRunning, type Listed, type ProcessResult, type ProcessRunner,
   type RunOptions } from "../../src/process/runner.ts";
 import { boxOf, outOfTimeAt } from "../support/git.ts";
 import { cleanUp, file, temp } from "../support/help.ts";
@@ -236,6 +236,17 @@ describe("the end of a git", () => {
       stays.length = 0;
       expect(await failure(go)).toBeInstanceOf(StillRunning);
       expect(events.at(-1)!.body["timedOut"]).toBeTrue();
+    }
+    // The same for one that the user stopped.
+    r.waiting = ended => ended.then(() => true);
+    for (const go of [() => run(exe), () => r.runSeparate(exe, [], tmp, 60_000, { askFirst: true })]) {
+      rmSync(at("reached"), { force: true });
+      stays.length = 0;
+      const stop = new AbortController(), thrown = Cancel.by(stop.signal, () => failure(go));
+      await until("the program", () => there("reached"));
+      stop.abort();
+      expect(await thrown).toBeInstanceOf(StoppedRunning);
+      expect(events.at(-1)!.body["cancelled"]).toBeTrue();
     }
   });
 

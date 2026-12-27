@@ -35,6 +35,8 @@ export interface ApiServices {
   readonly mcp?: McpServers | null;
   /** Null where api.code isn't available, such as in hooks and plugins (spec 180). */
   readonly code?: CodeEdits | null;
+  /** How long the end of a run waits for a call that is `heard` out; 30 seconds when it isn't given. */
+  readonly heardMs?: number;
 }
 
 /** How a call ended. */

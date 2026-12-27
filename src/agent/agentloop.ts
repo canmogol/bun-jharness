@@ -262,6 +262,8 @@ export class AgentLoop {
     if (!o.tracksStops) return;
     this.gitSteps = new GitSteps(this.agent);
     this.#stops = new TurnStop(this.agent, this.gitSteps);
+    // Not inside the event: one published there would reach the later subscribers before the one that caused it.
+    this.gitSteps.onLate = notice => queueMicrotask(() => this.#publish("session.log_notice", { notice }));
     for (const s of [this.gitSteps, this.#stops]) this.#bus.subscribe(s.onEvent);
   }
   get agent(): string { return this.turnCounter.agent; }
@@ -540,7 +542,7 @@ export class AgentLoop {
     const files = await attach?.() ?? Mentions.NONE;
     if (files.attached.length > 0 || files.skipped.length > 0) this.#publish("prompt.attached", Mentions.event(files));
     this.#liveTurns.set(this.turnCounter.current, this.#conversation.length);
-    const before = [this.#undoNote ?? "", this.notes()].filter(n => n !== "").join("\n\n"), text = prompt + files.text;
+    const before = [this.#undoNote ?? "", this.gitSteps?.late(this.agent) ?? "", this.notes()].filter(n => n !== "").join("\n\n"), text = prompt + files.text;
     this.#undoNote = null;
     const asked = user(before === "" ? text : `${before}\n\n${text}`);
     this.#conversation.push(asked);
@@ -645,7 +647,7 @@ export class AgentLoop {
   }
   /** A message from the host in the middle of a turn, with the user's notes. */
   #tell(text: string): void {
-    const notes = this.stepNotes();
+    const notes = [this.gitSteps?.late(this.agent) ?? "", this.stepNotes()].filter(n => n !== "").join("\n\n");
     this.#conversation.push(user(notes === "" ? text : `${text}\n\n${notes}`));
   }
   async #execute(code: string): Promise<RunResult> {

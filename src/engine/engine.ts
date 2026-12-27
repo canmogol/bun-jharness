@@ -7,6 +7,7 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, unlinkSync
 import { dirname, join } from "node:path";
 import type { FileSink, Subprocess } from "bun";
 import * as Environment from "../events/environment.ts";
+import type { Fields } from "../events/json.ts";
 import * as Kin from "../events/kin.ts";
 import { usage } from "./mac.ts";
 import { outer } from "./seccomp.ts";
@@ -36,6 +37,8 @@ export class Clock {
    * to one that has something to say then, such as what git left.
    */
   endMs = 2000;
+  /** Called when that wait ran out: what the run's end has to say of the call, which goes on without its run. */
+  unheard: () => Fields = () => ({});
   pause(): void { if (this.#depth++ === 0) this.#since = performance.now(); }
   resume(): void { if (this.#depth > 0 && --this.#depth === 0) this.#paused += performance.now() - this.#since; }
   get isPaused(): boolean { return this.#depth > 0; }
