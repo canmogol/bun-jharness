@@ -135,7 +135,7 @@ const normal = (s: string, names: readonly string[]): string => names.reduce(mas
     "Ns").replace(/(durationMs|loadMs|waitedMs|contextTokens|pid|tokens)(\\?"):\d+/g, "$1$2:N").replace(/~?\d+% of/g, "N% of")
   .replace(/about [\d,]+ of/g, "about N of").replace(/[ \t]+$/gm, "")
   // Of a name whose beginning is off the screen.
-  .replace(/^(⟨[^⟩]*⟩)?[\w#/-]*\.jsonl/, "$1#.jsonl");
+  .replace(/^(⟨[^⟩]*⟩)?[\w#/-]*\.(\n?)jsonl/, "$1#.$2jsonl");
 
 /** The colors only where something shows: what a blank would be painted in, and in which order a terminal was told, doesn't matter. */
 function painted(ansi: string): string {
