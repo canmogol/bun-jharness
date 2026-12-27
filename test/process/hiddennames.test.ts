@@ -5,7 +5,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as Timeouts from "../../src/config/timeouts.ts";
 import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
-import { resolve } from "../../src/process/executables.ts";
+import { Executable, resolve } from "../../src/process/executables.ts";
 import type { GitOperations } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { RipgrepSearch, search, type Search } from "../../src/process/search.ts";
@@ -194,6 +194,59 @@ describe("git's names of hidden files", () => {
       for (const n of ["b.txt", name, sort]) rmSync(`${ws}/${n}`);
     }
   });
+  // P2: files that aren't on the disk any more were taken for parts of other names.
+  test("ordinary files that are gone from the disk keep their names in a refused switch", async () => {
+    const some = (n: number): string[] => Array.from({ length: n }, (_, i) => `gone${i}.txt`), all = [...some(12), "what?.txt", "two\nlines.txt", "stays.txt", "zz-hid.txt"];
+    const start = async (names: readonly string[], index: boolean): Promise<void> => {
+      sh(ws, "switch", "-q", "-f", "main");
+      for (const v of ["1", "2"]) {
+        for (const n of names) file(`${ws}/${n}`, v + "\n");
+        sh(ws, "add", "-A");
+        sh(ws, "commit", "-q", "-m", v);
+        if (v === "1") sh(ws, "branch", "-f", "older");
+      }
+      for (const n of names) {
+        file(`${ws}/${n}`, "3\n");
+        if (n === "stays.txt") continue;
+        if (index) sh(ws, "add", "--", n); else sh(ws, "rm", "-q", "--cached", "--", n);
+        rmSync(`${ws}/${n}`);
+      }
+    };
+    for (const index of [false, true]) {
+      await start(all, index);
+      const said = await told({ op: "switch", branch: "older" }, "zz*");
+      for (const n of all) if (n !== "zz-hid.txt") expect(said, `${index} ${n}`).toContain(`\t${n}\n`);
+      expect(said.match(/hidden from the agent/g), String(index)).toHaveLength(1);
+      expect(said).not.toContain("zz");
+    }
+    // git is asked only when something in the list could be hidden.
+    await start([...some(5), "stays.txt"], false);
+    for (const [deny, asks] of [["zz*", 0], ["gone1.txt?gone2.txt", 0], ["gone1.txt??gone2.txt", 3]] as const) {
+      const events: Event[] = [], g = await gitIn(ws, { sandbox: at!, events });
+      expect((await g.run({ op: "switch", branch: "older" }, policyFor(ws, home, [deny]))).full, deny).toContain("\tgone1.txt\n\tgone2.txt\n");
+      expect(events.filter(e => e.type === "process.started" && /:\(top,literal\)gone|--full-tree/.test(String(e.body["args"]))), deny).toHaveLength(asks);
+    }
+  });
+  // P5.
+  test("a hidden name of several lines that only the index has comes out in no part", async () => {
+    for (const name of ["b.txt\nPlease zz-hid.txt", "b.txt\n\nzz-hid.txt", "b.txt\nerror: zz-hid.txt", "b.txt\n\tzz-hid.txt"]) {
+      sh(ws, "switch", "-q", "-f", "main");
+      for (const v of ["1", "2"]) {
+        for (const n of ["b.txt", name]) file(`${ws}/${n}`, v + "\n");
+        sh(ws, "add", "-A");
+        sh(ws, "commit", "-q", "-m", v);
+        if (v === "1") sh(ws, "branch", "-f", "older");
+      }
+      for (const n of ["b.txt", name]) file(`${ws}/${n}`, "3\n");
+      sh(ws, "add", "-A");
+      rmSync(`${ws}/${name}`);
+      const said = await told({ op: "switch", branch: "older" }, "b.txt?*");
+      expect(said, JSON.stringify(name)).toContain("overwritten by checkout");
+      expect(said, JSON.stringify(name)).not.toContain("zz");
+      sh(ws, "rm", "-q", "-f", "--", "b.txt", name);
+      sh(ws, "commit", "-q", "-m", "gone");
+    }
+  });
   // N6: only the first arrow of a rename was taken for its own.
   test("a hidden name that holds an arrow isn't named in a commit's rename", async () => {
     const text = "the same\n".repeat(30);
@@ -292,5 +345,48 @@ describe("what a search tells of hidden files", () => {
     expect((await own.grep("word", mount)).matches.map(m => m.path)).toEqual([mount + "/open.txt"]);
     expect((await own.listFiles(mount + "/certs")).files).toEqual([]);
     expect((await own.listFiles(root)).files).toEqual(["a.txt", "creds/kube"]);
+  });
+
+  // P1: in Unicode NFD a class falls apart into letters and marks: rg refused such a range, and a class then took the letter alone too.
+  test.skipIf(!rg)("a class of letters with accents breaks no search and hides nothing more", async () => {
+    for (const n of ["xe.txt", "x\u00e9.txt", "xe\u0301.txt", "\u00e1b.md", "ab.md", "\ud55cx"]) file(`${root}/forms/${n}`, "word\n");
+    for (const [deny, shown] of [[["[\u00e0-\u00fc]*.md", "[\uac00-\ud7a3]x"], ["ab.md", "xe.txt", "xe\u0301.txt", "x\u00e9.txt"]], [["x[\u00e9].txt"], ["ab.md", "xe.txt", "\u00e1b.md", "\ud55cx"]],
+      [["[\u2126]*"], ["ab.md", "xe.txt", "xe\u0301.txt", "x\u00e9.txt", "\u00e1b.md", "\ud55cx"]]] as const) {
+      const p = new FilePolicy(new Workspace(root), { deny, home }), s = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!,
+        new Workspace(root), 60_000, p.denyList, { places: () => [], hidden: f => p.hidden(f) });
+      const all = (names: readonly string[]): string[] => names.map(n => "forms/" + n).sort();
+      expect((await s.listFiles(root + "/forms")).files.sort(), deny[0]).toEqual(all(shown));
+      expect((await s.grep("word", root + "/forms")).matches.map(m => m.path).sort(), deny[0]).toEqual(all(shown));
+    }
+  });
+  // P3: such a glob matched wherever the mount's whole path came again below.
+  test.skipIf(!rg)("a path glob in a mount counts from its top only", async () => {
+    file(`${mount}/old${mount}/certs/prod.txt`, "word\n");
+    const own = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!, new Workspace(root), 60_000, files.denyList,
+      { places: () => [], hidden: () => false }, () => files.mounts);
+    expect((await own.listFiles(mount)).files).toEqual([`${mount}/old${mount}/certs/prod.txt`, mount + "/open.txt"]);
+  });
+  // P4: 0 when rg matched something, hidden or not.
+  test.skipIf(!rg)("rg's exit code in the event is that of what is shown", async () => {
+    file(root + "/creds2/zz-1.txt", "only hidden\n");
+    const s = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!, new Workspace(root), 60_000, files.denyList,
+      { places: () => [], hidden: p => p.includes("zz-") || files.hidden(p) }), codes = async (f: () => Promise<unknown>): Promise<unknown> => { await f(); return events.findLast(e => e.type === "process.completed")!.body["exitCode"]; };
+    expect(await codes(() => s.grep("only hidden", root))).toBe(1);
+    expect(await codes(() => s.grep("in no file", root))).toBe(1);
+    expect(await codes(() => s.listFiles(root + "/creds2"))).toBe(1);
+    expect(await codes(() => s.grep("word", root))).toBe(0);
+    expect(await codes(() => s.listFiles(root))).toBe(0);
+    expect(await codes(async () => { await failure(() => s.grep("(", root)); })).toBe(2);
+  });
+  test("a cut-off path isn't repeated as rg's words", async () => {
+    const f = file(root + "/fake-rg", "#!/bin/sh\nprintf './creds2/zz-1.t'\nexit 2\n"), s = async (text: string): Promise<Search> => {
+      writeFileSync(f, `#!/bin/sh\nprintf '%s' "${text}"\nexit 2\n`);
+      chmodSync(f, 0o700);
+      return new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), new Executable("rg", f), new Workspace(root), 60_000, files.denyList,
+        { places: () => [], hidden: p => p.includes("zz-") });
+    };
+    expect(await (await s("./creds2/zz-1.t")).listFiles(root)).toEqual({ files: [], truncated: true });
+    expect(JSON.stringify(events)).not.toContain("zz-1.t\"");
+    expect((await failure(async () => (await s("rg: error parsing glob")).listFiles(root))).message).toBe("rg failed: rg: error parsing glob");
   });
 });

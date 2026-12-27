@@ -230,6 +230,7 @@ class Records implements OutputFilter {
   /** For a long one whose start is decided: whether the rest is kept. */
   #rest: boolean | null = null;
   #any = false;
+  #shown = false;
   /**
    * @param ender what ends a record
    * @param fate what becomes of one, with its end, or of the start of a long one; null for what is no record
@@ -268,10 +269,13 @@ class Records implements OutputFilter {
   #kept(record: string): string {
     const fate = this.fate(record);
     this.#any ||= fate !== null;
+    this.#shown ||= fate === true;
     return typeof fate === "string" ? fate : (fate ?? !this.#any) ? record : "";
   }
-  /** Without its end it is rg's words when no record came, and else a record cut off. */
-  end(): string { return this.failed || this.#any || this.#open.startsWith("{") ? "" : this.#open; }
+  /** Without its end it is rg's words when no record came, and else a record cut off; a path can't be told from other words but by how rg starts its own. */
+  end(): string { return this.failed || this.#any || (this.ender === "\n" ? this.#open.startsWith("{") : !this.#open.startsWith("rg: ")) ? "" : this.#open; }
+  /** rg ends with 0 when it found something, and with 1 when it didn't. */
+  exitCode(own: number): number { return own === 0 || own === 1 ? this.#shown ? 0 : 1 : own; }
 }
 /** The file a record of --json is about, as written: its path as a JSON text, or in base64 when it isn't UTF-8. */
 const ABOUT = /^\{"type":"(\w+)","data":\{"path":\{"(text|bytes)":("(?:[^"\\]|\\.)*")/;

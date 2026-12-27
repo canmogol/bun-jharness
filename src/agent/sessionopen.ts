@@ -6,7 +6,7 @@ import type { ModelProfile } from "../config/modelprofiles.ts";
 import { readablePaths } from "../config/processsettings.ts";
 import { linkNotice } from "../config/projectfolder.ts";
 import { load as loadSecrets, type Lookup } from "../config/secrets.ts";
-import type { Settings } from "../config/settings.ts";
+import { projectFile, type Settings } from "../config/settings.ts";
 import * as Themes from "../config/themes.ts";
 import type { Options as EngineOptions } from "../engine/engine.ts";
 import { BodyLog } from "../events/bodylog.ts";
@@ -142,6 +142,14 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   if (o.listener) bus.subscribe(o.listener);
   const publish = (type: HostType, body: Fields): void => { bus.publish(origin(), type, body); },
     notice = (text: string): void => publish("session.log_notice", { notice: text });
+  // A project's deny list may be slow to match, by accident or not: the user hears once why files are hidden, and where to look.
+  let told = false;
+  const onSpent = (): void => {
+    if (told) return;
+    told = true;
+    setImmediate(notice, `files.deny in ${projectFile(workspace)} takes too long to match. Files whose path takes more than its share of time count as hidden from`
+      + " the agent and its processes. Shorter globs with fewer braces and stars in one glob help.");
+  };
   // Spec 163: a log that can't write says so on the screen. Not at once, as it says it from inside a publish.
   log.onNotice(n => setImmediate(notice, n));
   if (!log.locked) notice("This session can't be locked, as the file system of ~/.jharness has no locks: don't open it in two programs at a time.");
@@ -183,7 +191,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const sandbox = await opening.during(childSandbox());
   async function childSandbox(): Promise<ChildSandbox> {
     // Specs 177 and 197: the deny list's files are hidden from children too, and on Linux they see these folders of the user's settings.
-    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny, undefined, projectDeny), readable: readablePaths(settings.processes, home) });
+    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny, undefined, projectDeny, onSpent), readable: readablePaths(settings.processes, home) });
     if (!box.available) return box;
     const socket = join(F.toRealPath(net), "proxy.sock"), { user, password } = proxy.credentials;
     if (box.mechanism === "bubblewrap") await proxy.serveUnix(socket);
@@ -216,7 +224,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.keep(() => builds.close());
   builds.useProcessLimits(settings.processes.max, settings.processes.outputChars);
   // Spec 212 (D-248): the session's home too, so that its .jharness is out of reach as the user's is.
-  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, projectDeny, home });
+  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, projectDeny, onSpent, home });
   builds.useDenyList(files.denyList);
   const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(),
     hidden: p => files.hidden(p) });
@@ -247,7 +255,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p),
     hidden: p => files.hiddenAt(p) });
   opening.keep(() => lsp.close());
-  const definitionDeny = new DefinitionDeny(settings.files), definitions = { ...at, deny: definitionDeny }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
+  const definitionDeny = new DefinitionDeny(settings.files, onSpent), definitions = { ...at, deny: definitionDeny }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
     folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true, projectDeny) : null;
 
   const s = new Session({

@@ -35,6 +35,8 @@ interface Options {
   reading?: Reading;
   /** Those of the globs that aren't the user's: matching a path against them is given up after PATH_STEPS. */
   bounded?: readonly string[];
+  /** Called when a first path takes more. */
+  onSpent?: (() => void) | undefined;
 }
 /**
  * The steps that all bounded globs together may take for one path. One that needs more is denied, and isn't read back: a project's list is asked about every
@@ -42,6 +44,8 @@ interface Options {
  * their own words in them; all of these steps take some 3 ms.
  */
 const PATH_STEPS = 100_000;
+/** An answer that took this many steps is kept, as each call asks about the same paths again; so many characters of paths are, some 10 MB. */
+const DEAR = 1000, MAX_KEPT_CHARS = 5_000_000;
 
 /**
  * The one meaning of a deny glob, whatever marks it is written with: `name`, at every level or from the top of the workspace
@@ -152,13 +156,18 @@ export class DenyList {
   /** The same, matching also everything in it: one match for a path and all its folders, none by itself. */
   readonly #namedWithContents: Pattern[] = [];
   readonly #bounded: ReadonlySet<string>;
+  #onSpent: (() => void) | undefined;
+  /** The answers that were dear, with the steps each took. */
+  readonly #kept = new Map<string, { readonly answer: boolean; readonly took: number }>();
+  #keptChars = 0;
   /** Each glob by itself, made when an entry of a folder is asked about. */
   readonly #single = new Map<string, DenyList>();
   /** The globs with '/' as written, matching also everything in what they match: for all folders above a path in one match. */
   #byPathWithContents: readonly Pattern[] | null = null;
   readonly #asWritten: { readonly parts: readonly Part[]; readonly bounded: boolean }[] = [];
 
-  constructor(extra: readonly string[], { builtIn = true, ignoreCase = IGNORE_CASE, reading = "denied", bounded = [] }: Options = {}) {
+  constructor(extra: readonly string[], { builtIn = true, ignoreCase = IGNORE_CASE, reading = "denied", bounded = [], onSpent }: Options = {}) {
+    this.#onSpent = onSpent;
     this.#bounded = new Set(bounded);
     this.#ignoreCase = ignoreCase;
     this.#reading = reading;
@@ -178,14 +187,14 @@ export class DenyList {
    */
   static only(globs: readonly string[]): DenyList { return new DenyList(globs, { builtIn: false, reading: "as-written" }); }
   /** This list's globs so. */
-  asWritten(): DenyList { return new DenyList(this.globs, { builtIn: false, reading: "as-written", bounded: [...this.#bounded] }); }
+  asWritten(): DenyList { return new DenyList(this.globs, { builtIn: false, reading: "as-written", bounded: [...this.#bounded], onSpent: this.#onSpent }); }
 
   /**
    * One list for each glob: as this list reads it, and as written. For asking whether some glob by itself denies an entry
    * and not a folder above it.
    */
   each(): DenyList[] {
-    const one = { builtIn: false, ignoreCase: this.#ignoreCase, bounded: [...this.#bounded] };
+    const one = { builtIn: false, ignoreCase: this.#ignoreCase, bounded: [...this.#bounded], onSpent: this.#onSpent };
     return this.globs.flatMap(g => [new DenyList([g], { ...one, reading: this.#reading }), new DenyList([g], { ...one, reading: "as-written" })]);
   }
 
@@ -242,7 +251,7 @@ export class DenyList {
     return false;
   }
   #alone(glob: string, as = glob): DenyList {
-    return new DenyList([as], { builtIn: false, ignoreCase: this.#ignoreCase, reading: this.#reading, bounded: this.#bounded.has(glob) ? [as] : [] });
+    return new DenyList([as], { builtIn: false, ignoreCase: this.#ignoreCase, reading: this.#reading, bounded: this.#bounded.has(glob) ? [as] : [], onSpent: this.#onSpent });
   }
   /**
    * Whether one of the glob's choices that doesn't name the folder as a whole denies the entry. Nothing of them is kept: a list may have thousands, and they
@@ -259,20 +268,35 @@ export class DenyList {
     return false;
   }
   #steps(): Steps | null { return this.#bounded.size === 0 ? null : { left: PATH_STEPS }; }
+  /** What `work` says of the path, from last time when that was dear. Only what starts with all steps is kept, so an answer doesn't hang on what was asked before. */
+  #once(kind: string, path: string, steps: Steps | null, work: () => boolean): boolean {
+    if (steps === null || steps.left !== PATH_STEPS) return work();
+    const key = kind + path, known = this.#kept.get(key);
+    if (known !== undefined) { steps.left -= known.took; return known.answer; }
+    const answer = work(), took = PATH_STEPS - steps.left;
+    if (took < DEAR) return answer;
+    if ((this.#keptChars += key.length) > MAX_KEPT_CHARS) { this.#kept.clear(); this.#keptChars = key.length; }
+    this.#kept.set(key, { answer, took });
+    return answer;
+  }
 
   /**
    * The globs for rg's -g, meaning what this list makes of them: rg would take ./vault literally and vault/ for a folder
    * only. One that names nothing is left out. rg still takes an x/** without other marks from the top only, where this list
    * matches it at every level; in a `mount`, which rg searches from the workspace, it is written so that rg finds it, and one that
-   * counts from the top of the mount has the mount's path in front. rg compares names byte by byte, so each glob comes in NFC and NFD too.
+   * counts from the top of the mount has the mount's path in front, with a '/' more, as rg takes one for "from the top". rg compares
+   * names byte by byte, so each glob comes in NFC and NFD too, but for one that this changes a class of: a class takes one character,
+   * so a letter in it would fall into a letter and a mark, or a range be turned around, which rg refuses. What rg then
+   * finds too much the caller drops.
    */
   ripgrepGlobs(mount: string | null = null): string[] {
     return this.globs.flatMap(written => {
       const m = meaningOf(written);
       if (m.name === "") return [];
-      const glob = m.name === "**" ? m.name : mount !== null && !m.everyLevel ? "**" + mount.replace(/[\\*?[\]{}!]/g, "\\$&") + "/" + m.name
+      const glob = m.name === "**" ? m.name : mount !== null && !m.everyLevel ? "/" + mount.replace(/[\\*?[\]{}!]/g, "\\$&") + "/" + m.name
         : !m.marked && !(mount !== null && written.includes("/")) ? written : withName(m, m.name);
-      return [...new Set([glob, nfc(glob), glob.normalize("NFD")])];
+      const classes = glob.match(/\\[^]|\[[^\]]*\]/g)?.filter(c => c.startsWith("[")).join("") ?? "";
+      return [...new Set([glob, ...["NFC", "NFD"].filter(form => classes.normalize(form) === classes).map(form => glob.normalize(form))])];
     });
   }
 
@@ -292,7 +316,8 @@ export class DenyList {
    * its whole path against the path globs, and only its own name against the name globs.
    */
   deniedEntry(relative: string): boolean { return this.#entry(relative, this.#steps()); }
-  #entry(relative: string, steps: Steps | null): boolean {
+  #entry(relative: string, steps: Steps | null): boolean { return this.#once("entry ", relative, steps, () => this.#asEntry(relative, steps)); }
+  #asEntry(relative: string, steps: Steps | null): boolean {
     const path = P.of(relative), name = P.fileName(path);
     if (name === null) return false;
     const forms = this.#forms(path);
@@ -300,7 +325,12 @@ export class DenyList {
       || any(this.#named, forms, steps));
   }
   /** The answer, or when the steps ran out the one that shows less. */
-  #unless(steps: Steps | null, answer: boolean): boolean { return steps !== null && steps.left < 0 ? this.#reading === "denied" : answer; }
+  #unless(steps: Steps | null, answer: boolean): boolean {
+    if (steps === null || steps.left >= 0) return answer;
+    this.#onSpent?.();
+    this.#onSpent = undefined;
+    return this.#reading === "denied";
+  }
 
   /**
    * Whether the name is denied with its '\\' read as '/'. An archive made on Windows and unpacked here can leave a file named
@@ -313,7 +343,8 @@ export class DenyList {
 
   /** @param relative path relative to the workspace or mount root, '/'-separated */
   denied(relative: string): boolean { return this.#denies(relative, this.#steps()); }
-  #denies(relative: string, steps: Steps | null): boolean {
+  #denies(relative: string, steps: Steps | null): boolean { return this.#once("path ", relative, steps, () => this.#asPath(relative, steps)); }
+  #asPath(relative: string, steps: Steps | null): boolean {
     if (relative === "" || relative === ".") return false;
     // Not a path any file system holds: denied rather than matched.
     if (relative.includes("\0") || !relative.isWellFormed()) return true;

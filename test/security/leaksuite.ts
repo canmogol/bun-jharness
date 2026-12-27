@@ -102,6 +102,7 @@ function searches(plants: Plants, s: Scene, atHome: boolean): string[] {
     const lines = e["type"] === "process.completed" ? String(e["output"]).split("\n").filter(l => l.startsWith("{")) : [], last = lines.at(-1) ?? "";
     if (!last.includes('"type":"summary"')) continue;
     const { stats } = (parse(last) as any).data, matches = lines.filter(l => l.includes('"type":"match"')).length;
+    if (e["exitCode"] !== 2 && (e["exitCode"] === 0) !== matches > 0) f.push(`${o.row}: the event of a search has exit code ${e["exitCode"]} and shows ${matches} matching lines`);
     if (stats.matched_lines !== matches) f.push(`${o.row}: the event of a search counts ${stats.matched_lines} matching lines and shows ${matches}`);
   }
   return f;

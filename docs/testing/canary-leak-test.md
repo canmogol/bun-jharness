@@ -35,7 +35,7 @@ A text may never come out. A name may in these cases:
 
 ## Unusual names
 
-Some planted names have an accent (its glob in another form of the letter), a space, a quote, a backslash or a line break, and globs that match only the whole name: git and `rg` write such names in another way. Three rows look at what no mark shows: "counts of a search" asks for one result where only hidden files match, "limits of a search" nearly fills what is kept of `rg`'s output and lets a search fail beside a large hidden file, and "events of searches" compares the counts in `rg`'s events with the matches they show, and the exclusions in its arguments with the places a home hides. The rows "failed git status", "diff" and "show" have a stand-in for git that fails with such names in its words.
+Some planted names have an accent (its glob in another form of the letter), a space, a quote, a backslash or a line break, and globs that match only the whole name: git and `rg` write such names in another way. Three rows look at what no mark shows: "counts of a search" asks for one result where only hidden files match, "limits of a search" nearly fills what is kept of `rg`'s output and lets a search fail beside a large hidden file, and "events of searches" compares the counts and exit codes in `rg`'s events with the matches they show, and the exclusions in its arguments with the places a home hides. The rows "failed git status", "diff" and "show" have a stand-in for git that fails with such names in its words.
 
 ## Adding a probe
 
