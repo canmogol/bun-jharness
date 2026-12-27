@@ -97,12 +97,16 @@ export class GitOutputFilter {
     if (r.exitCode !== 0 || r.timedOut) throw await this.#failed(what, r);
     return this.#result(r, r.stdout.toString(), r.stdoutCut);
   }
-  #failed(what: string, r: Separate): Promise<OperationException> { return inSlices(this.#why(what, r)); }
-  *#why(what: string, r: Separate): Generator<void, OperationException> {
-    const err = P.strip(r.stderr), checks = new NameChecks(p => this.hides(p), this.#git.deadline, MAX_LOOKS);
+  async #failed(what: string, r: Separate): Promise<OperationException> {
+    const checks = new NameChecks(p => this.hides(p), this.#git.deadline, MAX_LOOKS), err = P.strip(r.stderr);
+    return inSlices(this.#why(what, r, err, checks, await this.#names(err, checks, null)));
+  }
+  #names(text: string, checks: NameChecks, target: string | null): Promise<Names> {
+    return namesIn(this.#git, text, p => checks.hides(p), thereIn(this.#top || this.#root, this.#root), target);
+  }
+  *#why(what: string, r: Separate, err: string, checks: NameChecks, known: Names): Generator<void, OperationException> {
     // Whole or not at all: one line that names a hidden file, or can't be checked, keeps the message out.
-    const there = thereIn(this.#top || this.#root, this.#root);
-    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), there, this.#given)) !== err;
+    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), known, this.#given)) !== err;
     for (const line of err.split("\n")) {
       if (names) break;
       names = !checks.fits(line) || (yield* mentions(withoutGiven(line, this.#given), p => checks.hides(p))) || checks.missed;
@@ -211,8 +215,10 @@ export class GitOutputFilter {
    * go without a word (` create mode 100644 src/.env`, `M\t.env`, a stat line ` .env | 2 +-`, ` rename src/{a => .env} (100%)`); another
    * line that mentions one is replaced, except those that hold a commit's subject or a branch (`[main 1a2b3c] ...`). These ops print no
    * file text. A line that can't be checked, within NameChecks' bounds or because git can't say where the workspace is, isn't shown.
+   *
+   * @param target the branch that a switch goes to, whose files git may name too
    */
-  async withoutHiddenNames(r: ProcessResult): Promise<ProcessResult> {
+  async withoutHiddenNames(r: ProcessResult, target: string | null = null): Promise<ProcessResult> {
     let found: boolean;
     try { found = await this.#repository() === null; }
     catch (e) {
@@ -224,7 +230,7 @@ export class GitOutputFilter {
     const checks = new NameChecks(p => this.hides(p), this.#git.deadline, found ? MAX_LOOKS : 0), all = r.full;
     const same = !r.truncated && r.output === all, at = all.length - r.output.length;
     const whole = !r.truncated || !r.fullTruncated && at > 0 && all.endsWith(r.output) && all[at - 1] === "\n";
-    const there = thereIn(this.#top || this.#root, this.#root), part = same ? null : await inSlices(withoutNames(r.output, !whole, false, checks, this.#given, there));
+    const there = await this.#names(all, checks, target), part = same ? null : await inSlices(withoutNames(r.output, !whole, false, checks, this.#given, there));
     const full = await inSlices(withoutNames(all, false, r.fullTruncated, checks, this.#given, there)), output = part ?? full;
     return full === all && output === r.output ? r : { ...r, output, full };
   }
@@ -474,54 +480,121 @@ const QUOTES = "'\"", MAX_NAME = 4096;
  * The text with each hidden name that holds a line break replaced as a whole. git gives names as they are in lists, one a line behind a tab, and in its
  * messages, so the rest of such a name looks like a line, or a name, of its own, which no glob for the whole one matches.
  *
- * @param there whether there is something of this name on the disk
  * @param given names that the call gave: a message may keep them
  */
-export function* withoutBrokenNames(text: string, hides: HidesPath, there: (name: string) => boolean, given: readonly string[]): Generator<void, string> {
+export function* withoutBrokenNames(text: string, hides: HidesPath, names: Names, given: readonly string[]): Generator<void, string> {
   const lines = text.split("\n"), out: string[] = [];
   for (let i = 0; i < lines.length;) {
     yield;
-    const line = lines[i]!, listed = line.startsWith("\t") && !WITH_STATE.test(line);
-    if (listed) i = yield* listOf(lines, i, out, hides, there);
-    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, there, given);
+    const line = lines[i]!;
+    if (isListed(line)) i = yield* listOf(lines, i, out, hides, names);
+    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, names.there, given);
     else { out.push(line); i++; }
   }
   return out.join("\n");
 }
+const isListed = (line: string | undefined): line is string => line !== undefined && line.startsWith("\t") && !WITH_STATE.test(line);
+/** Whether a line behind a listed name neither lists another nor ends the list: then it goes on with the name. */
+const goesOn = (line: string | undefined): boolean => line !== undefined && !AFTER_LIST.test(line) && !isNext(line);
+
+/** What tells the names in git's lists from parts of names. */
+export interface Names {
+  /** Whether there is something of this name, on the disk or, when git was asked, as far as git knows. */
+  readonly there: (name: string) => boolean;
+  /** Whether git was asked about the names that aren't on the disk; it isn't when none of them could be a part of a hidden one. */
+  readonly asked: boolean;
+}
+/** The most names that git is asked about; the others count as unknown. */
+const MAX_ASKED = 1000, MAX_ASKED_CHARS = 100_000;
+/** How many names that aren't on the disk are looked at with their neighbours, before git is asked in any case. */
+const MAX_NEIGHBOURS = 20;
 /**
- * One list of names, from line `at`; gives the line after it. The files listed are in the way of a switch, so each is on the disk, and a name ends where such a
- * file's does. When several do, the longest hidden one counts, as the others may be its parts. A name that is nowhere is a part of another, or git wrote
- * '?' for a control character in it.
+ * The names in the lists of `text`, for withoutBrokenNames. A listed file may be gone from the disk (git rm), so git says which names it knows, in the index,
+ * HEAD and `target`: three quick runs, only when the list may hold a hidden name in parts.
+ *
+ * @param onDisk whether there is something of this name on the disk
  */
-function* listOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean): Generator<void, number> {
+export async function namesIn(git: Git, text: string, hides: HidesPath, onDisk: (name: string) => boolean, target: string | null): Promise<Names> {
+  const names = await inSlices(toAsk(text, hides, onDisk)), known = new Set<string>();
+  if (names === null) return { there: onDisk, asked: false };
+  const ask: string[] = [];
+  let chars = 0;
+  for (const n of names) {
+    // git refuses the whole question for a name that is no path in the repository.
+    if (!n.isWellFormed() || /(?:^|\/)\.{0,2}(?:\/|$)/.test(n)) continue;
+    if (ask.length === MAX_ASKED || (chars += n.length) > MAX_ASKED_CHARS) break;
+    ask.push(n);
+  }
+  if (ask.length > 0) for (const args of [["ls-files", "-z", "--full-name", "--", ...ask.map(n => ":(top,literal)" + n)],
+    ...["HEAD", ...target === null ? [] : [target]].map(c => ["ls-tree", "-z", "--full-tree", "--name-only", c, "--", ...ask])]) {
+    try {
+      const r = await git.run(false, args);
+      if (r.exitCode === 0 && !r.timedOut) for (const n of tokens(r.stdout, true, "git " + args[0]!)) known.add(n.toString());
+    } catch (e) { if (!(e instanceof OperationException)) throw e; } // out of time: what isn't known isn't shown
+  }
+  return { there: n => onDisk(n) || known.has(n), asked: true };
+}
+/** The names to ask git about, or null when nothing in the lists could be a part of a hidden name. */
+function* toAsk(text: string, hides: HidesPath, onDisk: (name: string) => boolean): Generator<void, Set<string> | null> {
+  const lines = text.split("\n"), ask = new Set<string>(), name = (from: number, to: number): string => lines.slice(from, to + 1).join("\n").slice(1);
+  let need = false;
+  for (let at = 0; at < lines.length; at++) {
+    yield;
+    if (!isListed(lines[at])) continue;
+    let end = at;
+    const gone: number[] = [];
+    for (; isListed(lines[end]); end++) {
+      yield;
+      const from = end;
+      while (goesOn(lines[end + 1])) end++;
+      if (end > from && end - from <= MAX_BREAKS) ask.add(name(from, end));
+      need ||= end > from;
+      if (!onDisk(name(from, from))) gone.push(from);
+    }
+    for (const g of gone) {
+      const n = name(g, g);
+      ask.add(n);
+      need ||= n.includes("?") || end - at > MAX_BREAKS || gone.length > MAX_NEIGHBOURS;
+      for (let i = Math.max(at, g - MAX_BREAKS); !need && i <= g; i++) for (let j = Math.max(g, i + 1); !need && j < Math.min(end, i + MAX_BREAKS + 1); j++) {
+        yield;
+        need = isListed(lines[i]) && hides(name(i, j));
+      }
+    }
+    // A name may go on in what looks like git's next words.
+    for (let i = Math.max(at, end - MAX_BREAKS); i < end; i++) for (let j = end; isListed(lines[i]) && j < Math.min(lines.length, i + MAX_BREAKS + 1); j++) {
+      yield;
+      const n = name(i, j);
+      if (!onDisk(n) && hides(n)) { ask.add(n); need = true; }
+    }
+    at = end - 1;
+  }
+  return need ? ask : null;
+}
+/**
+ * One list of names, from line `at`; gives the line after it. A name ends where that of a file does. When several do, the longest hidden one counts, as the
+ * others may be its parts. When git was asked, a name that is nowhere is a part of another, or git wrote '?' for a control character in it.
+ */
+function* listOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, { there, asked }: Names): Generator<void, number> {
   /** The entries: where each starts and ends, and whether it is hidden, or null for one that is nowhere. */
   const entries: { from: number; to: number; hidden: boolean | null }[] = [];
-  const goesOn = (i: number): boolean => i < lines.length && lines[i]!.startsWith("\t") && !WITH_STATE.test(lines[i]!);
   let i = at;
-  while (goesOn(i)) {
+  while (isListed(lines[i])) {
     let shown = -1, hidden = -1, name = lines[i]!.slice(1);
     for (let j = i; ; name += "\n" + lines[j]!) {
       yield;
       if (there(name)) { if (hides(name)) hidden = j; else if (shown < 0) shown = j; }
       if (++j >= lines.length || j > i + MAX_BREAKS || name.length > MAX_NAME) break;
     }
-    // A line that neither lists a name nor ends the list goes on with the one before it.
     let to = hidden >= 0 ? hidden : shown >= 0 ? shown : i;
-    if (hidden < 0) while (to + 1 < lines.length && !AFTER_LIST.test(lines[to + 1]!) && !isNext(lines[to + 1]!)) to++;
+    if (hidden < 0) while (goesOn(lines[to + 1])) to++;
     const whole = to === hidden || to === shown;
     entries.push({ from: i, to, hidden: whole ? hidden >= 0 : null });
     i = to + 1;
   }
-  const known = entries.some(e => e.hidden !== null);
-  let before: string | null = null;
   for (const { from, to, hidden } of entries) {
     yield;
-    const name = lines.slice(from, to + 1).join("\n").slice(1);
-    // None of the names being there, the disk says nothing, and what the globs make of the name, and of it with the one before, decides.
-    const away = hidden ?? (known || to - from > MAX_BREAKS || entries.length > MAX_BREAKS || name.includes("?") || hides(name)
-      || before !== null && hides(`${before}\n\t${name}`));
-    if (away) out.push(BROKEN_NAME); else out.push(...lines.slice(from, to + 1));
-    before = before === null || hidden !== null ? name : `${before}\n\t${name}`;
+    if (hidden ?? (asked || to - from > MAX_BREAKS || hides(lines.slice(from, to + 1).join("\n").slice(1)))) out.push(BROKEN_NAME);
+    else out.push(...lines.slice(from, to + 1));
   }
   return i;
 }
@@ -581,7 +654,7 @@ const NOT_ABOUT_FILES = new RegExp(`^(?:\\[${ANY}+ [0-9a-f]{4,64}\\] |HEAD is no
 const LISTED_LINE = new RegExp(`^\\t${ANY}+$`);
 
 function* withoutNames(text: string, cutStart: boolean, cutEnd: boolean, checks: NameChecks, given: readonly string[],
-  there: (name: string) => boolean): Generator<void, string> {
+  there: Names): Generator<void, string> {
   return yield* checks.lines(yield* withoutBrokenNames(text, p => checks.hides(p), there, given), cutStart, cutEnd, function* (l) {
     if (NOT_ABOUT_FILES.test(l)) return l;
     if (!checks.fits(l)) return null;

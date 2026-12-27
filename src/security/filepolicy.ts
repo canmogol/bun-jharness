@@ -83,6 +83,8 @@ export interface PolicyOptions {
   readonly deny?: readonly string[];
   /** Those of `deny` that only the project's file has. */
   readonly projectDeny?: readonly string[];
+  /** Called when a first path takes too long to match against `projectDeny`, and so counts as denied. */
+  readonly onSpent?: () => void;
   /** The session's home, another than the user's only with the hidden test option --home. The real one is guarded either way. */
   readonly home?: string | null;
   /** For tests: the places the environment names. */
@@ -103,7 +105,7 @@ export class FilePolicy {
   readonly #credentials: readonly Credential[];
   #asked: Asked | null = null;
 
-  constructor(workspace: Workspace, { mounts = [], deny = [], projectDeny = [], home = null, envHidden = HiddenHome.HOST_ENV }: PolicyOptions = {}) {
+  constructor(workspace: Workspace, { mounts = [], deny = [], projectDeny = [], onSpent, home = null, envHidden = HiddenHome.HOST_ENV }: PolicyOptions = {}) {
     this.workspace = workspace;
     // The home from the user database, as in Java: os.homedir() follows $HOME, which could lead away from the real one.
     this.#homes = [...home === null ? [] : [home], userInfo().homedir].filter(h => !P.isBlank(h)).map(P.absolute);
@@ -111,7 +113,7 @@ export class FilePolicy {
       if (RealPath.reserved(h)) throw new Error(`the home folder ${h} starts with a name macOS keeps for itself; use the plain path`);
     this.#credentials = credentialsOf(workspace, this.#homes, envHidden);
     this.#mounts = mounts.map(m => new Workspace(m));
-    this.denyList = new DenyList(deny, { bounded: projectDeny });
+    this.denyList = new DenyList(deny, { bounded: projectDeny, onSpent });
   }
 
   get mounts(): string[] { return this.#mounts.map(m => m.root); }

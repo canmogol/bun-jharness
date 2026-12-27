@@ -11,6 +11,7 @@ import { run as program } from "../../src/cli/program.ts";
 import { layered } from "../../src/config/settings.ts";
 import { ReplayProvider } from "../../src/llm/replay.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
+import { until } from "../support/until.ts";
 import { cleanUp, dir, exists, file, temp } from "../support/help.ts";
 import { put, refusal } from "./help.ts";
 import { Asking, jh, js, open, TEST_ENGINE, type Opened } from "./opened.ts";
@@ -256,6 +257,16 @@ describe("whose list turns a definition off", () => {
     try { await body({ session } as Opened); }
     finally { await session.close(); }
   }
+  test("the user hears once that a project's list takes too long, and where it is", async () => {
+    const f = folders(), said: string[] = [];
+    await opened(f, [], Array.from({ length: 40 }, (_, i) => "a/" + "{?,*,/}".repeat(60) + `{\u00e9,z}${i}/**`), false, async ({ session }) => {
+      session.bus.subscribe(e => { if (e.type === "session.log_notice") said.push(String(e.body["notice"])); });
+      for (let i = 0; i < 20; i++) expect(session.files.hidden("a/" + "bcdefghi".repeat(30) + `/File${i}.java`)).toBe(true);
+      await until("the notice", () => said.length > 0);
+    });
+    expect(said).toHaveLength(1);
+    expect(said[0]).toStartWith(`files.deny in ${f.ws}/.jharness/settings.json takes too long to match.`);
+  });
   test("a project's list leaves the user's own alone", async () => {
     const f = folders();
     define(f.home, "mine", "the user's");

@@ -81,7 +81,7 @@ const timed = (glob: string, name: string, f: () => boolean): boolean => {
 /** The globs for rg as the original gives them: ours come in both Unicode forms too, and in a mount those with a path from its top have the mount's in front. */
 const forRg = (d: DenyList, inMount: boolean): string[] => d.globs.flatMap(g => {
   const one = new DenyList([g], { builtIn: false }), [plain] = one.ripgrepGlobs(), [there] = one.ripgrepGlobs("/mount");
-  return plain === undefined ? [] : [inMount && !there!.startsWith("**/mount/") ? there! : plain];
+  return plain === undefined ? [] : [inMount && !there!.startsWith("//mount/") ? there! : plain];
 });
 for (const q of lists) {
   const what = JSON.stringify(q);

@@ -245,7 +245,8 @@ export class GitOperations {
     if (r.exitCode !== 0 && LACKS.test(r.full)) r = suffixed(r, (await this.#howToFill()).trimStart() + "\n");
     // Spec 216: what commit, switch and pull print about the files they changed, and why a listing failed.
     if (hidden !== null && (NAMING.includes(op) || r.exitCode !== 0 && LISTING.includes(op)))
-      r = await this.#filter(g, op, hidden, left(closing.ms, t0), [], named(req)).withoutHiddenNames(r);
+      r = await this.#filter(g, op, hidden, left(closing.ms, t0), [], named(req))
+        .withoutHiddenNames(r, op === "switch" && !Request.bool(req, "create") && typeof req["branch"] === "string" ? req["branch"] : null);
     // Last, as a call without time left has none to check these lines, which name no file.
     return suffixed(r, await closing.lines(own));
   }

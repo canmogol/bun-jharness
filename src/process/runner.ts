@@ -516,6 +516,8 @@ export interface OutputFilter {
   feed(s: string): Promise<string>;
   /** What is left of the rest, once no more comes. */
   end(): string;
+  /** The exit code that goes with what is left, when the program's own tells of the rest. */
+  exitCode(own: number): number;
 }
 /** What the event holds; nothing when that can't be told. */
 const forEvent = (r: ProcessResult, shown: RunOptions["shown"]): Promise<string> | string => shown ? shown(r).catch(() => "") : r.full;
@@ -690,7 +692,7 @@ export class ProcessRunner {
       });
     });
     await finished(reader);
-    const r = capture.result(timedOut ? -1 : c.exitCode, timedOut, ms()), output = await forEvent(r, shown);
+    const r = capture.result(timedOut ? -1 : filter?.exitCode(c.exitCode) ?? c.exitCode, timedOut, ms()), output = await forEvent(r, shown);
     this.#publish("process.completed", {
       executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output, outputTruncated: r.fullTruncated,
     });

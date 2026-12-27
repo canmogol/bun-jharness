@@ -530,6 +530,19 @@ describe("a project's globs take bounded time", () => {
       }
     }
   }, 600_000);
+  // Each call asks about the same paths again.
+  test("a path is worked out once, and the list's owner hears once that it takes too long", () => {
+    const deep = "a/" + "bcdefghi".repeat(30) + "/", said: number[] = [], p = new FilePolicy(new Workspace(temp()), { deny: slow, projectDeny: slow, onSpent: () => { said.push(1); } });
+    const once = (): boolean[] => Array.from({ length: 1000 }, (_, i) => p.hidden(`${deep}File${i}.java`));
+    const first = once(), t = performance.now();
+    for (let i = 0; i < 10; i++) expect(once()).toEqual(first);
+    expect(performance.now() - t).toBeLessThan(5000);
+    expect(first).not.toContain(false);
+    expect(said).toEqual([1]);
+    const ordinary = new FilePolicy(new Workspace(temp()), { deny: ["*.log"], projectDeny: ["*.log"], onSpent: () => { said.push(2); } });
+    expect(ordinary.hidden(deep + "x.java")).toBe(false);
+    expect(said).toEqual([1]);
+  }, 120_000);
   test("the user's own globs are asked to the end", () => {
     const long = "a/" + "bcdefghi/".repeat(20) + "x", glob = "a/" + "{?,*,/}".repeat(60) + "\u00e9";
     expect(new DenyList([glob]).denied(long)).toBe(false);

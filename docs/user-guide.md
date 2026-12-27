@@ -955,7 +955,7 @@ Only devices on your tailnet reach it, and it stops when you quit. The terminal 
 
 ## Settings reference
 
-Settings live in `~/.jharness/settings.json`. A trusted project's `.jharness/settings.json` (a real file, not a link) is merged over it key by key, and `files.deny` lists are joined. A project's list counts before you trust the project, may have at most 500 globs of up to 500 characters each and 20,000 in all (a path that takes too long to match against it counts as denied), and turns off none of your own agents, commands, functions and skills. Durations are written like `30s`, `10m` or `2h`; sizes like `256KB` or `512MB`.
+Settings live in `~/.jharness/settings.json`. A trusted project's `.jharness/settings.json` (a real file, not a link) is merged over it key by key, and `files.deny` lists are joined. A project's list counts before you trust the project, may have at most 500 globs of up to 500 characters each and 20,000 in all (a path that takes too long to match against it counts as denied, and a notice says so once a session), and turns off none of your own agents, commands, functions and skills. Durations are written like `30s`, `10m` or `2h`; sizes like `256KB` or `512MB`.
 
 | Key | What it holds | Defaults and ranges |
 | --- | --- | --- |

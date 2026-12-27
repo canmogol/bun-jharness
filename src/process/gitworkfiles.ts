@@ -6,7 +6,7 @@ import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { inSlices, pacer } from "../events/slices.ts";
-import { HIDDEN, HIDDEN_LINE, hides, mentions, thereIn, tokens, withoutBrokenNames, withoutGiven, type Git, type HidesPath } from "./gitoutputfilter.ts";
+import { HIDDEN, HIDDEN_LINE, hides, mentions, namesIn, thereIn, tokens, withoutBrokenNames, withoutGiven, type Git, type HidesPath } from "./gitoutputfilter.ts";
 import { MAX_LOOKS, NameChecks, NOT_SHOWN } from "./namechecks.ts";
 import { OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
@@ -345,7 +345,8 @@ export class GitWorkFiles {
     const checks = new NameChecks(hidden, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
     const lines = text.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
-    const { given } = this, all = await inSlices(withoutBrokenNames(lines.map(l => l + "\n").join(""), p => checks.hides(p), thereIn(this.#root), given));
+    const { given } = this, plain = lines.map(l => l + "\n").join(""), known = await namesIn(this.#git, plain, p => checks.hides(p), thereIn(this.#root), null),
+      all = await inSlices(withoutBrokenNames(plain, p => checks.hides(p), known, given));
     return inSlices(checks.lines(cutEnd && !text.endsWith("\n") ? all.slice(0, -1) : all, cutStart, cutEnd,
       function* (l) { return !checks.fits(l) || (yield* mentions(withoutGiven(l, given), p => checks.hides(p))) ? HIDDEN_LINE : l; }));
   }
