@@ -45,19 +45,27 @@ test("the version is set and read in package.json, and a tag must match it and h
   file(join(at, "docs/releases/v9.3.0-SNAPSHOT.md"), "Notes.");
   expect(sh("release-version.sh", "v9.3.0-SNAPSHOT").out, "what lies between releases isn't one").toContain("isn't vX.Y.Z");
 });
-test("the bill of materials names the pinned Bun and nothing else, as there is nothing else", () => {
+test("the bill of materials names the pinned Bun and the model helper, and nothing else, as there is nothing else", () => {
   expect(pkg).not.toHaveProperty("dependencies");
   const at = join(temp(), "s.json"), bun = /^B=([0-9.]+);/m.exec(text("scripts/setup.sh"))![1]!;
   for (const t of ["linux-amd64", "linux-aarch64", "macos-aarch64"]) {
     const { code, out } = ran(["python3", "-I", "scripts/sbom.py", "write", t]), s = JSON.parse(out) as { components: { name: string; version: string;
       hashes: { content: string }[] }[] };
     expect(code).toBe(0);
-    expect(s.components.map(c => [c.name, c.version])).toEqual([["bun", bun]]);
+    expect(s.components.map(c => [c.name, c.version])).toEqual([["bun", bun], ["jharness-model-helper", "0.0.6"]]);
+    expect(out).toContain(new RegExp(`^([0-9a-f]{64})  jharness-${t}\\.tar\\.gz$`, "m").exec(text("scripts/model-helper.sha256"))![1]!);
     expect(text("scripts/bun.sha256")).toContain(s.components[0]!.hashes[0]!.content);
     expect(ran(["python3", "-I", "scripts/sbom.py", "check", file(at, out)]).code).toBe(0);
     expect(ran(["python3", "-I", "scripts/sbom.py", "check", file(at, out.replace(bun, "0.0.1"))]).code).toBe(1);
   }
   expect(bun).toBe(Bun.version);
+});
+test("the model helper comes only from an archive with the right checksum", () => {
+  const at = temp(), out = join(at, "out");
+  file(join(at, "jharness-linux-amd64.tar.gz"), "another archive");
+  const { code } = ran(["env", `JHARNESS_HELPER_BASE=file://${at}`, "sh", "scripts/model-helper.sh", "linux-amd64", out]);
+  expect(code).toBe(1);
+  expect(readdirSync(out)).toEqual([]);
 });
 test("the notices name the pinned Bun and every theme, and link to files that are there", () => {
   const n = text("THIRD-PARTY-NOTICES.md");

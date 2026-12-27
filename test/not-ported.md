@@ -34,3 +34,5 @@
 | `ModelContractTest.theChaosPassRepliesFitTheContract` | `scripts/chaos-check.py` isn't here: the chaos tests run in `test/` |
 | `LspConnectionTest.theConnectionOutlivesTheThreadThatWroteLast` (0.0.6) | A fault of the fake server's Java pipe, which broke when the thread that wrote to it had ended; there are no threads |
 | `AgentLoopTest.codeThatDidntRunGetsOneCorrection` | 0.0.5 replaced it with `codeThatDidntRunGetsTwoReminders`, which is ported |
+| `CheckpointsTest.afterAnInterruptFilesAreReadOnlyWhenNeeded` | It interrupts a thread; that files are read late after a stopped `restore` is in `gitfiles.test.ts`, `gitstop.test.ts` and `undomodel.test.ts` |
+| `LeakSuiteTest.check` | A helper of its test factory, not a test; each row is a test of its own here |
