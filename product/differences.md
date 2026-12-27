@@ -255,6 +255,8 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Terminal UI: `!!`, `!$`, `!TEXT`, `^A^B` and the like in what is sent, and before Tab | Replaced from the history, as in a shell | Sent as typed | A prompt is text: "!!" in it means "!!" |
 | Terminal UI: a backslash in what is sent | Dropped: `\d+` goes as `d+` | Sent as typed. `/mount` and `/unmount` still read `\ ` as a space, as Tab writes it | Patterns and Windows paths reached the model wrong |
 | Terminal UI: Tab on `@` and a name with a space | `@my\ file.txt`, of which only `@my` is looked up | `@"my file.txt"`, which is attached | The form that a mention takes |
+| Terminal UI: Tab where no word is and only spaces or line ends follow | What it completes goes one place before the cursor, so into the line above | At the cursor | A mistake of the original's |
+| Terminal UI: a status row that goes and comes back while nothing is printed | The prompt moves up by a row each time | The row takes its own place again | The prompt would climb with each waiting line |
 | Terminal UI: Ctrl-Z at the prompt | Does nothing | Stops the program as in a shell; `fg` brings the prompt back with what was typed | A shell's job control |
 | Terminal UI: JLine's vi mode, its editor, `find`, character info and its other widgets that no key of JHarness's help names | There, some bound | Left out | Not JHarness's |
 | Terminal UI: a list of completions longer than the screen | The first screenful, then nothing | Shown whole, as output | What is offered can be read |

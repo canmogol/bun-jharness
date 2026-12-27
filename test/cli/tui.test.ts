@@ -469,6 +469,10 @@ describe("TuiTest", () => {
     expect(sc).toContain("Last reply: Planned the shop.");
     expect(sc).toContain("before the session was resumed");
   });
+  // Such as after Ctrl-J and Ctrl-A: with a length of -1 what Tab found went behind the line end.
+  test("where there is no word, Tab puts its own at the cursor", () => {
+    for (const [line, cursor] of [["\n", 0], ["\n\n", 1], ["a  ", 2]] as const) expect(split(line, cursor), JSON.stringify([line, cursor])).toMatchObject({ rawCursor: 0, rawLength: 0 });
+  });
   test("skills", async () => {
     const tmp = temp(), home = dir(tmp, "home"), root = dir(tmp, "ws");
     file(join(home, ".jharness/skills/review/SKILL.md"), "---\nname: review\ndescription: review the uncommitted changes\n---\nLook for bugs.\n");

@@ -2,6 +2,7 @@
 # Compares the terminal's interface with the original's own: compare/tui/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE] [KIND]. KIND is editor (the line editor, key by
 # key), text (what styles, wraps and measures text) or program (both programs in a pseudo-terminal, screen by screen); all of them when it isn't given.
 # Needs what compare/session needs. PLANT=NAME puts a mistake into this port's side (see plants.ts), to show that the comparison finds it.
+# ORIGINAL=PROGRAM is the original's own program, else tools/jharness/jharness, as scripts/build-jharness.sh builds it. CASE=FILE runs one case that differed again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-[0-9]*.jar" | sort -V | tail -1; }
