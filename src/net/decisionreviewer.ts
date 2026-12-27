@@ -56,7 +56,7 @@ export class DecisionReviewer implements ActionReviewer {
       ? check(op, agent === "main" ? main : `${main}\n${this.#requests.get(agent) ?? ""}`) : null;
     if (!m) return { outcome: "keep", confidence: -1, reason: "no rule check matched" };
     this.#publish(agent, "review.check", op, { check: m.check, outcome: "ask" });
-    return { outcome: "ask", confidence: -1, reason: `rule check ${m.check}: ${m.reason}` };
+    return { outcome: "ask", confidence: -1, ruleCheck: true, reason: `rule check ${m.check}: ${m.reason}` };
   }
 
   async review(op: Operation, agent: string): Promise<Verdict> {
@@ -74,7 +74,8 @@ export class DecisionReviewer implements ActionReviewer {
       // Also for what no one foresaw: nothing that goes wrong here may allow the action.
       const why = (e as Error).message, outcome = s.onError;
       this.#publish(agent, "review.failed", op, { error: why, outcome, ...timing() });
-      return { outcome, confidence: -1, reason: `the action reviewer failed (${why}), so ${outcome === "deny" ? "this is refused" : "you are asked"}` };
+      const cause = `the action reviewer failed (${why})`;
+      return { outcome, confidence: -1, cause, reason: `${cause}, so ${outcome === "deny" ? "this is refused" : "you are asked"}` };
     }
     const outcome = noul < s.denyBelow ? "deny" : noul < askBelow(s, op.kind) ? "ask" : "keep", c = `(confidence ${twoPlaces(noul)})`;
     this.#publish(agent, "review.verdict", op, { confidence: noul, outcome, ...timing() });

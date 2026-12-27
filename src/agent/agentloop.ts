@@ -19,7 +19,7 @@ import { strip } from "../events/paths.ts";
 import type { ApiServices } from "../host/apiservices.ts";
 import { outcome, todo, type Checkpoints, type Restore } from "../host/checkpoints.ts";
 import { runJs } from "../host/hostapi.ts";
-import { assistant, chat, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
+import { assistant, chat, Declined, ModelException, user, type ChatMessage, type ChatReply, type ChatRequest, type ModelProvider,
   type OnDelta } from "../llm/modelprovider.ts";
 import { Cancel, Interrupted } from "../process/cancel.ts";
 import { Caller } from "../security/permissions.ts";
@@ -575,10 +575,13 @@ export class AgentLoop {
       try { reply = await this.#stream(chat(this.system, this.#conversation), streamed); }
       catch (e) {
         if (!(e instanceof ModelException)) throw e;
-        const stopped = this.#interrupted;
+        const stopped = this.#interrupted, declined = !stopped && e instanceof Declined;
         // Spec 171: the user switched models while this request waited to be sent again; the new one gets it.
         if (this.#switched && !stopped) continue;
-        const unanswered = this.#steps === 0 && partial === "", kept = stopped && partial !== "";
+        // A refused request leaves the conversation also when some text came: it would be refused again with the next message.
+        const unanswered = this.#steps === 0 && (partial === "" || declined), kept = stopped && partial !== "";
+        // What came before the refusal was read and paid for.
+        if (declined && partial !== "") last = partial;
         // A reply that was stopped while it streamed stays as far as it came.
         if (kept) this.#conversation.push(assistant(last = partial));
         return this.#end({ reply: last, stopReason: stopped ? "interrupted" : "error", steps: this.#steps, error: stopped ? null : e.message },

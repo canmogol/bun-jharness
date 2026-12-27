@@ -138,7 +138,7 @@ export class TurnStop {
   describe(r: Pick<TurnResult, "stopReason" | "steps">, unsent: boolean, partialKept: boolean): Stop | null {
     const e = this.#lastError;
     if (r.stopReason !== "interrupted" && (r.stopReason !== "error" || e === null)) return null;
-    const notice = r.stopReason === "interrupted" ? this.where(partialKept) : `${failed(e!)} ${hint(asText(e!["reason"]))}`;
+    const notice = r.stopReason === "interrupted" ? this.where(partialKept) : `${failed(e!)} ${hint(asText(e!["reason"]), unsent)}`;
     const calls = this.git.ofTurn(this.agent), gitFiles = calls.some(c => c.files);
     const filesChanged = new Set([...this.#files, ...calls.flatMap(c => c.restored)]).size;
     // "No files changed." is said only when nothing the turn ran may have changed one.
@@ -162,10 +162,13 @@ export const OFFLINE_HINT = "Switch with /model NAME, or start again without off
   OFFLINE_PRINT_HINT = "Run again with --model NAME, or without offline mode.";
 /** When the provider's safety filter refused the request: the same words would be refused again. */
 export const DECLINED_HINT = "Say it in other words, or switch with /model NAME.", DECLINED_PRINT_HINT = "Say it in other words, or run again with --model NAME.";
-const hint = (reason: string): string => reason === OFFLINE ? OFFLINE_HINT : reason.startsWith(DECLINED) ? DECLINED_HINT : HINT;
+/** The same when the request can't leave the conversation, such as after a step. */
+export const STAYS_HINT = "The request stays in the conversation, so the next message sends it again: take it back with /undo and say it in other words, or switch with /model NAME.",
+  STAYS_PRINT_HINT = "The request stays in the conversation, so --resume sends it again: say it in other words in a new session, or run again with --model NAME.";
+const hint = (reason: string, unsent: boolean): string => reason === OFFLINE ? OFFLINE_HINT : !reason.startsWith(DECLINED) ? HINT : unsent ? DECLINED_HINT : STAYS_HINT;
 /** A notice for -p, where /model doesn't exist. */
 export const forPrint = (notice: string): string => notice.replaceAll(HINT, PRINT_HINT).replaceAll(OFFLINE_HINT, OFFLINE_PRINT_HINT)
-  .replaceAll(DECLINED_HINT, DECLINED_PRINT_HINT);
+  .replaceAll(DECLINED_HINT, DECLINED_PRINT_HINT).replaceAll(STAYS_HINT, STAYS_PRINT_HINT);
 /** Where a turn stood that hadn't got to the model. */
 export const NOT_ASKED = "Stopped before the model was asked.";
 /** The message line of a turn whose message was taken back. */

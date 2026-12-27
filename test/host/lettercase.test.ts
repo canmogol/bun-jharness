@@ -63,6 +63,29 @@ describe("LetterCaseTest", () => {
     await js("api.writeFile('PRICE.js', 'other\\n')");
     expect(await cp.diff(cp.turns().at(-1)!)).toMatch(/-text\n\+other\n/);
   });
+  /** The names of a diff's files: old, new, each once. */
+  const shown = async (): Promise<string[]> => [...(await cp.diff(cp.turns().at(-1)!)).matchAll(/^(?:---|\+\+\+) (.*)$/gm)].map(m => m[1]!);
+  const moves = (...to: string[]): string => to.map((n, i) => `api.moveFile('${i === 0 ? "price.js" : to[i - 1]}', '${n}');`).join(" ");
+  test("/diff names only what the disk has or had", async () => {
+    await js(moves("tmp.js", "Price.js", "tmp.js", "price.js"));
+    expect(names()).toEqual(["price.js"]);
+    expect(await shown(), "back under its name").toEqual([]);
+    await js("api.writeFile('price.js', 'other\\n')");
+    expect(await shown(), "and changed").toEqual(["a/price.js", "b/price.js"]);
+  });
+  test("/diff shows the last of three spellings", async () => {
+    await js(moves("tmp.js", "Price.js", "tmp.js", "PRICE.js"));
+    expect(names()).toEqual(["PRICE.js"]);
+    expect(await shown()).toEqual(["a/price.js", "/dev/null", "/dev/null", "b/PRICE.js"]);
+  });
+  test("/diff shows a file that was made and respelled in one turn once", async () => {
+    await js("api.writeFile('new.js', 'new\\n'); api.moveFile('new.js', 'tmp.js'); api.moveFile('tmp.js', 'New.js')");
+    expect(await shown()).toEqual(["/dev/null", "b/New.js"]);
+    fx.turn = 2;
+    await js("api.writeFile('one.js', 'one\\n'); api.writeFile('ONE.js', 'two\\n')");
+    expect(await shown(), "written by another spelling").toEqual(["/dev/null", "b/one.js"]);
+    expect(await cp.diff(2)).toContain("+two\n");
+  });
   test("aMoveToAnotherLetterCaseOfItsNameSaysHow", async () => {
     expect(sameFile(fx.path("Price.js"), fx.path("price.js"))).toBe("from and to are the same file" + HOW);
     expect(await refused("api.moveFile('price.js', 'Price.js')")).toContain("from and to are the same file" + HOW);

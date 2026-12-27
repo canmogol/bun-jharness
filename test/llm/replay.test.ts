@@ -36,12 +36,12 @@ describe("ReplayProviderTest", () => {
     expect(at).toHaveLength(3);
     expect(at[0]!).toBeLessThan(50);
     expect(Math.min(at[1]! - at[0]!, at[2]! - at[1]!)).toBeGreaterThanOrEqual(55);
-    // A cancel ends the wait, which is a second at the most.
+    // A cancel ends the wait, which is a second at the most, with the word that a real provider has for it.
     setTimeout(() => p.cancel(), 100);
     const t0 = performance.now();
-    await expect(p.stream(REQ, nothing)).rejects.toThrow(new ModelException("replay cancelled"));
+    await expect(p.stream(REQ, nothing)).rejects.toThrow(new ModelException("interrupted"));
     expect(performance.now() - t0).toBeLessThan(900);
-    expect(events.at(-1)!.type).toBe("model.error");
+    expect(events.at(-1)).toMatchObject({ type: "model.error", body: { message: "interrupted" } });
     expect(MAX_DELTA_MS).toBe(1000);
   });
   test("badRecordingLinesAreRejected", () => expect(() => recording("bad.jsonl", '{"text":"x"}\n')).toThrow('each line needs "reply" or "error"'));

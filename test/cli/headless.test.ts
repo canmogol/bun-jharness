@@ -27,6 +27,7 @@ import { js } from "../agent/opened.ts";
 import { bubblewrap } from "../support/bubblewraps.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
 import { Gen } from "../support/gen.ts";
+import * as S from "../support/streams.ts";
 import { fair, longestWait } from "../support/holds.ts";
 import { until } from "../support/until.ts";
 import { Cli } from "./help.ts";
@@ -307,6 +308,43 @@ describe("MainTest", () => {
       expect(c.err).toContain(`jharness: m at ${host} isn't answering properly (HTTP 503), after 2 attempts. Check the server, or run again with --model NAME.`);
       expect(c.err, "-p has no /model, and the raw message stays in the log").not.toMatch(/\/model|returned HTTP/);
     } finally { await server.stop(true); }
+  });
+  describe("a reply that the provider's safety filter cuts off", () => {
+    const CUT = "content_filter", says = (text: string, stop = "stop"): string => (text === "" ? "" : S.chunk(text)) + S.chunk(null, stop) + "data: [DONE]\n\n";
+    type Said = readonly { readonly role: string; readonly content: string }[];
+    /** A run with a model that answers by what it is sent; gives the messages of each request, without the system prompt. */
+    const against = async (answer: (m: Said) => string, body: (c: Cli, sent: Said[]) => Promise<void>): Promise<void> => {
+      const c = new Cli(), sent: Said[] = [], server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async r => {
+        if (!r.url.endsWith("/chat/completions")) return new Response(null, { status: 404 });
+        const m = ((await r.json()) as { messages: Said }).messages.filter(x => x.role !== "system");
+        sent.push(m);
+        return new Response(answer(m), { headers: { "content-type": "text/event-stream" } });
+      } });
+      try {
+        c.settings(model(`http://127.0.0.1:${server.port}/v1`));
+        await body(c, sent);
+      } finally { await server.stop(true); }
+    };
+    const last = (m: Said): string => m.at(-1)!.content;
+    test("is in the result, with the error, and the request isn't sent again", () => against(m => last(m) === "bad words" ? says("Half a rep", CUT) : says("Fine."), async (c, sent) => {
+      expect(await c.run("--output", "json", "-p", "bad words")).toBe(1);
+      expect(c.result).toMatchObject({ stopReason: "error", reply: "Half a rep", error: "the model declined to answer (stop reason: content_filter)" });
+      expect(c.err).toContain("Say it in other words, or run again with --model NAME.");
+      expect(await c.run("--resume", "--output", "json", "-p", "good words")).toBe(0);
+      expect(sent.at(-1)).toEqual([{ role: "user", content: "good words" }]);
+    }));
+    test("after a step says that the request stays", () => against(m => last(m) === "bad words" ? says(js("api.readFile('a.txt')")) : says(m.length < 4 ? "Half" : "Fine.", m.length < 4 ? CUT : "stop"), async (c, sent) => {
+      expect(await c.run("--output", "json", "-p", "bad words")).toBe(1);
+      expect(c.result).toMatchObject({ stopReason: "error", reply: "Half", steps: 1 });
+      expect(c.err).toContain("The request stays in the conversation, so --resume sends it again: say it in other words in a new session, or run again with --model NAME.");
+      expect(await c.run("--resume", "-p", "good words")).toBe(0);
+      expect(sent.at(-1)!.map(m => m.content)).toContain("bad words");
+    }));
+    test("of a background subagent reaches the main agent", () => against(m => last(m).includes("the task") && !last(m).includes("sub-1") ? says("Half a rep", CUT)
+      : last(m) === "go" ? says(js("api.spawnAgent({task: 'the task', background: true})")) : says("Ok."), async (c, sent) => {
+      expect(await c.run("-p", "go")).toBe(0);
+      expect(sent.map(last).join("\n")).toContain("sub-1 (error after 0 steps): Half a rep [error: the model declined to answer (stop reason: content_filter)]");
+    }));
   });
   test("offlineWithACloudModelSaysOfflineModeRefusedIt", async () => {
     const c = new Cli();
