@@ -76,7 +76,8 @@ describe.skipIf(resolve("rg", null) === null)("SearchEventTest", () => {
   });
   /** An rg that prints what the real one would, and then waits. */
   const slow = (): string => {
-    const f = file(root + "/slow-rg", '#!/bin/sh\nrg "$@"\nexec sleep 60\n');
+    // By its path: a Mac's rg lies where a sandboxed process doesn't look.
+    const f = file(root + "/slow-rg", `#!/bin/sh\n'${resolve("rg", null)!.path}' "$@"\nexec sleep 60\n`);
     chmodSync(f, 0o700);
     return f;
   };
