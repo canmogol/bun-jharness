@@ -403,15 +403,24 @@ const behind = createServer(s => {
 });
 await new Promise<void>(r => { behind.listen(0, "127.0.0.1", r); });
 const PORT = String((behind.address() as AddressInfo).port), AUTH = Proxy.basic(proxy.credentials);
+let unresolved = 0;
 for (let i = 0; i < 6000 * k; i++) {
   const text = rulesText(true), project = rulesText(true), trusted = g.below(2) === 0, host = g.of(HOSTS), port = g.of([443, 80]), ips = some(IPS.slice(0, g.below(3) ? 3 : IPS.length), 0, 4);
   rules = ruled(text, project, trusted);
   proxy.reload();
   addresses = ips.map(A.literal);
   events = "";
-  const ip = await proxy.check(host, port), says = `${ip && A.text(ip)}${events}`;
+  // A host without an address that no rule denies is a failure of the network here, which `check` throws, and a blocked one there (product/differences.md). It is
+  // written as the original has it, and only when nothing else was said of it.
+  const says = await proxy.check(host, port).then(ip => `${ip && A.text(ip)}${events}`, (e: Error) => {
+    const denied = Rules.decide(rules, host, port, A.literal("192.0.2.1")).action === "deny";
+    if (ips.length > 0 || denied || events !== "" || e.message !== "cannot resolve " + host) throw e;
+    unresolved++;
+    return `null network.blocked${write({ host, port, reason: e.message })}`;
+  });
   ask({ kind: "connect", text, project, trusted, host, port, ips }, () => says);
 }
+console.log(`${unresolved} hosts without an address, which no rule denies`);
 rules = ruled("default allow\nallow 127.0.0.1", "", true);
 proxy.reload();
 addresses = [A.literal("127.0.0.1")];
