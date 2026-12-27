@@ -148,17 +148,28 @@ describe("UndoTest", () => {
     expect(r.done, Checkpoints.message(r)).toBeTrue();
     expect(Checkpoints.message(r)).toContain("a.txt changed before the agent deleted");
   });
-  test("a start tells of a text that a killed JHarness kept", async () => {
-    const tmp = temp(), root = dir(tmp, "ws"), kept = file(join(Checkpoints.rootFor(join(tmp, "home"), root, "s-killed"), "3/kept/x/d/a.txt"), "mine"), t = Date.now() / 1000 - 3600;
-    utimesSync(join(kept, "../.."), t, t);
-    const notices = async (): Promise<string[]> => {
+  test("a start tells of a text that a killed JHarness kept, before it removes old checkpoints", async () => {
+    // The session is old enough to go at once; what was just told stays.
+    const tmp = temp(), root = dir(tmp, "ws"), session = Checkpoints.rootFor(join(tmp, "home"), root, "s-killed"), kept = file(join(session, "3/kept/x/d/a.txt"), "mine");
+    for (let p = kept; p.startsWith(session); p = join(p, "..")) utimesSync(p, Date.now() / 1000 - 40 * 86_400, Date.now() / 1000 - 40 * 86_400);
+    const start = async (): Promise<[string[], number]> => {
       await using s = await open({ ...at(tmp), gate: allowAll });
-      return s.of("session.log_notice").map(b => b["notice"] as string).filter(n => n.startsWith("JHarness ended"));
+      return [s.of("session.log_notice").map(b => b["notice"] as string).filter(n => n.startsWith("JHarness ended")), s.of("checkpoints.pruned").length];
     };
     const found = kept.replace("/kept/", "/found/");
-    expect(await notices()).toEqual([`JHarness ended while an edit gave files each other's names. If the text that d/a.txt had then isn't under another name, it is in ${found}`]);
+    expect(await start()).toEqual([[`JHarness ended while an edit gave files each other's names. If the text that d/a.txt had then isn't under another name, it is in ${found}`], 0]);
     expect(readFileSync(found, "utf8")).toBe("mine");
-    expect(await notices()).toEqual([]);
+    expect(await start()).toEqual([[], 0]);
+    expect(existsSync(found)).toBeTrue();
+  });
+  test("the text that a running session keeps is its own business", async () => {
+    const tmp = temp();
+    await using one = await open({ ...at(tmp), gate: allowAll });
+    const kept = file(join(Checkpoints.rootFor(one.home, one.root, one.session.id), "1/kept/x/a.txt"), "mine");
+    utimesSync(join(kept, ".."), 1, 1);
+    await using two = await open({ ...at(tmp), gate: allowAll });
+    expect(two.of("session.log_notice")).toEqual([]);
+    expect(existsSync(kept)).toBeTrue();
   });
   /** Two agent turns, then /rewind 0 with the folder held by a race once a.txt is back, so that `z` isn't restored this time; the folder is then put back. */
   const partialRewind = async (z: string, ...more: string[]): Promise<Opened> => {

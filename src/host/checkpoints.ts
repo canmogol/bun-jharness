@@ -17,7 +17,7 @@ import { inSlices } from "../events/slices.ts";
 import { decoded } from "../lsp/workspaceedits.ts";
 import * as Spelling from "../security/spelling.ts";
 import { PathError } from "../security/workspace.ts";
-import { unifying } from "./diffs.ts";
+import { oneLine, unifying } from "./diffs.ts";
 import { type Kept, keep } from "./kepttexts.ts";
 import { ABSENT, type Change, type Moves, OthersText, type Source, Steps, TOO_LARGE } from "./otherstext.ts";
 import * as Plain from "./plainfiles.ts";
@@ -893,7 +893,7 @@ export class Checkpoints {
     for (const e of this.#turns.get(turn)?.values() ?? []) {
       yield;
       const d = yield* this.#diffOf(e);
-      out += typeof d === "string" ? d : `${e.display}: ${d.none}, no diff\n`;
+      out += typeof d === "string" ? d : `${oneLine(e.display)}: ${d.none}, no diff\n`;
     }
     return out;
   }

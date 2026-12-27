@@ -1,14 +1,14 @@
 // How api.code writes the files of a plan and puts them back: a renamed file's text is somewhere at every moment, and never removed for a text that didn't come
 // back. The plans are given here, so no language server is needed.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, cpSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clock } from "../../src/engine/engine.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { message, type Checkpoints } from "../../src/host/checkpoints.ts";
 import { hostApi } from "../../src/host/hostapi.ts";
 import { left } from "../../src/host/kepttexts.ts";
-import { isThere, text } from "../support/files.ts";
+import { isThere, mkfifo, text } from "../support/files.ts";
 import { Fixture } from "../support/fixture.ts";
 import { cleanUp, file } from "../support/help.ts";
 
@@ -148,7 +148,7 @@ describe("a plan's files", () => {
     expect(error).toContain("were left with both changes: b, a; d stays with the text that c had before the edit, as c hasn't got it back;"
       + ` the text that a had is in ${found}`);
     // The error has said it.
-    expect(await left(dirname(cp.root), "s-test", fx.root)).toEqual([]);
+    expect(await left(dirname(cp.root), "s-test", fx.root, () => false)).toEqual([]);
   });
   test("a folder that is moved away meanwhile: the error doesn't say that its files were left", async () => {
     for (const f of ["p/a", "q/c"]) fx.write(f, f);
@@ -196,17 +196,34 @@ describe("a plan's files", () => {
     cp.afterChange = async (...a) => { if (copy === "") cpSync(cp.root, copy = join(fx.tmp, "project/s-killed"), { recursive: true }); return was(...a); };
     await plan({ path: "a", before: "A mine", after: "B mine", from: "b" }, { path: "b", before: "B mine", after: "A mine", from: "a" });
     const project = dirname(copy);
-    // Another program may be at it still, unless it is this session's own.
-    expect(await left(project, "s-other", fx.root)).toEqual([]);
+    // Another program has the session still, however long ago it wrote the text.
+    expect(await left(project, "s-other", fx.root, () => true, Date.now() + 1e9)).toEqual([]);
+    // Nobody can tell: its age decides.
+    expect(await left(project, "s-other", fx.root, () => null)).toEqual([]);
     write("a", "B mine");
-    const [found, ...more] = await left(project, "s-killed", fx.root);
+    const [found, ...more] = await left(project, "s-other", fx.root, () => false);
     expect([found!.rel, text(found!.path), more]).toEqual(["a", "A mine", []]);
-    expect(await left(project, "s-killed", fx.root), "told once").toEqual([]);
+    expect(await left(project, "s-killed", fx.root, () => false), "told once").toEqual([]);
     // One whose file has the text says nothing.
     file(join(copy, "1/kept/x/b"), "B mine");
     write("b", "B mine");
-    expect(await left(project, "s-other", fx.root, Date.now() + 120_000)).toEqual([]);
+    expect(await left(project, "s-other", fx.root, () => null, Date.now() + 120_000)).toEqual([]);
     expect(isThere(join(copy, "1/kept"))).toBe(false);
+  });
+  test("only a whole text is told, and nothing else in its place holds up a start", async () => {
+    const project = join(fx.tmp, "project"), kept = join(project, "s-own/1/kept"), start = (): ReturnType<typeof left> => left(project, "s-own", fx.root, () => false);
+    // Killed while it was being written: the file has the text still.
+    file(join(kept, "one.part/a"), "A m");
+    mkdirSync(join(kept, "two/d"), { recursive: true });
+    write("a", "A mine");
+    for (const id of ["fifo", "link", "folder"]) mkdirSync(join(kept, id));
+    mkfifo(join(kept, "fifo/a"));
+    symlinkSync("/etc/hostname", join(kept, "link/a"));
+    symlinkSync("/etc", join(kept, "folder/d"));
+    file(join(kept, "whole/a"), "older");
+    expect((await start()).map(t => [t.rel, text(t.path)])).toEqual([["a", "older"]]);
+    expect(readdirSync(kept).sort()).toEqual(["fifo", "folder", "link", "two"]);
+    expect(await start()).toEqual([]);
   });
 });
 

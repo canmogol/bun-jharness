@@ -997,6 +997,42 @@ describe("Checkpoints", () => {
     expect(moved).toContain("Left as it is until the other files are back: c.");
     expect(moved).not.toContain("only in");
   });
+  // In a folder that may not be searched nothing is "gone" or "changed": nobody can tell.
+  test("a file in a folder that can't be read stops the undo, forced or not", async () => {
+    for (const bits of [0, 0o600, 0o100]) for (const moved of [false, true]) {
+      mkdirSync(at("d"), { recursive: true });
+      if (moved) {
+        put("a", "the user's");
+        await agentWrites(1, "d/n", "the user's");
+        await agentDeletes(1, "a");
+      } else await agentWrites(1, "d/n", "agent");
+      chmodSync(at("d"), bits);
+      const what = `${bits.toString(8)} ${moved}`;
+      for (const force of [false, true])
+        // One that may be searched but not listed is opened to be read, which fails too.
+        await expect(cp.restore(0, force), what).rejects.toThrow("Nothing was undone: d/n, or its saved copy, can't be read.");
+      chmodSync(at("d"), 0o755);
+      expect([now("d/n"), now("a"), cp.turns()], what).toEqual([moved ? "the user's" : "agent", null, [1]]);
+      expect((await cp.restore(0, false)).done, what).toBe(true);
+      expect([now("d/n"), now("a")], what).toEqual([null, moved ? "the user's" : null]);
+      rmSync(at("a"), { force: true });
+    }
+  });
+  test("a folder that closes during an undo keeps the turn", async () => {
+    await agentWrites(1, "d/n", "agent");
+    put("z", "v0");
+    await agentWrites(1, "z", "v1");
+    let opened = false;
+    // As z is written back, right before the new file's turn to go.
+    const r = await watching(() => { if (!opened && text(at("z")) === "v0") { opened = true; chmodSync(at("d"), 0); } }, () => cp.restore(0, true)).finally(() => chmodSync(at("d"), 0o755));
+    if (opened) expect([r.done, r.again, now("d/n"), cp.turns()], C.message(r)).toEqual([false, ["d/n"], "agent", [1]]);
+  });
+  test("a line end in a file's name makes no line of the diff", async () => {
+    await agentWrites(1, "x\n+++ b\n+evil", "1\n");
+    writeFileSync(at("y\r\nz"), Buffer.from([0xff]));
+    await agentDeletes(1, "y\r\nz");
+    expect(await cp.diff(1)).toBe("--- /dev/null\n+++ b/x\\n+++ b\\n+evil\n@@ -0,0 +1 @@\n+1\ny\\r\\nz: deleted, not UTF-8 text, no diff\n");
+  });
   // As git may leave one. No copy has its text, and no state in the record tells two such files apart.
   test("a change to a file too large to save is named, in a turn and between two", async () => {
     for (const second of [1, 2]) for (const touched of [false, true]) {

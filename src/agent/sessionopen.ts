@@ -231,12 +231,13 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   }
   const plans = new PlanState(bus, permissions, prompter, agent?.mode != null);
   const checkpoints = new Checkpoints.Checkpoints(Checkpoints.rootFor(home, workspace, id), workspace, bus, origin), days = settings.files.checkpointDays;
+  // Before any are removed: what is told here is as new as today for the next line.
+  const texts = KeptTexts.left(dirname(checkpoints.root), id, workspace, other => SessionLog.running(home, workspace, other));
+  for (const { rel, path } of await opening.during(texts))
+    notice(`JHarness ended while an edit gave files each other's names. If the text that ${rel} had then isn't under another name, it is in ${path}`);
   // Spec 057: other sessions' files for /undo go after files.checkpointDays.
   const pruned = await opening.during(Checkpoints.prune(home, workspace, id, days, Date.now(), opening.signal));
   if (pruned.sessions > 0) publish("checkpoints.pruned", { ...pruned, days });
-
-  for (const { rel, path } of await opening.during(KeptTexts.left(dirname(Checkpoints.rootFor(home, workspace, id)), id, workspace)))
-    notice(`JHarness ended while an edit gave files each other's names. If the text that ${rel} had then isn't under another name, it is in ${path}`);
 
   // ---- Servers, functions and skills
   const mcp = await opening.during(McpServers.start(settings.mcp, { runner, workspace, home, secrets: lookup }, bus, origin), late => late.close());

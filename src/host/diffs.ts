@@ -24,10 +24,12 @@ interface Change { from: number; to: number; fromNew: number; toNew: number }
 export const unified = (path: string, before: string | null, after: string | null, signal?: AbortSignal): Promise<string> =>
   inSlices(unifying(path, before, after), signal);
 
+/** A file's name on one line, as a line end in it would make the rest look like lines of the diff. */
+export const oneLine = (path: string): string => path.replace(/[\n\r]/g, c => c === "\n" ? "\\n" : "\\r");
 /** The same with places to pause: for `inSlices`, or `atOnce` where the texts are small. */
 export function* unifying(path: string, before: string | null, after: string | null): Generator<void, string> {
   const a = yield* lines(before), b = yield* lines(after), changes = yield* compare(a, b);
-  const from = before === null ? "/dev/null" : "a/" + path, to = after === null ? "/dev/null" : "b/" + path;
+  const from = before === null ? "/dev/null" : "a/" + oneLine(path), to = after === null ? "/dev/null" : "b/" + oneLine(path);
   // A new or removed empty file has no lines, but it is still a change.
   if (changes.length === 0) return before === null || after === null ? `--- ${from}\n+++ ${to}\n` : "";
   const out = [cut("--- " + from), cut("+++ " + to)];

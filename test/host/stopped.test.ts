@@ -293,6 +293,14 @@ describe("a move", () => {
     const r = await cp.restore(0, false);
     expect([r.done, message(r), read("from.txt"), read("to.txt")]).toEqual([true, "Undid turn 1. Restored to.txt.", "old", null]);
   });
+  test("whose source can't be read now is named by its target, and forced it is undone", async () => {
+    await stranded();
+    chmodSync(fx.path("from.txt"), 0);
+    expect((await cp.restore(0, false)).conflicts).toEqual(["to.txt"]);
+    expect((await cp.restore(0, true)).done).toBe(true);
+    chmodSync(fx.path("from.txt"), 0o644);
+    expect([read("from.txt"), read("to.txt")]).toEqual(["newer", null]);
+  });
   test("whose target can be moved away or must be copied: the message says what works", async () => {
     await stranded();
     renameSync(fx.path("to.txt"), fx.path("kept.txt"));
