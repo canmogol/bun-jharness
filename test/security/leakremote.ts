@@ -1,6 +1,6 @@
 // The git operations that reach a remote (spec 220). A session reaches https hosts by their real addresses and trusts the system's certificates only, so these run
 // api.git in an engine of their own, with a proxy that knows the test's server and a git that trusts it.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import * as Sandbox from "../../src/config/sandboxsettings.ts";
 import * as Timeouts from "../../src/config/timeouts.ts";
@@ -14,14 +14,15 @@ import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { allow } from "../../src/security/permissions.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { TEST_ENGINE } from "../agent/opened.ts";
-import { sh, stub } from "../support/git.ts";
+import { holds, outOfTimeAt, sh, stub } from "../support/git.ts";
 import { GitServer } from "../support/gitserver.ts";
-import { dir, temp } from "../support/help.ts";
+import { dir, file as put, temp } from "../support/help.ts";
 import { main } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
 import { ACCENT, pathFrom, Plants, textOf, versionOf } from "./leakplants.ts";
 import { PRELUDE, rowOf, type Row } from "./leakprobes.ts";
 import { namesOf, output, Scene } from "./leakscene.ts";
+import { newName } from "./leaksearch.ts";
 import { judge, type Result } from "./leaksuite.ts";
 
 export const COVERS = ["git.fetch", "git.pull", "git.push", "git.clone"];
@@ -114,6 +115,17 @@ export async function remote(): Promise<Result> {
       const told = scene.outputs.findLast(o => o.row === now && o.text.includes('"type":"api.call"'))!, left = (JSON.parse(told.text) as Fields)["git"] as Fields;
       scene.add(output(now, "USER", `${String(left["left"])} ${String(left["leftForAgent"])}`, "NONE"));
     }
+    // Time runs out in the middle of a name, which without its end no glob matches.
+    for (const [op, command, request] of [["switch", "switch --no-overwrite-ignore", { op: "switch", branch: "aside" }], ["add", "add --dry-run", { op: "add", paths: ["."] }]] as const) {
+      now = `git ${op}, out of time inside a name`;
+      rows.set(now, rowOf(now, ["process.git"], ["not shown"]));
+      scene.ran.add(now);
+      const reached = join(ws, ".git/cut-" + op), half = plants.secrets.find(s => s.kind.startsWith("built-in *.key") && s.name !== null)!.name!;
+      const late = await srv.ops(ws, { events, exe: stub(ws, command, `printf '%b' "error: ok\nerror: open(${half}" >&2; : > '${reached}'; exec sleep 60`),
+        waiting: outOfTimeAt(reached, a => holds(a, command)) });
+      const r = await runJs(engine, `${PRELUDE}t(() => api.git(${write(request)}));\nend()`, { ...services, git: late });
+      scene.answers(now, r.value ?? r.error ?? "", "NONE", false);
+    }
     await row("git fetch", { op: "fetch" }, () => true, "origin/main");
     await row("git pull", { op: "pull" }, () => existsSync(join(ws, name)));
     await row("git clone", { op: "clone", url: srv.url(), dir: "cloned" }, () => existsSync(join(ws, "cloned", name)));
@@ -130,6 +142,18 @@ export async function remote(): Promise<Result> {
     change(ws, "again");
     sh(ws, "commit", "-q", "-a", "-m", "ours");
     const head = sh(ws, "rev-parse", "HEAD");
+    // A server that refuses a push names files of the pushed commits, in words of its own; what is refused and why is still told.
+    const hook = put(join(bare, "hooks/pre-receive"), `#!/bin/sh\ncat > /dev/null\nprintf '%b' "error: File ${like("built-in *.key")} is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB\\n`
+      + `error: ${like("name with a space")} and ${like("name with a line break").replace("\n", "\\n")}\\nerror: GH001: Large files detected.\\n" >&2\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    await row("git push, rejected", { op: "push" }, () => sh(bare, "rev-parse", "main") !== head, "pre-receive hook declined", "is 120.00 MB; this exceeds GitHub's file size limit", "GH001");
+    rmSync(hook);
+    // A name that is too long for the disk ends a clone's checkout.
+    const blob = sh(ws, "hash-object", "-w", name), index = sh(ws, "write-tree");
+    sh(ws, "update-index", "--add", "--cacheinfo", `100644,${blob},${newName() + "x".repeat(250)}.key`);
+    sh(ws, "push", "-q", "-f", srv.root + "/a/x.git", sh(ws, "commit-tree", sh(ws, "write-tree"), "-p", "HEAD", "-m", "too long") + ":refs/heads/main");
+    sh(ws, "read-tree", index);
+    await row("git clone, failed", { op: "clone", url: srv.url("a/x.git"), dir: "failed" }, () => existsSync(join(ws, "failed")), "Clone succeeded, but checkout failed");
     await row("git push", { op: "push" }, () => sh(bare, "rev-parse", "main") === head);
   } finally { engine.close(); srv.close(); }
   return { outcomes: judge("remote", theirs, rows, plants, scene), covered: new Set(COVERS), api: null };
