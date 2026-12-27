@@ -126,13 +126,17 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "mon"], MONTHS = 
 const header = (): string | null => {
   const at = Date.UTC(2026, 10, 23) + (g.below(200_000) - 100_000) * 60_000;
   const date = g.below(3) ? new Date(at).toUTCString().replace("GMT", g.of(["GMT", "GMT", "+0230", "-0130", "+0000"])) : `${g.of(DAYS)}, ${g.of([two(g.below(29)), g.below(10)])} ${g.of(MONTHS)} ${g.of([2026, 2024, 1999])} ${two(g.below(24))}:${two(g.below(61))}${g.of(["", ":" + two(g.below(62))])} ${g.of(["GMT", "+0000", "-0130", "+1900", "UTC", "gmt"])}`;
-  const s = g.of([null, date, date, date.replace(/^\w+, /, ""), String(g.below(1000)), `${g.below(100)}.${g.below(100)}`, "-5", "1.", ".5", "1e3", "soon", "", "NaN", "99999999999"]);
+  const s = g.of([null, date, date, date.replace(/^\w+, /, ""), String(g.below(1000)), `${g.below(100)}.${g.below(100)}`, "-5", "1.", ".5", "1e3", "soon", "", "NaN", "99999999999", "Infinity", "-Infinity", "1e999", "9".repeat(400)]);
   return s === null || g.below(4) ? s : g.of([" ", "\t", "\u00a0"]) + s + " ";
 };
 for (let i = 0; i < 4000 * k; i++) {
   // The original takes NaN milliseconds for none at all; here it is a header that says nothing.
   const ms = g.below(3) ? null : header()?.replace("NaN", "7") ?? null, value = header(), now = Date.UTC(2026, 10, 23, 10) + g.below(1000);
-  await ask({ kind: "after", ms, value, now }, () => String(retryAfter(ms, value, now)));
+  await ask({ kind: "after", ms, value, now }, () => {
+    const wait = retryAfter(ms, value, now);
+    // The longest there is, which a double can't hold.
+    return wait === 2 ** 63 ? "9223372036854775807" : String(wait);
+  });
 }
 for (let code = 300; code < 600; code++) await ask({ kind: "status", code }, () => String(retryableStatus(code)));
 for (let i = 0; i < 300 * k; i++) {

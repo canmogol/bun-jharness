@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 /** What differs on purpose (product/differences.md), in one form. */
 const same = (a: string): string => a
+  // Only the port keeps a project's globs apart (D-309).
+  .replace(/,"projectDeny":\[(?:"(?:[^"\\]|\\.)*",?)*\]/g, "")
   // Java's words for bytes that aren't UTF-8, and how many of them.
   .replace(/Input length = \d/g, "it isn't valid UTF-8")
   // A glob whose class doesn't end: the original shows what Java says of the regular expression it made of it.

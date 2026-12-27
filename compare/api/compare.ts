@@ -246,7 +246,7 @@ const FOLDERS = ["src", "docs", "node_modules", "app/target", "app", "conf", "su
 const ODD = ["", " ", "..", "../out.txt", "/etc/passwd", "x\0y", "no/such/file", "n".repeat(300), "a.txt/", "./a.txt", "src//App.java", "src/../a.txt",
   "a.txt/b", ".JHARNESS/x", "SRC/App.java", "~", "/",
   "lnk", "lnkdir/a.md", "lnkout", "lnkout/o.txt", "broken", "pipe", "hard.txt", "big.bin", "latin.txt", "two.bin", "closed.txt", "new.txt", "new/deep/n.txt",
-    "-x", "home", "node_modules/new.key"];
+    "-x", "home", "node_modules/new.key", "h\ud800.txt", "src/\udc00", "h\ufffd.txt"];
 const path = (): string => {
   const p = chance(6) ? g.of(ODD) : chance(9) ? g.of(FOLDERS) : g.of(chance(3) ? FILES : [...FILES.slice(0, 6), "hard.txt"]);
   return chance(15) ? join(ws, p) : chance(25) ? join(base, g.of(["mount", "mount/m.txt", "mount/k.pem", "outside/o.txt", "home/.jharness/secrets",
@@ -267,8 +267,10 @@ const max = (): unknown => g.of([1, 2, 5, 200, 5000, 5001, 0]);
 const GLOBS = ["*.txt", "*.java", "**/*.md", "src/**", "[", "*", "", "{a,b}.txt", "*.key"],
   PATTERNS = ["TODO", "a", "^line 1", "(", "one|two", "\\bclass\\b", "", "é", "x{2}"];
 const text = (): string => g.of(TEXTS);
-/** A part of a text that is likely in a file. Whole characters, as the engine sends no halves. */
-const part = (): string => { const t = [...text()], at = g.below(t.length + 1); return chance(3)
+/** Text of agent code's, now and then with half a surrogate pair. */
+const sent = (): string => chance(12) ? g.of(["\ud800", "a\udc00b", "\ufffd\ud83d", "\ud83d\ude00\ud83d"]) + text() : text();
+/** A part of a text that is likely in a file. */
+const part = (): string => { if (chance(20)) return g.of(["\ud83d", "\ude00", "a\ud800", "\ufffd"]); const t = [...text()], at = g.below(t.length + 1); return chance(3)
   ? g.of(["a", "alpha", "TODO", "one", "x", "line 1", "\n"]) : t.slice(at, at + 1 + g.below(6)).join(""); };
 type Make = () => (string | null)[];
 const PAGES = ["/a", "/page", "/big", "/bin", "/none", "/moved", "/echo?q=1#f"].map(p => SITE + p);
@@ -277,7 +279,7 @@ const CALLS: Record<string, Record<string, Make>> = {
     readFile: () => [maybe(path()), chance(2) ? null : request(chance(2) ? lines : bytes)], readBytes: () =>
       [maybe(path()), chance(3) ? null : request({ ...bytes,
       encoding: () => g.of(["base64", "hex", "HEX", "UTF-8", "ISO-8859-1", "windows-1252", "UTF-16LE", "klingon", " "]) })],
-    writeFile: () => [maybe(path()), maybe(text())], editFile: () => [maybe(path()), maybe(part()), maybe(g.of([text(), part(), "$1$&", "ALPHA"]))], stat: () =>
+    writeFile: () => [maybe(path()), maybe(sent())], editFile: () => [maybe(path()), maybe(part()), maybe(g.of([sent(), part(), "$1$&", "ALPHA"]))], stat: () =>
       [maybe(path())],
     moveFile: () => [maybe(path()), maybe(path())], deleteFile: () => [maybe(path())], deleteFolder: () => [maybe(chance(3) ? path() : g.of(FOLDERS))],
     listFiles: () => [request({ path: () => chance(2) ? g.of(FOLDERS) : path(), glob: () => g.of(GLOBS), max })],
@@ -316,7 +318,7 @@ const CALLS: Record<string, Record<string, Make>> = {
     fetch: () => [request({ url: () => g.of([...PAGES, "https://example.com/a", "ftp://x/"]), timeoutMs: () => 20_000 }, ["url"])],
     spawnAgent: () => [request({ task: () => g.of(["do it", "  many \n lines\there ", "long ".repeat(30), " "]), agent: () => "tester", model: () => "small",
       background: () => true }, ["task"])],
-    models: () => [], agents: () => [], stopAgent: () => [maybe(g.of(["sub-1", " "]))], messageAgent: () =>
+    models: () => [], agents: () => [], stopAgent: () => [maybe(g.of(["sub-1", " ", "s\ud800"]))], messageAgent: () =>
       [request({ agent: () => g.of(["sub-1", ""]), message: () => g.of(["hi", "m ".repeat(60)]) }, ["agent"])],
     mcp: () => {
       const input = g.of<unknown>([{}, { text: "é \u0001" }, { text: "y".repeat(100) }, { a: 1, b: 2 }, { a: 1, deep: [1, { x: null }] }, [1]]);
@@ -325,9 +327,9 @@ const CALLS: Record<string, Record<string, Make>> = {
     },
     todos: () => [chance(3) ? null : g.of(["[]", '[{"text":"a"}]', "x"])], mode: () => [], commands: () => [], customAgents: () => [], functions: () => [],
       skills: () => [], tools: () => [],
-    proposePlan: () => [maybe(g.of(["plan", " ", "# Plan\n1. x"]))], help: () =>
-      [maybe(g.of(["git", "api.stat()", " stat ", "GitRequest", "jharness", "nope", "", "constructor"]))],
-    skill: () => [maybe(g.of(["notes", " notes ", " "])), chance(2) ? null : request({ file: () => "a.md" })],
+    proposePlan: () => [maybe(g.of(["plan", " ", "# Plan\n1. x", "p\ud800"]))], help: () =>
+      [maybe(g.of(["git", "api.stat()", " stat ", "GitRequest", "jharness", "nope", "", "constructor", "x\ud800"]))],
+    skill: () => [maybe(g.of(["notes", " notes ", " ", "n\ud800"])), chance(2) ? null : request({ file: () => "a.md" })],
     ...Object.fromEntries(["saveCommand", "deleteCommand", "requestMount", "saveAgent", "deleteAgent", "saveFunction", "deleteFunction", "saveSkill"].map(m =>
       [m, (): (string | null)[] => [g.of([null, "{}", "a bad one", '{"scope":"user"}', "fails", '{"name":"x"}'])]])),
     emit: () => [request({ type: () => g.of(["agent.note", "plugin.p.x", "plugin.q.x"]) }, ["type"])], code: () => [request({ op: () => "rename" })],
