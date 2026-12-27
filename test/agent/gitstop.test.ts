@@ -111,11 +111,67 @@ describe("GitStopTest", () => {
     expect(readdirSync(jh(s.home, "checkpoints"), { recursive: true }).filter(n => /blobs\/\d+$/.test(String(n)))).toEqual([]);
   });
 
+  /** Lets git's calls end only when it is called; a stopped run waits half a second for them. */
+  function endless(s: Opened): () => void {
+    const { git } = s.session.services, real = git!.run.bind(git!), go = Promise.withResolvers<void>();
+    git!.run = async (...a) => { try { return await real(...a); } finally { await go.promise; } };
+    Object.assign(s.session.services, { heardMs: 500 });
+    return go.resolve;
+  }
+  const GOING = "was told to stop but hasn't ended, and may still change files: look at ", GIT_STATUS = 'api.git({op: "status"}) before you go on.';
+  const ENDED = "which was told to stop earlier, has ended now: ";
+
+  // No fault may hang a turn. What such a git leaves is told once it has ended, and never as something of the turn that runs then.
+  test("a git that doesn't end in time is said to be still at work, and its end is told in the next turn", async () => {
+    const wait = "const t = Date.now(); while (Date.now() - t < 60000) {}";
+    await using s = await opened(SWITCH, wait, "1");
+    const go = endless(s), r = await esc(s, () => holds(0, "other"));
+    expect([r.notice, r.after]).toEqual(["Stopped step 1 while git ran.", `git switch ${GOING}git status before you go on.`]);
+    expect(completed(s)).toMatchObject({ gitMayHaveChangedFiles: true, filesChanged: 0 });
+    expect(lastSaid(s.loop)).toContain(`with Esc. git switch ${GOING}${GIT_STATUS}`);
+    expect(await s.loop.lastTurnNote("")).toContain("git switch may have changed files in the last turn");
+    // It ends while the next turn runs.
+    let steps = 0;
+    s.bus.subscribe(e => { if (e.type === "loop.code" && ++steps === 1) go(); });
+    const second = await esc(s, () => s.of("session.log_notice").length > 0);
+    expect(second.after).toBe("No files changed.");
+    expect(completed(s)).not.toHaveProperty("gitMayHaveChangedFiles");
+    expect(lastSaid(s.loop)).toContain(`The user stopped this code with Esc.\n\n[git switch, ${ENDED}${HALF}${GIT_STATUS}]`);
+    expect(s.of("session.log_notice").map(b => b["notice"])).toEqual([`git switch, ${ENDED}${HALF}git status before you go on.`]);
+    await s.turn("more");
+    expect(s.loop.conversation.filter(m => m.content.includes(ENDED)), "it is told once").toHaveLength(1);
+  });
+  test("so is one of a foreground subagent, also to the main agent", async () => {
+    await using s = await opened("api.spawnAgent('switch to other')", SWITCH, "1");
+    const go = endless(s), r = await esc(s, () => holds(0, "other"));
+    expect([r.notice, r.after]).toEqual(["Stopped while sub-1 worked; it was stopped too.", `sub-1's git switch ${GOING}git status before you go on.`]);
+    expect(completed(s)["gitMayHaveChangedFiles"]).toBeTrue();
+    expect(lastSaid(s.loop)).toContain(`sub-1's git switch ${GOING}${GIT_STATUS}`);
+    go();
+    await until("git's end", () => s.of("session.log_notice").length > 0);
+    await s.turn("more");
+    expect(s.loop.conversation.find(m => m.content.endsWith("more"))!.content).toContain(`[sub-1's git switch, ${ENDED}${HALF}${GIT_STATUS}]`);
+  });
+
+  test("api.stopAgent says what a background subagent's git left", async () => {
+    const start = "const a = JSON.parse(api.spawnAgent({task: 'switch', background: true})).agent;\n";
+    await using s = await opened(`${start}while (!JSON.parse(api.stat('stop-it')).exists) {}\napi.stopAgent(a)`, SWITCH, "1");
+    let ended = false;
+    const turn = s.turn("go").finally(() => { ended = true; });
+    await until("the switch", () => holds(0, "other") || ended, 60_000);
+    writeFileSync(join(ws, "stop-it"), "");
+    await turn;
+    const told = s.loop.conversation.find(m => m.content.includes('"status":"stopped"'))!.content;
+    expect(told).toContain(JSON.stringify({ agent: "sub-1", status: "stopped", message: `sub-1's git switch was stopped: ${HALF}${GIT_STATUS}` }));
+  });
+
   // The call's own end is waited for, however long git takes to go: else the turn would be told without it.
-  test("a git that takes its time to end is waited for", async () => {
-    await using s = await opened(SWITCH);
-    let was = 0;
-    s.bus.subscribe(e => { if (e.type === "sandbox.run_completed" && was === 0) was = calls(s); });
+  const FOLLOW = "api.messageAgent({agent: 'sub-1', message: 'switch'})";
+  test.each([["", [SWITCH]], [" of a spawned subagent", ["api.spawnAgent('switch')", SWITCH]],
+    [" of a continued subagent", [`api.spawnAgent('wait');\n${FOLLOW}`, "1", "waiting", SWITCH]]] as const)("a git%s that takes its time to end is waited for", async (_, replies) => {
+    await using s = await open({ tmp, replies: replies.map(r => r === "waiting" ? r : js(r)), gate: allowAll });
+    let was = -1;
+    s.bus.subscribe(e => { if (e.type === "sandbox.run_completed" && e.agent === "main") was = calls(s); });
     const real = s.session.services.git!.run.bind(s.session.services.git!);
     // As when git needs its two seconds and the lookups are slow too.
     s.session.services.git!.run = async (...a) => { try { return await real(...a); } finally { await Bun.sleep(3500); } };

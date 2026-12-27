@@ -472,7 +472,12 @@ export class SubagentRunner implements SessionSubagents {
   /** api.stopAgent: stops a running one, or closes an idle one (spec 148), but not one that is the user's. */
   async stopAgent(name: string): Promise<string> {
     const run = this.#find(name), open = run.live !== null;
-    if (await this.stop(name)) return write({ agent: name, status: run.status });
+    if (await this.stop(name)) {
+      // Its files are the main agent's too, and its own conversation is the only other place that says so.
+      const left = running(run) ? [name + " was told to stop but hasn't ended yet, and may still change files."]
+        : this.s.loop.gitSteps?.stoppedOf(name, this.s.turns.agent) ?? [];
+      return write({ agent: name, status: run.status, ...left.length > 0 && { message: left.join(" ") } });
+    }
     if (run.byUser && open) fails(name + " was started by the user (/a-NAME); leave it to them");
     if (name === this.#attended && open) fails(`the user is talking to ${name} (/switch); leave it to them`);
     const message = this.#close(run, "agent", "api.stopAgent");

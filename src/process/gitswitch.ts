@@ -303,7 +303,7 @@ export class GitSwitch {
       if (e instanceof Interrupted) throw e;
       const why = (e as Error).message;
       // What HEAD says now may change yet, so the branch stays.
-      if (e instanceof StillRunning) throw new OperationException(`${why}. ${branch} was moved to ${brief(to)} for the switch; it was at ${brief(from)}.`);
+      if (e instanceof StillRunning) throw new OperationException(`${why}. ${branch} was moved to ${brief(to)} for the switch; it was at ${brief(from)}.`, { cause: e });
       // git didn't start: a lookup without an answer, no process to be had, too many arguments.
       throw new OperationException(`${why}. ${await this.#goesBack(ff, closing)}`, { cause: e });
     }

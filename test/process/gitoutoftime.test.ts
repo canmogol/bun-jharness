@@ -8,7 +8,7 @@ import { GitClosing, killed } from "../../src/process/gitclosing.ts";
 import type { Left } from "../../src/process/gitclosing.ts";
 import type { GitOperations, Undo } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import { StillRunning, within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
+import { StillRunning, StoppedRunning, within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
 import { argvs, boxOf, commitFile, gitIn, GIT, holds, noTimeFor, outOfTimeAt, repository, sh, stub, tryGit, type Setup } from "../support/git.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { failure } from "../support/sandbox.ts";
@@ -198,6 +198,44 @@ describe("GitOutOfTimeTest", () => {
         : ["ref: refs/heads/work\n", [{ op: "switch", stopped: true, files: false, user: "", agent: "Nothing was changed." }]]);
       if (n > 60) throw new Error("it never switches");
     }
+  });
+
+  // What it does next can't be read before it: neither "No commit was made." nor "Nothing was changed." would stay true.
+  test("a stopped git that doesn't go is said to be still at work", async () => {
+    here("branch", "-q", "-f", "up", "origin/up");
+    file(ws + "/a.txt", "mine\n");
+    for (const [req, command, files, may, at] of [[COMMIT, COMMITS, false, "the repository", "log"], [PLAIN, SWITCH, true, "files", "status"],
+      [{ op: "add", paths: ["a.txt"] }, "update-index --add", false, "the repository", "status"],
+      [{ op: "restore", paths: ["a.txt"] }, "restore --", true, "files", "status"]] as const) for (const late of [false, true]) {
+      const stop = new AbortController(), left: Left[] = [], after: string[] = [], g = await git({ runner: r => {
+        const real = r.run.bind(r);
+        // It has begun, and then neither the question nor the kill ends it; Esc may come when its time was up already.
+        r.run = (exe, args, cwd, ms, o) => {
+          if (stop.signal.aborted) after.push(args.join(" "));
+          if (!holds(args, command)) return real(exe, args, cwd, ms, o);
+          o?.onStart?.();
+          stop.abort();
+          return Promise.reject(late ? new StillRunning("git") : new StoppedRunning("git"));
+        };
+      } });
+      const e = await Cancel.by(stop.signal, () => failure(() => g.run(req, () => false, null, null, l => { left.push(l); }))), what = JSON.stringify(req);
+      expect(e, what).toBeInstanceOf(Interrupted);
+      const said = `was told to stop but hasn't ended, and may still change ${may}: look at `;
+      expect(left, what).toEqual([{ op: String(req.op), stopped: true, running: true, files, user: `${said}git ${at}${GO_ON}`,
+        agent: `${said}api.git({op: "${at}"})${GO_ON}` }]);
+      expect(after, "nothing is read of the repository").toEqual([]);
+    }
+  });
+
+  // The check of each file that a restore would change may read it.
+  test("a restore that is stopped while its files are checked checks no more", async () => {
+    for (const f of ["a.txt", "z.slow"]) file(`${ws}/${f}`, "mine\n");
+    const stop = new AbortController(), seen: string[] = [], g = await git(), left: Left[] = [];
+    const undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: f => { seen.push(f); stop.abort(); return false; }, save: () => { seen.push("saved"); } };
+    const e = await Cancel.by(stop.signal, () => failure(() => g.run({ op: "restore", paths: ["."] }, () => false, undo, null, l => { left.push(l); })));
+    expect(e).toBeInstanceOf(Interrupted);
+    expect(seen).toHaveLength(1);
+    expect(left).toMatchObject([{ files: false, agent: "Nothing was changed." }]);
   });
 
   // A stop stays one when noting what git left fails too.

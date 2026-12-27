@@ -478,6 +478,10 @@ const interrupted = (name: string): Interrupted => new Interrupted("interrupted 
 export class StillRunning extends OperationException {
   constructor(name: string) { super(name + " ran out of time and hasn't ended even though it was killed, so what it leaves isn't known yet"); }
 }
+/** The same for one that the user stopped. */
+export class StoppedRunning extends Interrupted {
+  constructor(name: string) { super(name + " was told to stop but hasn't ended even though it was killed"); }
+}
 /** Waits for a run that ends when `ended` settles, also because the call was cancelled; says whether that came within its time. */
 export type Waiting = (ended: Promise<unknown>, args: readonly string[], timeoutMs: number) => Promise<boolean>;
 
@@ -647,7 +651,7 @@ export class ProcessRunner {
       const gone = c.alive || stops.begun ? await stops.stop() : true;
       if (signal?.aborted) {
         stopped();
-        throw interrupted(exe.name);
+        throw gone ? interrupted(exe.name) : new StoppedRunning(exe.name);
       }
       return { timedOut: !inTime, gone };
     } finally { signal?.removeEventListener("abort", stop); }

@@ -57,7 +57,7 @@ export class AgentEngine {
       return answer instanceof Promise ? call = answer : answer;
     });
     // What the last call did is in the log before the run's end, and nothing of it reaches into the next run.
-    if (call) await within(SYSTEM, clock!.endMs, call);
+    const left = call && !await within(SYSTEM, clock!.endMs, call) ? clock!.unheard() : {};
     const bad = t.status !== "ok";
     const r: RunResult = {
       status: t.status, value: bad ? null : t.value, error: bad ? this.#message(t) : null, line: bad ? t.line : 0, limit: t.limit || null,
@@ -65,7 +65,7 @@ export class AgentEngine {
     };
     if (t.limit === "wallClock") this.#publish("sandbox.watchdog", { step: "context_close", wallClockMs: this.profile.limits.wallMs });
     if (r.status === "limit") this.#publish("sandbox.limit_exceeded", { limit: r.limit, message: r.error });
-    this.#publish("sandbox.run_completed", { status: r.status, durationMs: r.durationMs, ...bad && { error: r.error, line: r.line } });
+    this.#publish("sandbox.run_completed", { status: r.status, durationMs: r.durationMs, ...bad && { error: r.error, line: r.line }, ...left });
     return r;
   }
   /** A CPU limit is named as the user wrote it. */

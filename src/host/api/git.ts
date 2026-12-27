@@ -12,13 +12,15 @@ import { OperationException } from "../../process/operationexception.ts";
 import type { ProcessResult } from "../../process/runner.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
-import type { Left } from "../../process/gitclosing.ts";
+import { goesOn, type Left } from "../../process/gitclosing.ts";
 import { MAX_BYTES, stampOf, type Checkpoints } from "../checkpoints.ts";
 import { lock } from "../filelocks.ts";
 import { ApiError, json, message, type Answer, type Call } from "./call.ts";
 import { MAX_DELETE_FILES } from "./files.ts";
 
 const GITHUB = "github.com";
+/** What changes files on disk, as far as is known without the call's end. */
+const CHANGES_FILES = new Set(["switch", "pull", "restore", "clone"]);
 
 /** Spec 227: saves the files that a git restore is about to change, as every other change of a file is saved. */
 class GitUndo implements Git.Undo {
@@ -87,11 +89,11 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   const asked = await c.outside(() => git.question(a, hidden, undo));
   const more: Fields = {};
   /** What the call's result can't tell a turn that the user stops, for its event; `git.restored` are files that /undo brings back. */
-  const noted = ({ op, stopped, files, user, agent }: Left): Fields => {
+  const noted = ({ op, stopped, running, files, user, agent }: Left): Fields => {
     const restored = undo?.changed ?? [];
     if (!stopped && !files && restored.length === 0) return {};
     if (files) checkpoints?.gitChangedFiles(c.turn, op);
-    return { git: { op, stopped, files, ...stopped && { left: user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
+    return { git: { op, stopped, ...running && { running }, files, ...stopped && { left: user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
   };
   const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
@@ -113,7 +115,7 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
       const letGo = await lock(["git " + c.root], c.signal);
       try { return await ran(); }
       finally { letGo(); }
-    });
+    }, 0, () => noted(goesOn(op, CHANGES_FILES.has(op) && !stages)));
   }, more);
 }
 

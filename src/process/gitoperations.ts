@@ -28,7 +28,7 @@ import { clean, count, GitWorkFiles, groups, leftOut, names, refusedWith, shownA
 import { inTime, LOOKING_AT_HEAD, OperationException, OutOfTime } from "./operationexception.ts";
 import { samePlace } from "./otherspellings.ts";
 import type { Grants, ProxyRoute } from "./policy.ts";
-import { proxyRefused, type ProcessResult, type ProcessRunner } from "./runner.ts";
+import { proxyRefused, StillRunning, StoppedRunning, type ProcessResult, type ProcessRunner } from "./runner.ts";
 
 export { checkCount, kind, network, operations, pullRead } from "./gitrequest.ts";
 
@@ -251,8 +251,9 @@ export class GitOperations {
         left(closing.ended(null));
         throw e;
       }
-      // Its lookups are the only git that still runs then, and they change nothing.
-      left(await Cancel.aside(() => closing.stopped(this.#reading(this.#runs(AFTER_A_STOP)))));
+      const gone = ![e, (e as Error).cause].some(x => x instanceof StoppedRunning || x instanceof StillRunning);
+      // Its lookups are the only git that still runs then, but for one that can't be ended, and they change nothing.
+      left(await Cancel.aside(() => closing.stopped(this.#reading(this.#runs(AFTER_A_STOP)), gone)));
       throw e instanceof Interrupted ? e : new Interrupted("interrupted while running git", { cause: e });
     }
   }

@@ -70,7 +70,7 @@ for (let i = 0; i < 20_000 * k; i++) {
   for (const [name, ...args] of q.does) (c as unknown as Record<string, (...a: unknown[]) => void>)[name as string]!(
     ...name === "standsAs" ? [async () => args[0]] : args, ...name === "commitsOn" ? ["m"] : []);
   const r = { exitCode: q.exit, full: q.said, timedOut: q.late };
-  ask(q, [await c.lines(r), c.inDoubt(r), killed(r), await c.committed(), c.ms, told(c.ended(r)), told(await c.stopped(repository))], "lines");
+  ask(q, [await c.lines(r), c.inDoubt(r), killed(r), await c.committed(), c.ms, told(c.ended(r)), told(await c.stopped(repository, true))], "lines");
 }
 
 // ---- Whole operations ----

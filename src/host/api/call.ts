@@ -40,8 +40,14 @@ export class Call {
   readonly origin: Origin;
   /** Spec 165: the workspace folders that the call works in, for its api.call. */
   #folders = new Set<string>();
+  /** Whether its run ended without it, so that its api.call comes in another step or turn. */
+  #late = false;
 
-  constructor(readonly s: ApiServices, readonly api: string, readonly clock: Clock, readonly signal: AbortSignal) { this.origin = s.origin(); }
+  constructor(readonly s: ApiServices, readonly api: string, readonly clock: Clock, readonly signal: AbortSignal) {
+    this.origin = s.origin();
+    clock.unheard = this.#unheard;
+  }
+  readonly #unheard = (): Fields => { this.#late = true; return {}; };
 
   get root(): string { return this.s.files.workspace.root; }
   get turn(): number { return this.origin.turn; }
@@ -55,12 +61,18 @@ export class Call {
     try { return await body(); }
     finally { this.clock.resume(); }
   }
-  /** The same for what still has something to say when the run is stopped, so that the run's end waits longer for it. */
-  async heard<T>(body: () => Later<T>): Promise<T> {
-    const { endMs } = this.clock;
-    this.clock.endMs = HEARD_MS;
+  /**
+   * The same for what still has something to say when the run is stopped, so that the run's end waits longer for it.
+   *
+   * @param more how much longer than others, in ms
+   * @param unheard what there is to say when that was too short
+   */
+  async heard<T>(body: () => Later<T>, more = 0, unheard: () => Fields = () => ({})): Promise<T> {
+    const { clock } = this, { endMs } = clock;
+    clock.endMs = (this.s.heardMs ?? HEARD_MS) + more;
+    clock.unheard = () => ({ ...this.#unheard(), ...unheard() });
     try { return await this.outside(body); }
-    finally { this.clock.endMs = endMs; }
+    finally { [clock.endMs, clock.unheard] = [endMs, this.#unheard]; }
   }
   /** The same for what may not notice the run's end, as questions: then nobody waits for it any more. */
   asking<T>(body: () => Later<T>): Promise<T> {
@@ -83,7 +95,7 @@ export class Call {
     this.#folders = new Set();
     summary = shown(summary);
     const ended = async (status: Status, result: string | null, error: string | null, more: Fields = {}): Promise<void> => {
-      this.publish("api.call", { api, status, summary, ...more });
+      this.publish("api.call", { api, status, summary, ...this.#late && { late: true }, ...more });
       // These hooks only watch: one that fails changes nothing that was done, and none runs in the name of a run that is over.
       if (hooks) await this.asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
     };

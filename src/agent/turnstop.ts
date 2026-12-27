@@ -116,6 +116,7 @@ export class TurnStop {
 
   /** Where a stopped turn stood, as a sentence. */
   where(partialKept: boolean): string {
+    const goesOn = this.git.ofTurn(this.agent).some(c => c.running);
     const who = isBlank(this.#profile) ? "the model" : this.#profile, attempt = `(attempt ${this.#attempt}`;
     switch (this.#phase) {
       case "retry": return `Stopped while waiting to retry ${who} ${attempt} of ${this.#attempts}).`;
@@ -123,7 +124,7 @@ export class TurnStop {
         : `Stopped while waiting for ${who} to answer.`;
       case "reply": return `Stopped while ${who} was answering${partialKept ? "; the partial reply is kept." : "."}`;
       case "code": return `Stopped step ${this.#step} while its code ran.`;
-      case "process": return `Stopped step ${this.#step} while ${this.#executable} ran; ${this.#executable} was stopped.`;
+      case "process": return `Stopped step ${this.#step} while ${this.#executable} ran${goesOn ? "" : `; ${this.#executable} was stopped`}.`;
       case "question": return `Stopped while a question waited for you${isBlank(this.#summary) ? "" : ` (${cut(oneLine(strip(this.#summary)), 60)})`}; it ` +
         `was denied.`;
       case "subagent": return `Stopped while ${this.#subagent} worked; it was stopped too.`;
