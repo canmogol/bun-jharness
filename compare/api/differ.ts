@@ -12,12 +12,33 @@ const same = (s: string): string => s
   .replace(/(\\*"modified\\*":\\*")[^"\\]*/g, "$1TIME").replace(/(\\*"durationMs\\*":)\d+/g, "$10").replace(/\[(\w+)( \(root-commit\))? [0-9a-f]{4,64}\]/g,
     "[$1$2 HASH]")
   .replace(/(human\\*":\\*"|nanos\\*":|secs\\*":)[\d.]+/g, "$1N").replace(/ event ok [0-9a-f]{22} null$/, " event ok ID null");
-const [questions, java, own] = [await read("questions"), (await read("java")).map((a: string[]) => a.map(same)),
-  (await read("bun")).map((a: string[]) => a.map(same))], each = Number(process.argv[3] ?? 4);
+/**
+ * An intended difference: a code edit writes new files before it removes old ones, so files are saved for undo in another order, which is the order in which
+ * undo names them.
+ */
+const inAnyOrder = (all: string[]): string[] => {
+  const out: string[] = [], saved: string[] = [], flush = (): void => { out.push(...saved.splice(0).sort()); };
+  for (const l of all) {
+    if (/^! \S+ \d+ \S+ checkpoint\.saved /.test(l)) { saved.push(l); continue; }
+    flush();
+    out.push(l.startsWith("undo ") ? l.replace(/[^\s,:]+(?:, [^\s,:]+)+(?=[.;])/g, names => names.split(", ").sort().join(", ")) : l);
+  }
+  flush();
+  return out;
+};
+const [questions, java, own] = [await read("questions"), (await read("java")).map((a: string[]) => inAnyOrder(a.map(same))),
+  (await read("bun")).map((a: string[]) => inAnyOrder(a.map(same)))], each = Number(process.argv[3] ?? 4);
 if (own.length === 0 || java.length !== own.length || questions.length !== own.length) throw new Error(
   `${java.length} sessions from Java, ${own.length} from Bun, ${questions.length} questions`);
 const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return JSON.stringify(a.slice(Math.max(0,
   i - 160), i + 240)); };
+/**
+ * An intended difference: when a rename fails and neither of its names can be written any more, the original has only the new file, and the port both, as it
+ * removes the old one last.
+ */
+const oldNameLast = (a = "", b = ""): boolean => /these couldn't be put back: (Gadget\.fake, Widget\.fake|Widget\.fake, Gadget\.fake); /.test(b)
+  && /these couldn't be put back: (Gadget|Widget)\.fake; /.test(a);
+let both = 0;
 let expected = 0, unexpected = 0, calls = 0, differ = 0, refused = 0, changes = 0;
 const kinds = new Map<string, number>();
 for (const [i, a] of own.entries()) {
@@ -38,6 +59,10 @@ for (const [i, a] of own.entries()) {
   }
   const at = a.findIndex((l: string, j: number) => l !== b[j]);
   if (at < 0 && a.length === b.length) continue;
+  if (oldNameLast(a[at], b[at])) {
+    both++;
+    continue;
+  }
   differ++;
   const line = at < 0 ? a.length : at, done = a.slice(0, line).filter((l: string) => l.startsWith("= ")).length, call = q.calls[done] ?? ["the end"],
     n = kinds.get(call[0]) ?? 0;
@@ -47,5 +72,5 @@ for (const [i, a] of own.entries()) {
 }
 if (kinds.size > 0) console.log([...kinds].map(([name, n]) => `${name} ${n}`).join(", "));
 const alike = own.length - expected, onPurpose = expected > 0 ? `; ${expected - unexpected} of ${expected} in which both must differ do, as expected` : "";
-console.log(`${calls} calls (${refused} end in an error, ${changes} changes of files); ${alike - differ} of ${alike} sessions are the same${onPurpose}`);
+console.log(`${calls} calls (${refused} end in an error, ${changes} changes of files); ${alike - differ - both} of ${alike} sessions are the same${both === 0 ? "" : `, ${both} but for an old name that goes last`}${onPurpose}`);
 process.exit(differ + unexpected === 0 ? 0 : 1);

@@ -54,7 +54,7 @@ public final class Answers {
             case "charset" -> charset(q.get("name").asText());
             case "lenient" -> new String(Base64.getDecoder().decode(q.get("data").asText()), StandardCharsets.UTF_8);
             case "docs" -> docs(q);
-            case "scene" -> scene(q, n);
+            case "scene", "history" -> scene(q, n);
             default -> throw new IllegalStateException("what?");
         };
     }
@@ -134,7 +134,11 @@ public final class Answers {
 
     // --- files and checkpoints
 
+    /** What "hold" read, until "give" writes it: the two halves of a move. None that is too large, as in HostApi. */
+    static final Map<String, PlainFiles.Kept> held = new HashMap<>();
+
     static String scene(JsonNode q, int n) throws Exception {
+        held.clear();
         Path top = Files.createDirectories(base.resolve("s" + n)).toRealPath();
         Path ws = Files.createDirectories(top.resolve("ws"));
         Files.writeString(Files.createDirectories(top.resolve("outside")).resolve("o"), "outside\n");
@@ -201,13 +205,23 @@ public final class Answers {
         JsonNode one = op.get(1), two = op.get(2), three = op.get(3), four = op.get(4);
         switch (what) {
             // The user's own changes; one that fails leaves the same on both sides.
-            case "put", "rm", "mkdir", "link", "hard", "chmod", "fifo", "mv" -> {
+            case "put", "add", "big", "rm", "mkdir", "link", "hard", "chmod", "fifo", "mv" -> {
                 Path f = ws.resolve(one.asText());
                 try {
                     switch (what) {
                         case "put" -> {
                             if (!Files.exists(f, LinkOption.NOFOLLOW_LINKS) || Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) {
                                 Files.writeString(f, two.asText());
+                            }
+                        }
+                        case "add" -> {
+                            if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) {
+                                Files.writeString(f, two.asText(), StandardOpenOption.APPEND);
+                            }
+                        }
+                        case "big" -> {
+                            if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) {
+                                Files.write(f, new byte[(int) Checkpoints.MAX_BYTES + 1]);
                             }
                         }
                         case "rm" -> Files.delete(f);
@@ -264,6 +278,39 @@ public final class Answers {
                 return "" + cp.beforeChange(one.asInt(), ws.resolve(two.asText()), two.asText(), three.asBoolean());
             }
             case "after" -> cp.afterChange(one.asInt(), ws.resolve(two.asText()));
+            case "hold" -> {
+                var k = PlainFiles.keep(ws, ws.resolve(one.asText()));
+                if (k != null && k.data().length > Checkpoints.MAX_BYTES) {
+                    k = null;
+                }
+                if (k == null) {
+                    held.remove(one.asText());
+                } else {
+                    held.put(one.asText(), k);
+                }
+                return k == null ? "null" : "ok";
+            }
+            case "give" -> {
+                var k = held.get(one.asText());
+                if (k == null) {
+                    return "nothing";
+                }
+                byte[] more = three.asText().getBytes(StandardCharsets.UTF_8), all = Arrays.copyOf(k.data(), k.data().length + more.length);
+                System.arraycopy(more, 0, all, k.data().length, more.length);
+                PlainFiles.write(ws, ws.resolve(two.asText()), all, true, k.perms());
+            }
+            case "moved", "copied" -> {
+                Map<Path, Path> moves = new LinkedHashMap<>();
+                two.forEach(m -> moves.put(ws.resolve(m.get(0).asText()), ws.resolve(m.get(1).asText())));
+                if (what.equals("moved")) {
+                    cp.moved(one.asInt(), moves);
+                } else {
+                    cp.copied(one.asInt(), moves);
+                }
+            }
+            case "changed" -> {
+                return "" + cp.changed(one.asInt(), ws.resolve(two.asText()));
+            }
             case "forget" -> cp.forget(one.asInt(), ws.resolve(two.asText()));
             case "forgetUnchanged" -> cp.forgetUnchanged(one.asInt(), ws.resolve(two.asText()));
             case "changedSince" -> {

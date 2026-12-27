@@ -169,6 +169,12 @@ export function optText(a: Fields, name: string): string | null {
   return v;
 }
 
+/** Waits for a record of a change that has already failed, whose own error says more; false when the record can't be made either. */
+export async function quietly(record: Promise<unknown> | undefined): Promise<boolean> {
+  try { await record; return true; }
+  catch { return false; }
+}
+
 /** The names that the original's messages give the system's errors. */
 const JAVA: Record<string, string> = { EACCES: "AccessDeniedException", EPERM: "AccessDeniedException", EEXIST: "FileAlreadyExistsException",
   ENOTDIR: "NotDirectoryException" };

@@ -77,6 +77,7 @@ function make(s: Step): void {
     // A pipe would be waited on for ever.
     case "file": if (fs.statSync(p, { throwIfNoEntry: false })?.isFIFO()) return; fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p,
       s.size !== undefined ? Buffer.alloc(s.size) : Buffer.from(s.text!, s.latin1 ? "latin1" : "utf8")); break;
+    case "appears": if (!fs.existsSync(p)) fs.writeFileSync(p, s.text!); break;
     case "many": fs.mkdirSync(p, { recursive: true }); for (let i = 0; i < s.n!; i++) fs.writeFileSync(join(p, "f" + i), "x"); break;
     case "link": fs.symlinkSync(s.to!, p); break;
     case "hard": fs.linkSync(join(base, s.to!), p); break;
@@ -225,7 +226,11 @@ async function answers(q: Session): Promise<string[]> {
   await builds?.close();
   said.push(snapshot("after"));
   if (checkpoints) {
-    try { said.push("undo " + message(await checkpoints.restore(turn - 1, false))); }
+    try {
+      const r = await checkpoints.restore(turn - 1, false);
+      // An intended difference: the port says where it stopped, the original only that it did. The files must be the same.
+      said.push(r.notes.some(n => n.includes("; the undo stopped there.")) ? "undo failed: cannot restore checkpoint" : "undo " + message(r));
+    }
     catch (e) { said.push("undo failed: " + (e as Error).message); }
     said.push(snapshot("undone"));
   }
@@ -433,6 +438,43 @@ await sessions("files", 1200);
 await sessions("services", 400);
 await sessions("git", 240);
 await sessions("code", 120);
+
+/**
+ * Spec 231: one turn of writes, moves, renames and deletions among a few files, which someone else changes while the questions wait, and moves that fail half
+ * way, as a folder can't be written any more or something appears at the new name. Nobody changes a file between its reading and its writing: there both sides
+ * differ on purpose.
+ */
+async function moves(n: number): Promise<void> {
+  if (only !== "" && only !== "moves") return;
+  const NAMES = ["m/a.txt", "m/b.txt", "n/a.txt", "c.txt"], name = (): string => g.of(NAMES), file = (p: string, text: string): Step => ({ do: "file", at: "ws/" + p, text });
+  const bits = (d: string, open: boolean): Step => ({ do: "chmod", at: d === "" ? "ws" : "ws/" + d, bits: open ? "rwxr-xr-x" : "r-xr-xr-x" });
+  for (let i = 0; i < Math.ceil(n * k); i++) {
+    const code = chance(4), theirs = (): Step => chance(6) ? { do: "rm", at: "ws/" + name() } : file(code && chance(2) ? g.of(["Widget.fake", "Gadget.fake"]) : name(),
+      `def Widget Gadget\ntheirs ${g.below(1000)}\n`);
+    /** What goes wrong when the file is saved for undo: for a move, the new name's comes before anything is written, and the old one's after. */
+    const wrong = (p: string): Step[] => {
+      const closed = [bits("m", false), ...chance(2) ? [bits("n", false)] : []];
+      return p === "new/x.fake" ? [{ do: "rm", at: "ws/new" }, { do: "file", at: "ws/new", text: "in the way\n" }, ...chance(2) ? [bits("", false)] : []]
+        : g.of([closed, closed, [bits("n", false)], [{ do: "appears", at: "ws/" + p, text: "theirs, suddenly\n" }]]);
+    };
+    const failing = [...NAMES, ...code ? ["new/x.fake"] : []].filter(p => chance(p === "new/x.fake" ? 2 : 6)), rename = (from: string, to: string) => (): (string | null)[] =>
+      ["code", JSON.stringify({ op: "rename", path: from + ".fake", symbol: from, newName: to })];
+    const CALL = [() => ["writeFile", name(), `agent ${g.below(1000)}\n`], () => ["editFile", name(), "agent", "later"], ...some(4, () => () => ["moveFile", name(), name()]),
+      () => ["deleteFile", name()],
+      ...code ? [() => ["writeFile", "Widget.fake", "def Widget\n"], rename("Widget", "Gadget"), rename("Widget", "Gadget"), rename("Gadget", "Widget")] : []];
+    // Often just a file of the agent's that someone else adds to, and then its rename.
+    const short = code && chance(2), first = file("Widget.fake", "def Widget Gadget\ntheirs\n");
+    await ask({ kind: "moves", base, agent: "main", home: "home", mounts: [], deny: [], has: ["checkpoints"],
+      make: [{ do: "dir", at: "ws/.jharness" }, { do: "dir", at: "ws/m" }, { do: "dir", at: "ws/n" }, ...NAMES.filter(() => !chance(3)).map(f => file(f, "agent first\n")),
+        ...code ? [file("fake_lsp_server.py", SERVER), file("extra.json", JSON.stringify(chance(2) ? [] : [{ kind: "create", uri: "{root}new/x.fake" }]))] : []],
+      ...code && { servers: JSON.stringify({ languageServers: { fake: { command: "python3", files: ["*.fake"], settle: "100ms", wait: "2s",
+        args: ["-I", join(ws, "fake_lsp_server.py"), "--extra", join(ws, "extra.json"), "--rename-files"] } } }) },
+      gate: short ? [{ allow: true }, { allow: true, then: [first] }, { allow: true }] : some(1 + g.below(9), () => ({ allow: true, ...chance(3) && { then: [...["", "m", "n"].map(d => bits(d, true)), ...chance(3) ? [] : [theirs()]] } })),
+      onSaved: Object.fromEntries(failing.map(p => [p, wrong(p)])), calls: short ? [["writeFile", "Widget.fake", "def Widget\n"], ["writeFile", "c.txt", "x"],
+        rename("Widget", "Gadget")()] : some(10, () => g.of(CALL)() as (string | null)[]) });
+  }
+}
+await moves(800);
 
 // ---- Where the original does something else than the question showed ----
 
