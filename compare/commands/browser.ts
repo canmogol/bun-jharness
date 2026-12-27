@@ -154,7 +154,7 @@ const FILES = { "ws/a.txt": "one\n", "home/.jharness/agents/jack/agent.json": '{
   "home/.jharness/commands/bad.js": "function run() { throw new Error('broken'); }",
     "home/.jharness/plugins/note/plugin.json": '{"description": "notes", "events": ["turn.completed"]}',
   "home/.jharness/plugins/note/plugin.js": "function init() { return {actions: [{id: 'ask', label: 'Ask', send: 'Summarize'}, {id: 'redo', label: 'Redo'}]}; }\nfunction onAction(id) { return {display: {line: 'ran ' + id}}; }" };
-let asked = 0, differ = 0;
+let asked = 0, differ = 0, waits = 0;
 const kinds = new Map<string, number>();
 for (let i = 0; i < Math.ceil(25 * Number(size)); i++) {
   const requests = Array.from({ length: 6 + g.below(12) }, request), replies = Array.from({ length: 40 }, () => g.of(REPLIES)), settings = maybe(3)
@@ -180,8 +180,11 @@ for (let i = 0; i < Math.ceil(25 * Number(size)); i++) {
   await s.close();
   const oursLeft = left();
   const bad: string[] = [];
+  let over = false;
   for (const [k, r] of requests.entries()) {
     asked++;
+    // An intended difference: undo waits for background subagents here, so the two sessions go apart from there on.
+    if (/^409 .*"\/undo waits for the background subagents/.test(ours.answers[k]!) && theirs.answers[k]!.startsWith("200 ")) { waits++; over = true; break; }
     kinds.set(theirs.answers[k]!.slice(0, 3), (kinds.get(theirs.answers[k]!.slice(0, 3)) ?? 0) + 1);
     const at = `${i}.${k} ${JSON.stringify(r).slice(0, 200)}`;
     if (theirs.answers[k] !== ours.answers[k]) bad.push(`${at}\n  - ${theirs.answers[k]!.slice(0, 500)}\n  + ${ours.answers[k]!.slice(0, 500)}`);
@@ -190,12 +193,12 @@ for (let i = 0; i < Math.ceil(25 * Number(size)); i++) {
       `${at}, then ${key}\n  - ${JSON.stringify(a[key])?.slice(0, 500)}\n  + ${JSON.stringify(b[key])?.slice(0, 500)}`);
     if (bad.length > 0) break;
   }
-  if (bad.length === 0 && theirsLeft.join("\n") !== oursLeft.join("\n")) bad.push(
+  if (!over && bad.length === 0 && theirsLeft.join("\n") !== oursLeft.join("\n")) bad.push(
     `${i} left\n  - ${JSON.stringify(theirsLeft).slice(0, 700)}\n  + ${JSON.stringify(oursLeft).slice(0, 700)}`);
   if (process.env["TRACE"]) console.log(`session ${i}: ${requests.length} requests, ${bad.length} differ, ${Math.round(performance.now() / 1000)} s`);
   if (bad.length > 0) { differ++; if (differ <= Number(process.env["SHOW"] ?? 5)) console.log(bad.slice(0, 2).join("\n")); }
 }
-console.log(`browser: ${asked} requests, ${differ} sessions differ; answers ${[...kinds].sort().map(([k, n]) => `${k}: ${n}`).join(", ")}`);
+console.log(`browser: ${asked} requests, ${differ} sessions differ${waits === 0 ? "" : `, ${waits} up to an undo that waits for subagents`}; answers ${[...kinds].sort().map(([k, n]) => `${k}: ${n}`).join(", ")}`);
 java.stdin!.end();
 fs.rmSync(tree, { recursive: true, force: true });
 process.exit(differ === 0 ? 0 : 1);
