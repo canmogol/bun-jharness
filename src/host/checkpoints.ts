@@ -239,6 +239,8 @@ interface Unread {
   readonly stamp: string | null;
   /** Whether the change's own copy is the first of the turn. */
   readonly first: boolean;
+  /** Whether git was stopped. */
+  readonly stopped: boolean;
 }
 /** Whether anything has the path; an error where that can't be seen, as in a folder that may not be searched. */
 function isThere(path: string): boolean {
@@ -296,6 +298,8 @@ export class Checkpoints {
   readonly #gitFiles = new Map<number, Set<string>>();
   /** In the order they were saved. */
   readonly #unread: Unread[] = [];
+  /** The entries of files for which it isn't known what a stopped git left. */
+  readonly #stopped = new WeakSet<Entry>();
   /** The files that a git may change now, or later as it couldn't be ended: for each its `settle`'s stamps. */
   readonly #gits = new Set<ReadonlyMap<string, string | null>>();
   #blobs = 0;
@@ -468,7 +472,7 @@ export class Checkpoints {
       const e = this.#turns.get(turn)?.get(file), stamp = stampOf(file), first = saved.has(file);
       if (e === undefined) { known = false; continue; }
       if (!gone) {
-        this.#unread.push({ turn, file, stamp: null, first });
+        this.#unread.push({ turn, file, stamp: null, first, stopped: true });
         continue;
       }
       if (before !== null && before === stamp) {
@@ -476,7 +480,7 @@ export class Checkpoints {
         continue;
       }
       changed.push(e.display);
-      this.#unread.push({ turn, file, stamp, first });
+      this.#unread.push({ turn, file, stamp, first, stopped: signal?.aborted ?? false });
     }
     yield* this.#readRest(signal);
     this.#record(turn);
@@ -492,7 +496,7 @@ export class Checkpoints {
     }
     for (const t of turns) this.#record(t);
   }
-  *#readLeft({ turn, file, stamp, first }: Unread): Generator<void, void> {
+  *#readLeft({ turn, file, stamp, first, stopped }: Unread): Generator<void, void> {
     const t = this.#turns.get(turn), e = t?.get(file);
     if (e === undefined) return;
     let left = { state: CHANGED_SINCE, saved: (look(file)?.size ?? 0) > MAX_BYTES ? TOO_LARGE : CHANGED_SINCE };
@@ -505,7 +509,9 @@ export class Checkpoints {
     } catch { /* it can't be read, so what git left isn't known */ }
     const last = this.#stepsOf(turn).last(file), sameName = last === undefined || last.as === this.#nameOnDisk(file);
     if (first && !e.tooLarge && e.before === left.state && e.permissions === afterPermissions && sameName) { this.#drop(turn, file); return; }
-    t!.set(file, { ...e, after: left.state, afterPermissions });
+    const now = { ...e, after: left.state, afterPermissions };
+    t!.set(file, now);
+    if (stopped && left.state === CHANGED_SINCE) this.#stopped.add(now);
     if (last) last.left = left.saved;
   }
 
@@ -744,7 +750,7 @@ export class Checkpoints {
       if (inGit.has(id)) {
         conflict = true;
         changing.push(shown);
-      } else if (conflict && leftBy(last) === CHANGED_SINCE) byGit.push(shown);
+      } else if (conflict && this.#stopped.has(last)) byGit.push(shown);
       if (!conflict) {
         if (others.gone(id)) gone.push(shown);
         continue;

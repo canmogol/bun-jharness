@@ -159,6 +159,16 @@ describe("CheckpointsTest", () => {
     await end.promise;
     expect(await cp.restore(2, false)).toMatchObject({ done: true, conflicts: [] });
   });
+  test("a file that couldn't be read after a restore isn't laid to a git that was stopped", async () => {
+    put("a.txt", "mine");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);
+    await cp.beforeChange(1, at("a.txt"), "a.txt");
+    replaced("a.txt", "git's");
+    chmodSync(at("a.txt"), 0);
+    await cp.settle(1, stamps, new Set(stamps.keys()));
+    chmodSync(at("a.txt"), 0o644);
+    expect(C.message(await cp.restore(0, false))).toBe("Not undone: these files changed since the agent wrote them: a.txt. Use --force to restore them anyway.");
+  });
   test("a restore that ends after its turn was undone claims nothing", async () => {
     put("a.txt", "mine");
     const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);

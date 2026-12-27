@@ -170,7 +170,7 @@ const LACKS = /could not fetch [0-9a-f]{40,64} from promisor remote|lazy fetchin
 const named = (req: Fields): string[] => ["rev", "branch", "ref", "remote", "base", "head"].map(k => req[k]).filter(v => typeof v === "string" && v !== "")
   .flatMap(v => [v as string, ...(v as string).includes("..") ? (v as string).split(/\.{2,3}/).filter(s => s !== "") : []]);
 /** A remote's URL as git's messages have it. */
-const urls = (url: string): string[] => [url, url + "/", url.replace(/^(https:\/\/[^/]*).*$/, "$1")];
+const urls = (url: string): string[] => [url, url.replace(/\.git$/, ""), url + "/", url.replace(/^(https:\/\/[^/]*).*$/, "$1")];
 const NOTHING_HIDDEN: HidesPath = () => false;
 const DONE = refusedWith(0, "", { timedOut: false, durationMs: 0 });
 /** What is left of a call's time for checking its output: a second at least, so that a call that used it all can say why. */
@@ -314,7 +314,7 @@ export class GitOperations {
     if (Request.pullRead(req)) no(`git ${op} reads pull requests through the host's API, not git`);
     const args = await this.#args(req), t = this.timeout(req);
     const plan = Request.network(req) ? await this.#plan(req, args, t, hidden) : null;
-    if (plan) given.push(...urls(plan.url), ...op === "clone" ? [args.at(-1)!] : []);
+    if (plan) given.push(...op === "clone" ? [args.at(-1)!] : op === "push" ? [plan.args.at(-1)!.split(":")[0]!.replace(/^refs\/[a-z]+\//, "")] : [], ...urls(plan.url));
     if (agreed) sameAsAsked(agreed, plan ?? await this.#asks(req, hidden, undo));
     if (op === "pull") return this.#pull(plan!, hidden, t, closing);
     if (op === "clone") closing.clones(P.resolve(this.#workspace.root, args.at(-1)!), args.at(-1)!);

@@ -234,8 +234,10 @@ export class GitOutputFilter {
     const same = !r.truncated && r.output === all, at = all.length - r.output.length;
     const whole = !r.truncated || !r.fullTruncated && at > 0 && all.endsWith(r.output) && all[at - 1] === "\n";
     const there = await this.#names(all, checks, target), part = same ? null : await inSlices(withoutNames(text(r.output), !whole, cut, checks, this.#given, there));
-    const full = await inSlices(withoutNames(text(all), false, r.fullTruncated || cut, checks, this.#given, there)), output = part ?? full;
-    return full === all && output === r.output ? r : { ...r, output, full };
+    const full = await inSlices(withoutNames(text(all), false, r.fullTruncated || cut, checks, this.#given, there)), shown = part ?? full;
+    // What stands for a line can be longer than the line.
+    const from = Math.max(0, shown.length - Math.max(this.#outputChars, r.output.length)), output = from === 0 ? shown : shown.slice(shown.indexOf("\n", from - 1) + 1 || from);
+    return full === all && output === r.output ? r : { ...r, output, truncated: r.truncated || from > 0, full };
   }
 
   /** Whether a line of commit, switch or pull output names a hidden path, in the forms git prints them. */
@@ -455,9 +457,14 @@ export function quote(path: string | Uint8Array): string {
   return plain ? out : `"${out}"`;
 }
 
-/** The line without a name that the call itself gave, where git repeats it whole: in quotes, or behind a colon at the end. The agent knows it. */
+/**
+ * The line without a name that the call itself gave, where git repeats it whole: in quotes, behind a colon at the end, or as the start or the end of a link. The
+ * agent knows it.
+ */
 export function withoutGiven(line: string, given: readonly string[]): string {
   for (const g of given) {
+    if (line.includes("https://") && line.includes(g)) line = /^https:\/\/[^/]+\/./.test(g) ? line.replaceAll(g + "/", "")
+      : line.replace(new RegExp(`(https://\\S*/)${RegExp.escape(g)}(?=\\s*$)`), "$1");
     line = line.replaceAll(`'${g}'`, "''").replaceAll(`"${g}"`, "\"\"");
     if (line.endsWith(": " + g)) line = line.slice(0, -g.length);
   }
@@ -484,14 +491,21 @@ const QUOTES = "'\"", MAX_NAME = 4096;
  * messages, so the rest of such a name looks like a line, or a name, of its own, which no glob for the whole one matches.
  *
  * @param given names that the call gave: a message may keep them
+ * @param servers whether these are a server's words, without git's own mark of whose they are
  */
-export function* withoutBrokenNames(text: string, hides: HidesPath, names: Names, given: readonly string[]): Generator<void, string> {
+export function* withoutBrokenNames(text: string, hides: HidesPath, names: Names, given: readonly string[], servers = false): Generator<void, string> {
   const lines = text.split("\n"), out: string[] = [];
+  /** A server words its messages as it likes, so there any quote that closes in one of the next lines holds a name. */
+  const quotes = (i: number): boolean => {
+    let open = servers ? openQuote(lines[i]!, null) : null;
+    for (let j = i + 1; open !== null && j < lines.length && j <= i + MAX_BREAKS; j++) if ((open = openQuote(lines[j]!, open)) === null) return true;
+    return false;
+  };
   for (let i = 0; i < lines.length;) {
     yield;
     const line = lines[i]!;
     if (isListed(line)) i = yield* listOf(lines, i, out, hides, names);
-    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, names.there, given);
+    else if (MESSAGE.test(line) || quotes(i)) i = yield* messageOf(lines, i, out, hides, names.there, given, !MESSAGE.test(line));
     else { out.push(line); i++; }
   }
   return out.join("\n");
@@ -512,7 +526,7 @@ function* withoutServersNames(text: string, hides: HidesPath, names: Names, give
     if (end === i) { out.push(lines[i++]!); continue; }
     const told = lines.slice(i, end), said = told.map(l => l.replace(SERVERS, "").trimEnd()).join("\n");
     const named = said.replace(TOO_LARGE_FILE, (all, before: string, name: string, after: string) => filesNamed(name).some(hides) ? `${before}(a file ${HIDDEN})${after}` : all);
-    const shown = yield* withoutBrokenNames(named, hides, names, given);
+    const shown = yield* withoutBrokenNames(named, hides, names, given, true);
     out.push(...shown === said ? told : shown.split("\n").map(l => "remote: " + l));
     i = end;
   }
@@ -636,12 +650,12 @@ function* listOf(lines: readonly string[], at: number, out: string[], hides: Hid
   }
   return i;
 }
-/** One of git's messages, from line `at`, with the lines that go on with it; gives the line after them. */
+/** One of git's messages, from line `at`, with the lines that go on with it, or as far as its quotes go when `quoted`; gives the line after them. */
 function* messageOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean,
-  given: readonly string[]): Generator<void, number> {
+  given: readonly string[], quoted: boolean): Generator<void, number> {
   let end = at + 1, quote = openQuote(lines[at]!, null);
   // Inside quotes anything may be a line of the name, up to where they close; when they never do, up to the next message.
-  while (end < lines.length && (quote !== null || !isNext(lines[end]!))) {
+  while (end < lines.length && (quote !== null || !quoted && !isNext(lines[end]!))) {
     if (quote !== null && !lines.slice(end, end + MAX_BREAKS * 8).some(l => openQuote(l, quote) !== quote)) {
       while (end < lines.length && !ANOTHER.test(lines[end]!) && !(end === lines.length - 1 && lines[end] === "")) end++;
       out.push(HIDDEN_LINE);

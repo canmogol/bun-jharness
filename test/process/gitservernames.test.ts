@@ -53,6 +53,29 @@ describe("hidden names in what a git server says", () => {
     expect(said).not.toMatch(/first|customer/);
     expect(said).toContain("remote: error: ask the owner");
   });
+  test("a quoted name over several lines of a server's plain words comes out in no part", async () => {
+    const said = await pushed("file \"first\\ncustomer.odd\" is not allowed\\nask the owner, don't wait\\n", "first*.odd");
+    expect(said).not.toMatch(/first|customer/);
+    expect(said).toContain("remote: ask the owner, don't wait");
+  });
+  // The words that stand for a line are longer than some lines.
+  test("what is told in place of many lines is no longer than any output", async () => {
+    const g = await srv.ops(ws, { exe: stub(ws, "push", "i=0; while [ $i -lt 6000 ]; do echo \"remote: ops/$i\"; i=$((i+1)); done >&2; echo 'fatal: the end' >&2; exit 1") });
+    const r = await g.run({ op: "push" }, policyFor(ws, home, ["ops/**"]));
+    expect(r.output.length).toBeLessThanOrEqual(30_000);
+    expect(r).toMatchObject({ truncated: true });
+    expect(r.output).toEndWith("(a line about a file hidden from the agent)\nfatal: the end\n");
+    expect(r.output, "it starts with a line").toStartWith("(a line about");
+  });
+  // The agent and the user know them, and the link is what they need next.
+  test("a link to the pushed branch stays, whatever the branch and the repository are called", async () => {
+    sh(ws, "switch", "-q", "-c", "fix/id_rsa");
+    const at = "https://github.test/acme/keys.pem", g = await srv.ops(ws, { exe: stub(ws, "push", `printf 'remote: \\nremote: Create a pull request on GitHub by visiting:        \\nremote:      ${at}/pull/new/fix/id_rsa        \\nremote:      ${at}/blob/main/prod.key\\n' >&2`) });
+    sh(ws, "remote", "set-url", "origin", at + ".git");
+    const said = (await g.run({ op: "push" }, policyFor(ws, home))).full;
+    expect(said).toContain(`remote:      ${at}/pull/new/fix/id_rsa`);
+    expect(said, "another file's link").not.toContain("prod.key");
+  });
   test("the reason for a refused branch names no hidden file", async () => {
     const g = await srv.ops(ws, { exe: stub(ws, "push", "printf '%b' \"To https://x.example/r.git\\n ! [remote rejected] main -> main (ops/customer-list.csv is too large)\\n\" >&2; exit 1") });
     const said = (await g.run({ op: "push" }, policyFor(ws, home, ["ops/**"]))).full;
