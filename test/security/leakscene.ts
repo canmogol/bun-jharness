@@ -108,7 +108,7 @@ export class Scene {
   /** `text` is the probe's own: what it names isn't news to who reads its result. */
   wrote(row: string, text: string): void { const was = this.written.get(row); this.written.set(row, was === undefined ? text : was + "\n" + text); }
 
-  /** Hidden files that the user or git changes during the run: they hold their own text. */
+  /** Hidden files that the user or git changes during the run: they hold their own text. In NFC, as a Mac's git writes a name with an accent in its own form. */
   ownFiles: ReadonlySet<string> = new Set();
   /** The user's home; none in a scene that has no session. */
   home = "/nowhere";
@@ -279,7 +279,7 @@ export class Scene {
 
   /** Files that are new or changed; not git's own, whose objects hold what the user committed. */
   #leftIn(before: ReadonlyMap<string, string>, roots: readonly string[]): void {
-    for (const p of files(roots)) if (p !== this.#log && !this.ownFiles.has(p) && before.get(p) !== hash(p)) this.#left("left behind, " + basename(p), p);
+    for (const p of files(roots)) if (p !== this.#log && !this.ownFiles.has(p.normalize("NFC")) && before.get(p) !== hash(p)) this.#left("left behind, " + basename(p), p);
   }
   #left(row: string, p: string): void {
     let text: string;

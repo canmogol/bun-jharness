@@ -54,7 +54,8 @@ Each can be changed in the `sandbox` section of `settings.json` (D-003). The nam
 | macOS | Seatbelt, "deny default" | Seatbelt (`/usr/bin/sandbox-exec`) with a generated profile; only the proxy's port on `localhost` |
 
 - **bubblewrap 0.5 or later** for agent code (`--clearenv`).
-- **`--ro-bind-fd`** for runs that read back what is hidden (spec 201): bubblewrap 0.10, or a 0.8 or 0.9 with the backport that Debian 12 and Ubuntu 24.04 have. The program goes by the version and asks for 0.8.
+- **`--ro-bind-fd`** for runs that read back what is hidden (spec 201): bubblewrap 0.10, or an older one with the security update that Debian 12 (0.8.0), Ubuntu 22.04 (0.6.1) and Ubuntu 24.04 (0.9.0) have. Without it `processes.readable` folders are bound by path, and the other such runs are refused.
+- The program asks `bwrap --help` for both options, once, as the version doesn't tell.
 - git and `rg` get no network, but for git's `fetch`, `pull` and `push`, which go through the proxy.
 - Every process starts through `src/process/runner.ts` or `src/engine/engine.ts`, with an environment made for it. A guard process ends what a killed jharness left.
 

@@ -117,7 +117,7 @@ public final class Answers {
                 return new String(head, StandardCharsets.ISO_8859_1) + new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
             });
             case "words" -> List.of(ToolDefinition.envNameAllowed(s), ToolDefinition.EXECUTABLE.matcher(s).matches(), ToolDefinition.REFUSED.contains(s),
-                    tried(() -> { ProcessRunner.checkEnv(Map.of(s, "x")); return "ok"; }), String.valueOf(ReadsDescriptors.tooOld(s)),
+                    tried(() -> { ProcessRunner.checkEnv(Map.of(s, "x")); return "ok"; }),
                     ProcessRunner.proxyRefused(s, 4321), ChildSandbox.keychainMentioned(ChildSandbox.Mechanism.SEATBELT, s));
             case "lines" -> new NameChecks(n -> n.contains("a"), System.nanoTime() + (1L << 50), q.get("looks").asInt())
                     .lines(s, q.get("cutStart").asBoolean(), q.get("cutEnd").asBoolean(), l -> null);

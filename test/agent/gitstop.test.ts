@@ -175,7 +175,7 @@ describe("GitStopTest", () => {
     expect(s.of("session.log_notice").map(b => b["notice"])).toEqual([`git switch, ${ENDED}${HALF}git status before you go on.`]);
     expect(s.loop.conversation.find(m => m.content.endsWith("more"))!.content).toContain(`[git switch, ${ENDED}${HALF}${GIT_STATUS}]`);
   });
-  // The turn's end, which names the files, is over then.
+  // The turn's end, which names the files, is over then. Git may have been done before Esc reached it.
   test("a late restore is told to the user too", async () => {
     writeFileSync(join(ws, name(0)), "mine");
     await using s = await opened("api.git({op: 'restore', paths: ['f00000.txt']})");
@@ -183,7 +183,7 @@ describe("GitStopTest", () => {
     await esc(s, () => holds(0, "main"));
     go();
     await until("git's end", () => s.of("session.log_notice").length > 0);
-    expect(s.of("session.log_notice")[0]!["notice"]).toMatch(/^git restore, which was told to stop earlier, has ended now: (1 of 1 file was restored|No file was restored)/);
+    expect(s.of("session.log_notice")[0]!["notice"]).toMatch(/^git restore, which was told to stop earlier, has ended now: (1 of 1 file was restored|No file was restored|it wasn't stopped in time)/);
   });
   // It wasn't stopped at all, so nothing was read of what it left.
   test("a late call whose git had done its work says that it may have", async () => {

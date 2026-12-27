@@ -273,7 +273,8 @@ test("a folder's files are named from the disk's last to its first, as the origi
   await fx.fails("api.deleteFolder('some')", api("ask", "deny"));
   expect(asked.map(o => o.summary)).toEqual([`delete folder some/ and its 4 files (4 bytes): ${expected.join(", ")}`]);
 });
-test("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
+// A Mac's disk takes no such name.
+test.skipIf(process.platform === "darwin")("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
   const raw = (rel: string): Buffer => Buffer.from(fx.path(rel).replaceAll("?", "\xff"), "latin1"), odd = ": a name that isn't valid text here; refused";
   for (const d of ["d1", "d1/in", "d1/in/b?", "d2", "d3", "o?"]) mkdirSync(raw(d));
   for (const f of ["d2/f?.txt", "d3/k?.pem"]) writeFileSync(raw(f), "x");

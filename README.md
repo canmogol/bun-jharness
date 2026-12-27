@@ -20,7 +20,7 @@ There is no release yet. The [user guide](docs/user-guide.md#install) says how t
 
 ## Build
 
-Linux x86-64, Linux ARM64 or macOS on Apple silicon; Git, curl and unzip. Agent code needs bubblewrap 0.5 or later on Linux (on Ubuntu 24.04 with [an AppArmor profile](docs/user-guide.md#install)), and a systemd user session for the hard memory limit. Processes that read something back of what the sandbox hides need [a newer bubblewrap](docs/user-guide.md#build-tools).
+Linux x86-64, Linux ARM64 or macOS on Apple silicon; Git, curl and unzip. Agent code needs bubblewrap 0.5 or later on Linux (on Ubuntu 24.04 with [an AppArmor profile](docs/user-guide.md#install)), and a systemd user session for the hard memory limit. Processes that read something back of what the sandbox hides need 0.10, or the security update of Debian 12, Ubuntu 22.04 or Ubuntu 24.04 ([why](docs/user-guide.md#build-tools)).
 
 ```sh
 scripts/setup.sh

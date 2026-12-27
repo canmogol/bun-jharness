@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { closeSync, constants, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { MAX_HIDDEN_FILES } from "../../src/process/policy.ts";
-import { open, ReadsDescriptors, tooFewDescriptors, tooOld } from "../../src/process/readsdescriptors.ts";
+import { offers } from "../../src/process/childsandbox.ts";
+import { open, ReadsDescriptors, tooFewDescriptors } from "../../src/process/readsdescriptors.ts";
 import { cleanUp, dir, file, link, temp } from "../support/help.ts";
 import { host, LINUX } from "../support/sandbox.ts";
 
@@ -55,11 +56,11 @@ describe.if(LINUX)("ReadsDescriptorsTest", () => {
     expect(held()).toBeLessThanOrEqual(before);
   });
 
+  // The name of an old one is in the start-up notice and in each refusal (ReadsBindRaceTest).
   test("anOldBubblewrapIsNamed", () => {
-    for (const v of ["0.8.0\n", "0.11.1\n", "1.0\n"]) expect(tooOld("bubblewrap " + v)).toBeNull();
-    expect(tooOld("bubblewrap 0.6.1\n")).toContain("bubblewrap 0.6 has no --ro-bind-fd");
-    expect(tooOld("bubblewrap 0.7.99\n")).toContain("0.8 or later");
-    expect(tooOld("something else")).toContain("version is unknown");
+    const help = "usage: bwrap\n\n    --ro-bind SRC DEST           Not --ro-bind-fd\n    --bind-fd FD DEST            Bind open directory or path fd on DEST\n";
+    expect([offers(help, "--ro-bind"), offers(help, "--bind-fd"), offers(help, "--ro-bind-fd"), offers("", "--bind-fd")]).toEqual([true, true, false, false]);
+    expect(offers(help + "    --ro-bind-fd FD DEST         Bind open directory or path fd read-only on DEST\n", "--ro-bind-fd")).toBe(true);
   });
 
   test("aLowOpenFilesLimitIsNamed", () => {

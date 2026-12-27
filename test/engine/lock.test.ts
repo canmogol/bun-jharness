@@ -24,8 +24,10 @@ describe.if(LINUX)("a running engine", () => {
   async function running(o: Partial<Options> = {}): Promise<number> {
     engine = new Engine(PROFILES.main, { program: ENGINE, ...o });
     void engine.run("for (;;);", files);
-    await until("the locked process", () => of(locked() ?? 0, "status").includes("Seccomp_filters:\t2"));
-    return locked()!;
+    // The spare engine, which starts meanwhile, has its second filter later: the one that was seen is the one to look at.
+    let pid = 0;
+    await until("the locked process", () => of(pid = locked() ?? 0, "status").includes("Seccomp_filters:\t2"));
+    return pid;
   }
   const field = (pid: number, name: string): string => new RegExp(`^${name}:\\s*(.*)$`, "m").exec(of(pid, "status"))?.[1] ?? "";
 

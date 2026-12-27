@@ -16,6 +16,7 @@ import { OperationException } from "../../src/process/operationexception.ts";
 import { DENIED_FILES, grants, MAX_HIDDEN_FILES, NO_GRANTS, policy, ProxyRoute, sessionPolicy, type Grants, type Policy, type Reads } from "../../src/process/policy.ts";
 import { RootAllowlist } from "../../src/process/rootallowlist.ts";
 import { machRule, quote, seatbeltProfile, userTemp } from "../../src/process/seatbelt.ts";
+import { bubblewrap, NEW } from "../support/bubblewraps.ts";
 import { cleanUp, dir, file, link, temp } from "../support/help.ts";
 import { box, failure, helperGrants, host, LINUX, MAC, output, policyOf, runner, runs, sandbox, script, type Box } from "../support/sandbox.ts";
 
@@ -1187,6 +1188,8 @@ test.if(process.platform === "linux")("why no agent code can run is known when b
   const t = temp(), fake = (name: string, does: string): string => { const f = file(join(t, name), `#!/bin/sh\n${does}\n`); chmodSync(f, 0o755); return f; };
   expect(await noEngine(join(t, "missing"))).toStartWith("bubblewrap is not installed; install it");
   expect(await noEngine(fake("refused", "echo 'bwrap: No permissions' >&2; exit 1"))).toMatch(/^bubblewrap did not start a process \(exit 1\): bwrap: No permissions.*AppArmor profile/);
-  expect(await noEngine(fake("works", "exit 0"))).toBeNull();
+  expect(await noEngine(bubblewrap("0.11.1", NEW))).toBeNull();
+  expect(await noEngine(bubblewrap("0.5.0", ["--clearenv"])), "agent code reads nothing back").toBeNull();
+  expect(await noEngine(bubblewrap("0.4.1", []))).toBe("bubblewrap 0.4 has no --clearenv, which agent code's sandbox needs; install bubblewrap 0.5 or later");
   expect(await noEngine(fake("slow", "exec sleep 20"), 300), "a busy machine is no reason").toBeNull();
 });
