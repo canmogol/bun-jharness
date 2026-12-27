@@ -5,6 +5,8 @@ const read = async (name: string): Promise<any[]> => (await Bun.file(join(proces
 /** Without what is another each time: ids, times, how long something took, and commits, whose hashes have the time in them. */
 const same = (s: string): string => s
   .replace(/\.jh-[0-9a-f]{16}\.tmp/g, ".jh-X.tmp")
+  // An undo that leaves a swapped file's text in no file says so.
+  .replace(/ What [^\n"]*? had before is only in (its saved copy|their saved copies) until then\./g, "")
   // Java gives no reason for a folder that isn't empty.
   .replace(/DirectoryNotEmptyException: null|FileSystemException: [^"\\]*: Directory not empty/g, "not empty")
   // The made MCP servers have no client: a call that is allowed ends there, in each runtime's own words.
