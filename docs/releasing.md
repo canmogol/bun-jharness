@@ -12,4 +12,4 @@ Releases are made by hand, by the owner. Nothing in this repository starts one b
 
 `install.sh` without a version takes GitHub's latest release, which is never a draft or a prerelease. It asks `gh` that an archive was built by `release.yml` from `master`, and when a version is named, it checks that the archive says that version, so that an older one can't be given in its place.
 
-The archives don't have `jharness-model-helper`, which the local reviewer needs: it is JHarness 0.0.4's own program, and that version has no release to take a checked file from. `scripts/package.sh` packs it when it is given one.
+The archives don't have `jharness-model-helper`, which the local reviewer needs: it is JHarness 0.0.6's own program, whose [release](https://github.com/canmogol/jharness.dev/releases/tag/v0.0.6) has it, with a checksum. `release.yml` doesn't take it from there yet; `scripts/package.sh` packs it when it is given one.
