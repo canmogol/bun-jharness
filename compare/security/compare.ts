@@ -78,6 +78,11 @@ const timed = (glob: string, name: string, f: () => boolean): boolean => {
   if (ms > slowest.ms) slowest = { ms, what: `${glob.slice(0, 60)}…, ${glob.length} characters, on ${name.length} characters` };
   return is;
 };
+/** The globs for rg as the original gives them: ours come in both Unicode forms too, and in a mount those with a path from its top have the mount's in front. */
+const forRg = (d: DenyList, inMount: boolean): string[] => d.globs.flatMap(g => {
+  const one = new DenyList([g], { builtIn: false }), [plain] = one.ripgrepGlobs(), [there] = one.ripgrepGlobs("/mount");
+  return plain === undefined ? [] : [inMount && !there!.startsWith("**/mount/") ? there! : plain];
+});
 for (const q of lists) {
   const what = JSON.stringify(q);
   let d: DenyList, only: DenyList;
@@ -88,7 +93,7 @@ for (const q of lists) {
     continue;
   }
   const yes = (): boolean => true;
-  answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] [${d.ripgrepGlobs("/mount").join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
+  answers.push([what, `rg [${forRg(d, false).join(", ")}] [${forRg(d, true).join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
     only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes), atOnce(d.namesEntry(q.folder, p, true)), atOnce(d.namesEntry(q.folder, p, false))].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
 }
 for (const q of globs) answers.push([JSON.stringify(q), ((): string => {

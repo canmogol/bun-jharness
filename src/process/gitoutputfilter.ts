@@ -463,8 +463,11 @@ const MAX_BREAKS = 8;
 const AFTER_LIST = /^(?:$|Please |Aborting|error: |warning: |fatal: |hint: |\()/;
 /** A name behind a word on what became of the file, as git status lists it: that one is escaped. */
 const WITH_STATE = /^\t[a-z ]+: /;
-/** A message that names files as they are, and what can't be a line of the name that it goes on with. */
-const MESSAGE = /^(?:error|warning|fatal): /, NEXT = /^(?:$|\t|Aborting|error: |warning: |fatal: |hint: )/;
+/** A message that names files as they are, and what starts another. */
+const MESSAGE = /^(?:error|warning|fatal): /, ANOTHER = /^(?:Aborting|error: |warning: |fatal: |hint: )/;
+/** Whether what git says next starts with this line, and not the rest of a message. */
+const isNext = (line: string): boolean => line === "" || line.startsWith("\t") || ANOTHER.test(line) || NOT_ABOUT_FILES.test(line) || fileNames(line).length > 0
+  || /^ \d+ files? changed/.test(line);
 const QUOTES = "'\"", MAX_NAME = 4096;
 
 /**
@@ -503,7 +506,7 @@ function* listOf(lines: readonly string[], at: number, out: string[], hides: Hid
     }
     // A line that neither lists a name nor ends the list goes on with the one before it.
     let to = hidden >= 0 ? hidden : shown >= 0 ? shown : i;
-    if (hidden < 0) while (to + 1 < lines.length && !lines[to + 1]!.startsWith("\t") && !AFTER_LIST.test(lines[to + 1]!)) to++;
+    if (hidden < 0) while (to + 1 < lines.length && !AFTER_LIST.test(lines[to + 1]!) && !isNext(lines[to + 1]!)) to++;
     const whole = to === hidden || to === shown;
     entries.push({ from: i, to, hidden: whole ? hidden >= 0 : null });
     i = to + 1;
@@ -525,16 +528,23 @@ function* listOf(lines: readonly string[], at: number, out: string[], hides: Hid
 function* messageOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean): Generator<void, number> {
   let end = at + 1, quote = openQuote(lines[at]!, null);
   // Inside quotes anything may be a line of the name, up to where they close; when they never do, up to the next message.
-  while (end < lines.length && (quote !== null || !NEXT.test(lines[end]!))) {
+  while (end < lines.length && (quote !== null || !isNext(lines[end]!))) {
     if (quote !== null && !lines.slice(end, end + MAX_BREAKS * 8).some(l => openQuote(l, quote) !== quote)) {
-      do end++; while (end < lines.length && !NEXT.test(lines[end]!));
+      while (end < lines.length && !ANOTHER.test(lines[end]!) && !(end === lines.length - 1 && lines[end] === "")) end++;
       out.push(HIDDEN_LINE);
       return end;
     }
     quote = openQuote(lines[end++]!, quote);
   }
+  // A name without quotes ends the message, and may go on in lines that look like others: then there is such a file.
+  const colon = lines[at]!.lastIndexOf(": ") + 2;
+  let name = lines[at]!.slice(colon);
+  for (let j = at + 1; j < lines.length && j <= at + MAX_BREAKS; j++) {
+    yield;
+    name += "\n" + lines[j]!;
+    if (j >= end && there(name) && hides(name)) end = j + 1;
+  }
   const whole = lines.slice(at, end).join("\n");
-  yield;
   if (end - at > MAX_BREAKS + 1 || end - at > 1 && (whole.length > MAX_NAME || (yield* mentions(whole, hides))) || unsure(whole, there)) out.push(HIDDEN_LINE);
   else out.push(...lines.slice(at, end));
   return end;
@@ -544,7 +554,7 @@ function openQuote(line: string, open: string | null): string | null {
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
     if (open === null) { if (QUOTES.includes(c) && (i === 0 || BEFORE_A_NAME.includes(line[i - 1]!))) open = c; }
-    else if (c === open && (i + 1 === line.length || AFTER_A_NAME.includes(line[i + 1]!) || line[i + 1] === ".")) open = null;
+    else if (c === open && (i + 1 === line.length || (AFTER_A_NAME + ".?").includes(line[i + 1]!))) open = null;
   }
   return open;
 }

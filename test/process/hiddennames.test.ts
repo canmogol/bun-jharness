@@ -159,6 +159,14 @@ describe("git's names of hidden files", () => {
     // The others stay whole.
     const plain = "error: open(\"b\nc.txt\"): Permission denied\nerror: 'x y' is odd\nfatal: adding files failed\n";
     expect(await say("switch", plain, { op: "switch", branch: "main" }, "zz*")).toContain(plain);
+    const asks = "error: pathspec 'nope' did not match any file(s) known to git\nDid you forget to 'git add'?\n";
+    expect(await say("switch", asks, { op: "switch", branch: "main" }, "zz*")).toContain(asks);
+    // What git prints next isn't a part of the message, so a hidden file there takes no other line along.
+    const said = await say("switch", "warning: in the working copy of 'a.txt', LF will be replaced\n[main 1234567] m\n 2 files changed, 2 insertions(+)\n create mode 100644 zz-hid.txt\n create mode 100644 b.txt\n", { op: "switch", branch: "main" }, "zz*");
+    for (const l of ["warning: in the working copy of 'a.txt'", "[main 1234567] m\n 2 files changed", " create mode 100644 b.txt\n"]) expect(said).toContain(l);
+    expect(said).not.toContain("zz");
+    // One that never closes its quote goes up to the next message.
+    expect(await say("switch", "error: open(\"b\n\nzz-hid.txt\nfatal: adding files failed\n", { op: "switch", branch: "main" }, "b*")).toContain("hidden from the agent)\nfatal: adding files failed\n");
   });
   test("add stages the rest when only a hidden name of several lines can't be read", async () => {
     file(ws + "/ok.txt", "x\n");
