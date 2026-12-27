@@ -434,6 +434,14 @@ describe("ChecksTest", () => {
     open({ settings: `{"checks": ${checks}}`, gate: allowAll, trusted: true, replies, ...o, before: p => { put(p.root, "tools/gitv.json", TOOL); o.before?.(p); } });
   const run = async (...a: Parameters<typeof checked>): Promise<Opened> => { const s = await checked(...a); await s.turn("go"); return s; };
   const EDIT = js("api.writeFile('a.txt', 'x'); 'ok'");
+  test("aTurnThatEndsWithNoActionRunsNoChecksOrStopHook", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```";
+    await using s = await run('{"beforeDone": [{"tool": "gitv", "op": "marker"}]}', [EDIT, miss, miss, miss, "never"],
+      { before: ({ home }) => file(join(home, ".jharness/hooks/more.js"), "function stop(turn) { return {continue: 'go on'}; }") });
+    expect(s.replay.requests).toHaveLength(4);
+    expect(s.of("turn.completed")[0]).toMatchObject({ stopReason: "no_action" });
+    expect([...s.of("check.started"), ...s.of("hook.ran")], "they are for finished work").toEqual([]);
+  });
   test("afterEditRunsOncePerStepThatChangedMatchingFiles", async () => {
     await using s = await run('{"afterEdit": [{"tool": "gitv", "op": "version", "label": "src check", "paths": ["src/**"]}, {"tool": "gitv", "op": "bad", "label": "docs check", "paths": ["*.md"]}]}',
       [js("api.writeFile('src/a.txt', 'one'); api.writeFile('src/b.txt', 'two'); 'wrote'"), js("api.readFile('src/a.txt')"), js("api.writeFile('docs/README.md', 'hi'); 'doc'"), "done"]);

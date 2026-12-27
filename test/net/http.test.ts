@@ -258,10 +258,10 @@ describe("the HTTP client (new here)", () => {
     later(() => Client.stopProxy(s.proxy.address));
     const a = await get(`http://site.test:${port}/`);
     await a.body.read();
-    await Bun.sleep(300);
-    const held = given;
-    await Bun.sleep(200);
-    expect(given).toBe(held);
+    // What lies between the two fills up, however long that takes on a busy machine; then nothing more is taken. Without a limit it never stops.
+    let held = -1, since = 0;
+    await until("the server to be held", () => { if (given !== held) { held = given; since = performance.now(); } return performance.now() - since > 500; });
+    expect(held).toBeLessThan(64 * 1024 * 1024);
     a.body.close();
     await until("the server to see the end", () => over && s.proxy.openConnections === 0);
   });

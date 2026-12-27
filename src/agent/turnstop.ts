@@ -11,7 +11,7 @@ export interface TurnResult {
   /** The model's last reply. */
   readonly reply: string;
   /** done is a reply without code; stopped, that no more model requests may be sent (--max-cost, spec 214). */
-  readonly stopReason: "done" | "max_steps" | "error" | "interrupted" | "stopped";
+  readonly stopReason: "done" | "no_action" | "max_steps" | "error" | "interrupted" | "stopped";
   /** RunJS steps taken in the turn. */
   readonly steps: number;
   readonly error: string | null;

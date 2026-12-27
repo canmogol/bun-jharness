@@ -30,3 +30,4 @@
 | `ArchitectureTest.theModelHelperHasNoNetworkAndStartsNoProcess` | The same; its sandbox is tested here |
 | `ArchitectureTest.testsSleepOnlyWithAReason`, `ArchitectureTest.theSleepRuleCatchesASleepWithoutAReason` | A rule for Java's tests, whose sleeps held a thread; tests here wait with `until`, or for a time that they are about |
 | `ModelContractTest.theChaosPassRepliesFitTheContract` | `scripts/chaos-check.py` isn't here: the chaos tests run in `test/` |
+| `AgentLoopTest.codeThatDidntRunGetsOneCorrection` | 0.0.5 replaced it with `codeThatDidntRunGetsTwoReminders`, which is ported |
