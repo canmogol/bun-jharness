@@ -325,7 +325,7 @@ function differences(a: Result, b: Result): string[] {
     if (x === y) return;
     let i = 0;
     while (x && y && x[i] === y[i]) i++;
-    d.push(`${what}\n    0.0.4: ${cut(x, i)}\n    here:  ${cut(y, i)}`);
+    d.push(`${what}\n    0.0.6: ${cut(x, i)}\n    here:  ${cut(y, i)}`);
   };
   a.steps.forEach((s, i) => { eq(`run ${i + 1}: exit code`, String(s.code), String(b.steps[i]!.code)); eq(`run ${i + 1}: stdout`, s.out, b.steps[i]!.out); eq(`run ${i + 1}: stderr`, s.err, b.steps[i]!.err); });
   for (let i = 0; i < Math.max(a.requests.length, b.requests.length); i++) eq(`request ${i + 1}`, a.requests[i], b.requests[i]);

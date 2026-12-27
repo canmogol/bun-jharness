@@ -1,6 +1,6 @@
 // Asks this port and JHarness 0.0.6's own Java classes what git calls say and leave that run out of time, are stopped, killed, fail or can't be looked up, on copies of random
 // repositories in the real sandbox: a stand-in git does something else for one command, and the time of one command is out once that one has made a file, or at once.
-// And the closing lines for made-up answers of git. Give compare/process/run.sh the source of 0.0.6 for this part.
+// And the closing lines for made-up answers of git.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fields } from "../../src/events/json.ts";

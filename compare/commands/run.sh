@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compares the subcommands (log, models, tools, usage, view) with the original's own program: compare/commands/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE].
+# Compares the subcommands (log, models, tools, usage, view) with the original's own program: compare/commands/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE].
 # With WHAT=browser it asks both terminal UIs' control links the same requests instead (browser.ts).
 # Needs what compare/session/run.sh needs. PLANT=NAME puts a mistake into this port's side (see compare.ts), to show that the comparison finds it.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-[0-9]*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core; g=org/graalvm; cp=$HOME/.m2/repository/io/github/java-diff-utils/java-diff-utils/4.18/java-diff-utils-4.18.jar
 for x in $j/jackson-core $j/jackson-databind $j/jackson-annotations org/jsoup/jsoup $g/sdk/{nativeimage,jniutils,nativebridge,collections,word} $g/polyglot/polyglot \

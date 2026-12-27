@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compares sessions with subagents and plugins with the original's own Session: compare/subagents/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND]. KIND is agents
+# Compares sessions with subagents and plugins with the original's own Session: compare/subagents/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE] [KIND]. KIND is agents
 # or plugins. Needs a JDK 25, git, rg, the OS sandbox, and Jackson's three jars, jsoup and java-diff-utils 4.18 in ~/.m2 (building JHarness puts them there), or
 # in the JARS variable. The engine has a stand-in on both sides.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$(cd "$1" && pwd); out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core
 cp=${JARS:-$(jar $j/jackson-core jackson-core):$(jar $j/jackson-databind jackson-databind):$(jar $j/jackson-annotations jackson-annotations):$(jar org/jsoup/jsoup jsoup):$HOME/.m2/repository/io/github/java-diff-utils/java-diff-utils/4.18/java-diff-utils-4.18.jar}

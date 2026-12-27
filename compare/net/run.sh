@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Compares the port's network part with the original's own classes: compare/net/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE].
+# Compares the port's network part with the original's own classes: compare/net/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE].
 # Needs a JDK 25, and Jackson 2.23.1's three jars and jsoup 1.24.1 in ~/.m2 (building JHarness puts them there), or in the JARS variable.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core
 cp=${JARS:-$(jar $j/jackson-core jackson-core):$(jar $j/jackson-databind jackson-databind):$(jar $j/jackson-annotations jackson-annotations):$(jar org/jsoup/jsoup jsoup)}
