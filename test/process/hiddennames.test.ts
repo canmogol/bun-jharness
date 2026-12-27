@@ -1,7 +1,7 @@
 // Ours: ways a hidden file's name, or that it is there, came out of git's messages and searches though specs 220 and 233 leave them out. Several are in the original too
 // (product/differences.md).
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import * as Timeouts from "../../src/config/timeouts.ts";
 import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
@@ -378,11 +378,13 @@ describe("what a search tells of hidden files", () => {
   // P1: in Unicode NFD a class falls apart into letters and marks: rg refused such a range, and a class then took the letter alone too.
   test.skipIf(!rg)("a class of letters with accents breaks no search and hides nothing more", async () => {
     for (const n of ["xe.txt", "x\u00e9.txt", "xe\u0301.txt", "\u00e1b.md", "ab.md", "\ud55cx"]) file(`${root}/forms/${n}`, "word\n");
+    // A Mac's disk takes both spellings of a letter for one name.
+    const there = readdirSync(root + "/forms");
     for (const [deny, shown] of [[["[\u00e0-\u00fc]*.md", "[\uac00-\ud7a3]x"], ["ab.md", "xe.txt", "xe\u0301.txt", "x\u00e9.txt"]], [["x[\u00e9].txt"], ["ab.md", "xe.txt", "\u00e1b.md", "\ud55cx"]],
       [["[\u2126]*"], ["ab.md", "xe.txt", "xe\u0301.txt", "x\u00e9.txt", "\u00e1b.md", "\ud55cx"]]] as const) {
       const p = new FilePolicy(new Workspace(root), { deny, home }), s = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!,
         new Workspace(root), 60_000, p.denyList, { places: () => [], hidden: f => p.hidden(f) });
-      const all = (names: readonly string[]): string[] => names.map(n => "forms/" + n).sort();
+      const all = (names: readonly string[]): string[] => names.filter(n => there.includes(n)).map(n => "forms/" + n).sort();
       expect((await s.listFiles(root + "/forms")).files.sort(), deny[0]).toEqual(all(shown));
       expect((await s.grep("word", root + "/forms")).matches.map(m => m.path).sort(), deny[0]).toEqual(all(shown));
     }
