@@ -311,7 +311,8 @@ describe("GitNetworkTest", () => {
       await until(command, () => existsSync(reached));
       stop.abort();
       expect(await thrown, command).toBeInstanceOf(Interrupted);
-      expect(left, command).toEqual([{ op: "pull", stopped: true, files: false, user: says ?? "", agent: says ?? "Nothing was changed." }]);
+      expect(left, command).toEqual([{ op: "pull", stopped: true, files: false, user: says ?? "", agent: says ?? "Nothing was changed.",
+        ...says === null && { later: "Nothing was changed." } }]);
       expect(sh(a, "rev-parse", "HEAD"), command).toBe(old);
     }
   });
