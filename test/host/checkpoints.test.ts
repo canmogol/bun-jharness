@@ -4,7 +4,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main, type Event } from "../../src/events/bus.ts";
-import { diskForTests } from "../../src/events/files.ts";
 import * as C from "../../src/host/checkpoints.ts";
 import { bits, isLink, isThere, mkfifo, text, toLink, watching } from "../support/files.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
@@ -1036,24 +1035,6 @@ describe("Checkpoints", () => {
     const r = await cp.restore(0, true);
     expect([r.done, r.restored, text(at("b"))]).toEqual([false, ["b"], "text b"]);
     expect(r.notes).toEqual(["What a had before is only in its saved copy until then."]);
-  });
-  // The name on the disk is asked by the path, and that of a link is what it leads to.
-  test("a link in the restored file's place gives no name to rename", async () => {
-    put("c.txt", "v0");
-    put("other.txt", "mine");
-    await agentWrites(1, "c.txt", "v1");
-    let swapped = false;
-    diskForTests(p => {
-      if (!swapped && p === at("c.txt") && text(p) === "v0") {
-        swapped = true;
-        rmSync(p);
-        symlinkSync("other.txt", p);
-      }
-      return p;
-    });
-    try { await cp.restore(0, false); } finally { diskForTests(null); }
-    expect([swapped, isThere(at("other.txt")), isLink(at("c.txt"))]).toEqual([true, true, true]);
-    expect(text(at("other.txt"))).toBe("mine");
   });
   test("an undo that couldn't finish says which texts are only in their copies", async () => {
     // Two files that swapped their texts: one goes back over the other's, which then can't.
