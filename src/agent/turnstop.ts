@@ -128,7 +128,7 @@ export class TurnStop {
       case "question": return `Stopped while a question waited for you${isBlank(this.#summary) ? "" : ` (${cut(oneLine(strip(this.#summary)), 60)})`}; it ` +
         `was denied.`;
       case "subagent": return `Stopped while ${this.#subagent} worked; it was stopped too.`;
-      case "start": return "Stopped before the model was asked.";
+      case "start": return NOT_ASKED;
     }
   }
   /**
@@ -162,5 +162,7 @@ export const OFFLINE_HINT = "Switch with /model NAME, or start again without off
   OFFLINE_PRINT_HINT = "Run again with --model NAME, or without offline mode.";
 /** A notice for -p, where /model doesn't exist. */
 export const forPrint = (notice: string): string => notice.replaceAll(HINT, PRINT_HINT).replaceAll(OFFLINE_HINT, OFFLINE_PRINT_HINT);
+/** Where a turn stood that hadn't got to the model. */
+export const NOT_ASKED = "Stopped before the model was asked.";
 /** The message line of a turn whose message was taken back. */
 export const KEPT = "Your message is kept to send again.";

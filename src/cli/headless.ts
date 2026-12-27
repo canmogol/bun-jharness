@@ -3,7 +3,7 @@ import type { Expansion } from "../agent/commandrunner.ts";
 import * as InstructionFiles from "../agent/instructionfiles.ts";
 import { retryLine } from "../agent/modeltrouble.ts";
 import type { Session } from "../agent/session.ts";
-import { forPrint, type TurnResult } from "../agent/turnstop.ts";
+import { forPrint, KEPT, NOT_ASKED, type TurnResult } from "../agent/turnstop.ts";
 import type { Event } from "../events/bus.ts";
 import { Interrupted } from "../events/cancel.ts";
 import { exact } from "../events/bus.ts";
@@ -104,7 +104,7 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
     }
   } catch (e) {
     // A signal also ends the loading of the commands, or the one that runs, before there is a turn.
-    if (ended() !== 0 && (e instanceof Interrupted || e instanceof CommandFailed)) r = { reply: "", stopReason: "interrupted", steps: 0, error: null };
+    if (ended() !== 0 && (e instanceof Interrupted || e instanceof CommandFailed)) r = { reply: "", stopReason: "interrupted", steps: 0, error: null, notice: NOT_ASKED, after: KEPT };
     else if (e instanceof CommandFailed) r = { reply: "", stopReason: "error", steps: 0, error: e.message };
     else throw e;
   }

@@ -594,8 +594,9 @@ describe("MainEndingTest", () => {
       expect(await r.code(SOON), r.said).toBe(code);
       expect(existsSync(Crash.dir(r.c.home)), "no crash report").toBeFalse();
       expect(r.said).not.toContain("internal error");
-      if (format === "text") expect(r.said).toContain("jharness: stopped: interrupted");
-      else expect(JSON.parse(r.said.trim()) as Fields).toMatchObject({ type: "result", stopReason: "interrupted", exitCode: code });
+      if (format === "text") expect(r.said).toContain("jharness: stopped: interrupted\njharness: Your message is kept to send again.\n");
+      else expect(JSON.parse(r.said.trim()) as Fields).toMatchObject({ type: "result", stopReason: "interrupted", exitCode: code,
+        notice: "Stopped before the model was asked. Your message is kept to send again." });
     }
   }, 30_000);
   test("a signal while the session closes gives its exit code", async () => {

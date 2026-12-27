@@ -107,7 +107,8 @@ function reply(): Reply {
   if (n === 23) return { text: "half", cut: true };
   return { text: g.of(TEXT) || "Yes.", ...more };
 }
-const PROMPTS = ["do it", "read a.txt", "", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
+// Not an empty one: it is refused here, and the original sends it (product/differences.md).
+const PROMPTS = ["do it", "read a.txt", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
 const profile = (more: Fields = {}): Fields => ({ provider: maybe(3) ? "anthropic" : "openai-compatible", baseUrl: url + (maybe(2) ? "/v1" : "/x/v1"), model: "m", retries: g.of([0, 0, 0, 1]), retryMaxWait: "1s", contextWindow: g.of([32768, 32768, 60_000, 200_000]), ...more });
 function files(): Record<string, string> {
   const f: Record<string, string> = { "ws/a.txt": "one\ntwo\nthree\n", "ws/big.txt": Array.from({ length: 4000 }, (_, i) => `line ${i}`).join("\n"), "ws/sub/b.txt": "b\n", "ws/.env": "KEY=hidden\n" };
@@ -237,7 +238,10 @@ const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.nam
 /** The sessions of the made-up run being played, in the order they were made. */
 let ids: string[] = [];
 /** What differs between two runs of the same program. */
-const same = (s: string): string => s.replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
+const same = (s: string): string => s.replace(/^jharness \d+\.\d+\.\d+\S*$/gm, "jharness <version>")
+  // Ours counts what is shown (product/differences.md).
+  .replace(/\{(?:(?!\{\\*"data).)*?\\*"type\\*":\\*"summary\\*"\}|\{\\*"data\\*":\{\\*"elapsed_total(?:(?!\{\\*"data).)*?\\*"type\\*":\\*"summary\\*"\}/g, "SUMMARY")
+  .replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
   .replace(/"id":"[0-9a-f]+"/g, '"id":"<id>"').replace(/[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} [\d:]{8} GMT/g, "<date>").replace(/"(id|bodyId)":"[0-9a-f]{8}-(\d+)"/g, '"$1":"<body $2>"')
   // What --debug adds to a failure: the stack of another program.
   .replace(/^(?:java\.|dev\.|Caused by: |Error: |ConfigError: )[^\n]*\n(?:(?:\t| {4})[^\n]*\n|Caused by: [^\n]*\n)*/gm, "").replace(/"(durationMs|waitMs|pid|port)":\d+/g, '"$1":0').replace(/(\\*"(?:durationMs|nanos)\\*":)\d+/g, "$10").replace(/(\\*"human\\*":\\*")[\d.]+/g, "$10");
