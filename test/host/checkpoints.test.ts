@@ -1036,6 +1036,13 @@ describe("Checkpoints", () => {
     expect([r.done, r.restored, text(at("b"))]).toEqual([false, ["b"], "text b"]);
     expect(r.notes).toEqual(["What a had before is only in its saved copy until then."]);
   });
+  test("a link where the agent's file would be is a conflict, though it was there before", async () => {
+    symlinkSync("nowhere", at("h"));
+    await cp.beforeChange(1, at("h"), "h");
+    await cp.afterChange(1, at("h"));
+    expect(await cp.restore(0, false)).toMatchObject({ done: false, conflicts: ["h"] });
+    expect(isLink(at("h"))).toBeTrue();
+  });
   test("an undo that couldn't finish says which texts are only in their copies", async () => {
     // Two files that swapped their texts: one goes back over the other's, which then can't.
     const old = { a: "text a", "d/b": "text b" };

@@ -10,6 +10,7 @@ import * as Files from "../events/files.ts";
 import { type Fields, write } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import * as P from "../events/paths.ts";
+import * as RealPath from "../events/realpath.ts";
 import { type Attributes, code, Folder, lookAt, OpenFile } from "../events/safefs.ts";
 import { projectFolder } from "../events/sessionlog.ts";
 import { inSlices } from "../events/slices.ts";
@@ -625,9 +626,12 @@ export class Checkpoints {
     }
     return { state, saved: state };
   }
-  /** Whether the disk has the file under this very name, with its folders; on one that ignores case it may have another. */
+  /** Whether the disk has the file under this very name, with its folders and no link; on one that ignores case it may have another. */
   #named(file: string): boolean {
-    return look(file) !== null && this.#nameOnDisk(file).normalize("NFC") === file.normalize("NFC");
+    const within = (root: string, p: string): string => P.relativize(root, p);
+    try { if (!Spelling.same(within(RealPath.of(this.workspace), RealPath.of(file)), within(this.workspace, file))) return false; }
+    catch { return false; }
+    return this.#nameOnDisk(file).normalize("NFC") === file.normalize("NFC");
   }
   *#hashOf(file: string, strict = false): Generator<void, string> { return (yield* this.#stateOf(file, strict)).state; }
 
