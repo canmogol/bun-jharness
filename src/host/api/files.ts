@@ -2,7 +2,7 @@
 // one from the workspace's root and none followed if it is a link, so what is used is at the very path that was checked (plainfiles.ts).
 import { readdir } from "node:fs/promises";
 import * as F from "../../events/files.ts";
-import { utf8, type Fields } from "../../events/json.ts";
+import { utf8, utf8Length, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
 import { code, lookAt, type Attributes, type OpenFile } from "../../events/safefs.ts";
 import { CHUNK, inSlices, pacer } from "../../events/slices.ts";
@@ -325,7 +325,7 @@ export async function writeFile(c: Call, path: string | null, content: string | 
   const t = c.touch(c.s.files.write(path ?? "")), rel = t.display;
   if (content === null) throw new ApiError("content is missing");
   // Before anything is made of it. A text has at least as many bytes as characters.
-  const size = Buffer.byteLength(content);
+  const size = utf8Length(content);
   if (size > MAX_WRITE_BYTES) throw new ApiError(`content is ${size} bytes; the limit is ${MAX_WRITE_BYTES}`);
   const bytes = utf8(content), diff = await Diffs.unified(rel, F.exists(t.path) ? await currentText(c, t.path) : null, content, c.signal);
   return c.run("write", `write ${rel} (${bytes.length} bytes)`, { path: rel, bytes: bytes.length, diff }, async () => {

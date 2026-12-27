@@ -168,6 +168,8 @@ const small = (v: unknown): boolean => typeof v === "string" ? v.length < CHUNK 
 
 /** As String.getBytes(UTF_8): a lone surrogate is a question mark. */
 export const utf8 = (s: string): Buffer => Buffer.from(s.isWellFormed() ? s : s.replace(/\p{Surrogate}/gu, "?"));
+/** How many bytes that gives. */
+export const utf8Length = (s: string): number => s.isWellFormed() ? Buffer.byteLength(s) : utf8(s).length;
 
 const VALUES = "(JSON String, Number, Array, Object or token 'null', 'true' or 'false')";
 /** As Character.isJavaIdentifierStart and isJavaIdentifierPart, for one UTF-16 unit. */

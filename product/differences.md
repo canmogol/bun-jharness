@@ -34,6 +34,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Settings, themes, network rules and secrets that aren't valid UTF-8 | Refused with `Input length = 1` | Refused with "it isn't valid UTF-8" | It says what is wrong |
 | The user's settings, a theme or network rules as a pipe | Waits for the other end, for ever | Refused | One thread: nothing else would run |
 | `files.mounts` with invalid Unicode | An internal error ends JHarness | The setting is refused by name | A settings mistake is reported as one |
+| `api.requestMount`: a path with half a surrogate pair | Java's own words, "Malformed input or input contains unmappable characters: …" | "path isn't valid Unicode" | There is no such exception here |
 | Unknown key in a model profile | Lists the known ones in an order of chance | In one order | Java's sets have none |
 | `timeouts` above 285,000 years (2^53 ms) | Exact | Rounded by up to a second | They are numbers of milliseconds |
 | Trust answers written by hand as `"true"` or `1` | Count as trusted | Only `true` counts | Safer, and JHarness writes nothing else |

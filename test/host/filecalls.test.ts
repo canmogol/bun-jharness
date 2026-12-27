@@ -240,3 +240,27 @@ test("an error's path is left out when it is a hidden file's", () => {
     [new Error("cannot list " + at(".git/x"), { cause: system("EACCES", at(".git/x")) }), "UncheckedIOException: cannot list " + HIDDEN],
   ] as const) expect(c.said(e)).toBe(says);
 });
+
+// Bun writes half a surrogate pair as U+FFFD, so the file touched would be another than the one the agent, the policy and the question named.
+test("half a surrogate pair is no path, and a question mark in a file", async () => {
+  fx.write("a.txt", "hello\n");
+  // What a name with a half in it would lead to, were it written as Bun writes it.
+  fx.write("q\ufffd", "decoy\n");
+  const bad = "'q\\ud800'", calls = [`readFile(${bad})`, `readFile({path: ${bad}})`, `readBytes(${bad})`, `writeFile(${bad}, 'x')`, `writeFile({path: 'q\\ud800/x', content: 'x'})`,
+    `editFile(${bad}, 'decoy', 'x')`, `moveFile(${bad}, 'n.txt')`, `moveFile('a.txt', ${bad})`, `deleteFile(${bad})`, `deleteFolder(${bad})`, `stat(${bad})`,
+    `listFiles({path: ${bad}})`, `grep({pattern: 'decoy', path: ${bad}})`, `git({op: 'add', paths: [${bad}]})`];
+  for (const r of await fx.each(calls.map(c => "api." + c), api()))
+    expect(r).toEqual({ js: r.js, error: "invalid path q\ud800" + (r.js.includes("/x") ? "/x" : "") });
+  expect([text(fx.path("q\ufffd")), there("n.txt"), text(fx.path("a.txt"))]).toEqual(["decoy\n", false, "hello\n"]);
+  expect(await fx.ok("api.writeFile('t.txt', 'a\\ud800b\\udc00\\ufffd\\ud83d\\ude00')", api())).toBe('{"path":"t.txt","bytes":11}');
+  expect(text(fx.path("t.txt"))).toBe("a?b?\ufffd\u{1f600}");
+  await fx.ok("api.editFile('a.txt', 'hello', 'x\\udc00')", api());
+  expect(text(fx.path("a.txt"))).toBe("x?\n");
+  // The text on the disk has no half to find, nor a U+FFFD that wasn't asked for.
+  fx.write("u.txt", "a\ufffd\n");
+  expect(await fx.fails("api.editFile('u.txt', 'a\\ud800', 'x')", api())).toBe("Error: oldText was not found in u.txt");
+  // Counted as it is written, and named as it was given.
+  expect(await fx.ok("api.writeFile('big.txt', '\\ud800'.repeat(4 << 20))", api())).toBe('{"path":"big.txt","bytes":4194304}');
+  // An answer names what was given.
+  expect((await fx.each([`api.help(${bad})`], api()))[0]!.error).toStartWith('api.help knows no "q\ud800"');
+});

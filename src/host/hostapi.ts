@@ -4,6 +4,7 @@ import { AgentEngine, type EngineProfile, type RunResult } from "../engine/agent
 import type { Host, Options } from "../engine/engine.ts";
 import type { Profile } from "../config/sandboxsettings.ts";
 import type { EventBus, Origin } from "../events/bus.ts";
+import { chunkEnd, inSlices } from "../events/slices.ts";
 import { Cancel } from "../process/cancel.ts";
 import * as Agents from "./api/agents.ts";
 import { Call, json, type Answer } from "./api/call.ts";
@@ -29,14 +30,25 @@ export const METHODS: ReadonlyMap<string, Method> = new Map(Object.entries({
   commands, saveCommand, deleteCommand, customAgents, saveAgent, deleteAgent, functions, saveFunction, deleteFunction, skills, skill, saveSkill, requestMount,
 } satisfies Record<string, Method>));
 
+/** An answer that names such a half says it as an escape: a frame's UTF-8 can't hold it. */
+const sendable = async (text: string): Promise<string> => text.isWellFormed() ? text : (await inSlices(escaping(text))).join("");
+function* escaping(text: string): Generator<void, string[]> {
+  const parts: string[] = [];
+  for (let at = 0, end; at < text.length; at = end) {
+    yield;
+    parts.push(text.slice(at, end = chunkEnd(text, at)).replace(/\p{Surrogate}/gu, c => "\\u" + c.charCodeAt(0).toString(16)));
+  }
+  return parts;
+}
+
 /** Answers the calls of one agent's code. Never throws for what the code asks. */
 export const hostApi = (s: ApiServices): Host => async (name, args, clock, signal) => {
   const method = METHODS.get(name);
   if (!method) return json({ error: "there is no such api method" });
-  const c = new Call(s, name, clock, signal), given = Array.from({ length: method.length - 1 }, (_, i) => args[i]?.toWellFormed() ?? null);
-  // Half a character, which only an engine that agent code has taken over sends, is nowhere a text.
+  const c = new Call(s, name, clock, signal), given = Array.from({ length: method.length - 1 }, (_, i) => args[i] ?? null);
+  // Agent code's texts come as they are, with half a surrogate pair too: a path with one is refused, and a file gets a question mark for it.
   // What the call starts, down to each process, ends with the run.
-  return json(await Cancel.by(signal, () => c.answer(() => method(c, ...given))));
+  return sendable(await json(await Cancel.by(signal, () => c.answer(() => method(c, ...given)))));
 };
 /** Runs one block of agent code with these services as its `api`. */
 export const runJs = (e: AgentEngine, js: string, s: ApiServices): Promise<RunResult> => e.run(js, hostApi(s));
