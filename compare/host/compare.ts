@@ -303,7 +303,7 @@ const play = async (kind: "scene" | "history", n: number, make: () => Json[][]):
       try { r = await step(op, ws, top, cp); }
       catch (e) {
         const { message, cause } = e as Error;
-        r = `E: ${message}${cause === undefined || message.startsWith("Nothing was undone") ? "" : ": " + (cause as Error).message}`;
+        r = `E: ${message}${cause === undefined || !message.startsWith("cannot") ? "" : ": " + (cause as Error).message}`;
       }
       if (r !== null) said += `${op[0] as string} ${r}\n`;
     }

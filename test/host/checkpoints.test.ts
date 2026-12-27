@@ -1047,6 +1047,17 @@ describe("Checkpoints", () => {
     const r = await watching(() => { if (!opened && text(at("z")) === "v0") { opened = true; chmodSync(at("d"), 0); } }, () => cp.restore(0, true)).finally(() => chmodSync(at("d"), 0o755));
     if (opened) expect([r.done, r.again, now("d/n"), cp.turns()], C.message(r)).toEqual([false, ["d/n"], "agent", [1]]);
   });
+  test("a file that was hidden when it was first changed isn't named by a later turn's name", async () => {
+    put("key", "v0");
+    await cp.beforeChange(1, at("key"), "key", true);
+    put("key", "v1");
+    await cp.afterChange(1, at("key"));
+    await agentWrites(2, "key", "v2");
+    put("key", "mine");
+    const shown = "(file on the deny list 1)", r = await cp.restore(0, false);
+    expect(r.conflicts).toEqual([shown]);
+    expect((await cp.restore(0, true)).restored).toEqual([shown]);
+  });
   test("a line end in a file's name makes no line of the diff", async () => {
     await agentWrites(1, "x\n+++ b\n+evil", "1\n");
     writeFileSync(at("y\r\nz"), Buffer.from([0xff]));

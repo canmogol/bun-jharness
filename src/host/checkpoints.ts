@@ -274,6 +274,10 @@ interface Undone {
   /** The entry of the agent's last change. */
   readonly last: Entry;
   readonly newestFirst: readonly Entry[];
+  /** Its paths' names as the user sees them, each as when the turns first changed it: a file on the deny list then stays unnamed. */
+  readonly displays: readonly string[];
+  /** That of `last`. */
+  readonly shown: string;
   /** The name it gets back: the first entry's, unless someone else gave it another spelling since. */
   readonly name: string;
 }
@@ -685,7 +689,7 @@ export class Checkpoints {
     const states = new Map<Undone, string>();
     for (const [id, f] of files) {
       yield;
-      const { first, last, name } = f, p = last.path, shown = last.display;
+      const { first, last, name, shown } = f, p = last.path;
       at.reading = shown;
       // A file whose first text wasn't saved isn't written, but the undo drops the later copies of it.
       if (first.tooLarge && !others.saved(id)) continue;
@@ -733,9 +737,9 @@ export class Checkpoints {
     blocked = [];
     const restored: string[] = [], notRestorable: string[] = [], notes: string[] = [], again: string[] = [], overwrote: string[] = [];
     const onlyFiles = new Map(only.map(o => [o.file, o])), done = (f: Undone): void => {
-      restored.push(...new Set(f.newestFirst.map(e => e.display)));
+      restored.push(...f.displays);
       texts.add(f.first.before);
-      const shown = f.last.display, o = onlyFiles.get(shown);
+      const { shown } = f, o = onlyFiles.get(shown);
       // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
       if (o === undefined) { if (conflicts.has(shown)) overwrote.push(shown); } else notes.push(`${f.first.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
     };
@@ -801,7 +805,7 @@ export class Checkpoints {
     const had = new Set(states.values()), copies = waiting.map(f => f.first).filter(e => e.blob !== null && had.has(e.before) && !texts.has(e.before));
     if (copies.length > 0) notes.push(`What ${copies.map(e => e.display).join(", ")} had before is only in ${copies.length === 1 ? "its saved copy" : "their saved copies"} until then.`);
     // Named in the order the turns changed them.
-    const nth = new Map([...new Set(turns.flatMap(t => [...this.#turns.get(t)?.values() ?? []]).map(e => e.display))].map((n, i) => [n, i])), order = (a: string, b: string): number => nth.get(a)! - nth.get(b)!;
+    const nth = new Map([...files.values()].flatMap(f => f.displays).map((n, i) => [n, i])), order = (a: string, b: string): number => nth.get(a)! - nth.get(b)!;
     for (const l of [restored, notRestorable, again, overwrote]) l.sort(order);
     blocked.sort((a, b) => order(a.file, b.file));
     if (overwrote.length > 0) notes.unshift(`Overwrote changes made since the agent's edit: ${overwrote.join(", ")}.`);
@@ -841,7 +845,9 @@ export class Checkpoints {
     for (const [id, all] of entries) {
       const [turn] = all.at(-1)!, nr = (e: Entry): number => this.#stepsOf(turn).last(e.path)?.nr ?? 0;
       const last = all.filter(([t]) => t === turn).map(([, e]) => e).reduce((a, b) => nr(b) > nr(a) ? b : a), first = all[0]![1];
-      files.set(id, { first, last, newestFirst: all.map(([, e]) => e).reverse(), name: names.get(id)?.name ?? first.path });
+      const displays = new Map<string, string>();
+      for (const [, e] of all) if (!displays.has(e.path)) displays.set(e.path, e.display);
+      files.set(id, { first, last, displays: [...displays.values()], shown: displays.get(last.path)!, newestFirst: all.map(([, e]) => e).reverse(), name: names.get(id)?.name ?? first.path });
     }
     return files;
   }
