@@ -16,6 +16,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: heap limit | Counts live objects | Counts the process's memory above idle, garbage included | It is measured from outside |
 | Hard memory limit | Always | Linux with a systemd user session only | D-302 |
 | Settings `engine.MemoryProtection`, `sandbox.MaxASTDepth`, `watchdog.engineCloseAfter` and `watchdog.failAfter` | Used | Accepted, no effect | D-301 |
+| Setting `engine.MaxIsolateMemory` under 64 MB | Used; agent code runs with 48 MB | Refused, with the key and the smallest value | An engine alone has about 50 MB (D-301) |
 | File names on the disk that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
 | Tool files: `env` | Any name but the listed ones | Names that start with `BUN_`, in any case, are refused too | On Linux the proxy bridge that starts the tool is a Bun program and would obey them; `BUN_BE_BUN` makes it another program |
 | Names that aren't UTF-8 in the workspace: deny-listed files | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, or where a deny-listed link leads, no tool, build or server runs until they are renamed (git and searches do, and leave them out) | No rule can name them |

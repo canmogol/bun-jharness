@@ -9,6 +9,8 @@ const KEYS = {
   "sandbox.MaxASTDepth": "count", "sandbox.MaxOutputStreamSize": "size", "sandbox.MaxErrorStreamSize": "size", "wallClock": "duration",
   "watchdog.engineCloseAfter": "duration", "watchdog.failAfter": "duration",
 } as const;
+/** An idle engine alone has about 50 MB. The engine refuses less too, but can't name the setting. */
+const LEAST_MEMORY = 64 << 20;
 export type Limit = keyof typeof KEYS;
 type Values = Record<Limit, string>;
 const FIXED = new Map([["sandboxPolicy", "UNTRUSTED"], ["hostAccess", "UNTRUSTED"], ["engine.SpawnIsolate", "true"], ["engine.IsolateMode", "internal"], ["sandbox.MaxThreads", "1"]]);
@@ -66,7 +68,9 @@ function put(into: Values, profile: string, key: string, value: string, source: 
   if (fixed !== undefined) fail(`${where} is fixed at ${fixed} and cannot be changed`);
   if (!Object.hasOwn(KEYS, key)) fail(`${where} is not a known setting (known: ${Object.keys(KEYS).join(", ")})`);
   const kind = KEYS[key as Limit];
-  into[key as Limit] = CANONICAL[kind](value) ?? fail(`${where}=${value}: expected ${EXPECTED[kind]}`);
+  const v = CANONICAL[kind](value) ?? fail(`${where}=${value}: expected ${EXPECTED[kind]}`);
+  if (key === "engine.MaxIsolateMemory" && Units.bytes(v) < LEAST_MEMORY) fail(`${where}=${v}: the smallest that agent code can run with is 64MB`);
+  into[key as Limit] = v;
 }
 function checked(profile: string, v: Values): Profile {
   const heap = v["sandbox.MaxHeapMemory"], isolate = v["engine.MaxIsolateMemory"];
