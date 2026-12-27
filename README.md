@@ -1,31 +1,13 @@
-# JHarness on Bun
+# JHarness on Bun has moved
 
-A terminal coding agent whose model acts only by writing JavaScript, run in a locked process of its own. This is a port of [JHarness 0.0.6](https://github.com/canmogol/jharness.dev) from Java to TypeScript on Bun. **It isn't finished:** use the original until a release here says otherwise.
+**JHarness is now developed at [canmogol/jharness.dev](https://github.com/canmogol/jharness.dev).** The code of this repository moved there on 27 December 2026, with its whole history. Report bugs and security problems there.
 
-| Where | What |
-| --- | --- |
-| `product/` | The rules, decisions, architecture, and [every difference from 0.0.6](product/differences.md) |
-| `src/`, `test/` | The programs and their tests; `product/architecture.md` explains the folders |
-| `compare/` | The original's own classes, asked the same questions as ours |
-| `docs/` | The [user guide](docs/user-guide.md), [extending JHarness](docs/extensions.md) and the [`api` reference](docs/api.md) |
-| `docs/spike/` | The experiment that came first, and what the port was expected to cost |
+This repository is archived. It holds the port of JHarness from Java to TypeScript on Bun as it was until then, and its three previews (0.1.0-preview.1 to 3). They get no fixes: install JHarness from [its own page](https://jharness.dev) once 0.0.7, the first release on Bun, is out.
 
-## What it does
-
-The same as the original: [what JHarness can do, and its commands](assets/guide.md).
-
-## Install
-
-There are [previews](https://github.com/canmogol/bun-jharness/releases) for Linux x86-64, Linux ARM64 and macOS on Apple silicon. The [user guide](docs/user-guide.md#install) says how to install one, and [docs/releasing.md](docs/releasing.md) how one is made.
+Its documents as they were: the [user guide](docs/user-guide.md), [extending JHarness](docs/extensions.md) and the [`api` reference](docs/api.md).
 
 ## Build
 
-Linux x86-64, Linux ARM64 or macOS on Apple silicon; Git, curl and unzip. Agent code needs bubblewrap 0.5 or later on Linux (on Ubuntu 24.04 with [an AppArmor profile](docs/user-guide.md#install)), and a systemd user session for the hard memory limit. Processes that read something back of what the sandbox hides need 0.10, or the security update of Debian 12, Ubuntu 22.04 or Ubuntu 24.04 ([why](docs/user-guide.md#build-tools)).
-
 ```sh
-scripts/setup.sh
-. ./env.sh
-bun check && bun test ./test
-./build.sh                                          # for this system, into bin/here
-./build.sh linux-x64 linux-arm64 darwin-arm64       # for all three
+scripts/setup.sh && . ./env.sh && ./build.sh
 ```
