@@ -131,14 +131,30 @@ describe("CheckpointsTest", () => {
     replaced("done.txt", "git's");
     const both = ["done.txt", "to come.txt"], undone = async (force = false): Promise<C.Restore> => cp.restore(0, force);
     expect((await undone()).conflicts, "while it is waited for").toEqual(both);
-    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort(), false)).toBeNull();
+    const end = Promise.withResolvers<void>();
+    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort(), end.promise)).toBeNull();
     expect(copies()).toBe(2);
     const no = await undone();
     expect(no.conflicts).toEqual(both);
-    expect(C.message(no)).toContain("A git that was told to stop may still change done.txt, to come.txt: wait until it has ended.");
-    replaced("to come.txt", "git's");
-    expect(await undone(true)).toMatchObject({ done: true, restored: both });
+    // What is in the files isn't known to be a change of somebody's.
+    expect(C.message(no)).toBe("Not undone: a git that was told to stop may still change done.txt, to come.txt: wait until it has ended. Use --force to restore them anyway.");
+    // A later turn's file that git has nothing to do with is named as ever.
+    put("other.txt", "v0");
+    await agentWrites(2, "other.txt", "v1");
+    put("other.txt", "mine");
+    expect(C.message(await undone())).toBe("Not undone: these files changed since the agent wrote them: other.txt. "
+      + "A git that was told to stop may still change done.txt, to come.txt: wait until it has ended. Use --force to restore them anyway.");
+    const forced = await undone(true);
+    expect(forced).toMatchObject({ done: true, restored: [...both, "other.txt"] });
     expect(both.map(f => text(at(f)))).toEqual(["mine", "mine"]);
+    expect(forced.notes).toEqual(["Overwrote changes made since the agent's edit: done.txt, other.txt.",
+      "A git that was told to stop may still change done.txt, to come.txt: look at them once it has ended."]);
+    // Its end is heard of, and later turns are free of it.
+    await agentWrites(3, "done.txt", "agent's");
+    expect((await cp.restore(2, false)).conflicts).toEqual(["done.txt"]);
+    end.resolve();
+    await end.promise;
+    expect(await cp.restore(2, false)).toMatchObject({ done: true, conflicts: [] });
   });
   test("a restore that ends after its turn was undone claims nothing", async () => {
     put("a.txt", "mine");

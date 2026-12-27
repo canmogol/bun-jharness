@@ -36,8 +36,6 @@ import { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
 
 const MAX_TASK_CHARS = 20_000;
-/** How long /stop and closing the session wait for a stopped subagent to end. */
-const STOP_WAIT_MS = 5000;
 /** Subagents kept open for talking when idle; the oldest idle one beyond this is closed. */
 export const MAX_OPEN = 16;
 /** How long the browser card's current step and reply preview may be (spec 131). */
@@ -130,6 +128,8 @@ const asked = async <T>(body: () => T | Promise<T>): Promise<T> => {
 
 export class SubagentRunner implements SessionSubagents {
   onFinished: () => void = () => {};
+  /** How long /stop, api.stopAgent and closing the session wait for a stopped subagent to end. */
+  stopWaitMs = 5000;
   readonly #runs = new Map<string, Run>();
   /** The highest number given to one. */
   #started = 0;
@@ -456,7 +456,7 @@ export class SubagentRunner implements SessionSubagents {
       r.questions.stop();
       r.live?.loop.cancel();
     }
-    await within(SYSTEM, STOP_WAIT_MS, Promise.all(all.map(r => r.ended.promise)));
+    await within(SYSTEM, this.stopWaitMs, Promise.all(all.map(r => r.ended.promise)));
   }
   async stop(name: string): Promise<boolean> {
     const r = this.#runs.get(name);
@@ -514,7 +514,7 @@ export class SubagentRunner implements SessionSubagents {
     const late = [...this.#runs.values()].filter(running);
     for (const r of this.#runs.values()) this.#free(r);
     // Without an engine and a model nothing can hold these for long.
-    if (late.length > 0) await within(SYSTEM, STOP_WAIT_MS, Promise.all(late.map(r => r.ended.promise)));
+    if (late.length > 0) await within(SYSTEM, this.stopWaitMs, Promise.all(late.map(r => r.ended.promise)));
   }
 }
 export const subagents = (o?: SubagentOptions): SubagentsFactory => s => new SubagentRunner(s, o);

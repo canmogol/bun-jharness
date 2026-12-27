@@ -58,10 +58,10 @@ class GitUndo implements Git.Undo {
       throw e;
     }
   }
-  async settle(gone: boolean): Promise<number> {
-    const changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal, gone);
+  async settle(end: Promise<void> | null): Promise<number | "undone"> {
+    const changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal, end);
     this.changed = changed ?? [];
-    return changed?.length ?? -1;
+    return changed?.length ?? (end === null ? "undone" : -1);
   }
   done(): void { this.#letGo(); }
 }

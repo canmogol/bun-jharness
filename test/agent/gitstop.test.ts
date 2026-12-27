@@ -1,6 +1,6 @@
 // Spec 234: what a turn stopped with Esc says of its git calls, to the user, to the agent and in turn.completed. Real git, in the real OS sandbox, on a repository
 // whose branches differ in so many files that a switch is still at work when its first file has changed.
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLoop } from "../../src/agent/agentloop.ts";
@@ -15,23 +15,27 @@ import { cleanUp, temp } from "../support/help.ts";
 import { until } from "../support/until.ts";
 import { js, jh, open, type Opened } from "./opened.ts";
 
-afterEach(cleanUp);
 setDefaultTimeout(120_000);
 
 const FILES = 20_000, HALF = "HEAD is on main, and files may be half changed: look at ";
 const name = (i: number): string => `f${String(i).padStart(5, "0")}.txt`;
-let tmp: string, ws: string;
-/** Branches `main`, checked out, and `other`, which differ in every file. */
-beforeEach(() => {
+let tmp: string, ws: string, homes = 0;
+/** Branches `main`, checked out, and `other`, which differ in every file. All tests share the repository, as making it takes seconds. */
+beforeAll(() => {
   tmp = temp();
   ws = repository(join(tmp, "ws"));
   const commits = ["main", "other"].map(branch => `commit refs/heads/${branch}\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 1\nx\n`
     + (branch === "other" ? "from refs/heads/main\n" : "")
     + Array.from({ length: FILES }, (_, i) => `M 644 inline ${name(i)}\ndata ${branch.length}\n${branch}\n`).join("") + "\n").join("");
   expect(tryGit(ws, ["fast-import", "--quiet"], commits).code).toBe(0);
-  sh(ws, "reset", "-q", "--hard");
 });
-const opened = (...replies: string[]): Promise<Opened> => open({ tmp, replies: replies.map(js), gate: allowAll });
+beforeEach(() => {
+  sh(ws, "reset", "-q", "--hard");
+  sh(ws, "checkout", "-q", "main");
+  sh(ws, "clean", "-fdxq");
+});
+afterAll(cleanUp);
+const opened = (...replies: string[]): Promise<Opened> => open({ tmp, home: join(tmp, `home${homes++}`), replies: replies.map(js), gate: allowAll });
 const holds = (file: number, text: string): boolean => { try { return readFileSync(join(ws, name(file)), "utf8") === text; } catch { return false; } };
 /** Presses Esc once `when` is so. */
 async function esc(s: Opened, when: () => boolean): Promise<TurnResult> {
@@ -206,18 +210,21 @@ describe("GitStopTest", () => {
     expect([said, g.late("main"), g.late("main")]).toEqual([["git switch goes on."], "[git switch goes on.]", ""]);
   });
 
-  // It waits 5 seconds for the subagent, whose own wait for git may be over before or after.
-  test.each([[500, `sub-1's git switch, ${ENDED}`], [60_000, "sub-1's git switch was stopped: "]] as const)(
+  // It waits some seconds for the subagent, whose own wait for git may be over before, or after that but before git ends, or not at all.
+  const STOPPED = "sub-1's git switch was stopped: ", WAIT = 800;
+  test.each([[300, `sub-1's git switch, ${ENDED}`], [2500, `sub-1's git switch, ${ENDED}`], [60_000, STOPPED]] as const)(
     "after api.stopAgent the main agent is told once how a git ended that took longer (%p)", async (heardMs, ended) => {
       const start = "const a = JSON.parse(api.spawnAgent({task: 'switch', background: true})).agent;\n";
       await using s = await opened(`${start}while (!JSON.parse(api.stat('stop-it')).exists) {}\napi.stopAgent(a)`, SWITCH, "1", "1", "1", "1");
+      (s.session.subagents as SubagentRunner).stopWaitMs = WAIT;
       const go = endless(s, "switch", heardMs), turn = s.turn("go");
       await until("the switch", () => holds(0, "other"), 60_000);
       writeFileSync(join(ws, "stop-it"), "");
       await turn;
       const told = (what: string): number => s.loop.conversation.filter(m => m.content.includes(what)).length;
-      expect(told(heardMs === 500 ? `sub-1's git switch ${GOING}` : "sub-1 was told to stop but hasn't ended yet, and may still change files.")).toBe(1);
+      expect(told(heardMs < WAIT ? `sub-1's git switch ${GOING}` : "sub-1 was told to stop but hasn't ended yet, and may still change files.")).toBe(1);
       expect(told(HALF)).toBe(0);
+      if (heardMs < 60_000) await until("the end of its run", () => s.of("subagent.completed").length === 1);
       go();
       await until("the subagent's end", () => s.of("api.call").some(b => isObject(b["git"]) && !("running" in b["git"])) && s.of("subagent.completed").length === 1);
       for (const p of ["more", "and more"]) await s.turn(p);
@@ -240,12 +247,12 @@ describe("GitStopTest", () => {
   const FOLLOW = "api.messageAgent({agent: 'sub-1', message: 'switch'})";
   test.each([["", [SWITCH]], [" of a spawned subagent", ["api.spawnAgent('switch')", SWITCH]],
     [" of a continued subagent", [`api.spawnAgent('wait');\n${FOLLOW}`, "1", "waiting", SWITCH]]] as const)("a git%s that takes its time to end is waited for", async (_, replies) => {
-    await using s = await open({ tmp, replies: replies.map(r => r === "waiting" ? r : js(r)), gate: allowAll });
+    await using s = await open({ tmp, home: join(tmp, `home${homes++}`), replies: replies.map(r => r === "waiting" ? r : js(r)), gate: allowAll });
     let was = -1;
     s.bus.subscribe(e => { if (e.type === "sandbox.run_completed" && e.agent === "main") was = calls(s); });
     const real = s.session.services.git!.run.bind(s.session.services.git!);
     // As when git needs its two seconds and the lookups are slow too.
-    s.session.services.git!.run = async (...a) => { try { return await real(...a); } finally { await Bun.sleep(3500); } };
+    s.session.services.git!.run = async (...a) => { try { return await real(...a); } finally { await Bun.sleep(2600); } };
     const r = await esc(s, () => holds(0, "other"));
     expect(was, "the call has ended before its run").toBe(1);
     expect(r.after).toContain(HALF);

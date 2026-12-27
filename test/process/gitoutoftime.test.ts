@@ -216,18 +216,28 @@ describe("GitOutOfTimeTest", () => {
           if (!holds(args, command)) return real(exe, args, cwd, ms, o);
           o?.onStart?.();
           stop.abort();
-          return Promise.reject(late ? new StillRunning("git") : new StoppedRunning("git"));
+          return Promise.reject(late ? new StillRunning("git", end) : new StoppedRunning("git", end));
         };
       } });
-      const gone: boolean[] = [], undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: x => { gone.push(x); return -1; } };
+      const end = Promise.resolve(), ends: (Promise<void> | null)[] = [], undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: x => { ends.push(x); return -1; } };
       const e = await Cancel.by(stop.signal, () => failure(() => g.run(req, () => false, undo, null, l => { left.push(l); }))), what = JSON.stringify(req);
       expect(e, what).toBeInstanceOf(Interrupted);
       const said = `was told to stop but hasn't ended, and may still change ${may}: look at `;
       expect(left, what).toEqual([{ op: String(req.op), stopped: true, running: true, files, user: `${said}git ${at}${GO_ON}`,
         agent: `${said}api.git({op: "${at}"})${GO_ON}` }]);
       expect(after, "nothing is read of the repository").toEqual([]);
-      expect(gone, "whether git has ended").toEqual(req.op === "restore" ? [false] : []);
+      expect(ends.length, "asked what git left").toBe(req.op === "restore" ? 1 : 0);
+      for (const x of ends) expect(x, "the end that is still to come").toBe(end);
     }
+  });
+
+  // Nothing is known of the files' copies then, though git has ended.
+  test("a stopped restore whose turn was undone meanwhile says that", async () => {
+    file(ws + "/a.txt", "mine\n");
+    const undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: () => "undone" };
+    const says = "/undo took back its turn meanwhile, so what it restored since isn't known: look at ";
+    expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["a.txt"] }, reached, undo))
+      .toMatchObject({ files: true, user: `${says}git status${GO_ON}`, agent: `${says}api.git({op: "status"})${GO_ON}` });
   });
 
   // The check of each file that a restore would change may read it.
@@ -423,7 +433,7 @@ describe("GitOutOfTimeTest", () => {
   test("anUpdateWhoseGitDoesntGoLeavesTheBranch", async () => {
     const to = here("rev-parse", "origin/up"), g = await git({ runner: r => {
       const real = r.run.bind(r);
-      r.run = (exe, args, ...more) => holds(args, SWITCH) ? Promise.reject(new StillRunning("git")) : real(exe, args, ...more);
+      r.run = (exe, args, ...more) => holds(args, SWITCH) ? Promise.reject(new StillRunning("git", Promise.resolve())) : real(exe, args, ...more);
     } });
     const e = await failure(() => run(g, UPDATE));
     expect(e.message).toContain("hasn't ended even though it was killed");

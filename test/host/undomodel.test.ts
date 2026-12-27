@@ -103,7 +103,7 @@ class Run {
       this.userActed = true;
       this.goingOn.push(...all.slice(changes));
     }
-    await cp.settle(turn, stamps, saved, stop.signal, gone);
+    await cp.settle(turn, stamps, saved, stop.signal, gone ? null : new Promise<void>(() => {}));
   }
   /** Files that a git which goes on may still write. */
   readonly goingOn: string[] = [];

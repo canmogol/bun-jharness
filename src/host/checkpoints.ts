@@ -84,6 +84,8 @@ export interface Restore {
   readonly blocked: readonly Blocked[];
   /** The files, of `conflicts`, that nobody changed, but that have the only copy of the text that the file `from` had. */
   readonly only: readonly Only[];
+  /** The files, of `conflicts`, that a git which was told to stop may still change: whether someone else changed them isn't known. */
+  readonly inGit: readonly string[];
 }
 export interface Only {
   readonly file: string;
@@ -94,7 +96,7 @@ export interface Only {
 const onlyCopy = (o: Only): string => `the only copy of the text that ${o.from} had before someone else changed or removed it during a move`;
 /** An outcome with nothing in it but what is given. */
 export const outcome = (r: Partial<Restore> = {}): Restore =>
-  ({ done: true, restored: [], conflicts: [], notRestorable: [], gitOps: [], turns: [], notes: [], again: [], blocked: [], only: [], ...r });
+  ({ done: true, restored: [], conflicts: [], notRestorable: [], gitOps: [], turns: [], notes: [], again: [], blocked: [], only: [], inGit: [], ...r });
 /** The message for the terminal, where --force can be added. */
 export const message = (r: Restore): string => messageFor(r, false);
 /** The message for the browser, whose undo never forces. */
@@ -105,12 +107,14 @@ function messageFor(r: Restore, browser: boolean): string {
   const blocked = r.blocked.map(b => `${b.file}: ${todo(b, n => n)}`).join("; "), stuck = r.blocked.length > 0,
     notes = r.notes.map(n => " " + n).join("");
   if (!r.done && r.again.length === 0) {
-    const moved = new Set(r.only.map(o => o.file)), theirs = r.conflicts.filter(f => !moved.has(f));
-    const changed = "Not undone:" + (theirs.length === 0 ? "" : ` these files changed since the agent wrote them: ${theirs.join(", ")}.`)
+    const others = new Set([...r.only.map(o => o.file), ...r.inGit]), theirs = r.conflicts.filter(f => !others.has(f));
+    const named = (theirs.length === 0 ? "" : ` these files changed since the agent wrote them: ${theirs.join(", ")}.`)
       + r.only.map(o => ` ${o.file} has ${onlyCopy(o)}.`).join("");
+    const changed = "Not undone:" + named
+      + (r.inGit.length === 0 ? "" : ` ${named === "" ? "a" : "A"} git that was told to stop may still change ${r.inGit.join(", ")}: wait until it has ended.`);
     if (stuck && r.blocked.length === r.conflicts.length) return `${changed} Even --force can't restore them until you act: ${blocked}.`;
     const it = r.only.length === 1 ? "it" : "them";
-    const how = theirs.length === 0 ? (r.only.some(o => o.replaces) ? `To keep ${it}, copy ${it} elsewhere; then ` : `Move ${it} elsewhere to keep ${it}, or `)
+    const how = theirs.length === 0 && r.only.length > 0 ? (r.only.some(o => o.replaces) ? `To keep ${it}, copy ${it} elsewhere; then ` : `Move ${it} elsewhere to keep ${it}, or `)
       + (browser ? "run the same command with --force in the terminal to undo anyway" : "use --force to undo anyway")
       : browser ? "Resolve them, or run the same command with --force in the terminal to restore them anyway" : "Use --force to restore them anyway";
     return `${changed} ${how}${stuck ? "; even --force can't restore " + blocked : ""}.${notes}`;
@@ -445,12 +449,13 @@ export class Checkpoints {
    *
    * @param stamps each file's `stampOf` right before it was saved
    * @param saved those whose copy this change made
-   * @param gone whether git has ended; else it may still change any of them, so every copy stays and what it left counts as unknown
+   * @param end null when git has ended; else its end to come: until then it may change any of them, so every copy stays and what it left counts as unknown
    * @returns the files that changed, each as its entry names it; null when that isn't known, also because the turn was undone meanwhile
    */
-  settle(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, signal?: AbortSignal, gone = true): Promise<string[] | null> {
-    if (gone) this.#gits.delete(stamps);
-    return this.#run(() => this.#settling(turn, stamps, saved, gone, signal));
+  settle(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, signal?: AbortSignal, end: Promise<void> | null = null): Promise<string[] | null> {
+    const over = (): void => { this.#gits.delete(stamps); };
+    if (end === null) over(); else void end.then(over);
+    return this.#run(() => this.#settling(turn, stamps, saved, end === null, signal));
   }
   *#settling(turn: number, stamps: ReadonlyMap<string, string | null>, saved: ReadonlySet<string>, gone: boolean, signal?: AbortSignal): Generator<void, string[] | null> {
     const changed: string[] = [];
@@ -705,7 +710,6 @@ export class Checkpoints {
     const states = new Map<Undone, string>();
     /** Those that git may still change. */
     const inGit = new Set([...this.#gits].flatMap(g => [...g.keys()]).map(p => this.#id(p))), changing: string[] = [];
-    const goesOn = (): string => `A git that was told to stop may still change ${changing.join(", ")}: wait until it has ended.`;
     for (const [id, f] of files) {
       yield;
       const { first, last, name, shown } = f, p = last.path;
@@ -749,7 +753,7 @@ export class Checkpoints {
       if (b !== null) blocked.push(b);
     }
     // Another file that changed since makes the next /undo stop too.
-    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, notes: changing.length > 0 ? [goesOn()] : inCopies.length === 0 || !allAsLeft ? []
+    if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, inGit: changing, notes: inCopies.length === 0 || !allAsLeft ? []
       : [`Someone else's text in ${inCopies.join(", ")} was saved by a later turn: /undo, one turn at a time, may bring that text back.`] });
     // A copy that can't be read stops the undo here, before anything is written.
     for (const f of files.values()) if (f.first.blob !== null && !already.has(f)) {
@@ -765,7 +769,7 @@ export class Checkpoints {
       texts.add(f.first.before);
       const { shown } = f, o = onlyFiles.get(shown);
       // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
-      if (o === undefined) { if (conflicts.has(shown)) overwrote.push(shown); } else notes.push(`${f.first.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
+      if (o === undefined) { if (conflicts.has(shown) && !(already.has(f) && changing.includes(shown))) overwrote.push(shown); } else notes.push(`${f.first.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
     };
     // The texts that couldn't go back, and whether the disk refused one; then what may hold them stays.
     const missing = new Set<string>(), held: string[] = [], waiting: Undone[] = [], texts = new Set<string>();
@@ -834,7 +838,7 @@ export class Checkpoints {
     for (const l of [restored, notRestorable, again, overwrote]) l.sort(order);
     blocked.sort((a, b) => order(a.file, b.file));
     if (overwrote.length > 0) notes.unshift(`Overwrote changes made since the agent's edit: ${overwrote.join(", ")}.`);
-    if (changing.length > 0) notes.push(goesOn());
+    if (changing.length > 0) notes.push(`A git that was told to stop may still change ${changing.join(", ")}: look at them once it has ended.`);
     if (gone.length > 0)
       notes.push(`${gone.join(", ")} changed before the agent deleted or replaced ${gone.length === 1 ? "it" : "them"} in the same turn; that change wasn't saved.`);
     if (again.length === 0) for (const t of turns) {

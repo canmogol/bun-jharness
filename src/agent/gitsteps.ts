@@ -51,7 +51,8 @@ export class GitSteps {
       case "subagent.started": case "subagent.continued": if (!asBool(b["background"])) this.#foreground.add(agent); break;
       case "subagent.completed":
         this.#foreground.delete(agent);
-        if (this.#followed.delete(agent)) for (const s of this.stoppedOf(agent, this.main)) this.#tell(this.main, s);
+        // Of one that still goes on it knows, and is told its end.
+        if (this.#followed.delete(agent)) for (const s of this.stoppedOf(agent, this.main, false)) this.#tell(this.main, s);
         break;
       case "api.call": case "sandbox.run_completed": {
         const g = b["git"];
@@ -60,7 +61,7 @@ export class GitSteps {
         // Nothing of a step or turn that runs now.
         if (asBool(b["late"])) { this.#ended(c); break; }
         const readers = this.#foreground.has(agent) ? [agent, this.main] : [agent];
-        if (type === "sandbox.run_completed") this.#goingOn.set(c.id, { agent, readers: new Set(readers) });
+        if (type === "sandbox.run_completed") this.#goingOn.set(c.id, { agent, readers: new Set([...readers, ...this.#followed.has(agent) ? [this.main] : []]) });
         for (const of of readers) for (const all of [this.#turns, this.#steps]) all.set(of, [...all.get(of) ?? [], c]);
       }
     }
@@ -97,8 +98,8 @@ export class GitSteps {
     return (ended === "" ? "" : ` Before that ${ended} had ended.`) + this.stoppedOf(agent, agent).map(s => " " + s).join("");
   }
   /** A sentence for each call that was stopped in the agent's last step, for the agent `reader`. */
-  stoppedOf(agent: string, reader: string): string[] {
-    return (this.#steps.get(agent) ?? []).filter(c => c.stopped)
+  stoppedOf(agent: string, reader: string, running = true): string[] {
+    return (this.#steps.get(agent) ?? []).filter(c => c.stopped && (running || !c.running))
       .map(c => name(c, reader) + (c.running ? " " + c.leftForAgent : ` was stopped${c.leftForAgent === "" ? "." : ": " + c.leftForAgent}`));
   }
 }

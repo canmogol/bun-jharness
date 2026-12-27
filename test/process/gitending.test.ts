@@ -231,10 +231,21 @@ describe("the end of a git", () => {
         stays.push({ pid: 2 ** 31 - 2 - stays.length, parent: p.pid, group: 0, state: "S", start: "x" });
       return [...all, ...stays];
     });
+    /** The error's promise of the end, which comes only once the last of it is gone. */
+    const comes = async (end: Promise<void>): Promise<void> => {
+      let ended = false;
+      void end.then(() => { ended = true; });
+      await Bun.sleep(300);
+      expect(ended, "one still stays").toBeFalse();
+      stays[0] = { ...stays[0]!, state: "Z" };
+      await end;
+    };
     for (const go of [() => run(exe), () => r.runSeparate(exe, [], tmp, 60_000, { askFirst: true })]) {
       rmSync(at("reached"), { force: true });
       stays.length = 0;
-      expect(await failure(go)).toBeInstanceOf(StillRunning);
+      const e = await failure(go) as StillRunning;
+      expect(e).toBeInstanceOf(StillRunning);
+      await comes(e.end);
       expect(events.at(-1)!.body["timedOut"]).toBeTrue();
     }
     // The same for one that the user stopped.
@@ -245,7 +256,9 @@ describe("the end of a git", () => {
       const stop = new AbortController(), thrown = Cancel.by(stop.signal, () => failure(go));
       await until("the program", () => there("reached"));
       stop.abort();
-      expect(await thrown).toBeInstanceOf(StoppedRunning);
+      const e = await thrown as StoppedRunning;
+      expect(e).toBeInstanceOf(StoppedRunning);
+      await comes(e.end);
       expect(events.at(-1)!.body["cancelled"]).toBeTrue();
     }
   });

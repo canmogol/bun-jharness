@@ -142,10 +142,12 @@ export class Child {
  *
  * @param wrappers how many processes are between `c` and the program (ChildSandbox.wrappers)
  * @param going how long the killed ones may take to be gone
+ * @param gaveUp gets the promise of their end when that was too short; it keeps nothing running
  * @returns whether they are
  */
 export async function askThenKill(
-  c: Pick<Child, "pid" | "alive" | "ended" | "ask" | "kill" | "killTree">, wrappers: number, { asking = ASKED, going = GRACE } = {},
+  c: Pick<Child, "pid" | "alive" | "ended" | "ask" | "kill" | "killTree">, wrappers: number,
+  { asking = ASKED, going = GRACE, gaveUp = () => {} }: { asking?: number; going?: number; gaveUp?: (end: Promise<void>) => void } = {},
 ): Promise<boolean> {
   /** What it started and still runs, each with what tells the guard of its end. */
   const seen = new Map<string, { readonly pid: number; readonly ended: PromiseWithResolvers<void> }>();
@@ -173,6 +175,13 @@ export async function askThenKill(
     }
     return [...mine];
   };
+  /** Kills what a look still finds, and says whether that was nothing. The first process of a sandbox is gone only when all others in it are. */
+  const gone = (): boolean => {
+    const { alive } = c, found = all();
+    for (const { pid } of seen.values()) send(pid, "SIGKILL");
+    if (alive) c.kill();
+    return !alive && found !== null && seen.size === 0;
+  };
   try {
     // A look goes through all processes of the machine, and on macOS it starts one: fewer and fewer, as the end is heard of without.
     for (let end = performance.now() + asking, asked = false, pause = 4; c.alive && performance.now() < end; pause = Math.min(pause * 1.5, 100)) {
@@ -191,16 +200,23 @@ export async function askThenKill(
     }
     const end = performance.now() + going;
     if (c.alive && wrappers > 0) await c.killTree(true);
-    // Until a look after its end finds nothing more. The first process of a sandbox is gone only when all others in it are.
-    for (let pause = 5; ; pause = Math.min(pause * 1.5, 100)) {
-      const { alive } = c, found = all();
-      for (const { pid } of seen.values()) send(pid, "SIGKILL");
-      if (alive) c.kill();
-      else if (found !== null && seen.size === 0) return true;
-      if (performance.now() >= end) return false;
+    // Until a look after its end finds nothing more.
+    for (let pause = 5; !gone(); pause = Math.min(pause * 1.5, 100)) {
+      if (performance.now() >= end) {
+        gaveUp(goneLater(gone));
+        return false;
+      }
       await Bun.sleep(pause);
     }
+    return true;
   } finally { for (const p of seen.values()) p.ended.resolve(); }
+}
+/** Looks less and less often, without keeping the program from its end. */
+async function goneLater(gone: () => boolean): Promise<void> {
+  for (let pause = 100; ; pause = Math.min(pause * 1.5, 5000)) {
+    await new Promise<void>(done => { setTimeout(done, pause).unref(); });
+    if (gone()) return;
+  }
 }
 /** What `f` gives, or null when it fails. */
 function orNull<T>(f: () => T): T | null {
@@ -484,14 +500,16 @@ export function proxyRefused(output: string, port: number): boolean {
 const interrupted = (name: string): Interrupted => new Interrupted("interrupted while running " + name);
 /** A git that was killed and hasn't gone (it waits for a disk that doesn't answer, say): what it leaves can't be told. */
 export class StillRunning extends OperationException {
-  constructor(name: string) { super(name + " ran out of time and hasn't ended even though it was killed, so what it leaves isn't known yet"); }
+  /** @param end when it has ended after all */
+  constructor(name: string, readonly end: Promise<void>) { super(name + " ran out of time and hasn't ended even though it was killed, so what it leaves isn't known yet"); }
 }
 /** The same for one that the user stopped. */
 export class StoppedRunning extends Interrupted {
-  constructor(name: string) { super(name + " was told to stop but hasn't ended even though it was killed"); }
+  constructor(name: string, readonly end: Promise<void>) { super(name + " was told to stop but hasn't ended even though it was killed"); }
 }
-/** Whether the failure says that its process couldn't be ended. */
-export const goesOnAfter = (e: unknown): boolean => [e, (e as Error).cause].some(x => x instanceof StoppedRunning || x instanceof StillRunning);
+/** When the failure says that its process couldn't be ended: the end that is still to come; else null. */
+export const endAfter = (e: unknown): Promise<void> | null =>
+  [e, (e as Error).cause].find(x => x instanceof StoppedRunning || x instanceof StillRunning)?.end ?? null;
 /** Waits for a run that ends when `ended` settles, also because the call was cancelled; says whether that came within its time. */
 export type Waiting = (ended: Promise<unknown>, args: readonly string[], timeoutMs: number) => Promise<boolean>;
 
@@ -539,12 +557,14 @@ export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirs
 /** Ends a run, once: the end of the session may come while a cancelled git cleans up. */
 export class Stop {
   #ends: Promise<boolean> | null = null;
-  /** @param how says whether all of it is known to be gone */
-  constructor(private readonly how: () => Promise<boolean>) {}
+  /** The end of all of it, once `stop` has said that it isn't known to be gone. */
+  end: Promise<void> = new Promise(() => {});
+  /** @param how says whether all of it is known to be gone; else it gives `later` the promise of that */
+  constructor(private readonly how: (later: (end: Promise<void>) => void) => Promise<boolean>) {}
   get begun(): boolean { return this.#ends !== null; }
   stop(): Promise<boolean> {
     // One that failed is forgotten: whoever stops it next tries again.
-    return this.#ends ??= this.how().catch(e => { this.#ends = null; throw e; });
+    return this.#ends ??= this.how(end => { this.end = end; }).catch(e => { this.#ends = null; throw e; });
   }
 }
 
@@ -638,8 +658,8 @@ export class ProcessRunner {
       run.exe.verify();
       const c = new Child(launch.argv, { cwd: run.cwd, env: run.env, pipeStdin, merge, descriptors: launch.descriptors,
         ownGroup: run.askFirst && !this.#wraps });
-      this.#running.set(c, new Stop(async () => {
-        if (run.askFirst) return askThenKill(c, this.sandbox.wrappers(run.grants));
+      this.#running.set(c, new Stop(async gaveUp => {
+        if (run.askFirst) return askThenKill(c, this.sandbox.wrappers(run.grants), { gaveUp });
         await c.killTree(this.#wraps);
         return true;
       }));
@@ -663,10 +683,10 @@ export class ProcessRunner {
   }
 
   /**
-   * Waits for its end: whether it had to be stopped for taking too long, and whether it is gone. A cancelled call stops it and calls `stopped`; nothing cuts
+   * Waits for its end: whether it had to be stopped for taking too long, and its later end when it isn't gone. A cancelled call stops it and calls `stopped`; nothing cuts
    * that short.
    */
-  async #wait(c: Child, { exe, argv }: Prepared, timeoutMs: number, stopped: () => void | Promise<void>): Promise<{ timedOut: boolean; gone: boolean }> {
+  async #wait(c: Child, { exe, argv }: Prepared, timeoutMs: number, stopped: () => void | Promise<void>): Promise<{ timedOut: boolean; goesOn: Promise<void> | null }> {
     const signal = Cancel.current(), stops = this.#running.get(c)!;
     let stop = (): void => {};
     const cancelled = new Promise<void>(done => { stop = done; });
@@ -677,9 +697,9 @@ export class ProcessRunner {
       const gone = c.alive || stops.begun ? await stops.stop() : true;
       if (signal?.aborted) {
         await stopped();
-        throw gone ? interrupted(exe.name) : new StoppedRunning(exe.name);
+        throw gone ? interrupted(exe.name) : new StoppedRunning(exe.name, stops.end);
       }
-      return { timedOut: !inTime, gone };
+      return { timedOut: !inTime, goesOn: gone ? null : stops.end };
     } finally { signal?.removeEventListener("abort", stop); }
   }
 
@@ -694,7 +714,7 @@ export class ProcessRunner {
     const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)),
       filter ? async s => { capture.keep(await filter.feed(s)); } : s => capture.keep(s), filter && (() => capture.keep(filter.end())));
     // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
-    const { timedOut, gone } = await this.#wait(c, run, timeoutMs, async () => {
+    const { timedOut, goesOn } = await this.#wait(c, run, timeoutMs, async () => {
       reader.stop();
       const r = capture.result(-1, false, ms()), output = await forEvent(r, shown);
       this.#publish("process.completed", {
@@ -706,7 +726,7 @@ export class ProcessRunner {
     this.#publish("process.completed", {
       executable: exe.name, exitCode: r.exitCode, durationMs: r.durationMs, timedOut, output, outputTruncated: r.fullTruncated,
     });
-    if (!gone) throw new StillRunning(exe.name);
+    if (goesOn) throw new StillRunning(exe.name, goesOn);
     return r.exitCode === 0 || timedOut ? r : { ...r, unlisted: this.#unlisted(run, r.full) };
   }
 
@@ -738,7 +758,7 @@ export class ProcessRunner {
     const out = reading(c.stdout, b => take(redactor.none ? Buffer.from(b) : Buffer.from(redactor.feed(Buffer.from(b).toString("latin1")), "latin1")),
       () => { try { take(Buffer.from(redactor.finish(), "latin1")); } catch { failed = true; } });
     const said = new Capture(FULL_OUTPUT_CHARS), err = readingText(c.stderr!, new StreamRedactor(secrets), s => said.keep(s));
-    const { timedOut, gone } = await this.#wait(c, run, timeoutMs, () => {
+    const { timedOut, goesOn } = await this.#wait(c, run, timeoutMs, () => {
       out.stop();
       err.stop();
       this.#publish("process.completed", { executable: exe.name, exitCode: -1, durationMs: ms(), timedOut: false, cancelled: true, output: "", outputTruncated: false });
@@ -749,7 +769,7 @@ export class ProcessRunner {
     this.#publish("process.completed", {
       executable: exe.name, exitCode, durationMs, timedOut, output: shown.slice(0, FULL_OUTPUT_CHARS), outputTruncated: cut || shown.length > FULL_OUTPUT_CHARS,
     });
-    if (!gone) throw new StillRunning(exe.name);
+    if (goesOn) throw new StillRunning(exe.name, goesOn);
     return { exitCode, stdout, stdoutCut: each ? !whole || failed : cut, stderr, timedOut, durationMs };
   }
 

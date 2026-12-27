@@ -153,6 +153,8 @@ export class GitClosing {
   #prepares = false;
   /** For a restore whose files were saved: how many differ from their copies, or -1; of how many; how many had none. */
   #restored = { changed: -1, saved: 0, unsaved: 0 };
+  /** Whether its turn was undone before what it left could be looked at. */
+  #undone = false;
   /** Where HEAD goes: to this branch, or with its branch to this commit. */
   #branch: string | null = null;
   #commit: string | null = null;
@@ -202,7 +204,10 @@ export class GitClosing {
   /** What to say of a call that is stopped from here on, where a lesser step changes the repository, whether or not its next step has begun. */
   standsAs(what: (now: Repository) => Promise<string>): void { [this.#stands, this.#prepares] = [what, true]; }
   /** What a restore left: of `saved` files so many changed, -1 when that isn't known, and `unsaved` more were never saved. */
-  restored(changed: number, saved: number, unsaved: number): void { this.#restored = { changed, saved, unsaved }; }
+  restored(changed: number | "undone", saved: number, unsaved: number): void {
+    this.#undone = changed === "undone";
+    this.#restored = { changed: changed === "undone" ? -1 : changed, saved, unsaved };
+  }
   /** The time of the step that comes now, when it isn't the call's own. */
   gets(ms: number): void { this.#ms = ms; }
   /** The longest time a step of this call got so far. */
@@ -300,6 +305,7 @@ export class GitClosing {
       }
       case "add": case "restore": {
         if (this.#done === null) return "";
+        if (this.#undone) return `/undo took back its turn meanwhile, so what it restored since isn't known: ${lookAtStatus(reader)}`;
         const { changed, saved, unsaved } = this.#restored, n = Math.max(this.#count, changed);
         if (changed < 0 || unsaved > 0)
           return `${count(n, "file")} ${n === 1 ? "was" : "were"} ${this.#done} for certain, and more may be: ${lookAtStatus(reader)}`;
