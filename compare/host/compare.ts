@@ -189,7 +189,7 @@ function history(FILES = ["a", "b", "c", "d/a"]): Json[][] {
   const own = (): string => `agent${++texts}\n`, user = (): Json[] => {
     const what = g.below(20);
     return what < 6 ? ["add", f(), `user${++texts}\n`] : what < 10 ? ["put", f(), `user${++texts}\n`] : what < 13 ? ["rm", f()] : what < 15 ? ["chmod", f(), g.of([0o644, 0o700])]
-      : what < 18 ? ["put", f(), "first\n"] : what < 19 ? ["mv", f(), f()] : ["big", f()];
+      : what < 18 ? ["put", f(), "first\n"] : what < 19 ? ["mv", f(), f()] : FILES.includes("A") ? ["add", f(), "more\n"] : ["big", f()];
   };
   const saved = (t: number, ...names: string[]): Json[][] => names.map(n => ["before", t, n, false]);
   const agent = (t: number): Json[][] => {
@@ -315,7 +315,8 @@ const play = async (kind: "scene" | "history" | "case", n: number, make: () => J
 });
 await play("scene", 1500, ops);
 await play("history", 3000, () => history());
-// Spec 234: names that differ in letter case only, on a disk that ignores it as far as /undo can tell.
+// Spec 234: names that differ in letter case only, on a disk that ignores it as far as /undo can tell. Without files over 10 MB, as two names of one
+// would show the known difference there.
 await play("case", 2000, () => history(["a", "A", "b", "d/a", "d/A", ...g.below(3) === 0 ? ["D/a"] : []]));
 
 fs.writeFileSync(join(out, "questions"), questions.join("\n") + "\n");
