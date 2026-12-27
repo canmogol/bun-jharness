@@ -121,6 +121,116 @@ describe("CheckpointsTest", () => {
     expect(await cp.diff(1)).toBe("--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n");
   });
 
+  // Spec 234: a file whose save fails isn't changed then, so nothing of it stays, not even when only the list failed.
+  test("aSaveThatFailsAtItsListLeavesNothing", async () => {
+    const copies = (): number => !isThere(root) ? 0 : readdirSync(root, { recursive: true, withFileTypes: true }).filter(d => d.parentPath.endsWith("/blobs")).length;
+    put("a.txt", "v0");
+    put("b.txt", "b");
+    for (const turn of [1, 2]) {
+      if (turn === 2) await agentWrites(turn, "a.txt", "v1");
+      const had = turn === 1 ? 0 : copies(), list = join(root, `${turn}/manifest.json`);
+      rmSync(list, { force: true });
+      mkdirSync(join(list, "in the way"), { recursive: true });
+      await expect(cp.beforeChange(turn, at("b.txt"), "b.txt")).rejects.toThrow("cannot save checkpoint for b.txt");
+      expect([copies(), cp.turns()]).toEqual([had, turn === 1 ? [] : [2]]);
+      rmSync(list, { recursive: true });
+    }
+    // Their own edit of the file isn't the undo's business.
+    put("b.txt", "mine");
+    const r = await cp.restore(0, false);
+    expect([r.done, r.restored, now("b.txt")], C.message(r)).toEqual([true, ["a.txt"], "mine"]);
+  });
+  const blobOf = (name: string): string => join(root, "1/blobs", JSON.parse(text(join(root, "1/manifest.json"))).files.find((f: { path: string }) => f.path === name).blob);
+  // An image or an old text file has no diff, and a file without one never ends /diff for the others.
+  test("aFileThatHasNoDiffIsNamedAndTheOthersAreShown", async () => {
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe]), latin = Buffer.from("caf\u00e9\n", "latin1");
+    const all = ["gone.png", "changed.png", "same.png", "latin.txt", "lost.txt", "new.png", "shut.txt"];
+    for (const n of all.slice(0, 3)) writeFileSync(at(n), image);
+    writeFileSync(at("latin.txt"), latin);
+    put("lost.txt", "text\n");
+    put("shut.txt", "text\n");
+    for (const n of all) await cp.beforeChange(1, at(n), n);
+    rmSync(at("gone.png"));
+    writeFileSync(at("changed.png"), latin);
+    put("latin.txt", "caf\u00e9\n");
+    put("lost.txt", "other\n");
+    writeFileSync(at("new.png"), image);
+    for (const n of all) await cp.afterChange(1, at(n));
+    await agentWrites(1, "brief.txt", "text\n");
+    await agentDeletes(1, "brief.txt");
+    await agentWrites(1, "grown.txt", "text\n");
+    truncateSync(at("grown.txt"), C.MAX_BYTES + 1);
+    await agentWrites(1, "z.txt", "last\n");
+    rmSync(blobOf("lost.txt"));
+    chmodSync(at("shut.txt"), 0);
+    expect(await cp.diff(1)).toBe("gone.png: deleted, not UTF-8 text, no diff\nchanged.png: not UTF-8 text, no diff\nlatin.txt: not UTF-8 text, no diff\n"
+      + "lost.txt: its saved copy can't be read, no diff\nnew.png: new, not UTF-8 text, no diff\nshut.txt: can't be read now, no diff\n"
+      + "grown.txt: over 10 MB now, no diff\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1,1 @@\n+last\n");
+  });
+  // A folder that can't be written holds up its own files only; the turn stays, and a second try finishes it.
+  test("aFileThatCantBeWrittenKeepsTheTurnAndTheOthersGoBack", async () => {
+    for (const n of ["dir/in.txt", "one.txt", "two.txt"]) { put(n, "old"); await agentWrites(1, n, "new"); }
+    chmodSync(at("dir"), 0o555);
+    let r = await cp.restore(0, false);
+    chmodSync(at("dir"), 0o755);
+    expect([r.done, r.restored, r.again, now("dir/in.txt")], C.message(r)).toEqual([false, ["one.txt", "two.txt"], ["dir/in.txt"], "new"]);
+    expect(C.message(r)).toContain("dir/in.txt couldn't be put back (permission denied)");
+    r = await cp.restore(0, false);
+    expect([r.done, now("dir/in.txt")], C.message(r)).toEqual([true, "old"]);
+  });
+  /** Moves a file as the agent does. */
+  async function agentMoves(from: string, to: string): Promise<void> {
+    for (const n of [to, from]) await cp.beforeChange(1, at(n), n);
+    renameSync(at(from), at(to));
+    for (const n of [to, from]) await cp.afterChange(1, at(n));
+  }
+  // A move is undone old place first: when that can't be written, the file stays where the agent put it.
+  test("aMovedFileIsNeverInNeitherPlace", async () => {
+    put("old/notes.txt", "text");
+    await agentMoves("old/notes.txt", "notes.txt");
+    chmodSync(at("old"), 0o555);
+    for (const force of [false, true]) {
+      const r = await cp.restore(0, force), said = C.message(r);
+      expect([r.done, r.again, now("notes.txt")], said).toEqual([false, ["notes.txt", "old/notes.txt"], "text"]);
+      expect(said).toContain("old/notes.txt couldn't be put back (permission denied); it isn't there now");
+      expect(said).toContain("Left as it is until the other files are back: notes.txt.");
+    }
+    chmodSync(at("old"), 0o755);
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("old/notes.txt"), now("notes.txt")]).toEqual(["text", null]);
+  });
+  // The same when something stands at the old name; a new file that holds another text goes.
+  test("aMovedFileStaysWhenItsOldNameIsTaken", async () => {
+    put("notes.txt", "text");
+    for (const n of ["notes.txt", "moved.txt"]) await cp.beforeChange(1, at(n), n);
+    renameSync(at("notes.txt"), at("moved.txt"));
+    for (const n of ["notes.txt", "moved.txt"]) await cp.afterChange(1, at(n));
+    await agentWrites(1, "new.txt", "created");
+    mkdirSync(at("notes.txt"));
+    const r = await cp.restore(0, true);
+    expect([r.done, r.again, now("moved.txt"), now("new.txt")], C.message(r)).toEqual([false, ["notes.txt", "moved.txt"], "text", null]);
+    rmdirSync(at("notes.txt"));
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("notes.txt"), now("moved.txt")]).toEqual(["text", null]);
+  });
+  // What can't be read stops an undo before anything is written, with the file's name, and the turn stays.
+  test("aFileOrCopyThatCantBeReadStopsTheUndoBeforeItWrites", async () => {
+    for (const n of ["a.txt", "b.txt"]) { put(n, "old"); await agentWrites(1, n, "new"); }
+    const stops = async (force: boolean): Promise<void> => {
+      await expect(cp.restore(0, force)).rejects.toThrow("Nothing was undone: b.txt, or its saved copy, can't be read.");
+      expect(now("a.txt")).toBe("new");
+    };
+    chmodSync(at("b.txt"), 0);
+    for (const force of [false, true]) await stops(force);
+    chmodSync(at("b.txt"), 0o644);
+    const blob = blobOf("b.txt"), copy = readFileSync(blob);
+    rmSync(blob);
+    await stops(false);
+    writeFileSync(blob, copy);
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("a.txt"), now("b.txt")]).toEqual(["old", "old"]);
+  });
+
   // A file the agent wrote, swapped for a link to an outside file with the same text, counts as a link, not as the outside file; /undo
   // sees a conflict, and even forced never writes through the link.
   test("aLinkInPlaceOfAWrittenFileIsAConflictAndUndoNeverWritesThroughIt", async () => {
@@ -547,7 +657,8 @@ describe("CheckpointsTest", () => {
     await changed("a.txt", "b.txt");
     rmSync(join(root, "1/blobs/2"));
     for (const force of [false, true]) {
-      await expect(cp.restore(0, force)).rejects.toThrow("cannot restore checkpoint");
+      await expect(cp.restore(0, force)).rejects.toThrow("Nothing was undone: b.txt, or its saved copy, can't be read. The turns are kept; when it can be read again, run the same"
+        + " command again.");
       expect([now("a.txt"), now("b.txt"), cp.turns()]).toEqual(["v1", "v1", [1]]);
     }
   });
@@ -678,7 +789,7 @@ describe("Checkpoints", () => {
   test("the diff of a turn that changed a file that wasn't text says so", async () => {
     writeFileSync(at("b"), Buffer.from([0xff, 0]));
     await agentWrites(1, "b", "x");
-    await expect(cp.diff(1)).rejects.toThrow("b: it isn't valid UTF-8");
+    expect(await cp.diff(1)).toBe("b: not UTF-8 text, no diff\n");
     expect((await cp.restore(0, false)).done).toBe(true);
     expect([...readFileSync(at("b"))]).toEqual([0xff, 0]);
   });
@@ -776,24 +887,30 @@ describe("Checkpoints", () => {
       expect(text(at("big"))).toBe("v0");
     }
   });
-  test("an undo that stops half way says where, why and what to do", async () => {
-    // A move: the new name goes, and then the old one can't come back.
+  test("an undo that couldn't finish says which texts are only in their copies", async () => {
+    // Two files that swapped their texts: one goes back over the other's, which then can't.
+    const old = { a: "text a", "d/b": "text b" };
     mkdirSync(at("d"));
-    put("d/a", "v0");
-    put("z", "v0");
-    await agentWrites(1, "b", "v0");
-    await agentDeletes(1, "d/a");
-    await agentWrites(1, "z", "v1");
+    for (const [n, s] of Object.entries(old)) put(n, s);
+    await agentWrites(1, "a", "text b");
+    await agentWrites(1, "d/b", "text a");
     chmodSync(at("d"), 0o500);
     const r = await cp.restore(0, false);
     chmodSync(at("d"), 0o700);
-    expect([r.done, r.restored, r.again, now("b"), now("z"), cp.turns()]).toEqual([false, ["b"], ["d/a", "z"], null, "v1", [1]]);
-    expect(C.message(r)).toBe("Restored b. Not restored this time: d/a, z. The undone turns are kept as they were; run the same command again to finish."
-      + " d/a couldn't be put back (Permission denied); the undo stopped there."
-      + " Until the command has run again, the text from before is only in the checkpoint.");
-    expect(restoredEvents().at(-1)!.body).toEqual({ files: ["b"], turns: [1], forced: false, again: ["d/a", "z"] });
-    expect(C.message(await cp.restore(0, false))).toBe("Undid turn 1. Restored b, d/a, z.");
-    expect([now("d/a"), now("b"), now("z"), cp.turns()]).toEqual(["v0", null, "v0", []]);
+    expect([r.done, r.restored, r.again, now("a"), now("d/b"), cp.turns()]).toEqual([false, ["a"], ["d/b"], "text a", "text a", [1]]);
+    expect(C.message(r)).toBe("Restored a. Not restored this time: d/b. The undone turns are kept as they were; run the same command again to finish."
+      + " d/b couldn't be put back (permission denied); it was left as it is. What d/b had before is only in its saved copy until then.");
+    expect(C.message(await cp.restore(0, false))).toBe("Undid turn 1. Restored a, d/b.");
+    expect([now("a"), now("d/b")]).toEqual(["text a", "text b"]);
+    // A moved file that stays where it is has the text itself.
+    put("d/c", "text c");
+    await agentWrites(1, "c", "text c");
+    await agentDeletes(1, "d/c");
+    chmodSync(at("d"), 0o500);
+    const moved = C.message(await cp.restore(0, false));
+    chmodSync(at("d"), 0o700);
+    expect(moved).toContain("Left as it is until the other files are back: c.");
+    expect(moved).not.toContain("only in");
   });
   // As git may leave one. No copy has its text, and no state in the record tells two such files apart.
   test("a change to a file too large to save is named, in a turn and between two", async () => {
@@ -853,7 +970,7 @@ describe("Checkpoints", () => {
     await agentWrites(1, "new.txt", "created");
     renameSync(ws, ws + ".away");
     await expect(cp.afterChange(1, at("new.txt"))).rejects.toThrow(ws);
-    await expect(cp.restore(0, false)).rejects.toThrow("cannot restore checkpoint");
+    await expect(cp.restore(0, false)).rejects.toThrow("Nothing was undone: new.txt, or its saved copy, can't be read.");
     renameSync(ws + ".away", ws);
     expect(cp.turns()).toEqual([1]);
   });

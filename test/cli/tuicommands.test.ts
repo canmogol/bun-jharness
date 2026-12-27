@@ -1,6 +1,6 @@
 // The slash commands, and what Tab offers for them.
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolve as agentNamed } from "../../src/agent/agentdefinition.ts";
 import type { Session } from "../../src/agent/session.ts";
@@ -42,6 +42,21 @@ describe("TuiTest", () => {
     expect(sc).toMatch(/NAME +STATUS +OPEN +STEPS +MODE +AGENT +MODEL +TIME +TASK/);
     expect(sc).toMatch(/sub-1 +running +[01] +ask +default +replay .*spin forever/);
     expect(sc).toMatch(/sub-1 +stopped /);
+  });
+  /** /diff, /undo and /rewind name a file they can't show or put back, and the session goes on. */
+  test("aFileThatCantBeShownOrPutBackNeverEndsTheSession", async () => {
+    const tmp = temp(), root = dir(tmp, "ws"), home = dir(tmp, "home");
+    writeFileSync(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff]));
+    file(join(root, "a.txt"), "old\n");
+    // The copies go: what was saved can't be read back.
+    const lose = (): void => { for (const d of readdirSync(join(home, ".jharness/checkpoints"), { recursive: true, withFileTypes: true }))
+      if (d.parentPath.endsWith("/blobs") && statSync(join(d.parentPath, d.name)).size === 4) rmSync(join(d.parentPath, d.name)); };
+    const [shown] = await lines("go\n/diff\n/undo\n/undo --force\n/rewind 0\n/model\n/exit\n", { tmp, root, home, settings: '{"permissions": {"mode": "auto"}}',
+      listener: e => { if (e.type === "turn.completed") lose(); }, replies: [js("api.deleteFile('logo.png'); api.writeFile('a.txt', 'new\\n')"), "Done."] });
+    const sc = shown.replace(/\s+/g, " ");
+    all(sc, "logo.png: deleted, not UTF-8 text, no diff", "a.txt: its saved copy can't be read, no diff", "No model profiles in settings.json.");
+    expect(sc.split("Nothing was undone: a.txt, or its saved copy, can't be read").length - 1, sc).toBe(3);
+    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("new\n");
   });
   test("closeCommands", async () => {
     const [sc] = await lines("go\n/close\n/close sub-1\n/close sub-1\n/close idle\n/close idle\n/agents\n/help\n/exit\n", { replies: [
