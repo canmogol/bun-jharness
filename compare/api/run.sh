@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Compares the api with the original's own HostApi on random sessions: compare/api/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND].
-# The source is 0.0.6's or later. KIND is files, git, services, code, moves, or purpose: sessions in which both sides must differ, as the port refuses what the original does.
+# Compares the api with the original's own HostApi on random sessions: compare/api/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE] [KIND].
+# KIND is files, git, services, code, moves, or purpose: sessions in which both sides must differ, as the port refuses what the original does.
 # Needs a JDK 25, git, rg, python3, the OS sandbox, and Jackson's three jars, jsoup and java-diff-utils 4.18 in ~/.m2 (building JHarness puts
 # them there), or in the JARS variable. GraalVM's annotation and AgentIsolate have stand-ins.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$(cd "$1" && pwd); out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core
 cp=${JARS:-$(jar $j/jackson-core jackson-core):$(jar $j/jackson-databind jackson-databind):$(jar $j/jackson-annotations jackson-annotations):$(jar org/jsoup/jsoup jsoup):$HOME/.m2/repository/io/github/java-diff-utils/java-diff-utils/4.18/java-diff-utils-4.18.jar}
