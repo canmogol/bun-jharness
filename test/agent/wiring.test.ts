@@ -553,6 +553,20 @@ describe("MentionsTest", () => {
     expect(attached, "only a turn with mentions").toHaveLength(1);
     expect(attached[0]).toMatchObject({ turn: 1, body: { files: [{ path: "README.md" }], skipped: [{ mention: "nope.txt" }] } });
   });
+  // One thread reads them, in slices: without the stop reaching them, the user would wait for folders on a slow disk to be listed for a turn that is over.
+  test("Esc ends the reading of what a prompt mentions, and the prompt is as never sent", async () => {
+    await using s = await open({ replies: ["done"], before: p => {
+      for (let i = 0; i < 6000; i++) file(join(p.root, "many/f" + i), "");
+      file(join(p.root, "last.txt"), "x");
+    } });
+    s.bus.subscribe(e => { if (e.type === "turn.started" && e.turn === 1) setTimeout(() => s.loop.interrupt(), 1); });
+    expect(await s.turn("Look at @many and @last.txt")).toMatchObject({ stopReason: "interrupted", steps: 0, error: null });
+    expect(s.of("prompt.attached"), "nothing was read to its end").toEqual([]);
+    expect(s.of("model.request")).toEqual([]);
+    await s.turn("Go on with @last.txt");
+    expect(s.asked(0)).toStartWith("Go on with @last.txt\n\n# Attached files");
+    expect(s.of("prompt.attached")).toHaveLength(1);
+  });
 });
 
 describe("PreGateCheckTest", () => {

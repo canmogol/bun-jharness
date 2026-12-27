@@ -8,7 +8,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: errors | GraalJS's wording | JavaScriptCore's wording, the same types | Another engine |
 | Agent code: the line an error names, when a call or a throw goes over several lines, or an error is caught and thrown again | The first line; for an error thrown again, the line where it first happened | The line of the call itself, such as that of `.call()`; for a throw, the line its expression ends on, so for an error thrown again that of the last throw | Another engine |
 | Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
-| Agent code: `e.stack` | The agent's own lines | Lines of the engine's program follow, such as `at eval_ (…jharness-engine…)` | JavaScriptCore has no way to end a stack before them |
+| Agent code: `e.stack` | The agent's own lines | Lines of the engine's program follow, such as `at eval_ (…jharness-engine…)` | Names and line numbers only; a hook that leaves them out would be handed the program's own functions |
 | Agent code: `console.trace` | Not a function | Writes its text, as `console.log` does | It does no harm |
 | Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
 | Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
@@ -210,7 +210,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Plugins' display text: characters newer than Unicode 16 | Dropped | Shown | Bun's Unicode version is newer |
 | A file whose name holds `\`, such as `secrets\prod.key` | Named with `/` in rules, questions, diffs and events, so as a file that lies elsewhere; `api.listFiles` names it as it is when `rg` lists | Named as it is; a deny rule covers it when it covers either reading, for processes too | Such files come out of archives made on Windows |
 | Esc between two requests of a turn, or between a reply and its code | The turn goes on until the next wait | It ends there | What the user stopped shouldn't act once more |
-| Esc while files named with `@` are read, or commands load | Does nothing: the turn or the command goes on after it | A command stops loading at once; the files are read to the end, then the turn ends without asking the model | The same |
+| Esc while files named with `@` are read, or commands load | Does nothing: the turn or the command goes on after it | Stops it. The turn then ends as interrupted, and its prompt is as never sent, since the model didn't get it | The same |
 | A turn after a model switch that waited for a compaction | The first request may be sent twice | Sent once | A mistake of the original's |
 | A hooks folder that can't be listed, or has more than 10,000 hook files or 100,000 names | Nothing is said of one that can't be listed; a large one is read whole | The start says so, and no hook of it runs | A guard that is silently off is worse than none |
 | An agents folder that can't be listed | Nothing is said | It is named among the agents that didn't load | The same |

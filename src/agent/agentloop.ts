@@ -162,7 +162,7 @@ export interface Snapshot {
 }
 export interface TurnOptions {
   readonly onDelta?: OnDelta;
-  /** Reads the files that the prompt mentions (spec 040). It runs inside the turn, so that Esc ends a turn that still reads them. */
+  /** Reads the files that the prompt mentions (spec 040). It runs inside the turn, whose signal ends it: it may then throw. */
   readonly attach?: () => Promise<Mentions.Result>;
   /** A turn the user didn't start (spec 054): background subagents finished, and their replies come through the notes. */
   readonly auto?: boolean;
@@ -523,7 +523,9 @@ export class AgentLoop {
   async #turn(prompt: string, { onDelta = () => {}, attach, auto = false }: TurnOptions): Promise<TurnResult> {
     this.#publish("turn.started", { prompt, ...auto && { auto } });
     if (!auto) this.#firstPrompt ??= prompt.slice(0, 200);
-    const files = await attach?.() ?? Mentions.NONE;
+    let files = Mentions.NONE;
+    try { files = await attach?.() ?? files; }
+    catch (e) { if (!this.#interrupted) throw e; }
     if (files.attached.length > 0 || files.skipped.length > 0) this.#publish("prompt.attached", Mentions.event(files));
     this.#liveTurns.set(this.turnCounter.current, this.#conversation.length);
     const before = [this.#undoNote ?? "", this.notes()].filter(n => n !== "").join("\n\n"), text = prompt + files.text;

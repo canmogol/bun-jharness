@@ -53,8 +53,8 @@ function* finding(prompt: string): Generator<void, string[]> {
   return [...out];
 }
 
-/** Resolves and reads every mention. Never fails for one; problems become Skipped entries. */
-export const attach = (prompt: string, files: FilePolicy, most: number): Promise<Result> => inSlices((function* () {
+/** Resolves and reads every mention, until `signal` stops it. Never fails for one; problems become Skipped entries. */
+export const attach = (prompt: string, files: FilePolicy, most: number, signal?: AbortSignal): Promise<Result> => inSlices((function* () {
   const found = yield* finding(prompt), attached: Attached[] = [], skipped: Skipped[] = [], seen = new Set<string>();
   let body = "", left = most;
   for (const [i, raw] of found.entries()) {
@@ -93,7 +93,7 @@ export const attach = (prompt: string, files: FilePolicy, most: number): Promise
     } catch (e) { skip(t.display, "can't be read: " + (e as Error).message); }
   }
   return found.length === 0 ? NONE : { text: attached.length === 0 ? "" : `\n\n${INTRO}${body}`, attached, skipped };
-})());
+})(), signal);
 
 /** The mention as a readable path, trying it without the marks at its end too; or why there is none. */
 function target(raw: string, files: FilePolicy): Target | string {
