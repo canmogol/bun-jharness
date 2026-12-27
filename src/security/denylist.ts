@@ -6,7 +6,7 @@
 // case, as its file system does; on Linux it keeps case.
 import { readdirSync } from "node:fs";
 import * as F from "../events/files.ts";
-import { anything, canonical, GlobError, type Part, parts, Pattern, slash, type Steps } from "../events/glob.ts";
+import { anything, canonical, nfc, type Part, parts, Pattern, slash, type Steps, valid } from "../events/glob.ts";
 import * as P from "../events/paths.ts";
 import * as Spelling from "./spelling.ts";
 
@@ -58,9 +58,10 @@ interface Meaning {
   /** Whether it was written with a mark that says from the top, and none that says every level. */
   readonly anchored: boolean;
 }
+/** "\/" is a '/' like any other; every other escape stays. */
+const plainSlashes = (glob: string): string => glob.replace(/\\([^])/g, (all, next: string) => next === "/" ? "/" : all);
 function meaningOf(written: string): Meaning {
-  // "\/" is a '/' like any other; every other escape stays.
-  let g = P.withoutSlashes(written.replace(/\\([^])/g, (all, next: string) => next === "/" ? "/" : all));
+  let g = P.withoutSlashes(plainSlashes(written));
   let top = false, every = false;
   for (;;) {
     if (g.startsWith("**/")) { g = g.slice(3); every = true; }
@@ -76,9 +77,22 @@ const withName = (m: Meaning, name: string): string => (m.everyLevel ? "**/" : "
 /** Whether the meaning holds all that `written` matches as written: it is the plain name, or the name at every level. */
 const says = (m: Meaning, written: string): boolean => written === m.name || m.everyLevel && written === "**/" + m.name;
 
-const nfc = (s: string): string => s.normalize("NFC");
 /** Case folded fully, as APFS compares names, without the characters HFS+ ignores in one. */
 const fold = (s: string): string => Spelling.fold(Spelling.withoutIgnored(s));
+/**
+ * `fold` of a valid glob, which is a valid glob again. Folding all of it can break one: the range of a class is turned around ([_-a]), or a character it leaves
+ * out was escaped or stood before the end of a group. Then the parts between the characters of the syntax are folded one by one, and such a class stays as
+ * written: it matches in any case anyway.
+ */
+function foldGlob(glob: string): string {
+  const all = fold(glob);
+  if (valid(all)) return all;
+  return glob.replace(/\\([^])|\[[^\]]*\]|[^\\[{},*?/]+/gu, (part: string, escaped?: string) => {
+    if (escaped !== undefined) return [...fold(escaped)].map(c => "\\" + c).join("");
+    const folded = fold(part);
+    return part.startsWith("[") && !valid(folded) ? part : folded;
+  });
+}
 /** As Java compares: the Turkish İ and ı are an i too, which Unicode's simple folding leaves out. */
 const plainI = (s: string): string => s.replace(/[\u0130\u0131]/g, "i");
 const any = (patterns: readonly Pattern[], forms: readonly string[], steps: Steps | null): boolean => patterns.some(m => forms.some(f => m.matches(f, steps)));
@@ -152,12 +166,8 @@ export class DenyList {
       // The glob as written and in NFC, when that differs; a name matching either form is denied.
       for (const g of new Set([written, nfc(written)].map(g => ignoreCase ? plainI(g) : g))) this.#compile(g, theirs);
       if (!ignoreCase) continue;
-      // Also folded, as the names are, since APFS folds case fully (ß is ss). The fold keeps the glob syntax characters; a
-      // class range it puts out of order is left to the forms above.
-      for (const g of new Set([fold(written), fold(nfc(written))])) {
-        try { this.#compile(g, theirs); }
-        catch (e) { if (!(e instanceof GlobError)) throw e; }
-      }
+      // Also folded, as the names are, since APFS folds case fully (ß is ss).
+      for (const g of new Set([foldGlob(written), foldGlob(nfc(written))])) this.#compile(g, theirs);
     }
   }
   /**
@@ -190,9 +200,8 @@ export class DenyList {
   #compile(g: string, bounded: boolean): void {
     const pattern = (ps: readonly Part[]): Pattern => new Pattern(ps, this.#ignoreCase, bounded), re = (x: string): Pattern => pattern(parts(x));
     const m = re(g), meaning = meaningOf(g), read = this.#reading === "denied" && meaning.name !== "";
-    // A folder glob also applies below nested folders, e.g. sub/.git/config. All are made before one is added: a glob that fails
-    // here adds nothing.
-    const also = g.endsWith("/**") ? [g.slice(0, -3), "**/" + g, "**/" + g.slice(0, -3)] : [], more = also.map(re);
+    // A folder glob also applies below nested folders, e.g. sub/.git/config.
+    const plain = plainSlashes(g), also = plain.endsWith("/**") ? [plain.slice(0, -3), "**/" + plain, "**/" + plain.slice(0, -3)] : [], more = also.map(re);
     if (!g.includes("/")) this.#byName.push(m);
     else if (!read || !says(meaning, g)) {
       this.#byPath.push(m, ...more);

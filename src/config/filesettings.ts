@@ -1,5 +1,6 @@
 // The files section (D-041).
 import * as F from "../events/files.ts";
+import * as Glob from "../events/glob.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { fail, section } from "./check.ts";
@@ -32,6 +33,7 @@ export const DEFAULTS: FileSettings = { mounts: [], deny: [], projectDeny: [], c
 
 function mount(v: string, where: string): string {
   let p: string;
+  if (v.includes("\0")) fail(where + ": path contains a NUL character");
   try { p = P.of(v); }
   catch (e) { fail(`${where}: ${(e as Error).message}`); }
   if (!P.isAbsolute(p)) fail(`${where}: ${v} must be an absolute path`);
@@ -56,7 +58,12 @@ export function parse(n: Node | undefined, source: string): FileSettings {
       if (key === "mounts") mounts.push(mount(v, where));
       else if (key !== "deny") fail(where + " is not a known setting (known: mounts, deny, checkpointDays)");
       else if (v.includes("\0")) fail(where + ": glob contains a NUL character");
-      else deny.push(v);
+      else {
+        // Refused, never left out: a list that denies less than it says would go unnoticed.
+        try { Glob.check(v); }
+        catch (e) { if (e instanceof Glob.GlobError) fail(`${where}: "${v}" is not a valid glob: ${e.why}`); throw e; }
+        deny.push(v);
+      }
     }
   }
   return { mounts, deny, projectDeny: [], checkpointDays };

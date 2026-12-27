@@ -11,7 +11,7 @@ export XDG_CONFIG_HOME=$out/tree/ws/xdg
 bun "$here/compare.ts" "$out" "$@"
 if [ ! -e "$out/classes/dev/jharness/security/Answers.class" ]; then
   javac -nowarn -proc:none -cp "$cp" -d "$out/classes" "$src"/jharness-events/src/main/java/dev/jharness/events/*.java \
-    "$src"/jharness-config/src/main/java/dev/jharness/config/Environment.java \
+    "$src"/jharness-config/src/main/java/dev/jharness/config/{Environment,Glob}.java \
     "$src"/jharness-security/src/main/java/dev/jharness/security/*.java "$here/Answers.java"
 fi
 java -cp "$out/classes:$cp" dev.jharness.security.Answers "$out/questions.json" "$out/java"

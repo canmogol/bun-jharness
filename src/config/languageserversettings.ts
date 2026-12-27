@@ -2,6 +2,7 @@
 // their diagnostics. Shipped entries for Java, TypeScript, Go and Python are used only when their program is on PATH; the
 // user's settings change or add servers. A trusted project may only turn servers the user's settings or the shipped entries
 // define on or off (projectLayer); an untrusted project sets nothing.
+import * as Glob from "../events/glob.ts";
 import { duration, fail, sorted } from "./check.ts";
 import { copyObject, from, isObject, isText, isWhole, type Node, type Obj, write } from "./jsonread.ts";
 import { homeFolders } from "./mcpsettings.ts";
@@ -156,6 +157,10 @@ function server(name: string, n: Obj, where: string): LanguageServer {
   const files = strings(n, "files", where);
   if (files.length === 0) fail(where + '.files must name at least one glob, such as "*.go"');
   if (files.some(f => f.startsWith("/") || f.includes(".."))) fail(where + '.files entries are globs inside the workspace, such as "*.go" or "web/**/*.ts"');
+  for (const f of files) {
+    try { Glob.check(f); }
+    catch (e) { if (e instanceof Glob.GlobError) fail(`${where}.files: "${f}" is not a valid glob: ${e.why}`); throw e; }
+  }
   const rootMarkers = strings(n, "rootMarkers", where);
   if (rootMarkers.some(m => m.includes("/") || m === "." || m === "..")) fail(where + ".rootMarkers entries are file names, such as go.mod");
   const programs = strings(n, "programs", where);

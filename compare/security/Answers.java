@@ -2,6 +2,7 @@ package dev.jharness.security;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.jharness.config.Glob;
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -80,6 +81,15 @@ public final class Answers {
                     b.append(jdk != null ? jdk.matches(Path.of(p)) ? 1 : 0 : ours.matches(p) ? 1 : 0);
                 }
                 out.write(b.append('\n').toString());
+            }
+            for (String s : strings(in.get("checks"))) {
+                String said = "valid";
+                try {
+                    Glob.check(s);
+                } catch (java.util.regex.PatternSyntaxException e) {
+                    said = Glob.why(e);
+                }
+                out.write(said + "\n");
             }
             for (String s : strings(in.get("names"))) {
                 out.write(Spelling.key(s) + "|" + DenyList.fold(s) + "|" + Spelling.inAnyProjectFolder(s) + "|"

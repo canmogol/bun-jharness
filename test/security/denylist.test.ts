@@ -394,9 +394,9 @@ describe("the globs' own matcher", () => {
     const text = cased.join(""), forms = Map.groupBy(cased, canonical);
     for (const c of cased) expect(text.match(new RegExp(`\\u{${c.codePointAt(0)!.toString(16)}}`, "giu"))!.join(""), c).toBe(forms.get(canonical(c))!.join(""));
   }, 30_000);
-  test("a folded form that is no glob adds nothing, not even its first part", () => {
+  test("a character that folding leaves out leaves the glob it stood behind", () => {
     const d = withCase(["\\/**\uf000"], true);
-    for (const p of ["/target", "\ufeff/target"]) open(d, p);
+    for (const p of ["/target", "a/b"]) denied(d, p);
   });
   test("reads runs, classes and groups", () => {
     for (const [g, yes, no] of [

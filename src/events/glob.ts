@@ -4,10 +4,15 @@
 // Globs come from projects nobody has vouched for yet, and the host has one thread, so none becomes a RegExp: "*a*a*a*b" holds
 // one up for minutes. Here the time is at most the glob's length times the text's.
 export class GlobError extends Error {
-  /** @param at an index in `glob`, which a second line points at */
-  constructor(what: string, glob: string, at: number) {
+  /**
+   * @param at an index in `glob`, which a second line points at
+   * @param first what is wrong, and where, on one line: the first thing that is, where the JDK names another or a place in an expression of its own
+   */
+  constructor(readonly what: string, glob: string, at: number, readonly first = { what, at: Math.min(at, glob.length - 1) }) {
     super(`${what} near index ${at}\n${glob}${at < glob.length ? `\n${glob.slice(0, at).replace(/[^\t]/g, " ")}^` : ""}`);
   }
+  /** What is wrong with the glob, on one line. */
+  get why(): string { return `${this.first.what} (at character ${this.first.at + 1})`; }
 }
 
 /** [a-c] or [!a-c]: code points from and to. None holds a '/'. */
@@ -17,15 +22,16 @@ type One = number | "any" | "name" | Class;
 /** A part of a glob: one character, a run of any length of them, or one of several sequences. */
 export type Part = { readonly one: One } | { readonly run: "any" | "name" } | { readonly either: readonly (readonly Part[])[] };
 
-const SLASH = 0x2f;
+const SLASH = 0x2f, UNCLOSED = "Unclosed character class";
 export const slash: Part = { one: SLASH }, anything: Part = { run: "any" };
 
 /** The parts of a glob; throws a GlobError. */
 export function parts(g: string): Part[] {
   const cs = [...g], code = (c: string): number => c.codePointAt(0)!;
-  const fail = (what: string, at: number): never => { throw new GlobError(what, g, at < cs.length ? cs.slice(0, at + 1).join("").length - 1 : g.length); };
+  const index = (at: number): number => at < cs.length ? cs.slice(0, at + 1).join("").length - 1 : g.length;
+  const fail = (what: string, at: number): never => { throw new GlobError(what, g, index(at), bracket < 0 ? undefined : { what: UNCLOSED, at: index(bracket) }); };
   const top: Part[] = [];
-  let group: Part[][] | null = null, out = top, i = 0, unclosed = -1;
+  let group: Part[][] | null = null, out = top, i = 0, unclosed = -1, bracket = -1;
   while (i < cs.length) {
     const c = cs[i++]!;
     switch (c) {
@@ -35,7 +41,8 @@ export function parts(g: string): Part[] {
         break;
       case "[": {
         const ranges: [number, number][] = [], add = (m: string, to = m): void => { ranges.push([code(m), code(to)]); };
-        let not = false, start: string | null = null, closed = false;
+        const from = i - 1;
+        let not = false, start: string | null = null, closed = false, ends = true;
         if (cs[i] === "^") { add("^"); i++; }
         else {
           if (cs[i] === "!") { not = true; i++; }
@@ -51,12 +58,13 @@ export function parts(g: string): Part[] {
           if (end === undefined || end === "]") { add("-"); closed = end === "]"; break; }
           if (code(end) < code(start!)) fail("Invalid range", i - 3);
           // The JDK leaves both as they are in its regular expression, where the class then doesn't end.
-          if (end === "[" || end === "\\") unclosed = i - 1;
+          if (end === "[" || end === "\\") { unclosed = i - 1; ends = false; }
           add(start!, end);
           start = null;
         }
         if (!closed) fail("Missing ']", i - 1);
-        if (ranges.length === 0) unclosed = i - 1;
+        if (ranges.length === 0) { unclosed = i - 1; ends = false; }
+        if (!ends && bracket < 0) bracket = from;
         out.push({ one: { not, ranges } });
         break;
       }
@@ -85,8 +93,28 @@ export function parts(g: string): Part[] {
     }
   }
   if (group) fail("Missing '}", i - 1);
-  if (unclosed >= 0) fail("Unclosed character class", unclosed);
+  if (unclosed >= 0) fail(UNCLOSED, unclosed);
   return top;
+}
+
+export const nfc = (s: string): string => s.normalize("NFC");
+/**
+ * Throws a GlobError unless the glob is valid in every form that a deny list matches: as written and in Unicode NFC, which can turn the range of a class around
+ * ([\u2100-\u2126]). What a deny list makes of a valid glob besides is valid too.
+ */
+export function check(g: string): void {
+  parts(g);
+  const n = nfc(g);
+  if (n === g) return;
+  try { parts(n); }
+  catch (e) {
+    if (e instanceof GlobError) throw new GlobError(e.what, n, e.first.at, { what: e.first.what + " in Unicode NFC, which is matched too", at: e.first.at });
+    throw e;
+  }
+}
+export function valid(g: string): boolean {
+  try { parts(g); return true; }
+  catch (e) { if (e instanceof GlobError) return false; throw e; }
 }
 
 // --- Case, as Unicode's simple case folding has it: one character for one, so that a range and a '?' keep their meaning.

@@ -211,6 +211,10 @@ const unlistedHint = (tool: string, r: ProcessResult): string | null => r.exitCo
     + ` and no api call can change that. Tell the user: the session's log names what it didn't see (process.unlisted); if ${tool} needs it, they (not the agent) add it to processes.readable in their own JHarness settings,`
     + " which every process then reads read-only.";
 
+/** What a process finds at a file the OS sandbox hides: Linux shows an empty one in its place, macOS only refuses. */
+export const hiddenOnes = (m: Mechanism): string => "credential files under the home and the workspace's deny-listed files " + (m === "seatbelt" ? "are refused, as if without permission"
+  : m === "bubblewrap" ? "read as empty, or aren't there" : "read as empty on Linux and are refused on macOS");
+
 export class BuildOperations {
   readonly #o: BuildOptions;
   readonly #javaHome: string | null;
@@ -659,7 +663,7 @@ export class BuildOperations {
     } catch { /* Too many to list: the run itself said so. */ }
     if (named.size === 0) return null;
     const some = [...named].slice(0, 5), it = named.size === 1 ? "it" : "them";
-    return `If this failed reading ${some.join(", ")}: the OS sandbox hides ${it} from ${tool} (credential files under the home and the workspace's deny-listed files read as empty). No api call can change that.`
+    return `If this failed reading ${some.join(", ")}: the OS sandbox hides ${it} from ${tool} (${hiddenOnes(this.#o.runner.sandbox.mechanism)}). No api call can change that.`
       + ` Tell the user: if ${tool} needs ${it}, they (not the agent) add "reads": [${some.map(x => `"${x}"`).join(", ")}] to ~/.jharness/tools/${tool}.json, which ${tool} then reads read-only.`;
   }
   #writeHint(d: ToolDefinition, r: ProcessResult): string | null {
