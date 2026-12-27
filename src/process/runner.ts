@@ -294,18 +294,23 @@ interface Reading {
   readonly done: Promise<boolean>;
   /** The pieces read so far. */
   readonly pieces: number;
+  /** Whether a piece is being worked on. */
+  readonly busy: boolean;
   stop(): void;
 }
-export function reading(fd: number, each: (b: Uint8Array) => void, last: () => void): Reading {
+/** @param each the next piece is read once what it gives has settled, so that a program waits for one that takes its time */
+export function reading(fd: number, each: (b: Uint8Array) => void | Promise<void>, last: () => void | Promise<void>): Reading {
   const r = Bun.file(fd).stream().getReader();
-  let stopped: Promise<void> | null = null, pieces = 0;
+  let stopped: Promise<void> | null = null, pieces = 0, busy = false;
   const read = async (): Promise<boolean> => {
     try {
       for (;;) {
         const { done, value } = await r.read();
         if (done) return stopped === null;
         pieces++;
-        each(value);
+        busy = true;
+        await each(value);
+        busy = false;
       }
     } catch {
       await r.cancel().catch(() => {}); // the reader failed, or who takes the output
@@ -317,15 +322,16 @@ export function reading(fd: number, each: (b: Uint8Array) => void, last: () => v
     }
   };
   return {
-    done: read().then(whole => { last(); return whole; }),
+    done: read().then(async whole => { await last(); return whole; }),
+    get busy() { return busy; },
     get pieces() { return pieces; },
     stop: () => { stopped ??= r.cancel().catch(() => {}); },
   };
 }
 /** The same for text, redacted. */
-function readingText(fd: number, r: StreamRedactor, each: (s: string) => void): Reading {
+function readingText(fd: number, r: StreamRedactor, each: (s: string) => void | Promise<void>, last = (): void => {}): Reading {
   const d = new TextDecoder("utf-8", { ignoreBOM: true });
-  return reading(fd, b => each(r.feed(d.decode(b, { stream: true }))), () => each(r.feed(d.decode()) + r.finish()));
+  return reading(fd, b => each(r.feed(d.decode(b, { stream: true }))), async () => { await each(r.feed(d.decode()) + r.finish()); last(); });
 }
 /**
  * Waits for the last output of a process that ended. On macOS it may have left one that holds its pipe: what it wrote is taken,
@@ -334,7 +340,9 @@ function readingText(fd: number, r: StreamRedactor, each: (s: string) => void): 
 async function finished(r: Reading): Promise<boolean> {
   for (let quiet = 0, seen = r.pieces, end = performance.now() + GRACE; quiet < 3 && performance.now() < end; seen = r.pieces) {
     if (await within(r.done, 100)) return r.done;
-    quiet = r.pieces === seen ? quiet + 1 : 0;
+    quiet = r.pieces === seen && !r.busy ? quiet + 1 : 0;
+    // It is the work on what came that takes long, not another that holds the pipe.
+    if (r.busy) end = performance.now() + GRACE;
   }
   r.stop();
   return false;
@@ -491,6 +499,8 @@ export interface RunOptions {
    * variables (spec 193); the proxy password never does.
    */
   readonly secrets?: readonly string[];
+  /** Takes out of run()'s output, as it comes and before any limit counts it, what nobody may know of. */
+  readonly filter?: OutputFilter;
   /** What `process.completed` may hold of run()'s output, which the caller gets whole: for a program that prints what the file policy hides. */
   readonly shown?: (r: ProcessResult) => Promise<string>;
   /** What `process.started` has for run()'s arguments, when they name what the file policy hides. */
@@ -501,9 +511,15 @@ export interface RunOptions {
    */
   readonly askFirst?: boolean;
 }
+export interface OutputFilter {
+  /** The next piece of the output: what is left of what can be told by now. */
+  feed(s: string): Promise<string>;
+  /** What is left of the rest, once no more comes. */
+  end(): string;
+}
 /** What the event holds; nothing when that can't be told. */
 const forEvent = (r: ProcessResult, shown: RunOptions["shown"]): Promise<string> | string => shown ? shown(r).catch(() => "") : r.full;
-export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirst" | "shown" | "shownArgs"> {
+export interface BackgroundOptions extends Omit<RunOptions, "secrets" | "askFirst" | "filter" | "shown" | "shownArgs"> {
   /** Characters of output kept, the latest. */
   readonly keepChars: number;
   /** Runs once when it ended, by itself or stopped. */
@@ -659,11 +675,12 @@ export class ProcessRunner {
 
   /** Runs a program to its end, with stdout and stderr together. */
   async run(exe: Executable, args: readonly string[], cwd: string, timeoutMs: number, o: RunOptions = {}): Promise<ProcessResult> {
-    const { grants, secrets, shown, shownArgs } = o;
+    const { grants, secrets, filter, shown, shownArgs } = o;
     const run = await this.#prepare(exe, args, cwd, o, { ...grants?.userTemp && { userTemp: true }, ...shownArgs && { args: [...shownArgs] } });
     const t0 = performance.now(), ms = (): number => Math.floor(performance.now() - t0);
     const c = this.#start(run, false, true), capture = new Capture(this.outputChars);
-    const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)), s => capture.keep(s));
+    const reader = readingText(c.stdout, new StreamRedactor(this.#hidden(secrets)),
+      filter ? async s => { capture.keep(await filter.feed(s)); } : s => capture.keep(s), filter && (() => capture.keep(filter.end())));
     // Spec 103, AC-10: a process stopped by Esc is logged as stopped, with what it printed, like every other end.
     const { timedOut, gone } = await this.#wait(c, run, timeoutMs, async () => {
       reader.stop();
@@ -737,7 +754,7 @@ export class ProcessRunner {
   }
 
   /** Starts a program in the OS sandbox with pipes, for a process that keeps running, such as a stdio MCP server (spec 037). */
-  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "askFirst" | "shown" | "shownArgs"> = {}): Promise<Live> {
+  async start(exe: Executable, args: readonly string[], cwd: string, o: Omit<RunOptions, "askFirst" | "filter" | "shown" | "shownArgs"> = {}): Promise<Live> {
     const { grants, secrets } = o;
     const run = await this.#prepare(exe, args, cwd, o, grants?.userTemp ? { userTemp: true } : {}, undefined, true);
     return new Live(this.#start(run, true, false), exe.name, this.#wraps, this.#hidden(secrets), {

@@ -125,7 +125,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   let { resume = null } = o;
   const { home, settings, trusted = false, agent = null, prompter = null, clock = SYSTEM, interactive = false } = o,
     engineOptions = o.engine ?? {};
-  const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny } } = settings;
+  const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny, projectDeny } } = settings;
   const secrets = loadSecrets(home, o.env ?? Environment.get), lookup: Lookup = n => secrets.get(n), tokens = gitTokens(settings, secrets);
   const knownForges = forges(settings), key = reviewerKey(settings, secrets), first = o.provider ? null : settings.models.resolve(o.profile ?? null);
 
@@ -183,7 +183,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const sandbox = await opening.during(childSandbox());
   async function childSandbox(): Promise<ChildSandbox> {
     // Specs 177 and 197: the deny list's files are hidden from children too, and on Linux they see these folders of the user's settings.
-    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny), readable: readablePaths(settings.processes, home) });
+    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny, undefined, projectDeny), readable: readablePaths(settings.processes, home) });
     if (!box.available) return box;
     const socket = join(F.toRealPath(net), "proxy.sock"), { user, password } = proxy.credentials;
     if (box.mechanism === "bubblewrap") await proxy.serveUnix(socket);
@@ -216,7 +216,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.keep(() => builds.close());
   builds.useProcessLimits(settings.processes.max, settings.processes.outputChars);
   // Spec 212 (D-248): the session's home too, so that its .jharness is out of reach as the user's is.
-  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, home });
+  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, projectDeny, home });
   builds.useDenyList(files.denyList);
   const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(),
     hidden: p => files.hidden(p) });
@@ -248,7 +248,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
     hidden: p => files.hiddenAt(p) });
   opening.keep(() => lsp.close());
   const definitionDeny = new DefinitionDeny(settings.files), definitions = { ...at, deny: definitionDeny }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
-    folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
+    folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true, projectDeny) : null;
 
   const s = new Session({
     ...at, settings, secrets, bus, log, bodies, turns, clock, interactive, profile: first?.name ?? null, agent, permissions, startMode, ws, files, proxy, temp,

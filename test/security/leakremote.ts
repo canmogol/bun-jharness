@@ -14,11 +14,11 @@ import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { allow } from "../../src/security/permissions.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { TEST_ENGINE } from "../agent/opened.ts";
-import { sh } from "../support/git.ts";
+import { sh, stub } from "../support/git.ts";
 import { GitServer } from "../support/gitserver.ts";
 import { dir, temp } from "../support/help.ts";
 import { main } from "../support/sandbox.ts";
-import { pathFrom, Plants, textOf, versionOf } from "./leakplants.ts";
+import { ACCENT, pathFrom, Plants, textOf, versionOf } from "./leakplants.ts";
 import { PRELUDE, rowOf, type Row } from "./leakprobes.ts";
 import { namesOf, output, Scene } from "./leakscene.ts";
 import { judge, type Result } from "./leaksuite.ts";
@@ -84,6 +84,20 @@ export async function remote(): Promise<Result> {
     if (!failed.value?.includes("a file hidden from the agent") && !failed.value?.includes(ws)) throw new Error(`the call didn't fail with a path: ${failed.value ?? failed.error}`);
     scene.answers(now, failed.value ?? "", "NONE", false);
     scene.add(output(now, "MODEL", "<<END>>", "NONE"));
+    // git's own words when a listing fails: names with a space, with an escape and over two lines.
+    const like = (kind: string): string => basename(plants.secrets.find(s => s.kind.startsWith(kind))!.file);
+    for (const [op, command, words] of [["status", "status -z", `could not open ${like("name with a space")} now`],
+      ["diff", "diff --name-only", `bad file \\"${like("name with an accent").replace(ACCENT, "mu\\\\314\\\\210\\\\303\\\\251-")}\\"`],
+      ["show", "show --format=", `could not open '${like("name with a line break").replace("\n", "\\n")}'`]] as const) {
+      now = `failed git ${op}`;
+      rows.set(now, rowOf(now, [], ["<<END>>"]));
+      scene.ran.add(now);
+      const failing = await srv.ops(ws, { events, exe: stub(ws, command, `printf '%b' "fatal: ${words}\\n" >&2; exit 128`) }),
+        r = await runJs(engine, `${PRELUDE}t(() => api.git(${write({ op, ...op === "show" && { rev: "HEAD" } })}));\nend()`, { ...services, git: failing });
+      if (!r.value?.includes(`git ${op} failed (exit 128)`)) throw new Error(`git ${op} didn't fail: ${r.value ?? r.error}`);
+      scene.answers(now, r.value, "NONE", false);
+      scene.add(output(now, "MODEL", "<<END>>", "NONE"));
+    }
     await row("git fetch", { op: "fetch" }, () => true, "origin/main");
     await row("git pull", { op: "pull" }, () => existsSync(join(ws, name)));
     await row("git clone", { op: "clone", url: srv.url(), dir: "cloned" }, () => existsSync(join(ws, "cloned", name)));

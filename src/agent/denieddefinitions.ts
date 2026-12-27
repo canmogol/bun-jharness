@@ -15,7 +15,7 @@ export class DefinitionDeny {
   /** @param deny all globs of the settings; `projectDeny` those that only the project's file has */
   constructor({ deny, projectDeny = [] }: { readonly deny: readonly string[]; readonly projectDeny?: readonly string[] }) {
     this.#users = new DenyList(deny.filter(g => !projectDeny.includes(g)));
-    this.#projects = projectDeny.length === 0 ? null : new DenyList(projectDeny, { builtIn: false });
+    this.#projects = projectDeny.length === 0 ? null : new DenyList(projectDeny, { builtIn: false, bounded: projectDeny });
   }
 
   /**

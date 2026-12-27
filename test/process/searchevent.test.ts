@@ -127,7 +127,8 @@ exit 2
     const fake = new RipgrepSearch(run, new Executable("rg", f), new Workspace(root), 60_000, new DenyList([]));
     await fake.grep("word", root);
     expect(completed()["output"]).toBe("");
-    expect(await failure(() => fake.listFiles(root))).toBeInstanceOf(OperationException);
+    // The original repeats the cut-off end as rg's words.
+    expect(await fake.listFiles(root)).toEqual({ files: ["a/open.txt", "a/x\ufffd"], truncated: true });
     expect(completed()["output"]).toBe("./a/open.txt\0");
   });
   // New here: the session has one thread, and a policy that fails must not keep the event back. The answer asks it too, so there is none.

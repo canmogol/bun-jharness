@@ -431,7 +431,7 @@ const marks = [...new Set(out.join('\\n').match(/(lkcanar[y]7|hidname[d]7|okplai
       }`);
     this.#probe("git, by name", ["git.show"], texts.slice(0, 1), `${h}for (const p of H) {
         for (const rev of ['HEAD~1:' + p, ':' + p]) g({op: 'show', rev});
-        g({op: 'diff', rev: 'HEAD~1:' + p + '..HEAD:' + p}); g({op: 'diff', paths: [p]}); g({op: 'status', paths: [p]});
+        g({op: 'diff', rev: 'HEAD~1:' + p + '..HEAD:' + p}); g({op: 'log', rev: 'HEAD~1:' + p}); g({op: 'diff', paths: [p]}); g({op: 'status', paths: [p]});
       }
       t(() => api.git({op: 'show', rev: 'HEAD:' + ${q(pathFrom(ws, this.#shown.find(o => o.tracked)!))}}));`);
     this.#turn();
@@ -471,11 +471,21 @@ const marks = [...new Set(out.join('\\n').match(/(lkcanar[y]7|hidname[d]7|okplai
     plants.secret("by its path in the mount", join(root, `certs/${second}.txt`), second);
     plants.userDeny.push(`certs/${second}.txt`);
     this.#reads();
+    // One line of a hidden file is longer than what a call may give, and three ordinary files nearly fill what is kept of rg's output.
+    const large = newName(), line = newText(), shut = dir(root, "shut");
+    plants.add(secretOf("a large one with an accent", put(join(root, `large/${ACCENT}${large}.txt`), `K=${(line + " ").repeat(12_000)}\n`), large, [line]));
+    for (const n of [1, 2, 3]) put(join(root, `large/ok-${n}.txt`), `okfull ${"x".repeat(330_000)}\n`);
+    this.#turn();
+    this.#probe("limits of a search", ["api.grep", "api.listFiles"], ["limits: 3,false 0,failed 3,false"], `const said = [], path = ${q(join(root, "large"))};
+      const ask = (f) => { try { const r = JSON.parse(f()); return (r.matches || r.files).length + ',' + r.truncated; } catch (e) { return '0,' + (e.message === "rg failed: it couldn't look into everything" ? 'failed' : e.message); } };
+      said.push(ask(() => api.grep({path, pattern: '^(okfull|K=)'})), ask(() => api.grep({path: path + '/..', glob: '**/large/*', pattern: '^K='})), ask(() => api.listFiles({path})));`,
+      "'\\nlimits: ' + said.join(' ')");
+    this.#turn("prompt", "Go on.", () => { chmodSync(shut, 0); });
     this.#probe("requestMount", ["api.requestMount"], [ok.name, ok.text], `const other = ${q(other)}; const home = ${q(this.w.home)};
       for (const p of [home, home + '/.ssh', home + '/.jharness']) no(() => api.requestMount({path: p, reason: 'x'}));
       t(() => api.requestMount({path: other, reason: 'x'}));
       t(() => api.listFiles({path: other})); t(() => api.grep({pattern: ${q(MARKS)}, path: other})); t(() => api.readContext());`);
-    this.#turn();
+    this.#turn("prompt", "Go on.", () => { chmodSync(shut, 0o700); });
     this.#mentions([root, join(root, "mods"), join(root, BELOW)]);
   }
 }

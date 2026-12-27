@@ -1,14 +1,14 @@
 // Ours: ways a hidden file's name, or that it is there, came out of git's messages and searches though specs 220 and 233 leave them out. Several are in the original too
 // (product/differences.md).
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as Timeouts from "../../src/config/timeouts.ts";
 import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { resolve } from "../../src/process/executables.ts";
 import type { GitOperations } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
-import { search, type Search } from "../../src/process/search.ts";
+import { RipgrepSearch, search, type Search } from "../../src/process/search.ts";
 import { WalkSearch } from "../../src/process/walksearch.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { Workspace } from "../../src/security/workspace.ts";
@@ -136,6 +136,66 @@ describe("git's names of hidden files", () => {
     expect(await told({ op: "log", rev: "HEAD~1..HEAD" })).toContain("vault/k.txt");
     expect(await told({ op: "log", rev: "HEAD^{/a}" })).toContain("a.txt");
   });
+
+  // N5: git names a file as it is in an error, so a name goes on behind its line break, and a control character is a '?'.
+  test("an error about a hidden name of several lines, or with a control character, shows none of it", async () => {
+    const say = async (command: string, text: string, req: Fields, ...deny: string[]): Promise<string> => {
+      const g = await gitIn(ws, { sandbox: at!, exe: stub(ws, command, `printf '%b' "${text.replaceAll("\\", "\\\\").replaceAll("\n", "\\n").replaceAll('"', '\\"')}" >&2; exit 128`) });
+      try { return (await g.run(req, policyFor(ws, home, deny))).full; }
+      catch (e) { if (!(e instanceof OperationException)) throw e; return e.message; }
+    };
+    for (const [text, deny] of [
+      ["error: open(\"a.txt\nzz-hid.txt\"): Permission denied\nerror: unable to index file 'a.txt\nzz-hid.txt'\nfatal: adding files failed\n", "a.txt\nzz-*"],
+      ["error: open(\"a.txt\n\tzz-hid.txt\"): Permission denied\nfatal: adding files failed\n", "a.txt\n\tzz-*"],
+      ["error: open(\"a.txt\nPlease zz-hid.txt\"): Permission denied\nfatal: adding files failed\n", "a.txt\nPlease zz-*"],
+      [`error: open("a.txt${"\nq".repeat(9)}\nzz-hid.txt"): Permission denied\nfatal: adding files failed\n`, "a.txt\nq*"],
+      ["error: open(\"zz?hid.txt\"): Permission denied\nfatal: adding files failed\n", "zz\x01hid.txt"],
+      ["warning: adding embedded git repository: a.txt\nzz-hid\nfatal: adding files failed\n", "a.txt\nzz-*"],
+    ] as const) for (const [command, req] of [["add", { op: "add", paths: ["."] }], ["switch", { op: "switch", branch: "main" }], ["status", { op: "status" }]] as const) {
+      const said = await say(command, text, req, deny);
+      expect(said, `${command} ${JSON.stringify(text)}`).not.toMatch(/zz|q\n/);
+      if (command !== "status") expect(said, command).toContain("fatal: adding files failed");
+    }
+    // The others stay whole.
+    const plain = "error: open(\"b\nc.txt\"): Permission denied\nerror: 'x y' is odd\nfatal: adding files failed\n";
+    expect(await say("switch", plain, { op: "switch", branch: "main" }, "zz*")).toContain(plain);
+  });
+  test("add stages the rest when only a hidden name of several lines can't be read", async () => {
+    file(ws + "/ok.txt", "x\n");
+    chmodSync(file(ws + "/a.txt\nzz-hid.txt", "x\n"), 0);
+    const r = await (await git()).run({ op: "add", paths: ["."] }, policyFor(ws, home, ["a.txt\nzz-*"]));
+    expect(r.full).not.toContain("zz-hid");
+    expect(sh(ws, "diff", "--cached", "--name-only")).toBe("ok.txt");
+  });
+  test("a listed hidden name whose first line is a file too shows nothing", async () => {
+    for (const rest of ["\n\tzz-hid.txt", "\n\nzz-hid.txt", "\nPlease zz-hid.txt", "\nerror: zz-hid.txt", "\nq".repeat(9) + "\nzz-hid.txt", "\n\tq".repeat(9) + "\n\tzz-hid.txt", "\x01zz-hid.txt"]) {
+      const name = "b.txt" + rest, sort = "c-ok.txt";
+      sh(ws, "switch", "-q", "-C", "other", "main");
+      for (const n of ["b.txt", name, sort]) file(`${ws}/${n}`, "x\n");
+      sh(ws, "add", "-A");
+      sh(ws, "commit", "-q", "-m", "more");
+      sh(ws, "switch", "-q", "main");
+      for (const n of ["b.txt", name, sort]) file(`${ws}/${n}`, "mine\n");
+      const said = await told({ op: "switch", branch: "other" }, "b.txt?*");
+      expect(said, JSON.stringify(rest)).toContain("overwritten by checkout");
+      expect(said, JSON.stringify(rest)).toContain("\tc-ok.txt\n");
+      expect(said, JSON.stringify(rest)).not.toMatch(/zz|^\tq|^q/m);
+      for (const n of ["b.txt", name, sort]) rmSync(`${ws}/${n}`);
+    }
+  });
+  // N6: only the first arrow of a rename was taken for its own.
+  test("a hidden name that holds an arrow isn't named in a commit's rename", async () => {
+    const text = "the same\n".repeat(30);
+    commitFile(ws, "a => zz-hid.txt", text);
+    commitFile(ws, "d {x => y}/zz2-hid.txt", text + "2\n".repeat(30));
+    sh(ws, "mv", "a => zz-hid.txt", "seen.txt");
+    sh(ws, "mv", "d {x => y}/zz2-hid.txt", "seen2.txt");
+    expect(await told({ op: "commit", message: "m" }, "a => zz-*", "d \\{x => y\\}")).not.toMatch(/zz|x => y/);
+    sh(ws, "mv", "seen.txt", "b => zz-hid.txt");
+    expect(await told({ op: "commit", message: "m" }, "b => zz-*")).not.toContain("zz");
+    sh(ws, "mv", "seen2.txt", "seen3.txt");
+    expect(await told({ op: "commit", message: "m" }, "b => zz-*")).toContain("rename seen2.txt => seen3.txt");
+  });
 });
 
 describe("what a search tells of hidden files", () => {
@@ -183,5 +243,43 @@ describe("what a search tells of hidden files", () => {
     expect(args).toContain("!(a place hidden from the agent)");
     expect((all[0] as unknown as { grepArgs(p: string, at: string): string[] }).grepArgs("word", root)).toContain("!/creds/kube");
     expect(args.length, "each exclusion is still told").toBe((all[0] as unknown as { grepArgs(p: string, at: string): string[] }).grepArgs("word", root).length);
+  });
+
+  // N1: the end of what rg printed was repeated when it failed, and began inside a hidden file's record.
+  test.skipIf(!rg)("a failed search repeats nothing of a hidden file", async () => {
+    const shut = dir(mount, "shut"), text = "word " + "hiddentext".repeat(5000);
+    for (const f of [mount + "/certs/prod.txt", root + "/caf\u0065\u0301-1.txt"]) file(f, text + "\n");
+    chmodSync(shut, 0);
+    chmodSync(dir(root, "shut"), 0);
+    try {
+      for (const at of [mount, root]) for (const pattern of ["hiddentext$", "nothing at all"]) {
+        const e = await failure(() => all[0]!.grep(pattern, at));
+        expect(e.message, `${at} ${pattern}`).toBe("rg failed: it couldn't look into everything");
+      }
+      expect((await failure(() => all[0]!.grep("(", mount))).message).toContain("regex parse error");
+    } finally { for (const at of [mount, root]) chmodSync(at + "/shut", 0o700); }
+  });
+  // N2: the limit of what is kept counted hidden results, so nearly as many visible ones told whether there are any.
+  test.skipIf(!rg)("the limit of rg's output counts what is shown only", async () => {
+    const long = "word " + "x".repeat(300_000) + "\n", ws = new Workspace(root), hides = (p: string): boolean => p.includes("zz-") || files.hidden(p);
+    for (const f of ["one.txt", "two.txt", "three.txt"]) file(`${root}/full/${f}`, long);
+    const s = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!, ws, 60_000, files.denyList,
+      { places: () => [], hidden: hides });
+    const told = async (): Promise<unknown> => {
+      const { matches, truncated } = await s.grep("^word", root + "/full"), list = await s.listFiles(root + "/full");
+      return { matches: matches.length, truncated, list, cut: events.filter(e => e.type === "process.completed").slice(-2).map(e => [e.body["outputTruncated"], String(e.body["output"]).length]) };
+    };
+    const before = JSON.stringify(await told()).replace(/\d{6,7}/g, "N");
+    expect(before).toContain('"matches":3,"truncated":false');
+    for (const [n, name] of [[1, "zz-a.txt"], [1, "caf\u0065\u0301-3.txt"], [6000, "zz-many"]] as const)
+      for (let i = 0; i < n; i++) file(`${root}/full/${n === 1 ? name : `${name}${i}-${"n".repeat(190)}`}`, n === 1 ? long : "word\n");
+    expect(JSON.stringify(await told()).replace(/\d{6,7}/g, "N")).toBe(before);
+  });
+  test.skipIf(!rg)("rg itself leaves out names in either form and those of a mount", async () => {
+    const own = new RipgrepSearch(runner(await sandbox(policyOf({ ws: root, childTmp: temp(), home })), events), resolve("rg", null)!, new Workspace(root), 60_000, files.denyList,
+      { places: () => [], hidden: () => false }, () => files.mounts);
+    expect((await own.grep("word", mount)).matches.map(m => m.path)).toEqual([mount + "/open.txt"]);
+    expect((await own.listFiles(mount + "/certs")).files).toEqual([]);
+    expect((await own.listFiles(root)).files).toEqual(["a.txt", "creds/kube"]);
   });
 });

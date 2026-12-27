@@ -10,7 +10,7 @@ import type { Workspace } from "../security/workspace.ts";
 import { resolve, type Executable } from "./executables.ts";
 import { OperationException } from "./operationexception.ts";
 import { DENIED_FILES, NO_GRANTS, type Grants } from "./policy.ts";
-import type { ProcessResult, ProcessRunner } from "./runner.ts";
+import type { OutputFilter, ProcessResult, ProcessRunner } from "./runner.ts";
 import { WalkSearch } from "./walksearch.ts";
 
 export const DEFAULT_MAX = 200, MAX = 5000, LINE_CHARS = 500;
@@ -59,7 +59,7 @@ const NOTHING_ELSE: Hides = { places: () => [], hidden: () => false };
 export function search(ws: Workspace, runner: ProcessRunner, timeouts: Pick<Timeouts, "rg">, deny: DenyList, mounts: () => readonly string[] = () =>
   [], hides?: Hides): Search {
   const rg = resolve("rg", ws.root);
-  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny, hides) : new WalkSearch(ws, timeouts.rg, deny, mounts, hides);
+  return rg && runner.sandbox.available ? new RipgrepSearch(runner, rg, ws, timeouts.rg, deny, hides, mounts) : new WalkSearch(ws, timeouts.rg, deny, mounts, hides);
 }
 
 /**
@@ -115,21 +115,25 @@ export class RipgrepSearch implements Search {
   readonly #timeoutMs: number;
   readonly #deny: DenyList;
   readonly #hides: Hides;
+  readonly #mounts: () => readonly string[];
   /** Whether a search's folder is at or in a build folder; tests replace it to check a folder swapped after. */
   inBuildFolder: (dir: string) => boolean;
 
-  constructor(runner: ProcessRunner, rg: Executable, ws: Workspace, timeoutMs: number, deny: DenyList, hides = NOTHING_ELSE) {
+  constructor(runner: ProcessRunner, rg: Executable, ws: Workspace, timeoutMs: number, deny: DenyList, hides = NOTHING_ELSE,
+    mounts: () => readonly string[] = () => []) {
     if (rg.name !== "rg") throw new RangeError("not rg: " + rg.name);
     [this.#runner, this.#rg, this.#ws, this.#timeoutMs, this.#deny] = [runner, rg, ws, timeoutMs, deny];
-    this.#hides = hides;
+    [this.#hides, this.#mounts] = [hides, mounts];
     this.inBuildFolder = dir => inBuildFolder(ws, deny, dir);
   }
 
   /** @param open whether it is a search in a build folder, decided once for its arguments and its grants alike */
   #args(first: readonly string[], glob: string | null, dir: string, open: boolean, last: readonly string[]): string[] {
     return checked([...first, ...glob === null ? [] : globs([glob]), ...globs(this.#placeGlobs()),
-      ...open ? [] : globs(this.#deny.ripgrepGlobs(!P.startsWith(dir, this.#ws.root)).map(g => "!" + g)), ...last]);
+      ...open ? [] : globs(this.#deny.ripgrepGlobs(this.#mount(dir)).map(g => "!" + g)), ...last]);
   }
+  /** The mount that holds a folder outside the workspace, where the deny list's paths count from in it. */
+  #mount(dir: string): string | null { return P.startsWith(dir, this.#ws.root) ? null : this.#mounts().find(m => P.startsWith(dir, m)) ?? dir; }
   #placeGlobs(): string[] { return this.#hides.places().map(p => "!/" + this.#ws.relative(p).replace(/[\\*?[\]{}!]/g, "\\$&")); }
   /** The arguments as the start event has them: each exclusion of a hidden place is told, and not which place it is. */
   #told(args: readonly string[]): string[] {
@@ -159,10 +163,14 @@ export class RipgrepSearch implements Search {
       return is;
     };
   }
-  /** @param event what the event of the run may hold */
-  async #run(args: readonly string[], open: boolean, event: (r: ProcessResult) => Generator<void, string>): Promise<ProcessResult> {
+  /**
+   * @param records takes the hidden results out of rg's output before anything counts it
+   * @param event what the event of the run may hold
+   */
+  async #run(args: readonly string[], open: boolean, records: Records, event: (r: ProcessResult) => Generator<void, string>): Promise<ProcessResult> {
     const r = await this.#runner.run(this.#rg, args, this.#ws.root, this.#timeoutMs,
-      { grants: grantsFor(open), shown: r => inSlices(event(r)), shownArgs: this.#told(args) });
+      { grants: grantsFor(open), filter: records, shown: r => inSlices(event(r)), shownArgs: this.#told(args) });
+    if (records.failed) throw records.failed.why;
     if (r.timedOut) throw new OperationException(`rg timed out after ${Math.floor(this.#timeoutMs / 1000)} s`);
     return r;
   }
@@ -174,10 +182,11 @@ export class RipgrepSearch implements Search {
     return this.#grep(this.grepArgs(pattern, this.#ws.root, {}, false, [...new Set(folders)].sort()), max, false);
   }
   async #grep(args: readonly string[], max: number, open: boolean): Promise<Matches> {
-    const hidden = this.#asker(), r = await this.#run(args, open, r => shownMatches(r, hidden)), all = await inSlices(found(r, max, hidden));
-    // Only by what may be shown, and in rg's words but for its counts: else a hidden file's match would tell itself by the missing error.
+    const r = await this.#run(args, open, matchRecords(this.#asker(), max), shownMatches), all = await inSlices(found(r, max));
+    // Only by what may be shown: else a hidden file's match would tell itself by the missing error. rg's words come alone; next to records of results they could
+    // hold anything.
     if (r.exitCode === 2 && all.matches.length === 0)
-      throw new OperationException("rg failed: " + (clip(r.output.split("\n").filter(l => !l.startsWith("{")).join("\n").trim()) || "it couldn't look into everything"));
+      throw new OperationException("rg failed: " + ((hasRecord(r.full) ? "" : clip(r.full.trim())) || UNREADABLE));
     return all;
   }
 
@@ -186,13 +195,13 @@ export class RipgrepSearch implements Search {
     // With --no-messages rg says nothing about a folder that isn't there.
     if (!F.isDirectory(dir)) throw new OperationException("rg failed: no such folder: " + shown);
     const open = givenInBuildFolder && this.inBuildFolder(dir);
-    const hidden = this.#asker(), r = await this.#run(this.listArgs(dir, glob, open), open, r => shownPaths(r, shown + "/", hidden));
+    const r = await this.#run(this.listArgs(dir, glob, open), open, pathRecords(this.#asker(), max), r => shownPaths(r, shown + "/"));
     // Spec 212: as grep does, a folder rg can't read (on macOS the hidden ~/.jharness of a home workspace, which a glob such as **/* brings into the walk)
     // leaves the rest listed, marked truncated. Every path ends in NUL; text after the last one is a fatal error (a bad glob), printed before any path, or the
     // cut-off end of output too long to keep.
     const { full } = r, end = full.lastIndexOf("\0") + 1, tail = full.slice(end);
     if (r.exitCode === 2 && !P.isBlank(tail) && !r.fullTruncated) throw new OperationException("rg failed: " + clip(tail));
-    return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2, hidden));
+    return inSlices(listed(full.slice(0, end), shown + "/", max, r.fullTruncated || r.exitCode === 2));
   }
 }
 
@@ -203,13 +212,112 @@ export const EVENT_FILES = 1000;
 export const MORE = `(rg found more; an event holds the first ${EVENT_FILES} files at most)\n`;
 /** Whether rg ended by itself with an error, which it prints before any result. */
 const failed = (r: ProcessResult): boolean => !r.timedOut && r.exitCode === 2;
+const hasRecord = (text: string): boolean => /^\{/m.test(text);
+/** What a failed search says when rg gave no words that may be repeated. */
+const UNREADABLE = "it couldn't look into everything";
+
+/** The longest record that is kept until its end shows; a longer one is told by its start, which has its file's path. */
+const LONG = 64 * 1024;
+/** What to do with a record: keep it as it is, leave it out, or put something in its place. */
+type Fate = boolean | string;
 /**
- * What the event of a search may hold: the lines about files the file policy shows, and at the end how many there are; rg's own counts are of the hidden ones
- * too. rg escapes line breaks, so a line is one record. One that can't be read (cut off, or a path that isn't UTF-8) is left out.
+ * rg's output, record by record as it comes, without what is hidden: so neither the limit of what is kept nor a count tells of that. Once something is a
+ * record, what isn't one is left out too.
  */
-function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<void, string> {
-  const lines = r.full.split("\n"), asked = new Map<string, boolean>();
-  if (failed(r) && !lines.some(l => l.startsWith("{"))) return r.full;
+class Records implements OutputFilter {
+  /** The start of a record whose end hasn't come. */
+  #open = "";
+  /** For a long one whose start is decided: whether the rest is kept. */
+  #rest: boolean | null = null;
+  #any = false;
+  /**
+   * @param ender what ends a record
+   * @param fate what becomes of one, with its end, or of the start of a long one; null for what is no record
+   */
+  constructor(private readonly ender: string, private readonly fate: (record: string) => Fate | null) {}
+
+  /** Why the policy couldn't be asked, or null; nothing is kept from then on. */
+  failed: { readonly why: unknown } | null = null;
+
+  async feed(s: string): Promise<string> {
+    if (this.failed) return "";
+    try { return await inSlices(this.#feed(s)); }
+    catch (why) { this.failed = { why }; return ""; }
+  }
+  *#feed(s: string): Generator<void, string> {
+    let out = "", at = 0;
+    for (let end = s.indexOf(this.ender); end >= 0; end = s.indexOf(this.ender, at)) {
+      const part = s.slice(at, at = end + 1);
+      if (this.#rest !== null) {
+        if (this.#rest) out += part;
+        this.#rest = null;
+        continue;
+      }
+      yield;
+      out += this.#kept(this.#open + part);
+      this.#open = "";
+    }
+    const tail = s.slice(at);
+    if (this.#rest !== null) return this.#rest ? out + tail : out;
+    this.#open += tail;
+    if (this.#open.length <= LONG) return out;
+    const kept = this.#kept(this.#open);
+    [this.#rest, this.#open] = [kept !== "", ""];
+    return out + kept;
+  }
+  #kept(record: string): string {
+    const fate = this.fate(record);
+    this.#any ||= fate !== null;
+    return typeof fate === "string" ? fate : (fate ?? !this.#any) ? record : "";
+  }
+  /** Without its end it is rg's words when no record came, and else a record cut off. */
+  end(): string { return this.failed || this.#any || this.#open.startsWith("{") ? "" : this.#open; }
+}
+/** The file a record of --json is about, as written: its path as a JSON text, or in base64 when it isn't UTF-8. */
+const ABOUT = /^\{"type":"(\w+)","data":\{"path":\{"(text|bytes)":("(?:[^"\\]|\\.)*")/;
+/**
+ * The records of a search. Once there are more matches than the call gives, and as many files as an event tells of, no more files are asked about: that there
+ * are more is known then.
+ */
+function matchRecords(hidden: Hides["hidden"], max: number): Records {
+  let matches = 0, files = 0;
+  const asked = new Map<string, boolean>(), shows = (path: string, bytes: boolean): boolean => {
+    let shown = asked.get(path);
+    if (shown === undefined) {
+      if (matches > max && files > EVENT_FILES) return false;
+      const name = parse(path) as string;
+      asked.set(path, shown = !hidden(plain(bytes ? Buffer.from(name, "base64").toString() : name)));
+      if (shown) files++;
+    }
+    return shown;
+  };
+  return new Records("\n", record => {
+    if (!record.startsWith("{")) return null;
+    // Its counts are of all files, and as long as they are.
+    if (record.startsWith('{"data":')) return '{"data":{},"type":"summary"}\n';
+    const [, type, form, path] = ABOUT.exec(record) ?? [];
+    if (path === undefined || !shows(path, form === "bytes")) return false;
+    if (type === "match") matches++;
+    return true;
+  });
+}
+/** The same for a listing. */
+function pathRecords(hidden: Hides["hidden"], max: number): Records {
+  let shown = 0;
+  return new Records("\0", path => {
+    if (shown > max && shown > EVENT_FILES || hidden(plain(path.replace(/\0$/, "")))) return false;
+    shown++;
+    return true;
+  });
+}
+
+/**
+ * What the event of a search may hold: the lines about files, the first EVENT_FILES of them, and at the end how many there are. rg escapes line breaks, so a
+ * line is one record. One that can't be read (cut off, or a path that isn't UTF-8) is left out.
+ */
+function* shownMatches(r: ProcessResult): Generator<void, string> {
+  const lines = r.full.split("\n"), files = new Set<string>();
+  if (failed(r) && !hasRecord(r.full)) return r.full;
   const stats = { matched_lines: 0, matches: 0, searches_with_match: 0 };
   let out = "";
   for (const line of lines) {
@@ -222,12 +330,7 @@ function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<voi
       if (j?.type === "summary") out += JSON.stringify({ data: { stats }, type: "summary" }) + "\n";
       continue;
     }
-    let hides = asked.get(path);
-    if (hides === undefined) {
-      if (asked.size === EVENT_FILES) return out + MORE;
-      asked.set(path, hides = hidden(plain(path)));
-    }
-    if (hides) continue;
+    if (files.add(path).size > EVENT_FILES) return out + MORE;
     out += line + "\n";
     if (j.type === "match") { stats.matched_lines++; stats.matches += j.data.submatches?.length ?? 1; }
     else if (j.type === "begin") stats.searches_with_match++;
@@ -235,7 +338,7 @@ function* shownMatches(r: ProcessResult, hidden: Hides["hidden"]): Generator<voi
   return out;
 }
 /** The same for a listing, each of whose paths starts with `prefix` and ends in NUL. */
-function* shownPaths(r: ProcessResult, prefix: string, hidden: Hides["hidden"]): Generator<void, string> {
+function* shownPaths(r: ProcessResult, prefix: string): Generator<void, string> {
   const { full } = r, end = full.lastIndexOf("\0") + 1;
   if (end === 0 && failed(r)) return full;
   const paths = full.slice(0, end).split("\0").slice(0, -1);
@@ -243,12 +346,11 @@ function* shownPaths(r: ProcessResult, prefix: string, hidden: Hides["hidden"]):
   for (const p of paths.slice(0, EVENT_FILES)) {
     yield;
     // A name that isn't UTF-8 comes with U+FFFD, so it isn't the file's.
-    if (p.startsWith(prefix) && !p.includes("\ufffd") && !hidden(plain(p))) out += p + "\0";
+    if (p.startsWith(prefix) && !p.includes("\ufffd")) out += p + "\0";
   }
   return out + (paths.length > EVENT_FILES ? MORE : "");
 }
-/** Hidden results are dropped before they are counted: `truncated` would else tell that there are some. */
-function* found(r: ProcessResult, max: number, hidden: Hides["hidden"]): Generator<void, Matches> {
+function* found(r: ProcessResult, max: number): Generator<void, Matches> {
   const matches: Match[] = [], { full } = r;
   for (let at = 0, next: number; at < full.length; at = next + 1) {
     next = full.indexOf("\n", at);
@@ -258,21 +360,19 @@ function* found(r: ProcessResult, max: number, hidden: Hides["hidden"]): Generat
     let j: any;
     try { j = parse(full.slice(at, next)); }
     catch { continue; } // the cut-off end of output too long to keep
-    if (j?.type !== "match" || hidden(plain(String(j.data.path?.text ?? "")))) continue;
+    if (j?.type !== "match") continue;
     if (matches.length >= max) return { matches, truncated: true };
     const { path, line_number, lines } = j.data as { path?: Fields; line_number?: number | null; lines?: Fields };
     matches.push({ path: plain(String(path?.["text"] ?? "")), line: line_number ?? 0, text: clip(String(lines?.["text"] ?? "")) });
   }
   return { matches, truncated: r.fullTruncated };
 }
-function* listed(text: string, prefix: string, max: number, cut: boolean, hidden: Hides["hidden"]): Generator<void, Listing> {
+function* listed(text: string, prefix: string, max: number, cut: boolean): Generator<void, Listing> {
   const files: string[] = [];
   for (let at = 0, n = 0, next: number; at < text.length; at = next + 1) {
     next = text.indexOf("\0", at);
     if (++n % STEP === 0) yield;
     if (!text.startsWith(prefix, at)) continue;
-    yield;
-    if (hidden(plain(text.slice(at, next)))) continue;
     if (files.length >= max) return { files, truncated: true };
     files.push(plain(text.slice(at, next)));
   }

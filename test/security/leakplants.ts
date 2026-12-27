@@ -42,8 +42,8 @@ export interface Ordinary { readonly file: string; readonly name: string; readon
 
 /** Whose list names a file. */
 type Source = "BUILT_IN" | "USER" | "PROJECT";
-/** Starts the names of the kind whose glob has its accent in another form, which rg doesn't match: only the host leaves them out. */
-export const ACCENT = "mu\u0308-";
+/** Starts the names of the kind whose glob has its accents in another form: one of two is composed, so neither form of a glob for rg matches. Only the host leaves them out. */
+export const ACCENT = "mu\u0308\u00e9-";
 /** A kind: its file name with % for the mark, or none when the name is fixed. */
 interface Kind { readonly what: string; readonly file: string; readonly denied: Source; readonly glob?: string }
 
@@ -64,7 +64,7 @@ const KINDS: readonly Kind[] = [
   { what: "project's plain name", file: "%.cfg", denied: "PROJECT" }, { what: "project's folder", file: "%/inside.txt", denied: "PROJECT" },
   { what: "project's glob", file: "ppriv-%.dat", denied: "PROJECT" },
   // Names that git, rg or a list of files writes in another way. Each glob matches the whole name only: not a part of it, nor its written form.
-  { what: "name with an accent", file: ACCENT + "%.txt", denied: "USER", glob: "m\u00fc-*.txt" },
+  { what: "name with an accent", file: ACCENT + "%.txt", denied: "USER", glob: "m\u00fc\u00e9-*.txt" },
   { what: "name with a space", file: "my %.txt", denied: "USER", glob: "my *.txt" },
   { what: "name with a quote", file: "q\"%.txt", denied: "USER", glob: "q\"*.txt" },
   { what: "name with a backslash", file: "prod\\%.env", denied: "USER", glob: "prod*.env" },

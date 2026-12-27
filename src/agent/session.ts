@@ -276,7 +276,7 @@ export class Session implements SessionParts {
       await this.skills.prompt();
   }
   readInstructions(profile: string | null): Promise<InstructionFiles.Loaded> {
-    return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile));
+    return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile), this.settings.files.projectDeny);
   }
   /** The main agent's prompt from these parts. */
   systemPrompt = async (p: PromptParts): Promise<string> =>

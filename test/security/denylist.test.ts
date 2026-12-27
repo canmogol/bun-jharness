@@ -430,6 +430,16 @@ describe("DenyListEntryTest", () => {
       expect(longest, `${globs[0]!.slice(0, 30)} ${workspace}`).toBeLessThan(400);
     }
   }, 60_000);
+  // N4: each glob's choices were kept, compiled, for the whole session.
+  test("many globs with many choices take little memory and no long turn", async () => {
+    // Each names the folder as a whole in one of its 512 choices and definitions in the others, so all of them are worked out for each definition.
+    const globs = Array.from({ length: 300 }, (_, i) => `.jharness/*s/{*,${String.fromCodePoint(0x4e00 + i)}}` + [..."abcdefgh"].map(c => `{,${c}}`).join("")), d = list(...globs),
+      paths = Array.from({ length: 5 }, (_, i) => "Z" + i);
+    const used = (): number => { Bun.gc(true); return process.memoryUsage().rss; }, before = used();
+    const { longest } = await longestWait(async () => { for (const f of [".jharness/skills", ".jharness/agents"]) for (const p of paths) await inSlices(d.namesEntry(f, p, true)); });
+    expect(used() - before).toBeLessThan(200 << 20);
+    expect(longest).toBeLessThan(400);
+  }, 120_000);
   test("eachChoiceInBracesIsAskedByItself", () => {
     expect(names(".jharness/{skills/*/*,skills/release}", "release")).toBe(true);
     expect(names(".jharness/{skills/*/*,skills/release}", "other")).toBe(false);
@@ -500,5 +510,38 @@ describe("the folders above a path", () => {
       }
     }
     expect(hits).toBeGreaterThan(2000);
+  }, 60_000);
+});
+
+// Ours, N3. A project's list is asked about every path before anyone trusts the project.
+describe("a project's globs take bounded time", () => {
+  const slow = Array.from({ length: 40 }, (_, i) => "a/" + "{?,*,/}".repeat(60) + `{\u00e9,z}${i}/**`), classes = Array.from({ length: 40 }, (_, i) => `a/*[${Array.from({ length: 220 }, (_, n) => String.fromCharCode(0x4e00 + 2 * n)).join("")}]*[!x]*?${i}`);
+  const policyWith = (deny: readonly string[]): FilePolicy => new FilePolicy(new Workspace(temp()), { deny, projectDeny: deny });
+  test("for many paths and for a long one", () => {
+    for (const deny of [slow, classes]) {
+      const p = policyWith(deny);
+      let t = performance.now();
+      for (let i = 0; i < 1000; i++) p.hidden(`a/some/folder/of/the/project/with/a/longer/name/File${i}.java`);
+      expect(performance.now() - t, "1000 files").toBeLessThan(20_000);
+      for (const long of ["a/" + "bcdefghi".repeat(490), "a/" + "\u4e01".repeat(1300)]) {
+        t = performance.now();
+        expect(p.hidden(long)).toBe(true);
+        expect(performance.now() - t, "a long path").toBeLessThan(300);
+      }
+    }
+  }, 600_000);
+  test("the user's own globs are asked to the end", () => {
+    const long = "a/" + "bcdefghi/".repeat(20) + "x", glob = "a/" + "{?,*,/}".repeat(60) + "\u00e9";
+    expect(new DenyList([glob]).denied(long)).toBe(false);
+  }, 60_000);
+  test("an ordinary list never meets the limit", () => {
+    const words = ["src", "build", "dist", "secret", "vault", "conf", "private", "keys", "test", "data"], ends = ["*.log", "*.p12", "*.key", "**", "*.{jks,p12}", "*-prod.*", "[Dd]ebug", "?ackup*"], deny: string[] = [];
+    for (const a of words) for (const b of words) for (const e of ends) if (deny.length < 500) deny.push([`${a}/${e}`, `**/${a}/**/${b}/${e}`, `**/${a}-${b}*/${e}`][deny.length % 3]!);
+    const g = new Gen(5), all = new DenyList(deny), theirs = new DenyList(deny, { bounded: deny }), name = (): string => g.of(words) + g.of(["", "-prod.yml", "Service.java", "1", "-conf.log"]);
+    for (let i = 0; i < 3000; i++) {
+      const path = Array.from({ length: 1 + g.below(i % 100 === 0 ? 400 : 12) }, name).join("/");
+      expect(theirs.denied(path), path).toBe(all.denied(path));
+      expect(theirs.deniedEntry(path), path).toBe(all.deniedEntry(path));
+    }
   }, 60_000);
 });

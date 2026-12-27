@@ -138,6 +138,9 @@ const least = (ps: readonly Part[]): number => {
   return n;
 };
 
+/** Steps of matching that may still be taken; below 0 the matching gave up. */
+export interface Steps { left: number }
+
 /** Whether whole texts are what the parts say. One that ignores case is asked with `canonical` texts. */
 export class Pattern {
   readonly #parts: readonly Part[];
@@ -156,7 +159,8 @@ export class Pattern {
   #seen = new Float64Array(0);
   #count = 0;
 
-  constructor(ps: readonly Part[], ignoreCase: boolean) {
+  /** @param bounded whether matching stops when the steps that `matches` is given are used up */
+  constructor(ps: readonly Part[], ignoreCase: boolean, private readonly bounded = false) {
     this.#ignoreCase = ignoreCase;
     // Runs side by side are one: of anything, when one of them is.
     const parts: Part[] = [];
@@ -183,13 +187,14 @@ export class Pattern {
     this.#texts = this.#runs === "any" ? texts : null;
   }
 
-  matches(s: string): boolean {
+  /** @param allowed for a bounded one: it counts them down, and past the last it says true, whatever the text */
+  matches(s: string, allowed: Steps | null = null): boolean {
     const start = this.#start, end = this.#end;
     if (this.#runs === "none") return s === start;
     if (s.length < this.#least || s.length < start.length + end.length || !s.startsWith(start) || !s.endsWith(end)) return false;
     if (this.#runs === "one name") { const at = s.indexOf("/", start.length); return at < 0 || at >= s.length - end.length; }
     if (this.#texts) return this.#inOrder(s, this.#texts);
-    return s.includes(this.#needs) && this.#walk(s);
+    return s.includes(this.#needs) && this.#walk(s, this.bounded ? allowed : null);
   }
   /** With runs of anything between them, the first place for each text is as good as any. */
   #inOrder(s: string, texts: readonly string[]): boolean {
@@ -202,14 +207,15 @@ export class Pattern {
     return at <= s.length - this.#end.length;
   }
   /** All ways at once: the steps that can be reached with each character, each looked at once. */
-  #walk(s: string): boolean {
+  #walk(s: string, allowed: Steps | null): boolean {
     const steps = this.#steps ??= this.#compile(), seen = this.#seen;
-    let now: number[] = [], next: number[] = [];
+    let now: number[] = [], next: number[] = [], taken = 0;
     const reach = (step: number, into: number[]): void => {
       const open = [step];
       for (let i = open.pop(); i !== undefined; i = open.pop()) {
         if (seen[i] === this.#count) continue;
         seen[i] = this.#count;
+        taken++;
         const { takes, free } = steps[i]!;
         if (takes !== null || i === 0) into.push(i);
         for (const f of free) open.push(f);
@@ -221,7 +227,14 @@ export class Pattern {
       const c = ch.codePointAt(0)!;
       this.#count++;
       next.length = 0;
-      for (const i of now) { const { takes, to } = steps[i]!; if (takes !== null && this.#takes(takes, c)) reach(to, next); }
+      for (const i of now) {
+        const { takes, to } = steps[i]!;
+        // Each range of a class is looked at.
+        if (typeof takes === "object" && takes !== null) taken += takes.ranges.length >> 2;
+        if (takes !== null && this.#takes(takes, c)) reach(to, next);
+      }
+      if (allowed !== null && (allowed.left -= taken + now.length) < 0) return true;
+      taken = 0;
       if (next.length === 0) return false;
       [now, next] = [next, now];
     }

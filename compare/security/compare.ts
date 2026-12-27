@@ -88,7 +88,7 @@ for (const q of lists) {
     continue;
   }
   const yes = (): boolean => true;
-  answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] [${d.ripgrepGlobs(true).join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
+  answers.push([what, `rg [${d.ripgrepGlobs().join(", ")}] [${d.ripgrepGlobs("/mount").join(", ")}] ` + q.paths.map(p => [timed(q.globs.join(" "), p, () => d.denied(p)), only.denied(p), d.deniedInWorkspace(p, yes), d.deniedInWorkspace(p, x => x.length % 2 === 0),
     only.deniedInWorkspace(p, yes), d.inBuildFolder(p, yes), atOnce(d.namesEntry(q.folder, p, true)), atOnce(d.namesEntry(q.folder, p, false))].map(bit).join("") + tried(() => String(bit(d.deniedEntry(p)))) + " ").join("")]);
 }
 for (const q of globs) answers.push([JSON.stringify(q), ((): string => {

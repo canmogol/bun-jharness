@@ -101,10 +101,11 @@ export class GitOutputFilter {
   *#why(what: string, r: Separate): Generator<void, OperationException> {
     const err = P.strip(r.stderr), checks = new NameChecks(p => this.hides(p), this.#git.deadline, MAX_LOOKS);
     // Whole or not at all: one line that names a hidden file, or can't be checked, keeps the message out.
-    let names = checks.missed;
-    for (const line of (yield* withoutBrokenNames(err, p => checks.hides(p), thereIn(this.#top || this.#root, this.#root))).split("\n")) {
+    const there = thereIn(this.#top || this.#root, this.#root);
+    let names = checks.missed || (yield* withoutBrokenNames(err, p => checks.hides(p), there)) !== err;
+    for (const line of err.split("\n")) {
       if (names) break;
-      names = line === BROKEN_NAME || !checks.fits(line) || (yield* mentions(withoutGiven(line, this.#given), p => checks.hides(p))) || checks.missed;
+      names = !checks.fits(line) || (yield* mentions(withoutGiven(line, this.#given), p => checks.hides(p))) || checks.missed;
     }
     return new OperationException(what + (r.timedOut ? " ran out of time" : ` failed (exit ${r.exitCode})`) + (err === "" || names ? "" : ": " + err));
   }
@@ -456,47 +457,101 @@ export function withoutGiven(line: string, given: readonly string[]): string {
 
 /** What stands for a name in a list of git's that goes on behind a line break. */
 const BROKEN_NAME = `\t(a file ${HIDDEN})`;
-/** The most lines that are read as one name. */
-const MAX_BROKEN = 8;
+/** The most line breaks a name is read with; more than any real one has, so what goes on longer counts as hidden (as in gitswitch.ts). */
+const MAX_BREAKS = 8;
 /** What follows a list of names in git's messages. */
 const AFTER_LIST = /^(?:$|Please |Aborting|error: |warning: |fatal: |hint: |\()/;
 /** A name behind a word on what became of the file, as git status lists it: that one is escaped. */
 const WITH_STATE = /^\t[a-z ]+: /;
+/** A message that names files as they are, and what can't be a line of the name that it goes on with. */
+const MESSAGE = /^(?:error|warning|fatal): /, NEXT = /^(?:$|\t|Aborting|error: |warning: |fatal: |hint: )/;
+const QUOTES = "'\"", MAX_NAME = 4096;
+
 /**
- * The text with each hidden name of a list that holds a line break replaced as a whole. git lists names as they are, one a line behind a tab, so the rest of
- * such a name looks like a line, or a name, of its own, which no glob for the whole one matches. The files listed are in the way of a switch, so where a name
- * ends is where there is such a file; one that is nowhere counts as hidden when any way to read it does.
+ * The text with each hidden name that holds a line break replaced as a whole. git gives names as they are in lists, one a line behind a tab, and in its
+ * messages, so the rest of such a name looks like a line, or a name, of its own, which no glob for the whole one matches.
  *
  * @param there whether there is something of this name on the disk
  */
 export function* withoutBrokenNames(text: string, hides: HidesPath, there: (name: string) => boolean): Generator<void, string> {
-  if (!/(?:^|\n)\t/.test(text)) return text;
   const lines = text.split("\n"), out: string[] = [];
-  /** The name before, when it is hidden. */
-  let before: string | null = null;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length;) {
     yield;
-    const line = lines[i]!;
-    if (!line.startsWith("\t") || WITH_STATE.test(line)) { out.push(line); before = null; continue; }
-    let end = -1, unsure = -1, name = line.slice(1);
-    for (let j = i; j < Math.min(lines.length, i + MAX_BROKEN); j++) {
-      if (j > i) { yield; name += "\n" + lines[j]!; }
-      const next = lines[j + 1];
-      // A line that neither lists a name nor ends the list goes on with this one.
-      if (next !== undefined && !next.startsWith("\t") && !AFTER_LIST.test(next)) continue;
-      if (there(name)) { end = j; break; }
-      if (unsure < 0 && hides(name)) unsure = j;
-    }
-    const found = end >= 0;
-    if (!found) end = Math.max(unsure, i);
-    name = lines.slice(i, end + 1).join("\n").slice(1);
-    // git writes '?' for a control character. And the rest of a hidden name may be what stands here.
-    const hidden: boolean = hides(name) || !found && (name.includes("?") || before !== null && hides(`${before}\n\t${name}`));
-    if (hidden) out.push(BROKEN_NAME); else out.push(...lines.slice(i, end + 1));
-    before = hidden ? name : null;
-    i = end;
+    const line = lines[i]!, listed = line.startsWith("\t") && !WITH_STATE.test(line);
+    if (listed) i = yield* listOf(lines, i, out, hides, there);
+    else if (MESSAGE.test(line)) i = yield* messageOf(lines, i, out, hides, there);
+    else { out.push(line); i++; }
   }
   return out.join("\n");
+}
+/**
+ * One list of names, from line `at`; gives the line after it. The files listed are in the way of a switch, so each is on the disk, and a name ends where such a
+ * file's does. When several do, the longest hidden one counts, as the others may be its parts. A name that is nowhere is a part of another, or git wrote
+ * '?' for a control character in it.
+ */
+function* listOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean): Generator<void, number> {
+  /** The entries: where each starts and ends, and whether it is hidden, or null for one that is nowhere. */
+  const entries: { from: number; to: number; hidden: boolean | null }[] = [];
+  const goesOn = (i: number): boolean => i < lines.length && lines[i]!.startsWith("\t") && !WITH_STATE.test(lines[i]!);
+  let i = at;
+  while (goesOn(i)) {
+    let shown = -1, hidden = -1, name = lines[i]!.slice(1);
+    for (let j = i; ; name += "\n" + lines[j]!) {
+      yield;
+      if (there(name)) { if (hides(name)) hidden = j; else if (shown < 0) shown = j; }
+      if (++j >= lines.length || j > i + MAX_BREAKS || name.length > MAX_NAME) break;
+    }
+    // A line that neither lists a name nor ends the list goes on with the one before it.
+    let to = hidden >= 0 ? hidden : shown >= 0 ? shown : i;
+    if (hidden < 0) while (to + 1 < lines.length && !lines[to + 1]!.startsWith("\t") && !AFTER_LIST.test(lines[to + 1]!)) to++;
+    const whole = to === hidden || to === shown;
+    entries.push({ from: i, to, hidden: whole ? hidden >= 0 : null });
+    i = to + 1;
+  }
+  const known = entries.some(e => e.hidden !== null);
+  let before: string | null = null;
+  for (const { from, to, hidden } of entries) {
+    yield;
+    const name = lines.slice(from, to + 1).join("\n").slice(1);
+    // None of the names being there, the disk says nothing, and what the globs make of the name, and of it with the one before, decides.
+    const away = hidden ?? (known || to - from > MAX_BREAKS || entries.length > MAX_BREAKS || name.includes("?") || hides(name)
+      || before !== null && hides(`${before}\n\t${name}`));
+    if (away) out.push(BROKEN_NAME); else out.push(...lines.slice(from, to + 1));
+    before = before === null || hidden !== null ? name : `${before}\n\t${name}`;
+  }
+  return i;
+}
+/** One of git's messages, from line `at`, with the lines that go on with it; gives the line after them. */
+function* messageOf(lines: readonly string[], at: number, out: string[], hides: HidesPath, there: (name: string) => boolean): Generator<void, number> {
+  let end = at + 1, quote = openQuote(lines[at]!, null);
+  // Inside quotes anything may be a line of the name, up to where they close; when they never do, up to the next message.
+  while (end < lines.length && (quote !== null || !NEXT.test(lines[end]!))) {
+    if (quote !== null && !lines.slice(end, end + MAX_BREAKS * 8).some(l => openQuote(l, quote) !== quote)) {
+      do end++; while (end < lines.length && !NEXT.test(lines[end]!));
+      out.push(HIDDEN_LINE);
+      return end;
+    }
+    quote = openQuote(lines[end++]!, quote);
+  }
+  const whole = lines.slice(at, end).join("\n");
+  yield;
+  if (end - at > MAX_BREAKS + 1 || end - at > 1 && (whole.length > MAX_NAME || (yield* mentions(whole, hides))) || unsure(whole, there)) out.push(HIDDEN_LINE);
+  else out.push(...lines.slice(at, end));
+  return end;
+}
+/** The quote still open at the end of a line that starts inside `open`, or null. One opens behind what a name may stand behind, and closes before what may follow one. */
+function openQuote(line: string, open: string | null): string | null {
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (open === null) { if (QUOTES.includes(c) && (i === 0 || BEFORE_A_NAME.includes(line[i - 1]!))) open = c; }
+    else if (c === open && (i + 1 === line.length || AFTER_A_NAME.includes(line[i + 1]!) || line[i + 1] === ".")) open = null;
+  }
+  return open;
+}
+/** Whether a quoted name in the message has a '?', which git also writes for a control character, and there is no such file. */
+function unsure(message: string, there: (name: string) => boolean): boolean {
+  for (const [, , name] of message.matchAll(/(["'])([^"']*\?[^"']*)\1/g)) if (!name!.includes("://") && !there(name!)) return true;
+  return /: [^\s'"]*\?[^\s'"]+$/.test(message) && !message.includes("://");
 }
 /** Whether one of the folders, from which git may name files, has something of this name. */
 export const thereIn = (...folders: readonly string[]) => (name: string): boolean => folders.some(f => {
@@ -550,7 +605,7 @@ const fileNames = (line: string): string[] => [...[MODE_LINE, MOVE_LINE, STATUS_
 
 function namesHiddenFile(line: string, hides: HidesPath): boolean {
   // A rename's sides are quoted each by itself; a name that holds an arrow is one side.
-  return fileNames(line).flatMap(n => [unquoted(n), ...sides(P.strip(n)).map(unquoted)])
+  return fileNames(line).flatMap(n => [unquoted(n), ...(allSides(P.strip(n)) ?? [".../"]).map(unquoted)])
     // A name git shortened can't be checked whole; it may be a hidden one, so it goes.
     .some(n => n.startsWith(".../") || n !== "" && hides(n));
 }
@@ -565,8 +620,22 @@ export function sides(p: string): string[] {
   if (arrow < 0) return [p];
   const open = p.lastIndexOf("{", arrow), close = p.indexOf("}", arrow);
   if (open < 0 || close < 0) return [p.slice(0, arrow), p.slice(arrow + 4)];
+  return inBraces(p, open, arrow, close);
+}
+function inBraces(p: string, open: number, arrow: number, close: number): string[] {
   const pre = p.slice(0, open), post = p.slice(close + 1);
   return [pre + p.slice(open + 1, arrow) + post, pre + p.slice(arrow + 4, close) + post].map(s => s.replaceAll("//", "/"));
+}
+/** The most ways a rename is read. */
+const MAX_SIDES = 64;
+/** All that the sides of a rename may be, as its names may hold an arrow and braces too; null for too many. */
+function allSides(p: string): string[] | null {
+  const at = (what: string): number[] => Array.from(p.matchAll(new RegExp(RegExp.escape(what), "g")), m => m.index);
+  const arrows = at(" => "), opens = at("{"), closes = at("}");
+  if (arrows.length === 0) return [p];
+  if (arrows.length * (1 + opens.length * closes.length) > MAX_SIDES) return null;
+  return arrows.flatMap(arrow => [p.slice(0, arrow), p.slice(arrow + 4), ...opens.filter(o => o < arrow).flatMap(open =>
+    closes.filter(c => c > arrow).flatMap(close => inBraces(p, open, arrow, close)))]);
 }
 
 const BEFORE_A_NAME = " \t'\"(,:{=>", AFTER_A_NAME = " \t'\"),:;}";

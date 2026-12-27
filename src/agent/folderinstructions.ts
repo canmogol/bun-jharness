@@ -57,7 +57,8 @@ export class FolderInstructions {
    * @param home the session's home, whose .jharness no file reaches (spec 212), or null
    * @param enabled when false nothing is marked or loaded
    */
-  constructor(private readonly ws: Workspace, private readonly home: string | null, private readonly deny: readonly string[], readonly enabled: boolean) {}
+  constructor(private readonly ws: Workspace, private readonly home: string | null, private readonly deny: readonly string[], readonly enabled: boolean,
+    private readonly projectDeny: readonly string[] = []) {}
 
   /** Starts a record for an agent. `listed` is its profile's `instructions` list, asked for at each take (a /model switch changes it). */
   register(agent: string, listed: () => readonly string[]): void { if (this.enabled) this.#agents.set(agent, new State(listed)); }
@@ -100,7 +101,7 @@ export class FolderInstructions {
     return inSlices(this.#taking(st, marked));
   }
   *#taking(st: State, marked: readonly string[]): Generator<void, Take> {
-    const listed = st.listed(), names = namesIn(listed), policy = new FilePolicy(this.ws, { deny: this.deny, home: this.home }), found: Found[] = [];
+    const listed = st.listed(), names = namesIn(listed), policy = new FilePolicy(this.ws, { deny: this.deny, projectDeny: this.projectDeny, home: this.home }), found: Found[] = [];
     /** The listed files, which the system prompt already holds. */
     const inPrompt = new Set(listed.flatMap(n => realOf(this.ws, n) ?? []));
     let text = "";
