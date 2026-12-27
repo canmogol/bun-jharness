@@ -2,10 +2,10 @@
 // one from the workspace's root and none followed if it is a link, so what is used is at the very path that was checked (plainfiles.ts).
 import { readdir } from "node:fs/promises";
 import * as F from "../../events/files.ts";
-import { utf8, utf8Length, type Fields } from "../../events/json.ts";
+import { utf8, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
 import { code, FileError, lookAt, type Attributes, type OpenFile } from "../../events/safefs.ts";
-import { CHUNK, inSlices, pacer } from "../../events/slices.ts";
+import { CHUNK, chunkEnd, inSlices, pacer } from "../../events/slices.ts";
 import { decoded } from "../../lsp/workspaceedits.ts";
 import { DEFAULT_MAX, MAX } from "../../process/search.ts";
 import type { Target } from "../../security/filepolicy.ts";
@@ -321,13 +321,23 @@ export const readContext = (c: Call): Promise<Answer> => c.run("read", "read wor
 
 // ---- Changing ----
 
+/** `utf8`, in slices where there are halves of surrogate pairs to replace: agent code can send millions. */
+const encoded = async (text: string, signal: AbortSignal): Promise<Buffer> => text.isWellFormed() ? utf8(text)
+  : Buffer.concat(await inSlices(function* () {
+    const parts: Buffer[] = [];
+    for (let at = 0, end; at < text.length; at = end) {
+      yield;
+      parts.push(utf8(text.slice(at, end = chunkEnd(text, at))));
+    }
+    return parts;
+  }(), signal));
 export async function writeFile(c: Call, path: string | null, content: string | null): Promise<Answer> {
   const t = c.touch(c.s.files.write(path ?? "")), rel = t.display;
   if (content === null) throw new ApiError("content is missing");
-  // Before anything is made of it. A text has at least as many bytes as characters.
-  const size = utf8Length(content);
+  // Counted before anything is made of it, but for half a surrogate pair, which counts as the question mark that it becomes.
+  const halves = content.isWellFormed() ? null : await encoded(content, c.signal), size = halves?.length ?? Buffer.byteLength(content);
   if (size > MAX_WRITE_BYTES) throw new ApiError(`content is ${size} bytes; the limit is ${MAX_WRITE_BYTES}`);
-  const bytes = utf8(content), diff = await Diffs.unified(rel, F.exists(t.path) ? await currentText(c, t.path) : null, content, c.signal);
+  const bytes = halves ?? utf8(content), diff = await Diffs.unified(rel, F.exists(t.path) ? await currentText(c, t.path) : null, content, c.signal);
   return c.run("write", `write ${rel} (${bytes.length} bytes)`, { path: rel, bytes: bytes.length, diff }, async () => {
     if (F.isDirectory(t.path)) throw new ApiError(rel + " is a folder");
     await locked([t.path], c.signal, () => change(c, { path: t.path, rel }, diff, bytes));
@@ -352,7 +362,7 @@ export async function editFile(c: Call, path: string | null, oldText: string | n
     if (count === 0) throw new ApiError("oldText was not found in " + rel);
     if (count > 1) throw new ApiError(`oldText occurs ${count} times in ${rel}; include more context so it occurs once`);
     const after = replaced(text, first);
-    await change(c, { path: t.path, rel, from: old }, await Diffs.unified(rel, text, after, c.signal), utf8(after));
+    await change(c, { path: t.path, rel, from: old }, await Diffs.unified(rel, text, after, c.signal), await encoded(after, c.signal));
     return json({ path: rel, replacements: 1 });
   }));
 }
