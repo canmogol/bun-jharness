@@ -255,7 +255,10 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
     case "restores": {
       const stamp = C.stampOf(at), saved = await cp.beforeChange(one, at, two, false), text = op[3] as string;
       if (text !== "") fs.rmSync(at, { force: true });
-      if (text !== "" && text !== "none") fs.writeFileSync(at, text);
+      if (text !== "" && text !== "none") {
+        fs.mkdirSync(P.parent(at)!, { recursive: true });
+        fs.writeFileSync(at, text);
+      }
       return `${saved} ${list(await cp.settle(one, new Map([[at, stamp]]), new Set(saved ? [at] : [])))}`;
     }
     case "after": await cp.afterChange(one, at); return "ok";

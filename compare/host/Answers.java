@@ -301,6 +301,7 @@ public final class Answers {
                     Files.deleteIfExists(f);
                 }
                 if (!text.isEmpty() && !text.equals("none")) {
+                    Files.createDirectories(f.getParent());
                     Files.writeString(f, text);
                 }
                 Map<Path, String> stamps = new HashMap<>();
