@@ -29,13 +29,16 @@ import { cut, grouped } from "./javatext.ts";
 import * as JsBlocks from "./jsblocks.ts";
 import * as Mentions from "./mentions.ts";
 import type { TurnCounter } from "./turncounter.ts";
+import { GitSteps } from "./gitsteps.ts";
 import { fields, TurnStop, type TurnResult } from "./turnstop.ts";
 
 export const RESULT_PREFIX = "Result of your code:\n";
-/** Spec 083: the correction for code that didn't run because it wasn't in a js block. */
+/** Spec 083: the reminder for code that didn't run because it wasn't in a js block. */
 export const UNRUN_PREFIX = "Your last reply had code that didn't run (";
 const UNRUN_NOTE = "). Only a fenced block marked js runs:\n\n```js\n// your code\n```\n\nIf you meant to run it, send it again in one js block. If you meant " +
   "to finish, reply again without code.";
+/** Reminders for code that didn't run, in a row; more would let a model that never gets the form right spin. */
+const MAX_NUDGES = 2;
 /** Longest error text put on loop.result (spec 009 AC-03). */
 const ERROR_CHARS = 2000;
 /** At most this many times a turn is continued by stop hooks. */
@@ -160,7 +163,7 @@ export interface Snapshot {
 }
 export interface TurnOptions {
   readonly onDelta?: OnDelta;
-  /** Reads the files that the prompt mentions (spec 040). It runs inside the turn, so that Esc ends a turn that still reads them. */
+  /** Reads the files that the prompt mentions (spec 040). It runs inside the turn, whose signal ends it: it may then throw. */
   readonly attach?: () => Promise<Mentions.Result>;
   /** A turn the user didn't start (spec 054): background subagents finished, and their replies come through the notes. */
   readonly auto?: boolean;
@@ -210,6 +213,9 @@ export class AgentLoop {
   /** Called with a snapshot after each turn, compaction, undo and rewind; the session writes it to disk. */
   stateSink: ((s: Snapshot) => Promise<void>) | null = null;
 
+  /** What the session's git calls left (spec 234); a subagent's is the main agent's, which hears its calls too. Null where no main agent tracks its stops. */
+  gitSteps: GitSteps | null = null;
+
   readonly #bus: EventBus;
   readonly #stops: TurnStop | null;
   readonly #one = new Mutex();
@@ -252,8 +258,13 @@ export class AgentLoop {
     this.maxSteps = o.maxSteps;
     this.resultChars = o.resultChars;
     this.#bus = o.services.bus;
-    this.#stops = o.tracksStops ? new TurnStop(this.agent) : null;
-    if (this.#stops) this.#bus.subscribe(this.#stops.onEvent);
+    this.#stops = null;
+    if (!o.tracksStops) return;
+    this.gitSteps = new GitSteps(this.agent);
+    this.#stops = new TurnStop(this.agent, this.gitSteps);
+    // Not inside the event: one published there would reach the later subscribers before the one that caused it.
+    this.gitSteps.onLate = notice => queueMicrotask(() => this.#publish("session.log_notice", { notice }));
+    for (const s of [this.gitSteps, this.#stops]) this.#bus.subscribe(s.onEvent);
   }
   get agent(): string { return this.turnCounter.agent; }
   /** Steps run so far in the current turn, for /agents (spec 027). */
@@ -433,6 +444,13 @@ export class AgentLoop {
   /** /diff: the last turn's file changes as unified diffs. */
   lastTurnDiff(): Promise<string> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
     "" : this.checkpoints?.diff(t) ?? ""; }); }
+  /** The line below `diff`, which lastTurnDiff gave: that git may have changed more files, or that nothing changed; empty when the diff says it all. */
+  lastTurnNote(diff: string): Promise<string> {
+    return this.#one.run(() => {
+      const t = this.turns.at(-1), git = t === undefined ? "" : this.checkpoints?.gitNote(t) ?? "";
+      return git === "" && diff === "" ? "No file changes in the last turn." : git;
+    });
+  }
   /** /undo: restores the last turn's files and removes the turn from the conversation (D-044). */
   undo(force = false): Promise<Restore> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
     outcome() : this.#rewind(t - 1, force); }); }
@@ -521,10 +539,12 @@ export class AgentLoop {
   async #turn(prompt: string, { onDelta = () => {}, attach, auto = false }: TurnOptions): Promise<TurnResult> {
     this.#publish("turn.started", { prompt, ...auto && { auto } });
     if (!auto) this.#firstPrompt ??= prompt.slice(0, 200);
-    const files = await attach?.() ?? Mentions.NONE;
+    let files = Mentions.NONE;
+    try { files = await attach?.() ?? files; }
+    catch (e) { if (!this.#interrupted) throw e; }
     if (files.attached.length > 0 || files.skipped.length > 0) this.#publish("prompt.attached", Mentions.event(files));
     this.#liveTurns.set(this.turnCounter.current, this.#conversation.length);
-    const before = [this.#undoNote ?? "", this.notes()].filter(n => n !== "").join("\n\n"), text = prompt + files.text;
+    const before = [this.#undoNote ?? "", this.gitSteps?.late(this.agent) ?? "", this.notes()].filter(n => n !== "").join("\n\n"), text = prompt + files.text;
     this.#undoNote = null;
     const asked = user(before === "" ? text : `${before}\n\n${text}`);
     this.#conversation.push(asked);
@@ -536,7 +556,7 @@ export class AgentLoop {
       this.#liveTurns.delete(this.turnCounter.current);
       return true;
     };
-    let last = "", partial = "", continued = 0, nudged = false, checkTries = 0, checksFailed = false, checksGaveUp = false;
+    let last = "", partial = "", continued = 0, nudges = 0, checkTries = 0, checksFailed = false, checksGaveUp = false;
     const end = (stopReason: TurnResult["stopReason"], error: string | null = null): Promise<TurnResult> =>
       this.#end({ reply: last, stopReason, steps: this.#steps, error });
     const streamed: OnDelta = d => { partial += d; onDelta(d); };
@@ -571,16 +591,17 @@ export class AgentLoop {
       if (this.#interrupted) return end("interrupted");
       if (code !== null) {
         if (this.#steps >= this.maxSteps) return end("max_steps", `the turn reached agent.maxSteps (${this.maxSteps})`);
+        nudges = 0;
         await this.#step(code);
         if (this.#interrupted) return end("interrupted");
         continue;
       }
-      // Spec 083: code that didn't run because it wasn't in a js block gets one correction a turn.
-      const unrun = nudged ? null : await JsBlocks.unrun(last);
+      // Code that didn't run gets two reminders; then the turn ends. The checks and the stop hook are for finished work, so they don't run.
+      const unrun = await JsBlocks.unrun(last);
       if (this.#interrupted) return end("interrupted");
       if (unrun !== null) {
-        nudged = true;
-        this.#publish("loop.nudged", { reason: unrun });
+        if (nudges === MAX_NUDGES) return end("no_action", "the last reply's code didn't run: " + unrun);
+        this.#publish("loop.nudged", { reason: unrun, attempt: ++nudges });
         this.#conversation.push(user(UNRUN_PREFIX + unrun + UNRUN_NOTE));
         continue;
       }
@@ -607,9 +628,9 @@ export class AgentLoop {
   }
 
   /** Runs a reply's code and adds what the model reads of it to the conversation. */
-  async #step({ code, ignored }: JsBlocks.Found): Promise<void> {
+  async #step({ code, ignored, fenceMissing }: JsBlocks.Found): Promise<void> {
     const step = ++this.#steps, { agent } = this;
-    this.#publish("loop.code", { step, lines: lineCount(code), ...ignored > 0 && { ignoredBlocks: ignored } });
+    this.#publish("loop.code", { step, lines: lineCount(code), ...ignored > 0 && { ignoredBlocks: ignored }, ...fenceMissing && { fence: "missing" } });
     // Left from outside a step, such as a command's calls.
     this.folders?.clearMarks(agent);
     const feedback = all(this.checks?.feedback(this.turnCounter.origin, this.#check) ?? null, this.stepFeedback);
@@ -617,7 +638,10 @@ export class AgentLoop {
     const r = await this.#execute(code), folders = await this.#folderText(), said = resultText(r);
     this.#publish("loop.result", { step, status: r.status, ...r.limit !== null && { limit: r.limit },
       ...r.status !== "ok" && { error: cut(r.error ?? said, ERROR_CHARS), line: r.line } });
-    if (this.#interrupted) return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${folders}${this.#hookNotes()}`);
+    if (this.#interrupted) {
+      const git = this.gitSteps?.ofStoppedStep(agent) ?? "";
+      return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${git}${folders}${this.#hookNotes()}`);
+    }
     // The folder files, the checks and diagnostics, and what the hooks said come after the cap, so that it cuts none of them.
     const found = await feedback?.afterStep(this.turnCounter.origin(), step, () => this.#interrupted) ?? "";
     this.#tell(RESULT_PREFIX + capped(said, this.resultChars) + ignoredNote(ignored) + folders + found + this.#hookNotes() +
@@ -625,7 +649,7 @@ export class AgentLoop {
   }
   /** A message from the host in the middle of a turn, with the user's notes. */
   #tell(text: string): void {
-    const notes = this.stepNotes();
+    const notes = [this.gitSteps?.late(this.agent) ?? "", this.stepNotes()].filter(n => n !== "").join("\n\n");
     this.#conversation.push(user(notes === "" ? text : `${text}\n\n${notes}`));
   }
   async #execute(code: string): Promise<RunResult> {

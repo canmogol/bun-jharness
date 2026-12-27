@@ -4,11 +4,19 @@
 // Globs come from projects nobody has vouched for yet, and the host has one thread, so none becomes a RegExp: "*a*a*a*b" holds
 // one up for minutes. Here the time is at most the glob's length times the text's.
 export class GlobError extends Error {
-  /** @param at an index in `glob`, which a second line points at */
-  constructor(what: string, glob: string, at: number) {
+  /**
+   * @param at an index in `glob`, which a second line points at
+   * @param first what is wrong, and where, on one line: the first thing that is, where the JDK names another or a place in an expression of its own
+   */
+  constructor(readonly what: string, glob: string, at: number, readonly first = { what, at: Math.min(at, glob.length - 1) }) {
     super(`${what} near index ${at}\n${glob}${at < glob.length ? `\n${glob.slice(0, at).replace(/[^\t]/g, " ")}^` : ""}`);
   }
+  /** What is wrong with the glob, on one line. */
+  get why(): string { return `${this.first.what} (at character ${this.first.at + 1})`; }
 }
+
+/** A glob that isn't valid as a message shows it, whoever wrote it: on one line, and not all of a long one. */
+export const shown = (glob: string): string => (glob.length > 200 ? glob.slice(0, 200).toWellFormed() + "…" : glob).replace(/[\n\r\u0085\u2028\u2029]+/g, " ");
 
 /** [a-c] or [!a-c]: code points from and to. None holds a '/'. */
 interface Class { readonly not: boolean; readonly ranges: readonly (readonly [number, number])[] }
@@ -17,15 +25,16 @@ type One = number | "any" | "name" | Class;
 /** A part of a glob: one character, a run of any length of them, or one of several sequences. */
 export type Part = { readonly one: One } | { readonly run: "any" | "name" } | { readonly either: readonly (readonly Part[])[] };
 
-const SLASH = 0x2f;
+const SLASH = 0x2f, UNCLOSED = "Unclosed character class";
 export const slash: Part = { one: SLASH }, anything: Part = { run: "any" };
 
 /** The parts of a glob; throws a GlobError. */
 export function parts(g: string): Part[] {
   const cs = [...g], code = (c: string): number => c.codePointAt(0)!;
-  const fail = (what: string, at: number): never => { throw new GlobError(what, g, at < cs.length ? cs.slice(0, at + 1).join("").length - 1 : g.length); };
+  const index = (at: number): number => at < cs.length ? cs.slice(0, at + 1).join("").length - 1 : g.length;
+  const fail = (what: string, at: number): never => { throw new GlobError(what, g, index(at), bracket < 0 ? undefined : { what: UNCLOSED, at: index(bracket) }); };
   const top: Part[] = [];
-  let group: Part[][] | null = null, out = top, i = 0, unclosed = -1;
+  let group: Part[][] | null = null, out = top, i = 0, unclosed = -1, bracket = -1;
   while (i < cs.length) {
     const c = cs[i++]!;
     switch (c) {
@@ -35,7 +44,8 @@ export function parts(g: string): Part[] {
         break;
       case "[": {
         const ranges: [number, number][] = [], add = (m: string, to = m): void => { ranges.push([code(m), code(to)]); };
-        let not = false, start: string | null = null, closed = false;
+        const from = i - 1;
+        let not = false, start: string | null = null, closed = false, ends = true;
         if (cs[i] === "^") { add("^"); i++; }
         else {
           if (cs[i] === "!") { not = true; i++; }
@@ -51,12 +61,13 @@ export function parts(g: string): Part[] {
           if (end === undefined || end === "]") { add("-"); closed = end === "]"; break; }
           if (code(end) < code(start!)) fail("Invalid range", i - 3);
           // The JDK leaves both as they are in its regular expression, where the class then doesn't end.
-          if (end === "[" || end === "\\") unclosed = i - 1;
+          if (end === "[" || end === "\\") { unclosed = i - 1; ends = false; }
           add(start!, end);
           start = null;
         }
         if (!closed) fail("Missing ']", i - 1);
-        if (ranges.length === 0) unclosed = i - 1;
+        if (ranges.length === 0) { unclosed = i - 1; ends = false; }
+        if (!ends && bracket < 0) bracket = from;
         out.push({ one: { not, ranges } });
         break;
       }
@@ -85,15 +96,35 @@ export function parts(g: string): Part[] {
     }
   }
   if (group) fail("Missing '}", i - 1);
-  if (unclosed >= 0) fail("Unclosed character class", unclosed);
+  if (unclosed >= 0) fail(UNCLOSED, unclosed);
   return top;
+}
+
+export const nfc = (s: string): string => s.normalize("NFC");
+/**
+ * Throws a GlobError unless the glob is valid in every form that a deny list matches: as written and in Unicode NFC, which can turn the range of a class around
+ * ([\u2100-\u2126]). What a deny list makes of a valid glob besides is valid too.
+ */
+export function check(g: string): void {
+  parts(g);
+  const n = nfc(g);
+  if (n === g) return;
+  try { parts(n); }
+  catch (e) {
+    if (e instanceof GlobError) throw new GlobError(e.what, n, e.first.at, { what: e.first.what + " in Unicode NFC, which is matched too", at: e.first.at });
+    throw e;
+  }
+}
+export function valid(g: string): boolean {
+  try { parts(g); return true; }
+  catch (e) { if (e instanceof GlobError) return false; throw e; }
 }
 
 // --- Case, as Unicode's simple case folding has it: one character for one, so that a range and a '?' keep their meaning.
 
 /** Characters it folds that have no other case of one character. */
 const FOLDED = new Map([[0x1fd3, 0x390], [0x1fe3, 0x3b0], [0xfb05, 0xfb06]]);
-const DOTLESS_I = 0x131;
+const DOTLESS_I = 0x131, DOTTED_I = 0x130, SMALL_I = 0x69;
 const single = (s: string, otherwise: string): string => s.length === (s.codePointAt(0)! > 0xffff ? 2 : 1) ? s : otherwise;
 /** The one form of a character that all its cases have. */
 function folded(c: string): string {
@@ -138,6 +169,9 @@ const least = (ps: readonly Part[]): number => {
   return n;
 };
 
+/** Steps of matching that may still be taken; below 0 the matching gave up. */
+export interface Steps { left: number }
+
 /** Whether whole texts are what the parts say. One that ignores case is asked with `canonical` texts. */
 export class Pattern {
   readonly #parts: readonly Part[];
@@ -156,7 +190,8 @@ export class Pattern {
   #seen = new Float64Array(0);
   #count = 0;
 
-  constructor(ps: readonly Part[], ignoreCase: boolean) {
+  /** @param bounded whether matching stops when the steps that `matches` is given are used up */
+  constructor(ps: readonly Part[], ignoreCase: boolean, private readonly bounded = false) {
     this.#ignoreCase = ignoreCase;
     // Runs side by side are one: of anything, when one of them is.
     const parts: Part[] = [];
@@ -183,13 +218,14 @@ export class Pattern {
     this.#texts = this.#runs === "any" ? texts : null;
   }
 
-  matches(s: string): boolean {
+  /** @param allowed for a bounded one: it counts them down, and past the last it says true, whatever the text */
+  matches(s: string, allowed: Steps | null = null): boolean {
     const start = this.#start, end = this.#end;
     if (this.#runs === "none") return s === start;
     if (s.length < this.#least || s.length < start.length + end.length || !s.startsWith(start) || !s.endsWith(end)) return false;
     if (this.#runs === "one name") { const at = s.indexOf("/", start.length); return at < 0 || at >= s.length - end.length; }
     if (this.#texts) return this.#inOrder(s, this.#texts);
-    return s.includes(this.#needs) && this.#walk(s);
+    return s.includes(this.#needs) && this.#walk(s, this.bounded ? allowed : null);
   }
   /** With runs of anything between them, the first place for each text is as good as any. */
   #inOrder(s: string, texts: readonly string[]): boolean {
@@ -202,14 +238,15 @@ export class Pattern {
     return at <= s.length - this.#end.length;
   }
   /** All ways at once: the steps that can be reached with each character, each looked at once. */
-  #walk(s: string): boolean {
+  #walk(s: string, allowed: Steps | null): boolean {
     const steps = this.#steps ??= this.#compile(), seen = this.#seen;
-    let now: number[] = [], next: number[] = [];
+    let now: number[] = [], next: number[] = [], taken = 0;
     const reach = (step: number, into: number[]): void => {
       const open = [step];
       for (let i = open.pop(); i !== undefined; i = open.pop()) {
         if (seen[i] === this.#count) continue;
         seen[i] = this.#count;
+        taken++;
         const { takes, free } = steps[i]!;
         if (takes !== null || i === 0) into.push(i);
         for (const f of free) open.push(f);
@@ -221,7 +258,14 @@ export class Pattern {
       const c = ch.codePointAt(0)!;
       this.#count++;
       next.length = 0;
-      for (const i of now) { const { takes, to } = steps[i]!; if (takes !== null && this.#takes(takes, c)) reach(to, next); }
+      for (const i of now) {
+        const { takes, to } = steps[i]!;
+        // Each range of a class is looked at.
+        if (typeof takes === "object" && takes !== null) taken += takes.ranges.length >> 2;
+        if (takes !== null && this.#takes(takes, c)) reach(to, next);
+      }
+      if (allowed !== null && (allowed.left -= taken + now.length) < 0) return true;
+      taken = 0;
       if (next.length === 0) return false;
       [now, next] = [next, now];
     }
@@ -233,7 +277,9 @@ export class Pattern {
     if (c === SLASH) return false;
     if (one === "name") return true;
     const within = (x: number): boolean => one.ranges.some(([from, to]) => from <= x && x <= to);
-    return (this.#ignoreCase ? casesOf(c).some(within) : within(c)) !== one.not;
+    if (!this.#ignoreCase) return within(c) !== one.not;
+    // An i stands for the Turkish ones too, which the text no longer has. Not where a class leaves something out: that would hold less then.
+    return (casesOf(c).some(within) || !one.not && c === SMALL_I && (within(DOTTED_I) || within(DOTLESS_I))) !== one.not;
   }
   /** The steps, the end being 0 and the start the last. */
   #compile(): Step[] {

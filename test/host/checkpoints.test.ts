@@ -30,6 +30,13 @@ async function agentWrites(turn: number, name: string, content: string): Promise
   put(name, content);
   await cp.afterChange(turn, at(name));
 }
+async function agentDeletes(turn: number, name: string): Promise<void> {
+  await cp.beforeChange(turn, at(name), name);
+  rmSync(at(name));
+  await cp.afterChange(turn, at(name));
+}
+/** The file's text, or null when nothing has the name. */
+const now = (name: string): string | null => isThere(at(name)) ? text(at(name)) : null;
 /** Files that hold "v0", which the agent changes to "v1" in turn 1. */
 async function changed(...names: string[]): Promise<void> {
   for (const n of names) { put(n, "v0"); await agentWrites(1, n, "v1"); }
@@ -57,6 +64,190 @@ async function restoreHeld(keep: number, force: boolean, after: string): Promise
 function release(): void { rmSync(at("src")); renameSync(at("src.held"), at("src")); }
 
 describe("CheckpointsTest", () => {
+  /** What git does to a file: another one takes its place. */
+  const replaced = (name: string, content: string): void => { rmSync(at(name)); put(name, content); };
+  /** Another text of the same length in the same file: neither its identity nor its size shows it. */
+  async function inPlace(name: string, content: string, timeBack: boolean): Promise<void> {
+    const { size, atime, mtime } = statSync(at(name));
+    expect(size, name).toBe(content.length);
+    await Bun.sleep(20); // a file system may count time in steps of some milliseconds
+    writeFileSync(at(name), content);
+    // Only the time of the change itself still shows it.
+    if (timeBack) utimesSync(at(name), atime, mtime);
+  }
+  const copies = (): number => isThere(root) ? readdirSync(root, { recursive: true }).filter(n => /blobs\/\d+$/.test(String(n))).length : 0;
+
+  // Spec 234: after an interrupt the files git changed aren't read until something needs it; then the outcome is the same, and one that changed meanwhile isn't
+  // taken for what git left.
+  test.each([false, true].flatMap(interrupt => [false, true].flatMap(later => [false, true].map(timeBack => [interrupt, later, timeBack] as const))))(
+    "afterAnInterruptFilesAreReadOnlyWhenNeeded %p %p %p", async (interrupt, later, timeBack) => {
+      const names = ["same.txt", "git.txt", "place.txt", "back.txt"], stop = new AbortController();
+      put("same.txt", "same");
+      put("git.txt", "mine");
+      put("place.txt", "mine");
+      const before = new Map(names.map(n => [at(n), C.stampOf(at(n))]));
+      for (const n of names) await cp.beforeChange(1, at(n), n);
+      replaced("git.txt", "git's");
+      await inPlace("place.txt", "gits", timeBack);
+      put("back.txt", "git's");
+      if (interrupt) stop.abort();
+      expect(await cp.settle(1, before, new Set(before.keys()), stop.signal)).toEqual(["git.txt", "place.txt", "back.txt"]);
+      expect(copies(), "the file that stayed needs none").toBe(2);
+      if (later) {
+        await inPlace("git.txt", "user!", timeBack);
+        const r = await cp.restore(0, false);
+        expect([r.done, r.conflicts, text(at("git.txt"))]).toEqual([false, ["git.txt"], "user!"]);
+        expect((await cp.restore(0, true)).done).toBeTrue();
+      } else expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["git.txt", "place.txt", "back.txt"] });
+      expect([text(at("git.txt")), text(at("place.txt")), isThere(at("back.txt"))]).toEqual(["mine", "mine", false]);
+    });
+
+  // The restore put back the very text the undo wants, so only the later turn's copy has the user's. What git left wasn't read before the file changed again.
+  test.each(["touch", "chmod", "save"])("a text that only the copy of a stopped restore has is named after a %s", async how => {
+    put("c.txt", "v0");
+    await agentWrites(1, "c.txt", "v1");
+    put("c.txt", "v1 and mine");
+    const stamps = new Map([[at("c.txt"), C.stampOf(at("c.txt"))]]);
+    await cp.beforeChange(2, at("c.txt"), "c.txt");
+    replaced("c.txt", "v0");
+    expect(await cp.settle(2, stamps, new Set(stamps.keys()), AbortSignal.abort())).toEqual(["c.txt"]);
+    await Bun.sleep(20);
+    if (how === "touch") utimesSync(at("c.txt"), new Date(), new Date());
+    else if (how === "chmod") chmodSync(at("c.txt"), 0o600);
+    else put("c.txt", "v0");
+    const no = await cp.restore(0, false);
+    expect(no).toMatchObject({ done: false, conflicts: ["c.txt"] });
+    // Who changed it isn't known.
+    expect(C.message(no)).toBe("Not undone: a git that was stopped, or somebody after it, changed c.txt. Use --force to restore them anyway.");
+    expect(copies()).toBe(2);
+    // One turn at a time the text comes back.
+    const forced = await cp.restore(1, true);
+    expect([forced.done, text(at("c.txt"))]).toEqual([true, "v1 and mine"]);
+  });
+
+  // A git that couldn't be ended may still write any of its files, also one that has its old text so far.
+  test("every copy stays while a git that was told to stop goes on, and /undo asks", async () => {
+    for (const f of ["done.txt", "to come.txt"]) put(f, "mine");
+    const stamps = new Map(["done.txt", "to come.txt"].map(f => [at(f), C.stampOf(at(f))]));
+    for (const f of ["done.txt", "to come.txt"]) await cp.beforeChange(1, at(f), f);
+    cp.gitStarts(stamps);
+    replaced("done.txt", "git's");
+    const both = ["done.txt", "to come.txt"], undone = async (force = false): Promise<C.Restore> => cp.restore(0, force);
+    expect((await undone()).conflicts, "while it is waited for").toEqual(both);
+    const end = Promise.withResolvers<void>();
+    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort(), end.promise)).toBeNull();
+    expect(copies()).toBe(2);
+    const no = await undone();
+    expect(no.conflicts).toEqual(both);
+    // What is in the files isn't known to be a change of somebody's.
+    expect(C.message(no)).toBe("Not undone: a git that was told to stop may still change done.txt, to come.txt: wait until it has ended. Use --force to restore them anyway.");
+    // A later turn's file that git has nothing to do with is named as ever.
+    put("other.txt", "v0");
+    await agentWrites(2, "other.txt", "v1");
+    put("other.txt", "mine");
+    expect(C.message(await undone())).toBe("Not undone: these files changed since the agent wrote them: other.txt. "
+      + "A git that was told to stop may still change done.txt, to come.txt: wait until it has ended. Use --force to restore them anyway.");
+    const forced = await undone(true);
+    expect(forced).toMatchObject({ done: true, restored: [...both, "other.txt"] });
+    expect(both.map(f => text(at(f)))).toEqual(["mine", "mine"]);
+    expect(forced.notes).toEqual(["Overwrote changes made since the agent's edit: done.txt, other.txt.",
+      "A git that was told to stop may still change done.txt, to come.txt: look at them once it has ended."]);
+    // Its end is heard of, and later turns are free of it.
+    await agentWrites(3, "done.txt", "agent's");
+    expect((await cp.restore(2, false)).conflicts).toEqual(["done.txt"]);
+    end.resolve();
+    await end.promise;
+    expect(await cp.restore(2, false)).toMatchObject({ done: true, conflicts: [] });
+  });
+  test("a file that couldn't be read after a restore isn't laid to a git that was stopped", async () => {
+    put("a.txt", "mine");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);
+    await cp.beforeChange(1, at("a.txt"), "a.txt");
+    replaced("a.txt", "git's");
+    chmodSync(at("a.txt"), 0);
+    await cp.settle(1, stamps, new Set(stamps.keys()));
+    chmodSync(at("a.txt"), 0o644);
+    expect(C.message(await cp.restore(0, false))).toBe("Not undone: these files changed since the agent wrote them: a.txt. Use --force to restore them anyway.");
+  });
+  test("a restore that ends after its turn was undone claims nothing", async () => {
+    put("a.txt", "mine");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);
+    await cp.beforeChange(1, at("a.txt"), "a.txt");
+    cp.gitStarts(stamps);
+    replaced("a.txt", "git's");
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort())).toBeNull();
+    // It has ended, so the next turn's undo asks nobody.
+    await agentWrites(2, "a.txt", "agent's");
+    expect(await cp.restore(1, false)).toMatchObject({ done: true, conflicts: [] });
+  });
+
+  // Spec 234: a file whose save fails isn't changed then, so nothing of it stays, not even when only the list failed.
+  test("aSaveThatFailsAtItsListLeavesNothing", async () => {
+    put("a.txt", "v0");
+    put("b.txt", "b");
+    for (const turn of [1, 2]) {
+      if (turn === 2) await agentWrites(turn, "a.txt", "v1");
+      const had = copies(), list = join(root, String(turn), "manifest.json");
+      rmSync(list, { force: true });
+      mkdirSync(join(list, "in the way"), { recursive: true });
+      await expect(cp.beforeChange(turn, at("b.txt"), "b.txt")).rejects.toThrow("cannot save checkpoint for b.txt");
+      expect([copies(), cp.turns()]).toEqual([had, turn === 1 ? [] : [2]]);
+      rmSync(list, { recursive: true });
+    }
+    // Their own edit of the file isn't the undo's business.
+    put("b.txt", "mine");
+    expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["a.txt"] });
+    expect(text(at("b.txt"))).toBe("mine");
+  });
+
+  test("a restore's late record that can't be written stops the undo, which then says so", async () => {
+    put("a.txt", "v0");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]), list = join(root, "1/manifest.json");
+    await cp.beforeChange(1, at("a.txt"), "a.txt");
+    replaced("a.txt", "git's own");
+    await cp.settle(1, stamps, new Set(stamps.keys()), AbortSignal.abort());
+    rmSync(list);
+    mkdirSync(join(list, "in the way"), { recursive: true });
+    await expect(cp.restore(0, false)).rejects.toThrow("Nothing was undone: the list of saved files can't be written. The turns are kept; run the same command again.");
+    expect([now("a.txt"), cp.turns()]).toEqual(["git's own", [1]]);
+    rmSync(list, { recursive: true });
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect(now("a.txt")).toBe("v0");
+  });
+
+  // The change that never came is none for who follows the user's text either.
+  test("a restore that changed nothing leaves no trace of itself", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    const stamps = new Map([[at("a.txt"), C.stampOf(at("a.txt"))]]);
+    for (const end of [() => cp.settle(1, stamps, new Set()), () => cp.unchanged(1, stamps.keys(), new Set())]) {
+      expect(await cp.beforeChange(1, at("a.txt"), "a.txt")).toBeFalse();
+      await end();
+    }
+    await agentWrites(2, "a.txt", "v2");
+    expect(await cp.restore(0, false)).toMatchObject({ done: true, conflicts: [], restored: ["a.txt"] });
+    expect(text(at("a.txt"))).toBe("v0");
+  });
+
+  // Spec 234: an interrupted save drops its own copies only; what the turn had stays, and can be undone.
+  test("whatWasSavedForNothingIsDropped", async () => {
+    put("a.txt", "v0");
+    put("b.txt", "b");
+    await agentWrites(1, "a.txt", "v1");
+    expect(await cp.beforeChange(1, at("a.txt"), "a.txt")).toBeFalse();
+    expect(await cp.beforeChange(1, at("b.txt"), "b.txt")).toBeTrue();
+    expect(copies()).toBe(2);
+    await cp.unchanged(1, [at("a.txt"), at("b.txt")], new Set([at("b.txt")]));
+    expect(copies()).toBe(1);
+    expect(JSON.parse(readFileSync(join(root, "1/manifest.json"), "utf8")).files).toHaveLength(1);
+    expect(await cp.restore(0, false)).toMatchObject({ done: true, restored: ["a.txt"] });
+    expect(text(at("a.txt"))).toBe("v0");
+    await cp.beforeChange(2, at("b.txt"), "b.txt");
+    await cp.unchanged(2, [at("b.txt")], new Set([at("b.txt")]));
+    expect(cp.turns(), "a turn without entries is none").toEqual([]);
+  });
+
   test("undoRestoresTheLastTurnAndRemovesCreatedFiles", async () => {
     put("a.txt", "v0");
     await agentWrites(1, "a.txt", "v1");
@@ -114,6 +305,97 @@ describe("CheckpointsTest", () => {
     expect(await cp.diff(1)).toBe("--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n");
   });
 
+  const blobOf = (name: string): string => join(root, "1/blobs", JSON.parse(text(join(root, "1/manifest.json"))).files.find((f: { path: string }) => f.path === name).blob);
+  // An image or an old text file has no diff, and a file without one never ends /diff for the others.
+  test("aFileThatHasNoDiffIsNamedAndTheOthersAreShown", async () => {
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe]), latin = Buffer.from("caf\u00e9\n", "latin1");
+    const all = ["gone.png", "changed.png", "same.png", "latin.txt", "lost.txt", "new.png", "shut.txt"];
+    for (const n of all.slice(0, 3)) writeFileSync(at(n), image);
+    writeFileSync(at("latin.txt"), latin);
+    put("lost.txt", "text\n");
+    put("shut.txt", "text\n");
+    for (const n of all) await cp.beforeChange(1, at(n), n);
+    rmSync(at("gone.png"));
+    writeFileSync(at("changed.png"), latin);
+    put("latin.txt", "caf\u00e9\n");
+    put("lost.txt", "other\n");
+    writeFileSync(at("new.png"), image);
+    for (const n of all) await cp.afterChange(1, at(n));
+    await agentWrites(1, "brief.txt", "text\n");
+    await agentDeletes(1, "brief.txt");
+    await agentWrites(1, "grown.txt", "text\n");
+    truncateSync(at("grown.txt"), C.MAX_BYTES + 1);
+    await agentWrites(1, "z.txt", "last\n");
+    rmSync(blobOf("lost.txt"));
+    chmodSync(at("shut.txt"), 0);
+    expect(await cp.diff(1)).toBe("gone.png: deleted, not UTF-8 text, no diff\nchanged.png: not UTF-8 text, no diff\nlatin.txt: not UTF-8 text, no diff\n"
+      + "lost.txt: its saved copy can't be read, no diff\nnew.png: new, not UTF-8 text, no diff\nshut.txt: can't be read now, no diff\n"
+      + "grown.txt: over 10 MB now, no diff\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1 @@\n+last\n");
+  });
+  // A folder that can't be written holds up its own files only; the turn stays, and a second try finishes it.
+  test("aFileThatCantBeWrittenKeepsTheTurnAndTheOthersGoBack", async () => {
+    for (const n of ["dir/in.txt", "one.txt", "two.txt"]) { put(n, "old"); await agentWrites(1, n, "new"); }
+    chmodSync(at("dir"), 0o555);
+    let r = await cp.restore(0, false);
+    chmodSync(at("dir"), 0o755);
+    expect([r.done, r.restored, r.again, now("dir/in.txt")], C.message(r)).toEqual([false, ["one.txt", "two.txt"], ["dir/in.txt"], "new"]);
+    expect(C.message(r)).toContain("dir/in.txt couldn't be put back (permission denied)");
+    r = await cp.restore(0, false);
+    expect([r.done, now("dir/in.txt")], C.message(r)).toEqual([true, "old"]);
+  });
+  /** Moves a file as the agent does. */
+  async function agentMoves(from: string, to: string): Promise<void> {
+    for (const n of [to, from]) await cp.beforeChange(1, at(n), n);
+    renameSync(at(from), at(to));
+    for (const n of [to, from]) await cp.afterChange(1, at(n));
+  }
+  // A move is undone old place first: when that can't be written, the file stays where the agent put it.
+  test("aMovedFileIsNeverInNeitherPlace", async () => {
+    put("old/notes.txt", "text");
+    await agentMoves("old/notes.txt", "notes.txt");
+    chmodSync(at("old"), 0o555);
+    for (const force of [false, true]) {
+      const r = await cp.restore(0, force), said = C.message(r);
+      expect([r.done, r.again, now("notes.txt")], said).toEqual([false, ["notes.txt", "old/notes.txt"], "text"]);
+      expect(said).toContain("old/notes.txt couldn't be put back (permission denied); it isn't there now");
+      expect(said).toContain("Left as it is until the other files are back: notes.txt.");
+    }
+    chmodSync(at("old"), 0o755);
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("old/notes.txt"), now("notes.txt")]).toEqual(["text", null]);
+  });
+  // The same when something stands at the old name; a new file that holds another text goes.
+  test("aMovedFileStaysWhenItsOldNameIsTaken", async () => {
+    put("notes.txt", "text");
+    for (const n of ["notes.txt", "moved.txt"]) await cp.beforeChange(1, at(n), n);
+    renameSync(at("notes.txt"), at("moved.txt"));
+    for (const n of ["notes.txt", "moved.txt"]) await cp.afterChange(1, at(n));
+    await agentWrites(1, "new.txt", "created");
+    mkdirSync(at("notes.txt"));
+    const r = await cp.restore(0, true);
+    expect([r.done, r.again, now("moved.txt"), now("new.txt")], C.message(r)).toEqual([false, ["notes.txt", "moved.txt"], "text", null]);
+    rmdirSync(at("notes.txt"));
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("notes.txt"), now("moved.txt")]).toEqual(["text", null]);
+  });
+  // What can't be read stops an undo before anything is written, with the file's name, and the turn stays.
+  test("aFileOrCopyThatCantBeReadStopsTheUndoBeforeItWrites", async () => {
+    for (const n of ["a.txt", "b.txt"]) { put(n, "old"); await agentWrites(1, n, "new"); }
+    const stops = async (force: boolean): Promise<void> => {
+      await expect(cp.restore(0, force)).rejects.toThrow("Nothing was undone: b.txt, or its saved copy, can't be read.");
+      expect(now("a.txt")).toBe("new");
+    };
+    chmodSync(at("b.txt"), 0);
+    for (const force of [false, true]) await stops(force);
+    chmodSync(at("b.txt"), 0o644);
+    const blob = blobOf("b.txt"), copy = readFileSync(blob);
+    rmSync(blob);
+    await stops(false);
+    writeFileSync(blob, copy);
+    expect((await cp.restore(0, false)).done).toBe(true);
+    expect([now("a.txt"), now("b.txt")]).toEqual(["old", "old"]);
+  });
+
   // A file the agent wrote, swapped for a link to an outside file with the same text, counts as a link, not as the outside file; /undo
   // sees a conflict, and even forced never writes through the link.
   test("aLinkInPlaceOfAWrittenFileIsAConflictAndUndoNeverWritesThroughIt", async () => {
@@ -156,7 +438,7 @@ describe("CheckpointsTest", () => {
     rmSync(at("src"), { recursive: true });
     mkfifo(at("src"));
     const start = performance.now();
-    expect(await cp.diff(1)).toContain("src/f0.txt: not a plain file any more, no diff\n");
+    expect(await cp.diff(1)).toContain("src/f0.txt: not a plain file any more, or in a folder that can't be read, no diff\n");
     await agentWrites(2, "other.txt", "o1");
     expect((await cp.restore(1, false)).done).toBe(true);
     expect(text(at("other.txt"))).toBe("o0");
@@ -359,6 +641,257 @@ describe("CheckpointsTest", () => {
     expect(C.message(r)).toContain("Use --force to restore them anyway.");
     expect(C.browserMessage(r)).toBe("Not undone: these files changed since the agent wrote them: a.txt. Resolve them, or run the same command with --force in the terminal to restore them anyway.");
   });
+
+  // Spec 231: undo names every change of the user's.
+
+  /** Going back to `keep` names exactly `names`, and changes no file. */
+  async function refusesFor(keep: number, ...names: string[]): Promise<C.Restore> {
+    const before = names.map(now), turns = cp.turns(), r = await cp.restore(keep, false);
+    expect([r.done, r.conflicts], C.message(r)).toEqual([false, names]);
+    expect(names.map(now)).toEqual(before);
+    expect(cp.turns()).toEqual(turns);
+    return r;
+  }
+  const undone = async (keep: number, force = false): Promise<string> => {
+    const r = await cp.restore(keep, force);
+    expect(r.done, C.message(r)).toBe(true);
+    return C.message(r);
+  };
+  const ONE_AT_A_TIME = "/undo, one turn at a time, may bring that text back";
+
+  /** Text the user added between two undone turns is named, and one /undo at a time gives it back. */
+  test("aChangeBetweenTwoUndoneTurnsIsNamed", async () => {
+    put("a.txt", "v0");
+    put("b.txt", "b0");
+    await agentWrites(1, "a.txt", "v1");
+    await agentWrites(1, "b.txt", "b1");
+    put("a.txt", "v1 mine");
+    await agentWrites(2, "a.txt", "v2");
+    await agentWrites(2, "b.txt", "b2");
+    const r = await refusesFor(0, "a.txt");
+    expect(now("b.txt")).toBe("b2");
+    expect(C.message(r)).toBe("Not undone: these files changed since the agent wrote them: a.txt. Use --force to restore them anyway."
+      + " Someone else's text in a.txt was saved by a later turn: /undo, one turn at a time, may bring that text back.");
+    expect(C.browserMessage(r)).toContain(ONE_AT_A_TIME);
+
+    await undone(1);
+    expect(now("a.txt")).toBe("v1 mine");
+    expect(C.message(await refusesFor(0, "a.txt")), "it is in the file now").not.toContain(ONE_AT_A_TIME);
+    expect(await undone(0, true)).toContain("Overwrote changes made since the agent's edit: a.txt.");
+    expect(now("a.txt")).toBe("v0");
+  });
+  /** The same when a later turn deleted the file or wrote the first text again, so it already is as the undo leaves it. */
+  test("aChangeBetweenTurnsIsNamedThoughTheFileIsAsBefore", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    await agentWrites(1, "new.txt", "n1");
+    put("a.txt", "v1 mine");
+    put("new.txt", "n1 mine");
+    await agentWrites(2, "a.txt", "v0");
+    await agentDeletes(2, "new.txt");
+    await refusesFor(0, "a.txt", "new.txt");
+    expect(await undone(0, true)).toContain("Overwrote changes made since the agent's edit: a.txt, new.txt.");
+    expect([now("a.txt"), now("new.txt")]).toEqual(["v0", null]);
+  });
+  /** A file the user deleted, or created again after the agent deleted it, between two undone turns. */
+  test("aDeletionOrANewFileBetweenTurnsIsNamed", async () => {
+    put("gone.txt", "v0");
+    put("back.txt", "v0");
+    await agentWrites(1, "gone.txt", "v1");
+    await agentDeletes(1, "back.txt");
+    rmSync(at("gone.txt"));
+    put("back.txt", "mine");
+    await agentWrites(2, "gone.txt", "v2");
+    await agentWrites(2, "back.txt", "v2");
+    expect(C.message(await refusesFor(0, "gone.txt", "back.txt")), "gone.txt has no text to bring back").toContain("Someone else's text in back.txt was saved");
+  });
+  /** The change may lie between any two of the turns, and an entry whose write failed left what it found. */
+  test("everyPairOfTurnsIsCompared", async () => {
+    for (const changedAfter of [1, 2, 3]) {
+      const f = `f${changedAfter}.txt`;
+      put(f, "v0");
+      for (let t = 1; t <= 4; t++) {
+        await agentWrites(t, f, "v" + t);
+        if (t === changedAfter) put(f, "mine");
+      }
+    }
+    put("failed.txt", "v0");
+    await agentWrites(1, "failed.txt", "v1");
+    await cp.beforeChange(2, at("failed.txt"), "failed.txt");
+    await agentWrites(3, "failed.txt", "v3");
+    await refusesFor(0, "f1.txt", "f2.txt", "f3.txt");
+    put("mine.txt", "v0");
+    await cp.beforeChange(5, at("mine.txt"), "mine.txt");
+    put("mine.txt", "mine");
+    await agentWrites(6, "mine.txt", "v6");
+    await refusesFor(4, "mine.txt");
+  });
+  /** Nothing is lost when the text found is the one the undo goes back to, or only the bits changed. */
+  test("aChangeThatLosesNoTextIsNoConflict", async () => {
+    put("a.txt", "v0");
+    put("bits.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    await agentWrites(1, "bits.txt", "v1");
+    await agentWrites(1, "new.txt", "n1");
+    put("a.txt", "v0");
+    chmodSync(at("bits.txt"), 0o700);
+    rmSync(at("new.txt"));
+    await agentWrites(2, "a.txt", "v2");
+    await agentWrites(2, "bits.txt", "v2");
+    await agentWrites(2, "new.txt", "n2");
+    await undone(0);
+    expect([now("a.txt"), now("bits.txt"), now("new.txt")]).toEqual(["v0", "v0", null]);
+  });
+  /** Once the user put the first text back by hand after the refusal, the same command finishes. */
+  test("theFirstTextPutBackByHandCountsAsRestored", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "mine");
+    await agentWrites(2, "a.txt", "v2");
+    await refusesFor(0, "a.txt");
+    put("a.txt", "v0");
+    await undone(0);
+    expect(now("a.txt")).toBe("v0");
+  });
+  /** A change between two edits of one turn is in the copy a later undone turn saved, so it is named even when that later turn deleted the file. */
+  test("aChangeWithinATurnThatALaterTurnSavedIsNamed", async () => {
+    await agentWrites(1, "a.txt", "v1\n");
+    put("a.txt", "v1\nmine\n");
+    await agentWrites(1, "a.txt", "v1b\nmine\n");
+    await agentDeletes(2, "a.txt");
+    expect(C.message(await refusesFor(0, "a.txt")), "the agent changed the text since").not.toContain(ONE_AT_A_TIME);
+    await undone(1);
+    expect(now("a.txt")).toBe("v1b\nmine\n");
+    await refusesFor(0, "a.txt");
+  });
+  /** A text over 10 MB found by a later turn wasn't saved, so it can't be compared and is named. */
+  test("aLargeFileFoundByALaterTurnIsNamed", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    writeFileSync(at("a.txt"), new Uint8Array(C.MAX_BYTES + 1));
+    await agentWrites(2, "a.txt", "v2");
+    expect(C.message(await refusesFor(0, "a.txt")), "no copy holds it").not.toContain(ONE_AT_A_TIME);
+  });
+  /** A file whose first text was too large to save isn't written, but the user's text in a later copy is named. */
+  test("theUsersTextInALaterCopyOfALargeFileIsNamed", async () => {
+    writeFileSync(at("big.txt"), new Uint8Array(C.MAX_BYTES + 1));
+    await agentWrites(1, "big.txt", "v1");
+    put("big.txt", "mine");
+    await agentWrites(2, "big.txt", "v2");
+    await refusesFor(0, "big.txt");
+    const r = await cp.restore(0, true);
+    expect([r.done, r.notRestorable], C.message(r)).toEqual([true, ["big.txt"]]);
+  });
+  /** The user's text in a file the agent created and deleted in one turn is gone; the undo runs and says so. */
+  test("aChangeToAFileCreatedAndDeletedInOneTurnIsSaidToBeGone", async () => {
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "v1 mine");
+    await agentDeletes(1, "a.txt");
+    await agentWrites(1, "plain.txt", "v1");
+    await agentDeletes(1, "plain.txt");
+    const secret = at("hidden-name.key");
+    await cp.beforeChange(1, secret, "vault/hidden-name.key", true);
+    writeFileSync(secret, "k");
+    await cp.afterChange(1, secret);
+    writeFileSync(secret, "k mine");
+    await agentDeletes(1, "hidden-name.key");
+    const said = await undone(0);
+    expect(said).toContain("a.txt, vault/(file on the deny list 1) changed before the agent deleted or replaced them in the same turn; that change wasn't saved.");
+    expect(said).not.toContain("hidden-name");
+  });
+  const deleteCopies = (turn: number): void => { for (const b of readdirSync(join(root, `${turn}/blobs`))) rmSync(join(root, `${turn}/blobs`, b)); };
+  /** Only the copy to be written back is read, so a later turn's missing copy stops no undo. */
+  test("aLaterTurnsMissingCopyStopsNoUndo", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    await agentWrites(2, "a.txt", "v2");
+    deleteCopies(2);
+    await undone(0);
+    expect(now("a.txt")).toBe("v0");
+
+    await agentWrites(3, "a.txt", "v3");
+    put("a.txt", "mine");
+    await agentWrites(4, "a.txt", "v4");
+    deleteCopies(4);
+    await refusesFor(2, "a.txt");
+    await undone(2, true);
+    expect(now("a.txt")).toBe("v0");
+  });
+  /** A copy that must be written back and is missing stops the undo, forced or not, before any file is written. */
+  test("aMissingCopyToWriteBackStopsTheUndoBeforeItWrites", async () => {
+    await changed("a.txt", "b.txt");
+    rmSync(join(root, "1/blobs/2"));
+    for (const force of [false, true]) {
+      await expect(cp.restore(0, force)).rejects.toThrow("Nothing was undone: b.txt, or its saved copy, can't be read. The turns are kept; when it can be read again, run the same"
+        + " command again.");
+      expect([now("a.txt"), now("b.txt"), cp.turns()]).toEqual(["v1", "v1", [1]]);
+    }
+  });
+  /** No hint where one /undo at a time is known not to give the text back. */
+  test("theHintIsGivenOnlyWhereItCanHold", async () => {
+    const noHint = async (keep: number, ...names: string[]): Promise<void> => expect(C.message(await refusesFor(keep, ...names))).not.toContain(ONE_AT_A_TIME);
+    // The user deleted the file after a later turn, so /undo stops there.
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "mine");
+    await agentWrites(2, "a.txt", "v2");
+    rmSync(at("a.txt"));
+    await agentWrites(3, "a.txt", "v3");
+    await noHint(0, "a.txt");
+    await undone(0, true);
+
+    // The agent wrote over the text in the turn it was written in.
+    await agentWrites(4, "b.txt", "v1");
+    put("b.txt", "mine");
+    await agentWrites(4, "b.txt", "v1 again");
+    await agentWrites(5, "b.txt", "v2");
+    await noHint(3, "b.txt");
+    await undone(3, true);
+
+    // Only the permission bits changed.
+    await agentWrites(6, "c.txt", "v1");
+    chmodSync(at("c.txt"), 0o700);
+    await agentWrites(6, "c.txt", "v1 again");
+    await agentWrites(7, "c.txt", "v2");
+    await noHint(5, "c.txt");
+    await undone(5, true);
+
+    // Another file the user changed since makes the first /undo stop.
+    await agentWrites(8, "d.txt", "v1");
+    put("d.txt", "mine");
+    await agentWrites(9, "d.txt", "v2");
+    await agentWrites(9, "e.txt", "v2");
+    put("e.txt", "mine");
+    await noHint(7, "d.txt", "e.txt");
+  });
+  /** A change lost in the turn that created and deleted the file holds no later turn back. */
+  test("aFileCreatedAgainAfterALostChangeIsNoConflict", async () => {
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "mine");
+    await agentDeletes(1, "a.txt");
+    await agentWrites(2, "a.txt", "v2");
+    expect(await undone(0)).toContain("a.txt changed before the agent deleted or replaced it in the same turn; that change wasn't saved.");
+    expect(now("a.txt")).toBeNull();
+  });
+  /** A text a later turn saved is named though the user then put the first text back, once a turn changed that. */
+  test("aSavedTextIsNamedThoughTheFirstOneCameBackInBetween", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "mine");
+    await agentWrites(2, "a.txt", "v2");
+    put("a.txt", "v0");
+    await agentWrites(3, "a.txt", "v3");
+    await refusesFor(0, "a.txt");
+  });
+  /** What remains: a file from before the turn, changed by both and deleted by the agent, is still named. */
+  test("anOlderFileBothChangedAndTheAgentDeletedIsNamed", async () => {
+    put("a.txt", "v0");
+    await agentWrites(1, "a.txt", "v1");
+    put("a.txt", "mine");
+    await agentDeletes(1, "a.txt");
+    await refusesFor(0, "a.txt");
+    expect(now("a.txt")).toBeNull();
+  });
 });
 
 describe("CheckpointPruneTest", () => {
@@ -421,7 +954,7 @@ describe("Checkpoints", () => {
   test("the diff of a turn that changed a file that wasn't text says so", async () => {
     writeFileSync(at("b"), Buffer.from([0xff, 0]));
     await agentWrites(1, "b", "x");
-    await expect(cp.diff(1)).rejects.toThrow("b: it isn't valid UTF-8");
+    expect(await cp.diff(1)).toBe("b: not UTF-8 text, no diff\n");
     expect((await cp.restore(0, false)).done).toBe(true);
     expect([...readFileSync(at("b"))]).toEqual([0xff, 0]);
   });
@@ -449,7 +982,7 @@ describe("Checkpoints", () => {
     expect(cp.turns()).toEqual([1]);
     put("a", "1");
     await cp.forgetUnchanged(1, at("a"));
-    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, true]);
+    expect([cp.turns(), isThere(join(root, "1/manifest.json")), isThere(join(root, "1/blobs/1"))]).toEqual([[], false, false]);
   });
   test("a change between two of the agent's makes the file a conflict", async () => {
     await changed("a.txt");
@@ -519,6 +1052,113 @@ describe("Checkpoints", () => {
       expect(text(at("big"))).toBe("v0");
     }
   });
+  test("a moved file that was edited and can't go back is only in its copy too", async () => {
+    put("a", "text a");
+    put("b", "text b");
+    await agentWrites(1, "b", "text a");
+    await cp.beforeChange(1, at("a"), "a");
+    rmSync(at("a"));
+    await cp.afterChange(1, at("a"));
+    await agentWrites(1, "b", "text a, edited");
+    mkdirSync(at("a"));
+    const r = await cp.restore(0, true);
+    expect([r.done, r.restored, text(at("b"))]).toEqual([false, ["b"], "text b"]);
+    expect(r.notes).toEqual(["What a had before is only in its saved copy until then."]);
+  });
+  test("a link where the agent's file would be is a conflict, though it was there before", async () => {
+    symlinkSync("nowhere", at("h"));
+    await cp.beforeChange(1, at("h"), "h");
+    await cp.afterChange(1, at("h"));
+    expect(await cp.restore(0, false)).toMatchObject({ done: false, conflicts: ["h"] });
+    expect(isLink(at("h"))).toBeTrue();
+  });
+  test("an undo that couldn't finish says which texts are only in their copies", async () => {
+    // Two files that swapped their texts: one goes back over the other's, which then can't.
+    const old = { a: "text a", "d/b": "text b" };
+    mkdirSync(at("d"));
+    for (const [n, s] of Object.entries(old)) put(n, s);
+    await agentWrites(1, "a", "text b");
+    await agentWrites(1, "d/b", "text a");
+    chmodSync(at("d"), 0o500);
+    const r = await cp.restore(0, false);
+    chmodSync(at("d"), 0o700);
+    expect([r.done, r.restored, r.again, now("a"), now("d/b"), cp.turns()]).toEqual([false, ["a"], ["d/b"], "text a", "text a", [1]]);
+    expect(C.message(r)).toBe("Restored a. Not restored this time: d/b. The undone turns are kept as they were; run the same command again to finish."
+      + " d/b couldn't be put back (permission denied); it was left as it is. What d/b had before is only in its saved copy until then.");
+    expect(C.message(await cp.restore(0, false))).toBe("Undid turn 1. Restored a, d/b.");
+    expect([now("a"), now("d/b")]).toEqual(["text a", "text b"]);
+    // A moved file that stays where it is has the text itself.
+    put("d/c", "text c");
+    await agentWrites(1, "c", "text c");
+    await agentDeletes(1, "d/c");
+    chmodSync(at("d"), 0o500);
+    const moved = C.message(await cp.restore(0, false));
+    chmodSync(at("d"), 0o700);
+    expect(moved).toContain("Left as it is until the other files are back: c.");
+    expect(moved).not.toContain("only in");
+  });
+  // In a folder that may not be searched nothing is "gone" or "changed": nobody can tell.
+  test("a file in a folder that can't be read stops the undo, forced or not", async () => {
+    for (const bits of [0, 0o600, 0o100]) for (const moved of [false, true]) {
+      mkdirSync(at("d"), { recursive: true });
+      if (moved) {
+        put("a", "the user's");
+        await agentWrites(1, "d/n", "the user's");
+        await agentDeletes(1, "a");
+      } else await agentWrites(1, "d/n", "agent");
+      chmodSync(at("d"), bits);
+      const what = `${bits.toString(8)} ${moved}`;
+      for (const force of [false, true])
+        // One that may be searched but not listed is opened to be read, which fails too.
+        await expect(cp.restore(0, force), what).rejects.toThrow("Nothing was undone: d/n, or its saved copy, can't be read.");
+      chmodSync(at("d"), 0o755);
+      expect([now("d/n"), now("a"), cp.turns()], what).toEqual([moved ? "the user's" : "agent", null, [1]]);
+      expect((await cp.restore(0, false)).done, what).toBe(true);
+      expect([now("d/n"), now("a")], what).toEqual([null, moved ? "the user's" : null]);
+      rmSync(at("a"), { force: true });
+    }
+  });
+  test("a folder that closes during an undo keeps the turn", async () => {
+    await agentWrites(1, "d/n", "agent");
+    put("z", "v0");
+    await agentWrites(1, "z", "v1");
+    let opened = false;
+    // As z is written back, right before the new file's turn to go.
+    const r = await watching(() => { if (!opened && text(at("z")) === "v0") { opened = true; chmodSync(at("d"), 0); } }, () => cp.restore(0, true)).finally(() => chmodSync(at("d"), 0o755));
+    if (opened) expect([r.done, r.again, now("d/n"), cp.turns()], C.message(r)).toEqual([false, ["d/n"], "agent", [1]]);
+  });
+  test("a file that was hidden when it was first changed isn't named by a later turn's name", async () => {
+    put("key", "v0");
+    await cp.beforeChange(1, at("key"), "key", true);
+    put("key", "v1");
+    await cp.afterChange(1, at("key"));
+    await agentWrites(2, "key", "v2");
+    put("key", "mine");
+    const shown = "(file on the deny list 1)", r = await cp.restore(0, false);
+    expect(r.conflicts).toEqual([shown]);
+    expect((await cp.restore(0, true)).restored).toEqual([shown]);
+  });
+  test("a line end in a file's name makes no line of the diff", async () => {
+    await agentWrites(1, "x\n+++ b\n+evil", "1\n");
+    writeFileSync(at("y\r\nz"), Buffer.from([0xff]));
+    await agentDeletes(1, "y\r\nz");
+    expect(await cp.diff(1)).toBe("--- /dev/null\n+++ b/x\\n+++ b\\n+evil\n@@ -0,0 +1 @@\n+1\ny\\r\\nz: deleted, not UTF-8 text, no diff\n");
+  });
+  // As git may leave one. No copy has its text, and no state in the record tells two such files apart.
+  test("a change to a file too large to save is named, in a turn and between two", async () => {
+    for (const second of [1, 2]) for (const touched of [false, true]) {
+      put("big", "v0");
+      await cp.beforeChange(1, at("big"), "big");
+      sparse("big", C.MAX_BYTES + 1);
+      await cp.afterChange(1, at("big"));
+      if (touched) sparse("big", C.MAX_BYTES + 2);
+      await agentWrites(second, "big", "v2");
+      const r = await cp.restore(0, false);
+      expect([r.done, r.conflicts], C.message(r)).toEqual(touched ? [false, ["big"]] : [true, []]);
+      await cp.restore(0, true);
+      expect(text(at("big"))).toBe("v0");
+    }
+  });
   test("a file that grows while it is read is read to the size it had", async () => {
     put("log", "v0");
     await agentWrites(1, "log", "x".repeat(40 << 20));
@@ -545,7 +1185,7 @@ describe("Checkpoints", () => {
       rmSync(copy); mkfifo(copy);
       for (const call of [() => cp.restore(0, false), () => cp.diff(1), () => cp.forgetUnchanged(1, f)]) await call().then(() => console.log("done"), e => console.log("refused: " + (e.cause?.message ?? e.message)));`;
     const child = Bun.spawnSync([process.execPath, "-e", script, root, ws], { env: {}, stderr: "inherit", timeout: 10_000 });
-    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n".repeat(3));
+    expect(child.stdout.toString()).toBe("1\n" + "refused: the saved copy of a.txt isn't a plain file\n" + "done\n".repeat(2));
   }, 20_000);
   test("a copy is private, whatever was there before", async () => {
     chmodSync(file(join(root, "1/blobs/1"), "old"), 0o666);
@@ -562,7 +1202,7 @@ describe("Checkpoints", () => {
     await agentWrites(1, "new.txt", "created");
     renameSync(ws, ws + ".away");
     await expect(cp.afterChange(1, at("new.txt"))).rejects.toThrow(ws);
-    await expect(cp.restore(0, false)).rejects.toThrow("cannot restore checkpoint");
+    await expect(cp.restore(0, false)).rejects.toThrow("Nothing was undone: new.txt, or its saved copy, can't be read.");
     renameSync(ws + ".away", ws);
     expect(cp.turns()).toEqual([1]);
   });

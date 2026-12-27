@@ -124,19 +124,24 @@ export class Commands {
         break;
       }
       case "/compact": if (!this.#waitsForSubagents(s, cmd)) await tui.stoppable(() => tui.compact(s)); break;
-      case "/diff": { const d = await s.loop.lastTurnDiff(); if (d === "") tui.dim("No file changes in the last turn.");
-        else tui.raw(tui.styler.diff(d)); break; }
+      case "/diff": {
+        const d = await s.loop.lastTurnDiff(), note = await s.loop.lastTurnNote(d);
+        if (d !== "") tui.raw(tui.styler.diff(d));
+        if (note !== "") tui.dim(tui.wrap(note));
+        break;
+      }
       case "/undo":
         // A number is /rewind's, and "force" a slip: what is undone can't be had back, so neither is guessed at.
         if (arg !== "" && arg !== "--force") { tui.warn("Usage: /undo [--force]. /rewind N goes back to turn N."); break; }
-        if (!this.#waitsForSubagents(s, cmd)) tui.print(Style.restore(tui.styler, await s.loop.undo(arg !== "")));
+        if (!this.#waitsForSubagents(s, cmd))
+          try { tui.print(Style.restore(tui.styler, await s.loop.undo(arg !== ""))); } catch (e) { tui.error(escape(message(e))); }
         tui.screen.statusLine?.recount();
         break;
       case "/rewind": {
         if (this.#waitsForSubagents(s, cmd)) break;
         const [n = ""] = words(arg);
         if (!/^[0-9]+$/.test(n)) { tui.warn(`Usage: /rewind N [--force]. Turns: [${s.loop.turns.join(", ")}]`); break; }
-        try { tui.print(Style.restore(tui.styler, await s.loop.rewind(Number(n), typed.includes("--force")))); } catch (e) { tui.error(message(e)); }
+        try { tui.print(Style.restore(tui.styler, await s.loop.rewind(Number(n), typed.includes("--force")))); } catch (e) { tui.error(escape(message(e))); }
         tui.screen.statusLine?.recount();
         break;
       }

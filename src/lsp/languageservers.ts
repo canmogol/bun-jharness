@@ -58,6 +58,8 @@ export interface Options {
   readonly origin: () => Origin;
   /** Whether the agent may read a workspace path and it goes through no link (FilePolicy.readsPlain): asked before every read of a file for a server. */
   readonly readable: (path: string) => boolean;
+  /** Whether a path, in the workspace or not, is hidden from the agent, so that no message names it. */
+  readonly hidden?: (path: string) => boolean;
 }
 
 const tracked = (agent: string): boolean => !agent.startsWith("hook-") && !agent.startsWith("plugin-") && agent !== "dictation";
@@ -364,6 +366,7 @@ export class LanguageServers {
     } catch (e) { if (e instanceof Refused) return null; throw e; }
   }
   /** Whether the agent may read this workspace path and it goes through no link. */
+  hidden(f: string): boolean { return this.#o.hidden?.(f) ?? false; }
   readable(f: string): boolean { return P.startsWith(f, this.#o.workspace) && f !== this.#o.workspace && this.#o.readable(f); }
   /** A path as the workspace names it (`.` for its root), or absolute outside it. */
   shown(p: string): string { return P.startsWith(p, this.#o.workspace) ? P.relativize(this.#o.workspace, p).replaceAll("\\", "/") || "." : p; }

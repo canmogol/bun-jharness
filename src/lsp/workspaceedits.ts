@@ -5,7 +5,7 @@
 // or `editBytes`, or takes longer than its deadline to plan.
 import type { Edits } from "../config/languageserversettings.ts";
 import * as F from "../events/files.ts";
-import { utf8, type Exact } from "../events/json.ts";
+import { utf8Length, type Exact } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { type Attributes, code, FileError, Folder, NotAFile, NotTheFileChecked, type OpenFile } from "../events/safefs.ts";
@@ -56,10 +56,17 @@ export interface Planning {
    * server must have read this very text (spec 225).
    */
   readonly mayBeOld?: (file: string) => boolean;
+  /**
+   * Whether a path is hidden from the agent: an edit that names one is refused before anything is read, and the message doesn't name it, as the server chose it
+   * and not the agent.
+   */
+  readonly hidden?: (path: string) => boolean;
   readonly limits: Edits;
   /** When planning gives up, by performance.now(); a cancelled call stops it too. */
   readonly deadline: number;
 }
+/** What a message calls a file that the server's edit names and the agent may not know of. */
+export const HIDDEN = "a file hidden from the agent";
 interface Entry { readonly path: string; readonly original: string | null; current: string | null; edits: number; movedFrom: string | null }
 
 /** @param edit the server's WorkspaceEdit; null or an empty one is no change */
@@ -70,6 +77,8 @@ class Planner {
   readonly #limits: Edits;
   readonly #signal: AbortSignal | undefined;
   readonly #files = new Map<string, Entry>();
+  /** The paths asked about, as an edit may name one file in many changes. */
+  readonly #asked = new Map<string, boolean>();
   #count = 0;
   #scanned = 0;
   constructor(p: Planning, signal: AbortSignal | undefined) { this.#p = p; this.#limits = p.limits; this.#signal = signal; }
@@ -102,7 +111,7 @@ class Planner {
       if (e.original === e.current && e.movedFrom === null) continue;
       out.push({ path: e.path, before: e.original, after: e.current, edits: e.edits, movedFrom: e.movedFrom });
       edits += e.edits;
-      if (e.current !== null) bytes += e.current.isWellFormed() ? Buffer.byteLength(e.current) : utf8(e.current).length;
+      if (e.current !== null) bytes += utf8Length(e.current);
       yield;
     }
     const { maxFiles, maxBytes } = this.#limits;
@@ -130,7 +139,18 @@ class Planner {
     this.#files.set(p, e);
     return e;
   }
-  #path(uri: Json): string { return fileOf(uri, this.#p.workspace); }
+  /** After a look whether it is hidden, as every later message may name it. */
+  #path(uri: Json): string {
+    this.#refuseHidden(uri);
+    return fileOf(uri, this.#p.workspace);
+  }
+  #refuseHidden(uri: Json): void {
+    const p = typeof uri === "string" ? path(uri) : null;
+    if (p === null || RealPath.reserved(p)) return;
+    let hidden = this.#asked.get(p);
+    if (hidden === undefined) this.#asked.set(p, hidden = this.#p.hidden?.(p) ?? false);
+    if (hidden) throw new Refused(`the server's edit changes ${HIDDEN}; api.code doesn't apply that`);
+  }
 
   /** A create, rename or delete of a file. Only create and rename are allowed, and neither may overwrite. */
   *#resource(c: Exact): Generator<void, void> {
@@ -156,7 +176,9 @@ class Planner {
         Object.assign(from, { current: null, edits: 0, movedFrom: null });
         return;
       }
-      case "delete": throw new Refused(`the server's edit deletes ${cut(asText(at(c, "uri")))}; api.code doesn't let a server delete files`);
+      case "delete":
+        this.#refuseHidden(at(c, "uri"));
+        throw new Refused(`the server's edit deletes ${cut(asText(at(c, "uri")))}; api.code doesn't let a server delete files`);
       default: throw new Refused(`the server's edit has a change of kind "${cut(kind)}", which api.code doesn't apply`);
     }
   }

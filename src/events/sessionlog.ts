@@ -151,6 +151,18 @@ export class SessionLog {
     } catch (e) { closeSync(fd); throw e; }
   }
 
+  /** Whether another program has the session now; null where the file system has no locks. */
+  static running(home: string, workspace: string, session: string): boolean | null {
+    let fd: number;
+    try { fd = openSync(pathFor(home, workspace, session), "r"); }
+    catch { return false; }
+    try {
+      const got = SessionLog.lock(fd);
+      if (got === "ours") unlock(fd);
+      return got === "unsupported" ? null : got === "taken";
+    } finally { closeSync(fd); }
+  }
+
   /**
    * Spec 163: where the log says that it can't write (a full disk, say) and when it writes again. Called inside the bus, so it must not publish there itself.
    */

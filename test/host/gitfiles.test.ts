@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Clock } from "../../src/engine/engine.ts";
+import type { Fields } from "../../src/events/json.ts";
+import { hostApi } from "../../src/host/hostapi.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FILES } from "../../src/host/api/files.ts";
 import { MAX_BYTES, message, type Checkpoints, type Restore } from "../../src/host/checkpoints.ts";
@@ -43,6 +47,73 @@ describe("GitFileSafetyTest", () => {
   const chmod = (p: string, bits: number): void => chmodSync(fx.path(p), bits), bits = (p: string): string => mode(fx.path(p));
   const commitAll = (): void => { host("add", "-A", "-f"); host("commit", "-q", "--no-verify", "-m", "base"); };
   const undo = (): Promise<Restore> => cp.restore(fx.turn - 1, false);
+
+  /** One call that ends when `stop` does; its api.call. */
+  const stoppable = async (stop: AbortController, req: Fields): Promise<Fields> => {
+    fx.events.length = 0;
+    await hostApi(services(allowAll))("git", [JSON.stringify(req)], new Clock(), stop.signal);
+    expect(fx.of("api.call")).toHaveLength(1);
+    return fx.of("api.call")[0]!;
+  };
+  // Spec 234: a restore stopped while it saves is a stopped one, though dropping its copies fails too.
+  test("aStopWhileSavingIsntHiddenByAnotherFailure", async () => {
+    for (const f of ["a.md", "b.md"]) write(f, "base\n");
+    commitAll();
+    for (const f of ["a.md", "b.md"]) write(f, "mine\n");
+    const stop = new AbortController(), list = join(fx.home, ".jharness/checkpoints/s-test/1/manifest.json");
+    fx.bus.subscribe(e => {
+      if (e.type !== "checkpoint.saved") return;
+      // The list of the turn's copies can't be written or deleted from here on.
+      rmSync(list);
+      mkdirSync(join(list, "in the way"), { recursive: true });
+      stop.abort();
+    });
+    expect(await stoppable(stop, { op: "restore", paths: ["."] })).toMatchObject({ status: "error",
+      git: { op: "restore", stopped: true, files: false, left: "", leftForAgent: "Nothing was changed." } });
+    expect([read("a.md"), read("b.md")]).toEqual(["mine\n", "mine\n"]);
+  });
+  test("a restore that ended names its files, and a switch says that it may have changed some", async () => {
+    write("a.md", "base\n");
+    commitAll();
+    host("branch", "other");
+    write("a.md", "mine\n");
+    host("commit", "-q", "-am", "mine");
+    write("a.md", "again\n");
+    const go = new AbortController();
+    expect((await stoppable(go, { op: "restore", paths: ["."] }))["git"]).toEqual({ op: "restore", stopped: false, files: false, restored: ["a.md"] });
+    expect(cp.gitNote(fx.turn)).toBe("");
+    expect((await stoppable(go, { op: "switch", branch: "other" }))["git"]).toEqual({ op: "switch", stopped: false, files: true });
+    expect(await stoppable(go, { op: "status" })).not.toHaveProperty("git");
+    expect(cp.gitNote(fx.turn)).toBe(
+      "The agent's git switch may have changed files in the last turn, which /diff doesn't show: look at git status and git log.");
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(cp.gitNote(fx.turn), "an undone turn has nothing to note").toBe("");
+  });
+
+  // What git left is read only when the undo needs it, and what the user did before and after counts as theirs all the same.
+  test("after a restore that Esc ended, /undo stops at what the user changed in the turn, before the restore and since", async () => {
+    for (const f of ["agent.md", "both.md", "mine.md", "since.md"]) write(f, "base\n");
+    commitAll();
+    await run("api.writeFile('agent.md', 'agent\\n'); api.writeFile('both.md', 'agent\\n')");
+    write("both.md", "agent, then mine\n");
+    for (const f of ["mine.md", "since.md"]) write(f, "mine\n");
+    const stop = new AbortController();
+    fx.bus.subscribe(e => { if (e.type === "process.completed" && read("since.md") === "base\n") stop.abort(); });
+    expect((await stoppable(stop, { op: "restore", paths: ["."] }))["git"]).toMatchObject({ restored: ["agent.md", "mine.md", "since.md"] });
+    expect(stop.signal.aborted).toBeTrue();
+    expect(read("both.md"), "left as it is").toBe("agent, then mine\n");
+    write("since.md", "anew\n");
+    const no = await undo();
+    expect([no.done, [...no.conflicts].sort()]).toEqual([false, ["both.md", "since.md"]]);
+    expect(["agent.md", "both.md", "mine.md", "since.md"].map(read)).toEqual(["base\n", "agent, then mine\n", "base\n", "anew\n"]);
+    // In the next turn the agent moves the file away: its new name is where the user's text is.
+    fx.turn++;
+    await run("api.moveFile('since.md', 'moved.md')");
+    const both = await cp.restore(0, false);
+    expect([both.done, [...both.conflicts].sort()]).toEqual([false, ["both.md", "moved.md"]]);
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(["agent.md", "both.md", "mine.md", "since.md"].map(read)).toEqual(["base\n", "base\n", "mine\n", "mine\n"]);
+  });
 
   test("addingAFolderLeavesHiddenFilesOutAndSaysSo", async () => {
     write("a.txt", "a\n");
@@ -382,5 +453,184 @@ describe("GitFileSafetyTest", () => {
     const add = await question(`api.git({op: 'add', paths: ['we\\nird\\u001b.txt', ${names.map(n => `'${n}'`).join(", ")}]})`);
     expect(add).toStartWith('git add "we\\nird\\u001b.txt" p0.txt');
     expect(add).toContain("and 21 more (31 files)");
+  });
+
+  // Spec 231: undo names every change of the user's, whatever moves the agent made since.
+
+  const refusesFor = async (keep: number, ...names: string[]): Promise<void> => {
+    const r = await cp.restore(keep, false);
+    expect([r.done, r.conflicts], message(r)).toEqual([false, names]);
+  };
+  const undone = async (r: Promise<Restore>): Promise<string> => {
+    const said = message(await r);
+    expect((await r).done, said).toBe(true);
+    return said;
+  };
+  /** The paths of the file.changed events. */
+  const changed = (): unknown[] => fx.of("file.changed").map(e => e["path"]);
+  /** Does something right after the file was saved for undo, which is right before it is changed. */
+  const onSaved = (rel: string, f: () => void): void => fx.bus.subscribe(e => { if (e.type === "checkpoint.saved" && e.body["path"] === rel) f(); });
+
+  /** A moved file holds what the user added before the move: /undo names it under its new name and leaves it. */
+  test("undoNamesAMovedFileTheUserChangedBefore", async () => {
+    write("old.md", "old\n");
+    await run("api.writeFile('new.md', 'agent\\n'); api.writeFile('old.md', 'agent\\n')");
+    write("new.md", "agent\nmine\n");
+    write("old.md", "agent\nmine too\n");
+    await run("api.moveFile('new.md', 'docs/a.md'); api.moveFile('old.md', 'docs/b.md')");
+    await refusesFor(0, "docs/a.md", "docs/b.md");
+    expect([read("docs/a.md"), read("docs/b.md"), isThere(fx.path("old.md"))]).toEqual(["agent\nmine\n", "agent\nmine too\n", false]);
+    expect(await undone(cp.restore(0, true))).toContain("Overwrote changes made since the agent's edit: docs/a.md, docs/b.md.");
+    expect([read("old.md"), isThere(fx.path("docs/a.md"))]).toEqual(["old\n", false]);
+  });
+  test("undoNamesAFileMovedMoreThanOnce", async () => {
+    await run("api.writeFile('a.md', 'agent\\n'); api.writeFile('back.md', 'agent\\n'); api.writeFile('mid.md', 'agent\\n')");
+    write("a.md", "agent\nmine\n");
+    write("back.md", "agent\nmine\n");
+    await run("api.moveFile('a.md', 'b.md'); api.moveFile('b.md', 'c.md')");
+    await run("api.moveFile('back.md', 'x.md'); api.moveFile('x.md', 'back.md')");
+    await run("api.moveFile('mid.md', 'mid2.md')");
+    write("mid2.md", "agent\nmine\n");
+    await run("api.moveFile('mid2.md', 'mid3.md')");
+    await refusesFor(0, "back.md", "c.md", "mid3.md");
+    for (const f of ["back.md", "c.md", "mid3.md"]) expect(read(f)).toBe("agent\nmine\n");
+  });
+  /** The moved file stays named when a later turn changed, moved or deleted it and /rewind goes over both. */
+  test("rewindNamesAMovedFileALaterTurnChanged", async () => {
+    await run("['a', 'b', 'c'].forEach(n => api.writeFile(n + '.md', 'agent\\n'))");
+    for (const n of ["a", "b", "c"]) write(n + ".md", "agent\nmine\n");
+    await run("['a', 'b', 'c'].forEach(n => api.moveFile(n + '.md', n + '2.md'))");
+    fx.turn++;
+    await run("api.editFile('a2.md', 'agent', 'later'); api.deleteFile('b2.md'); api.moveFile('c2.md', 'c3.md')");
+    await refusesFor(0, "a2.md", "b2.md", "c3.md");
+    expect([read("a2.md"), read("c3.md")]).toEqual(["later\nmine\n", "agent\nmine\n"]);
+    await undone(undo());
+    expect([read("b2.md"), read("c2.md")]).toEqual(["agent\nmine\n", "agent\nmine\n"]);
+  });
+  /** A file the user changed between two turns, which the later one moved, is named where it is now. */
+  test("rewindNamesTheFileThatALaterMoveLeftTheTextIn", async () => {
+    await run("api.writeFile('a.md', 'agent\\n')");
+    write("a.md", "agent\nmine\n");
+    fx.turn++;
+    await run("api.moveFile('a.md', 'b.md')");
+    await refusesFor(0, "b.md");
+    expect(read("b.md")).toBe("agent\nmine\n");
+    await undone(undo());
+    expect(read("a.md")).toBe("agent\nmine\n");
+  });
+  /** The first text put back under the old name changes nothing: the moved file still holds the user's. */
+  test("aFileMovedInALaterTurnStaysNamedWhateverItsOldNameHolds", async () => {
+    write("a.md", "old\n");
+    await run("api.writeFile('a.md', 'agent\\n'); api.writeFile('n.md', 'agent\\n')");
+    write("a.md", "agent\nmine\n");
+    write("n.md", "agent\nmine too\n");
+    fx.turn++;
+    await run("api.moveFile('a.md', 'b.md'); api.editFile('b.md', 'agent', 'later')");
+    await run("api.moveFile('n.md', 'n2.md'); api.writeFile('n.md', 'another')");
+    write("a.md", "old\n");
+    rmSync(fx.path("n.md"));
+    await refusesFor(0, "b.md", "n2.md");
+    expect([read("b.md"), read("n2.md")]).toEqual(["later\nmine\n", "agent\nmine too\n"]);
+    expect(await undone(cp.restore(0, true))).toContain("Overwrote changes made since the agent's edit: b.md, n2.md.");
+  });
+  /** Along moves of several turns the last name is named; once the agent deleted that file, the name it had. */
+  test("theTextIsFollowedAlongMovesOfSeveralTurns", async () => {
+    write("a.md", "old\n");
+    await run("api.writeFile('a.md', 'agent\\n')");
+    write("a.md", "agent\nmine\n");
+    fx.turn++;
+    await run("api.moveFile('a.md', 'b.md')");
+    fx.turn++;
+    await run("api.moveFile('b.md', 'c.md'); api.moveFile('c.md', 'd.md')");
+    write("a.md", "old\n");
+    await refusesFor(0, "d.md");
+    fx.turn++;
+    await run("api.deleteFile('d.md')");
+    await refusesFor(0, "d.md");
+    await undone(undo());
+    expect(read("d.md")).toBe("agent\nmine\n");
+  });
+  /** Permission bits the user set don't go along with a move: no text is at stake. */
+  test("changedBitsDontGoAlongWithAMove", async () => {
+    await run("api.writeFile('run.sh', 'agent\\n')");
+    chmod("run.sh", 0o755);
+    await run("api.moveFile('run.sh', 'bin.sh')");
+    expect(await undone(undo())).not.toContain("changed before");
+    expect(isThere(fx.path("bin.sh"))).toBe(false);
+  });
+  /** Moved, then deleted in the same turn: the user's text is gone, and /undo says so of the name it last had. */
+  test("undoSaysThatAMovedAndDeletedFileHeldAChange", async () => {
+    await run("api.writeFile('a.md', 'agent\\n')");
+    write("a.md", "agent\nmine\n");
+    await run("api.moveFile('a.md', 'b.md'); api.deleteFile('b.md')");
+    expect(await undone(undo())).toContain("b.md changed before the agent deleted or replaced it in the same turn; that change wasn't saved.");
+  });
+  /** A move of the agent's own text is undone as before. */
+  test("anUnchangedMoveIsUndone", async () => {
+    await run("api.writeFile('a.md', 'agent\\n'); api.moveFile('a.md', 'b.md')");
+    await undone(undo());
+    expect(isThere(fx.path("b.md"))).toBe(false);
+  });
+  /** A move that can't remove the old file didn't happen: no new file, no event, nothing about it to undo. */
+  test("aMoveThatCantRemoveTheOldFileIsTakenBack", async () => {
+    await run("api.writeFile('keep/a.md', 'agent\\n'); api.writeFile('used.md', 'agent\\n'); api.deleteFile('used.md')");
+    write("keep/a.md", "agent\nmine\n");
+    const events = changed().length;
+    chmod("keep", 0o555);
+    try {
+      for (const to of ["b.md", "used.md"]) {
+        expect(await fx.fails(`api.moveFile('keep/a.md', '${to}')`, services(allowAll))).toBe("Error: IOException: keep/a.md wasn't moved: the old file couldn't be removed"
+          + ` (AccessDeniedException: a.md)`);
+        expect(isThere(fx.path(to)), to).toBe(false);
+      }
+    } finally { chmod("keep", 0o755); }
+    expect(read("keep/a.md")).toBe("agent\nmine\n");
+    expect(changed().slice(events)).toEqual([]);
+    await refusesFor(0, "keep/a.md");
+    rmSync(fx.path("keep/a.md"));
+    const r = undo();
+    await undone(r);
+    expect((await r).restored).not.toContain("b.md");
+  });
+  /** A file someone else puts at the new name while the move runs is never overwritten or removed. */
+  test("aMoveLeavesAFileThatAppearedAtTheNewName", async () => {
+    write("keep/a.md", "old\n");
+    onSaved("b.md", () => write("b.md", "mine\n"));
+    for (const bits of [0o755, 0o555]) {
+      rmSync(fx.path("b.md"), { force: true });
+      chmod("keep", bits);
+      try { expect(await fx.fails("api.moveFile('keep/a.md', 'b.md')", services(allowAll))).toContain("nothing was moved"); }
+      finally { chmod("keep", 0o755); }
+      expect([read("b.md"), read("keep/a.md")]).toEqual(["mine\n", "old\n"]);
+    }
+    expect(cp.turns(), "nothing to undo").toEqual([]);
+  });
+  /** A move that was taken back leaves no record of a file the agent never changed, and says why it failed. */
+  test("aMoveTakenBackLeavesNoRecordOfTheOldFile", async () => {
+    write("keep/a.md", "mine\n");
+    chmod("keep", 0o555);
+    try { expect(await fx.fails("api.moveFile('keep/a.md', 'b.md')", services(allowAll))).toContain("AccessDenied"); }
+    finally { chmod("keep", 0o755); }
+    expect(cp.turns()).toEqual([]);
+  });
+  /** When the new file can't be taken back either, both hold the user's text and undo names the one it would delete. */
+  test("aMoveThatCantBeTakenBackLeavesTheTextInBothFiles", async () => {
+    write("out/other.md", "x\n");
+    await run("api.writeFile('keep/a.md', 'agent\\n')");
+    write("keep/a.md", "agent\nmine\n");
+    fx.turn++;
+    // The old file is saved for undo after the new one was written: from then on neither folder can change.
+    onSaved("keep/a.md", () => { chmod("out", 0o555); chmod("keep", 0o555); });
+    const events = changed().length;
+    let error: string;
+    try { error = await fx.fails("api.moveFile('keep/a.md', 'out/b.md')", services(allowAll)); }
+    finally { chmod("out", 0o755); chmod("keep", 0o755); }
+    expect([read("keep/a.md"), read("out/b.md")]).toEqual(["agent\nmine\n", "agent\nmine\n"]);
+    expect(changed().slice(events), "the new file is there").toEqual(["out/b.md"]);
+    await refusesFor(0, "keep/a.md", "out/b.md");
+    rmSync(fx.path("keep/a.md"));
+    await refusesFor(0, "out/b.md");
+    expect(read("out/b.md")).toBe("agent\nmine\n");
+    expect(error).toBe(`Error: IOException: the move stopped half way (AccessDeniedException: a.md): both keep/a.md and out/b.md are there now`);
   });
 });

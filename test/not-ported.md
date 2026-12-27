@@ -4,6 +4,8 @@
 | --- | --- |
 | `AnswerSourceAndEventsTest.takeReturnsTheAnswerOnceThenNothing` | Who answered is part of the answer here, not kept beside it |
 | `DenyListLineBreakTest.theGlobReadingMatchesTheJdksMatcher` | `compare/security` asks the JDK's matcher through the original's classes |
+| `GlobTest.itAgreesWithTheJdksMatcher`, `GlobTest.ignoringCaseItAgreesWithTheJdksMatcherToo` | The same, which asks more and longer globs and measures the time |
+| `GlobTest.ignoringCaseTakesTheSameLettersForOne` | "folds case as the patterns that ignore it do" in `test/security/denylist.test.ts` asks it of every letter |
 | `AgentIsolateTest.memoryProtectionSettings` | Memory protection keys guard isolates in one process; there are none here (D-301) |
 | `AgentIsolateTest.limitNames` | The host names the limits itself, so no message of an engine is read |
 | `WatchdogTest.escalatesWhenClosingDoesNotStopTheRun`, `WatchdogTest.stopsEscalatingWhenEngineCloseWorks`, `WatchdogTest.finishedRunsAreNotTouched` | There is nothing to escalate to: a run is stopped by killing its process, which always works |
@@ -30,3 +32,7 @@
 | `ArchitectureTest.theModelHelperHasNoNetworkAndStartsNoProcess` | The same; its sandbox is tested here |
 | `ArchitectureTest.testsSleepOnlyWithAReason`, `ArchitectureTest.theSleepRuleCatchesASleepWithoutAReason` | A rule for Java's tests, whose sleeps held a thread; tests here wait with `until`, or for a time that they are about |
 | `ModelContractTest.theChaosPassRepliesFitTheContract` | `scripts/chaos-check.py` isn't here: the chaos tests run in `test/` |
+| `LspConnectionTest.theConnectionOutlivesTheThreadThatWroteLast` (0.0.6) | A fault of the fake server's Java pipe, which broke when the thread that wrote to it had ended; there are no threads |
+| `AgentLoopTest.codeThatDidntRunGetsOneCorrection` | 0.0.5 replaced it with `codeThatDidntRunGetsTwoReminders`, which is ported |
+| `CheckpointsTest.afterAnInterruptFilesAreReadOnlyWhenNeeded` | It interrupts a thread; that files are read late after a stopped `restore` is in `gitfiles.test.ts`, `gitstop.test.ts` and `undomodel.test.ts` |
+| `LeakSuiteTest.check` | A helper of its test factory, not a test; each row is a test of its own here |

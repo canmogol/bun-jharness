@@ -1,6 +1,6 @@
 // Compares this port's terminal interface with the original's. compare/tui/run.sh starts it.
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Gen } from "../../test/support/gen.ts";
 import * as Editor from "./editor.ts";
 import { planted } from "./plants.ts";
@@ -49,9 +49,10 @@ const report = (what: string, theirs: string, ours: string, of: unknown): void =
 if (only === "" || only === "editor") {
   const g = new Gen(Number(seed)), java = original("Editor"),
     port = { ...await load("linereader"), ...await load("history"), ...await load("keys") } as unknown as Editor.Port;
-  let steps = 0, checked = 0;
-  for (let i = 0; i < 400 * Number(size); i++) {
-    const c = Editor.made(g), theirs = await java.ask(c) as { steps: { text: string; cursor: number; bytes: string }[]; ends: string[]; history: string[] },
+  let steps = 0, checked = 0, climbed = 0;
+  const one = only === "editor" ? process.env["CASE"] : undefined;
+  for (let i = 0; i < (one ? 1 : 400 * Number(size)); i++) {
+    const c = one ? JSON.parse(readFileSync(one, "utf8")) as Editor.Case : Editor.made(g), theirs = await java.ask(c) as { steps: { text: string; cursor: number; bytes: string }[]; ends: string[]; history: string[] },
       ours = await Editor.port(c, port);
     asked++;
     const a = Editor.screens(c, theirs.steps.map(s => Buffer.from(s.bytes, "base64").toString())), b = Editor.screens(c, ours.bytes);
@@ -62,6 +63,7 @@ if (only === "" || only === "editor") {
         at = `case ${i}, after step ${n - 1} (${last}) of ${JSON.stringify(c.steps.slice(0, n))}`;
       if (Editor.shownAs(c, t) !== Editor.shownAs(c, o)) { report("text, " + at, `${JSON.stringify(t?.text)} at ${t?.cursor}`,
         `${JSON.stringify(o?.text)} at ${o?.cursor}`, c); break; }
+      if (!c.odd && a[n] !== b[n] && Editor.climbs(c, n, a[n], b[n])) { climbed++; break; }
       if (!c.odd && a[n] !== b[n]) { report("screen, " + at, a[n] ?? "", b[n] ?? "", c); break; }
       checked++;
     }
@@ -71,11 +73,11 @@ if (only === "" || only === "editor") {
     if (end !== own) report("lines", end, own, c);
   }
   java.end();
-  console.log(`editor: ${steps} rests, ${checked} alike`);
+  console.log(`editor: ${steps} rests, ${checked} alike${climbed === 0 ? "" : `, ${climbed} but for status rows that came back`}`);
 }
 if (only === "" || only === "program") {
   // The original as its release was built (scripts/build-jharness.sh).
-  const theirs = join(import.meta.dir, "../../tools/jharness/jharness"), ours = plant === "address" ? "" : await program(), one = process.env["CASE"],
+  const theirs = resolve(process.env["ORIGINAL"] ?? join(import.meta.dir, "../../tools/jharness/jharness")), ours = plant === "address" ? "" : await program(), one = process.env["CASE"],
     g = new Gen(Number(seed));
   const cases = one ? [JSON.parse(readFileSync(one, "utf8")) as Program.Case] : Array.from({ length: 30 * Number(size) }, () => Program.made(g)),
     id = `${process.pid.toString(36)}`;

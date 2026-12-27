@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, renameSync, symlinkSync } from "node:fs";
 import type { Event } from "../../src/events/bus.ts";
-import { descriptorBindsForTests, type ChildSandbox } from "../../src/process/childsandbox.ts";
+import { bubblewrapForTests, type ChildSandbox } from "../../src/process/childsandbox.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { grants, NO_GRANTS, type Grants } from "../../src/process/policy.ts";
 import type { Background } from "../../src/process/runner.ts";
+import { bubblewrap, NEW } from "../support/bubblewraps.ts";
 import { cleanUp, dir, file } from "../support/help.ts";
 import { box, failure, LINUX, policyOf, runner, sandbox, script, type Box } from "../support/sandbox.ts";
 
@@ -17,7 +18,7 @@ beforeEach(() => {
   b = box();
   file(b.home + "/.ssh/id_ed25519", "SECRET-KEY\n");
 });
-afterEach(() => descriptorBindsForTests(undefined));
+afterEach(() => bubblewrapForTests());
 
 const seeing = (...readable: string[]): Promise<ChildSandbox> => sandbox(policyOf(b, [], { readable }));
 const reads = (home: string[], workspace: string[]): Grants => grants({ reads: { home, workspace, deniedFiles: false } });
@@ -121,18 +122,36 @@ describe("ReadsBindRaceTest", () => {
   // A processes.readable folder is bound by path (said in the start-up notice) so every run still works; a tool's reads and read-backs
   // are refused.
   test.if(LINUX)("aReadableFolderIsBoundByPathWhereDescriptorsArentSupported", async () => {
-    const data = dir(b.home, "data"), s = await seeing(data), why = "bubblewrap 0.6 has no --ro-bind-fd";
+    const data = dir(b.home, "data"), s = await seeing(data), why = "bubblewrap 0.9 has no --ro-bind-fd; a run that reads back paths (reads, processes.readable) needs bubblewrap 0.10 or later";
     file(data + "/a.txt", "PUBLIC-DATA\n");
     file(b.ws + "/.env", "PUBLIC-ENV\n");
-    descriptorBindsForTests(why);
+    // As upstream made it and Ubuntu 24.04 first had it.
+    bubblewrapForTests(bubblewrap("0.9.0", ["--clearenv"]));
     expect(await run(s, NO_GRANTS, `cat ${data}/a.txt`)).toBe("PUBLIC-DATA\n");
     using l = await s.prepare(["/usr/bin/true"], b.ws, NO_GRANTS, {});
     expect(l.descriptors).toBeEmpty();
     expect(await s.descriptorBindNotice()).toContain(why);
     expect(await s.descriptorBindNotice()).toContain("F-13");
     for (const g of [reads([], [".env"]), reads([data], [])]) expect((await failure(() => run(s, g, "cat .env"))).message).toContain(why);
-    descriptorBindsForTests(undefined);
+    bubblewrapForTests();
     expect(await s.descriptorBindNotice()).toBeNull(); // this host binds by descriptor
+  });
+  // Ubuntu 22.04's 0.6.1 and Debian 12's 0.8.0 got the option with a security update, so the version doesn't tell.
+  test.if(LINUX)("an old version that has the option binds by descriptor", async () => {
+    const data = dir(b.home, "data"), s = await seeing(data);
+    file(b.ws + "/.env", "PUBLIC-ENV\n");
+    bubblewrapForTests(bubblewrap("0.6.1", NEW));
+    expect(await s.descriptorBindNotice()).toBeNull();
+    using l = await s.prepare(["/usr/bin/true"], b.ws, NO_GRANTS, {});
+    expect(l.descriptors).toHaveLength(1);
+    expect(l.argv).toContain("--ro-bind-fd");
+    expect(await run(s, reads([], [".env"]), "cat .env")).toBe("PUBLIC-ENV\n");
+  });
+  test.if(LINUX)("one that doesn't say what it offers binds by path, and that is said", async () => {
+    const s = await seeing(dir(b.home, "data"));
+    bubblewrapForTests("/usr/bin/false");
+    expect(await s.descriptorBindNotice()).toContain("can't bind paths by descriptor here: bubblewrap --help failed");
+    expect(await run(s, NO_GRANTS, "echo runs")).toBe("runs\n");
   });
 
   test("sixHundredReadBackFilesAreBound", async () => {

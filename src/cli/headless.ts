@@ -3,14 +3,14 @@ import type { Expansion } from "../agent/commandrunner.ts";
 import * as InstructionFiles from "../agent/instructionfiles.ts";
 import { retryLine } from "../agent/modeltrouble.ts";
 import type { Session } from "../agent/session.ts";
-import { forPrint, type TurnResult } from "../agent/turnstop.ts";
+import { forPrint, KEPT, NOT_ASKED, type TurnResult } from "../agent/turnstop.ts";
 import type { Event } from "../events/bus.ts";
 import { Interrupted } from "../events/cancel.ts";
 import { exact } from "../events/bus.ts";
-import { write, type Fields } from "../events/json.ts";
+import { isObject, write, type Fields } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import type { OnDelta } from "../llm/modelprovider.ts";
-import { asBool, asText } from "../net/jsonfields.ts";
+import { asBool, asText, items } from "../net/jsonfields.ts";
 import { updateLines } from "../process/tooldefinitions.ts";
 import { Lines, type Output } from "./output.ts";
 import * as Safe from "./terminalsafe.ts";
@@ -26,6 +26,8 @@ export class HeadlessResult {
   readonly #started = performance.now();
   readonly #usage = new Tally();
   readonly #files = new Set<string>();
+  /** Whether git may have changed files that `#files` doesn't hold. */
+  #gitFiles = false;
   readonly #denied: Fields[] = [];
   readonly #subagents = new Set<string>();
   constructor(private readonly session: string) {}
@@ -33,6 +35,13 @@ export class HeadlessResult {
     switch (type) {
       case "model.completed": this.#usage.add(b); break;
       case "file.changed": this.#files.add(asText(b["path"])); break;
+      case "api.call": case "sandbox.run_completed": {
+        const g = b["git"];
+        if (!isObject(g)) break;
+        for (const f of items(g["restored"])) this.#files.add(asText(f));
+        this.#gitFiles ||= asBool(g["files"]);
+        break;
+      }
       case "folder.deleted": this.#files.add(asText(b["path"]) + "/"); break;
       case "permission.decided":
         if (!asBool(b["allowed"], true)) this.#denied.push({ agent, api: asText(b["api"]), summary: asText(b["summary"]), reason: asText(b["reason"]) });
@@ -40,9 +49,11 @@ export class HeadlessResult {
       case "subagent.started": this.#subagents.add(agent); break;
     }
   };
-  result({ stopReason, steps, error }: Outcome, reply: string, exitCode: number): Fields {
+  result({ stopReason, steps, error, notice, after = "" }: Outcome, reply: string, exitCode: number): Fields {
     return { type: "result", session: this.session, stopReason, reply, steps, ...error !== null && { error }, exitCode,
-      durationMs: Math.floor(performance.now() - this.#started), usage: this.#usage.json(), filesChanged: [...this.#files], denied: this.#denied,
+      durationMs: Math.floor(performance.now() - this.#started), usage: this.#usage.json(), filesChanged: [...this.#files],
+        ...this.#gitFiles && { gitMayHaveChangedFiles: true }, ...stopReason === "interrupted" && notice !== undefined
+          && { notice: after === "" ? notice : `${notice} ${after}` }, denied: this.#denied,
         subagents: [...this.#subagents] };
   }
 }
@@ -93,7 +104,7 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
     }
   } catch (e) {
     // A signal also ends the loading of the commands, or the one that runs, before there is a turn.
-    if (ended() !== 0 && (e instanceof Interrupted || e instanceof CommandFailed)) r = { reply: "", stopReason: "interrupted", steps: 0, error: null };
+    if (ended() !== 0 && (e instanceof Interrupted || e instanceof CommandFailed)) r = { reply: "", stopReason: "interrupted", steps: 0, error: null, notice: NOT_ASKED, after: KEPT };
     else if (e instanceof CommandFailed) r = { reply: "", stopReason: "error", steps: 0, error: e.message };
     else throw e;
   }
@@ -103,7 +114,10 @@ export async function headless(s: Session, { prompt, format, debug, maxCost, out
   if (text) out.write("\n"); else lines.add(result.result(r, printed ?? r.reply, code));
   await Promise.all([lines.done(), log.done()]);
   if (r.stopReason === "error") say(r.notice === undefined ? r.error ?? "null" : forPrint(r.notice));
-  else if (text && r.stopReason !== "done") say(`stopped: ${r.stopReason}${r.error === null ? "" : ` (${r.error})`}`);
+  else if (text && r.stopReason !== "done") {
+    say(`stopped: ${r.stopReason}${r.error === null ? "" : ` (${r.error})`}`);
+    if (r.stopReason === "interrupted" && r.after) say(Safe.escape(r.after));
+  }
   return code;
 }
 

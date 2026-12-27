@@ -17,7 +17,6 @@ import { NameChecks } from "../../src/process/namechecks.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { OtherSpellings } from "../../src/process/otherspellings.ts";
 import { grants, policy, ProxyRoute, sessionPolicy, type Policy } from "../../src/process/policy.ts";
-import { tooOld } from "../../src/process/readsdescriptors.ts";
 import { RootAllowlist } from "../../src/process/rootallowlist.ts";
 import { checkEnv, proxyRefused } from "../../src/process/runner.ts";
 import { keychainMentioned, seatbeltProfile, userTemp } from "../../src/process/seatbelt.ts";
@@ -207,7 +206,7 @@ for (let i = 0; i < 4000 * k; i++) {
     "A", "é", "\n", " ", "sh", "bash", "make", "bubblewrap ", "0.8", "0.7.9", ".1", "connect EPERM ", "operation not Permitted", "127.0.0.1", "localhost",
       ":4321", " port 4321", "0", "KEYCHAIN", "-50", "OSStatus", "failed to get", "-", "K"], 5);
   ask(`words ${JSON.stringify(s)}`, { kind: "text", ask: "words", text: s },
-    [envNameAllowed(s), EXECUTABLE.test(s), REFUSED.has(s), tried(() => { checkEnv({ [s]: "x" }); return "ok"; }), String(tooOld(s)), proxyRefused(s, 4321),
+    [envNameAllowed(s), EXECUTABLE.test(s), REFUSED.has(s), tried(() => { checkEnv({ [s]: "x" }); return "ok"; }), proxyRefused(s, 4321),
       keychainMentioned("seatbelt", s)]);
 }
 for (let i = 0; i < 2000 * k; i++) {

@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { EventBus, type Event } from "../../src/events/bus.ts";
 import * as Environment from "../../src/events/environment.ts";
 import type { Fields } from "../../src/events/json.ts";
@@ -6,8 +6,9 @@ import { forges } from "../../src/net/forges.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { Executable, resolve } from "../../src/process/executables.ts";
 import { GitOperations, type GitOptions } from "../../src/process/gitoperations.ts";
+import { OperationException } from "../../src/process/operationexception.ts";
 import { sessionPolicy } from "../../src/process/policy.ts";
-import { ProcessRunner, type ProcessResult } from "../../src/process/runner.ts";
+import { ProcessRunner, within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { Workspace } from "../../src/security/workspace.ts";
 import { dir, file, temp } from "./help.ts";
@@ -52,14 +53,33 @@ export interface Setup extends Partial<GitOptions> {
   readonly sandbox?: ChildSandbox;
   readonly exe?: Executable;
   readonly events?: Event[];
+  /** Ends a run's time where the test wants it. */
+  readonly waiting?: Waiting;
+  /** Given the runner before anything runs. */
+  readonly runner?: (r: ProcessRunner) => void;
 }
 /** Git operations on a workspace in the real sandbox. */
-export async function gitIn(ws: string, { sandbox, exe = GIT, events = [], ...o }: Setup = {}): Promise<GitOperations> {
-  const bus = new EventBus("s-git");
+export async function gitIn(ws: string, { sandbox, exe = GIT, events = [], waiting, runner, ...o }: Setup = {}): Promise<GitOperations> {
+  const bus = new EventBus("s-git"), r = new ProcessRunner(bus, () => main, 30_000, sandbox ?? await boxOf(ws));
   bus.subscribe(e => { events.push(e); });
-  return new GitOperations(new ProcessRunner(bus, () => main, 30_000, sandbox ?? await boxOf(ws)), exe, new Workspace(ws),
-    { timeoutMs: 60_000, forges: forges(), ...o });
+  if (waiting) r.waiting = waiting;
+  runner?.(r);
+  return new GitOperations(r, exe, new Workspace(ws), { timeoutMs: 60_000, forges: forges(), ...o });
 }
+
+/** Whether these arguments hold the words, one after the other. */
+export const holds = (args: readonly string[], command: string): boolean => ` ${args.join(" ")} `.includes(` ${command} `);
+/** The time of these commands runs out once the file `mark` is there, however long that takes. */
+export const outOfTimeAt = (mark: string, which: (args: readonly string[]) => boolean): Waiting => async (ended, args, timeoutMs) => {
+  if (!which(args)) return within(ended, timeoutMs);
+  for (const end = performance.now() + 60_000; !existsSync(mark);) {
+    if (await within(ended, 5)) return true;
+    if (performance.now() > end) throw new Error("the program never got to " + mark);
+  }
+  return false;
+};
+/** The time of the commands that hold these words is out at once. */
+export const noTimeFor = (command: string): Waiting => async (ended, args, timeoutMs) => !holds(args, command) && within(ended, timeoutMs);
 export const policyFor = (ws: string, home: string, deny: readonly string[] = []): ((p: string) => boolean) => {
   const p = new FilePolicy(new Workspace(ws), { deny, home });
   return x => p.hidden(x);
@@ -74,7 +94,7 @@ export function stub(repo: string, command: string, instead: string): Executable
 }
 export const refusal = async (g: GitOperations, req: Fields, ...more: [hidden?: ((p: string) => boolean) | null]): Promise<string> => {
   const e = await failure(() => g.run(req, ...more));
-  if (e.constructor.name !== "OperationException") throw e;
+  if (!(e instanceof OperationException)) throw e;
   return e.message;
 };
 export async function ok(g: GitOperations, req: Fields, hidden: ((p: string) => boolean) | null = null): Promise<ProcessResult> {

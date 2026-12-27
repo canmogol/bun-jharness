@@ -54,7 +54,7 @@ The programs are TypeScript in strict mode, built with `bun build --compile` for
 Every security rule (Articles III, IV, V, VII) has automated tests, on the built programs too, on all three systems. Every security bug found becomes a regression test before it is fixed.
 
 ### XI. The original is the spec
-Until the port is done, the specification is JHarness 0.0.4 itself (tag `v0.0.4`): its code, tests, contracts, evals and documents. A part is ported tests first and then compared with the original on random and recorded input. A difference is a bug here unless `product/differences.md` lists it with a reason. No new features before the port is released.
+Until the port is done, the specification is JHarness 0.0.6 itself, the last Java version (tag `v0.0.6`; it was `v0.0.4` until 27 December 2026): its code, tests, contracts, evals and documents. A part is ported tests first and then compared with the original on random and recorded input. A difference is a bug here unless `product/differences.md` lists it with a reason. No new features before the port is released.
 *Source: D-304*
 
 ---
@@ -75,7 +75,7 @@ Copy this into each feature's `plan.md` and answer every line.
 | VIII | Does every new action emit an event? | |
 | IX | Does it add a package at run time, or text turned into code in the host? | |
 | X | Are the security rules it touches covered by tests? | |
-| XI | Does it behave as 0.0.4 does, or is the difference listed? | |
+| XI | Does it behave as 0.0.6 does, or is the difference listed? | |
 
 ## Quality gates (every pull request)
 

@@ -58,7 +58,7 @@ export function split(line: string, cursor: number): Words {
     wordCursor = words[index]!.length;
     rawCursor = rawLength = cursor - rawStart;
   }
-  return { words, index, word: words[index] ?? "", wordCursor, rawCursor, rawLength, quote: quotedWord ? line[quote]! : null };
+  return { words, index, word: words[index] ?? "", wordCursor, rawCursor, rawLength: Math.max(rawLength, 0), quote: quotedWord ? line[quote]! : null };
 }
 /** A candidate as it is typed into the line; `whole` closes the quote it was opened with. */
 export function escape(candidate: string, whole: boolean, quote: string | null): string {

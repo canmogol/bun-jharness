@@ -138,6 +138,11 @@ public final class Answers {
                 Files.write(p, s.has("size") ? new byte[s.get("size").asInt()] : s.get("text").asText().getBytes(s.has("latin1") ? StandardCharsets.ISO_8859_1
                         : StandardCharsets.UTF_8));
             }
+            case "appears" -> {
+                if (!Files.exists(p)) {
+                    Files.writeString(p, s.get("text").asText());
+                }
+            }
             case "many" -> {
                 Files.createDirectories(p);
                 for (int i = 0; i < s.get("n").asInt(); i++) {
@@ -424,7 +429,7 @@ public final class Answers {
         if (cp != null) {
             try {
                 said.add("undo " + cp.restore(turn - 1, false).message());
-            } catch (java.io.UncheckedIOException e) {
+            } catch (IllegalStateException e) {
                 said.add("undo failed: " + e.getMessage());
             }
             snapshot("undone");

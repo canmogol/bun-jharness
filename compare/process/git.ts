@@ -7,9 +7,9 @@ import { text as targetText } from "../../src/config/gitcredentials.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { atOnce } from "../../src/events/slices.ts";
 import { unmapped } from "../../src/process/forge.ts";
-import { colon, GitOutputFilter, mentions, quote, sides, type Git } from "../../src/process/gitoutputfilter.ts";
+import { colon, filesNamed, GitOutputFilter, mentions, quote, sides, type Git } from "../../src/process/gitoutputfilter.ts";
 import { AUTH_FAILED, kind, withoutUserInfo } from "../../src/process/gitoperations.ts";
-import { clean, names } from "../../src/process/gitworkfiles.ts";
+import { clean, GitWorkFiles, names } from "../../src/process/gitworkfiles.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import type { ProcessResult, Separate } from "../../src/process/runner.ts";
 import { sessionPolicy } from "../../src/process/policy.ts";
@@ -147,7 +147,7 @@ for (let n = 0; n < 60 * k; n++) {
 /** Lines that git prints about files, and some that only look so. */
 function LINES(): string[] {
   const p = (): string => g.of([".env", "d/.env", "a.txt", "sp ace", "x.key", "\"\\303\\251.key\"", "vault/x", ".../x.key", "a | b", "it's.key", "d",
-    ".git/config"]);
+    ".git/config", ".git/../x.key", "x.key/.git/config", ".git/modules/vault/x", ".git/modules/d/modules/x.key/config", "/w/vault/../.env", "/w/.git/index.lock", ".."]);
   return [` create mode 100644 ${p()}`, ` delete mode 100755 ${p()}`, ` mode change 100644 => 100755 ${p()}`, ` rename ${p()} => ${p()} (97%)`,
     ` rename d/{${p()} => ${p()}}/x (100%)`, ` copy ${p()} => ${p()} (5%)`, ` ${p()} |  12 ++--`, ` ${p()} | Bin 0 -> 3 bytes`, ` ${p()}   | 0`,
     `M\t${p()}`, `[main 12ab34c] ${p()}`, `\tmodified:   ${p()}`, `\t${p()}`, `error: '${p()}' would be`, `error: open("${p()}"): no`, `warning: ${p()}: gone`,
@@ -157,7 +157,7 @@ function LINES(): string[] {
 // ---- Whole operations ----
 
 for (let n = 0; n < 45 * k; n++) {
-  const at = work + "/repos/w" + n, inside = chance(5) ? "ws/" : "", names = [...NAMES, ".jharness/settings.json", "d/.jharness/x"].map(x => inside + x);
+  const at = work + "/repos/w" + n, inside = chance(5) ? "ws/" : "", names = [...NAMES, ".jharness/settings.json", "d/.jharness/x", "vault/.jharness/y"].map(x => inside + x);
   build(at, g, names, inside);
   for (const [key, v] of [["user.name", "T"], ["user.email", "t@example.invalid"], ["core.abbrev", "12"], ...chance(3)
     ? [[g.of(["filter.x.clean", "status.renames", "diff.noprefix", "status.showUntrackedFiles"]), g.of(["cat", "false", "all"])]] : []]) tryGit(at,
@@ -207,6 +207,14 @@ for (let n = 0; n < 45 * k; n++) {
 
 // ---- Messages ----
 
+/** What a refusal repeats of git's words: their end, whole lines, none that names a hidden file. */
+for (let i = 0; i < 1500 * k; i++) {
+  const said = times(g.below(8), () => g.of([...LINES(), "d/.jharness/x\0vault/y\0", "\r", "warning: a line about nothing", "x.key ".repeat(700)]) + (chance(8) ? "" : "\n")).join("").repeat(g.of([1, 1, 1, 400])),
+    cutStart = chance(4), prefix = g.of(["", "d/", null]), root = work + "/none";
+  const git: Git = { deadline: Infinity, run: async () => ({ exitCode: prefix === null ? 128 : 0, stdout: Buffer.from(prefix === null ? "" : prefix + "\n"), stdoutCut: false, stderr: "", timedOut: false, durationMs: 1 }) };
+  ask({ kind: "message", said, cutStart, prefix, root }, await awaited(() => new GitWorkFiles(git, hidden, root).message(said, cutStart)));
+}
+
 for (let i = 0; i < 8000 * k; i++) {
   const s = text([...LINES(), "\"\\056env\"", "\"v\\141ult/x\"", "\"\\303\\251.k\\145y\"", "\"\\056envs\"", "\"\\", "\n", "\n", "\r", "\u0085", "\"", "\\",
     "\\\"", "\u202e", "\ud83d", "\u{e0001}", "=>", "{", "}", ":", "@{", " ", "x".repeat(60),
@@ -216,7 +224,7 @@ for (let i = 0; i < 8000 * k; i++) {
       bytes = Buffer.from(times(g.below(9), () => g.of([0x61, 0x20, 7, 13, 0x22, 0x5c, 0xc3, 0xa9, 0xff, 0x7f, 0x2f])));
   const q = { kind: "words", text: s, bytes: bytes.toString("base64"), max: g.of([5, 100, 200]) },
     u = unmapped(s);
-  ask(q, [quote(bytes), sides(s), colon(s), atOnce(mentions(s, hidden)), clean(s, q.max), names([s, "x"]), u === null ? "null"
+  ask(q, [quote(bytes), sides(s), filesNamed(s), colon(s), atOnce(mentions(s, hidden)), clean(s, q.max), names([s, "x"]), u === null ? "null"
     : `Unmapped[noun=${u.noun}, product=${u.product}, target=${u.target}]`, AUTH_FAILED.test(s)]);
 }
 

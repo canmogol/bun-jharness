@@ -15,7 +15,7 @@ import { isExecutable, realOrAbsolute, underAny, userHome } from "./hostpaths.ts
 import { HostSockets, RUN, runtimeFolders } from "./hostsockets.ts";
 import { OperationException } from "./operationexception.ts";
 import { bridged, DENIED_FILES, grants, NO_GRANTS, ProxyRoute, type Grants, type Policy } from "./policy.ts";
-import { ReadsDescriptors, tooOld } from "./readsdescriptors.ts";
+import { ReadsDescriptors } from "./readsdescriptors.ts";
 import { OWN, RootAllowlist } from "./rootallowlist.ts";
 import { probe } from "./runner.ts";
 import { quote, seatbeltProfile, userTemp } from "./seatbelt.ts";
@@ -40,21 +40,34 @@ const clip = (s: string): string => {
 };
 const message = (e: unknown): string => (e as Error).message;
 
-let descriptorBinds: string | null | undefined;
-/**
- * Spec 201: why this host can't bind by descriptor (bubblewrap before 0.8), checked once, at the first sandbox's detection; null
- * when it can. Where it can't, processes.readable folders are bound by path (F-13's risk, said in a start-up notice) and a run
- * with a tool's reads or a read-back workspace file is refused.
- */
-async function descriptorBindsUnsupported(): Promise<string | null> {
-  if (descriptorBinds === undefined) {
-    const p = await probe([BWRAP, "--version"], "/", PROBE_MS);
-    descriptorBinds = p.exitCode === 0 ? tooOld(p.output) : "bubblewrap --version failed: " + clip(p.output);
-  }
-  return descriptorBinds;
+/** What this host's bubblewrap has no option for, each with what to do about it, or null when it has it. */
+interface Lacks {
+  /** Spec 201: binding by descriptor. Without it processes.readable folders are bound by path (F-13's risk, said in a start-up notice) and a run with a tool's
+   * reads or a read-back workspace file is refused. */
+  readonly binds: string | null;
+  /** The engine's empty environment; without it no agent code runs. */
+  readonly engine: string | null;
 }
-/** For tests: why it can't; undefined checks the host again. */
-export function descriptorBindsForTests(why: string | undefined): void { descriptorBinds = why; }
+/** Whether `bwrap --help` lists the option. */
+export const offers = (help: string, option: string): boolean => help.split("\n").some(l => l.trimStart().startsWith(option + " "));
+/** Asked by its help, as a version tells too little: distributions gave --ro-bind-fd, which upstream has since 0.10, to 0.6, 0.8 and 0.9 as a security update. */
+async function ask(bwrap: string): Promise<Lacks> {
+  const { exitCode, output } = await probe([bwrap, "--help"], "/", PROBE_MS, 64 * 1024);
+  if (exitCode !== 0) return { binds: "bubblewrap --help failed: " + clip(output), engine: null };
+  const binds = offers(output, "--ro-bind-fd"), clears = offers(output, "--clearenv");
+  if (binds && clears) return { binds: null, engine: null };
+  const version = /^bubblewrap \d+\.\d+/.exec((await probe([bwrap, "--version"], "/", PROBE_MS)).output)?.[0] ?? "this bubblewrap";
+  return {
+    binds: binds ? null : version + " has no --ro-bind-fd; a run that reads back paths (reads, processes.readable) needs bubblewrap 0.10 or later, or an older one with"
+      + " its distribution's security update",
+    engine: clears ? null : version + " has no --clearenv, which agent code's sandbox needs; install bubblewrap 0.5 or later",
+  };
+}
+let asked = BWRAP, answer: Promise<Lacks> | undefined;
+/** The host's, asked once for the whole program, at the first sandbox's detection. */
+const lacks = (): Promise<Lacks> => answer ??= ask(asked);
+/** For tests: another program that is asked what bubblewrap offers; none asks the host's again. Runs still start through the host's. */
+export function bubblewrapForTests(program = BWRAP): void { asked = program; answer = undefined; }
 
 interface Parts {
   readonly route: ProxyRoute | null;
@@ -69,13 +82,14 @@ const NOT_INSTALLED = "bubblewrap is not installed; install it (for example: sud
 const NAMESPACES = "; bubblewrap needs unprivileged user namespaces. On Ubuntu 24.04 allow them for bwrap only with an AppArmor profile"
   + " (see the JHarness README), or for every program with: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0";
 /**
- * Why no agent code can run on this Linux, or null when bubblewrap starts: the engine starts through it too. Asked when the sandbox for processes isn't there,
- * which may have reasons of its own. One that takes too long says nothing: the machine is busy, and the engine may still start.
+ * Why no agent code can run on this Linux, or null when bubblewrap starts and has what the engine needs, as it starts through it too. Asked when the sandbox for
+ * processes isn't there, which may have reasons of its own. One that takes too long says nothing: the machine is busy, and the engine may still start.
  */
 export async function noEngine(bwrap = BWRAP, ms = PROBE_MS): Promise<string | null> {
   if (!isExecutable(bwrap)) return NOT_INSTALLED;
   const { exitCode, output } = await probe([bwrap, "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", TRUE], "/", ms);
-  return exitCode === 0 || exitCode < 0 ? null : `bubblewrap did not start a process (exit ${exitCode}): ${clip(output)}` + NAMESPACES;
+  if (exitCode === 0) return (await ask(bwrap)).engine;
+  return exitCode < 0 ? null : `bubblewrap did not start a process (exit ${exitCode}): ${clip(output)}` + NAMESPACES;
 }
 
 export class ChildSandbox {
@@ -127,7 +141,7 @@ export class ChildSandbox {
     const outside = P.resolve(m === "bubblewrap" ? project : P.parent(p.tmp)!, "jharness-probe-" + crypto.randomUUID());
     const wrote = await attempt([TOUCH, outside]);
     // Checked once, at start, so the session can say what it means.
-    if (m === "bubblewrap") await descriptorBindsUnsupported();
+    if (m === "bubblewrap") await lacks();
     if (wrote.exitCode === 0 || F.exists(outside)) {
       try { rmSync(outside, { force: true }); } catch { /* reported below */ }
       return unavailable(m + " did not stop a write outside the workspace");
@@ -156,6 +170,12 @@ export class ChildSandbox {
     return route === null || callers === null || c === "main" ? route : new ProxyRoute(route.port, route.socket, route.user, callers(c), c);
   }
 
+  /**
+   * How many processes stand between the one that is started and the program itself. sandbox-exec becomes the program; bubblewrap stays, with a first process
+   * of its own inside, and so does the bridge.
+   */
+  wrappers(g: Grants): number { return this.mechanism !== "bubblewrap" ? 0 : bridged(g) ? 3 : 2; }
+
   /** Extra environment for every child: TMPDIR is the private temp folder. */
   env(): Env { return { TMPDIR: this.policy.tmp }; }
 
@@ -172,7 +192,7 @@ export class ChildSandbox {
    */
   async prepare(argv: readonly string[], cwd: string, g: Grants, env: Env, beforeOpen: () => void = () => {}): Promise<Launch> {
     if (this.mechanism !== "bubblewrap") return inSlices(this.#launch(argv, cwd, g, env, null, false));
-    const why = await descriptorBindsUnsupported(), fds = new ReadsDescriptors(beforeOpen);
+    const { binds: why } = await lacks(), fds = new ReadsDescriptors(beforeOpen);
     try {
       const launch = await inSlices(this.#launch(argv, cwd, g, env, fds, why === null));
       if (fds.descriptors.length > 0 && why !== null) throw new OperationException("cannot run a program that reads back paths here: " + why);
@@ -227,14 +247,17 @@ export class ChildSandbox {
     });
   }
 
+  /** Why no agent code can run although processes can, or null; for a sandbox that is available. */
+  async engineLacks(): Promise<string | null> { return this.mechanism === "bubblewrap" ? (await lacks()).engine : null; }
+
   /** Spec 201: the start-up notice when this bubblewrap sandbox can't bind by descriptor, naming why and F-13's risk; else null. */
   async descriptorBindNotice(): Promise<string | null> {
     if (this.mechanism !== "bubblewrap" || !this.available) return null;
-    const why = await descriptorBindsUnsupported();
+    const { binds: why } = await lacks();
     return why === null ? null
       : `The OS sandbox can't bind paths by descriptor here: ${why}. Folders in processes.readable are bound by path, so a process that swaps one`
         + " for a link just as a run starts could show that run a hidden file (threat model F-13); a tool's reads entries and deny-listed files"
-        + " read back are refused. Install bubblewrap 0.8 or later to close this";
+        + " read back are refused. Update bubblewrap to close this: 0.10 has the option, and so have the security updates of Debian 12 and Ubuntu 22.04 and 24.04";
   }
 
   /**

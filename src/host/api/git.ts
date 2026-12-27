@@ -12,20 +12,26 @@ import { OperationException } from "../../process/operationexception.ts";
 import type { ProcessResult } from "../../process/runner.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
-import { MAX_BYTES, type Checkpoints } from "../checkpoints.ts";
+import { endedLate, goesOn, type Left } from "../../process/gitclosing.ts";
+import { MAX_BYTES, stampOf, type Checkpoints } from "../checkpoints.ts";
 import { lock } from "../filelocks.ts";
 import { ApiError, json, message, type Answer, type Call } from "./call.ts";
 import { MAX_DELETE_FILES } from "./files.ts";
 
 const GITHUB = "github.com";
+/** What changes files on disk, as far as is known without the call's end. */
+const CHANGES_FILES = new Set(["switch", "pull", "restore", "clone"]);
 
 /** Spec 227: saves the files that a git restore is about to change, as every other change of a file is saved. */
 class GitUndo implements Git.Undo {
   readonly maxFiles = MAX_DELETE_FILES;
   readonly maxBytes = MAX_BYTES;
-  readonly #files: string[] = [];
+  /** Each file and what the disk said of it right before it was saved. */
+  readonly #files = new Map<string, string | null>();
   /** Those that this call saved first; a file saved earlier in the turn keeps that copy whatever git does. */
-  readonly #saved: string[] = [];
+  readonly #saved = new Set<string>();
+  /** The files git changed, by name. */
+  changed: readonly string[] = [];
   /** Lets go of the files, which no other agent changes until git is done with them. */
   #letGo: () => void = () => {};
   constructor(private readonly c: Call, private readonly checkpoints: Checkpoints) {}
@@ -38,27 +44,38 @@ class GitUndo implements Git.Undo {
       all.push(this.c.s.files.write(n));
     }
     this.#letGo = await lock(all.map(t => t.path), this.c.signal);
-    for (const t of all) {
-      this.c.live();
-      if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.push(t.path);
-      this.#files.push(t.path);
+    try {
+      for (const t of all) {
+        this.c.live();
+        const stamp = stampOf(t.path);
+        if (await this.checkpoints.beforeChange(this.c.turn, t.path, t.display)) this.#saved.add(t.path);
+        this.#files.set(t.path, stamp);
+      }
+      this.checkpoints.gitStarts(this.#files);
+    } catch (e) {
+      // git doesn't start without every copy, so none is needed. Why the save ended counts, above all that the user stopped it.
+      await this.checkpoints.unchanged(this.c.turn, this.#files.keys(), this.#saved).catch((x: unknown) => { (e as Error).cause ??= x; });
+      throw e;
     }
   }
-  /** Records what git left. */
-  async done(): Promise<void> {
-    try {
-      for (const p of this.#files) await this.checkpoints.afterChange(this.c.turn, p);
-      for (const p of this.#saved) await this.checkpoints.forgetUnchanged(this.c.turn, p);
-    } finally { this.#letGo(); }
+  async settle(end: Promise<void> | null): Promise<number | "undone"> {
+    const changed = await this.checkpoints.settle(this.c.turn, this.#files, this.#saved, this.c.signal, end);
+    this.changed = changed ?? [];
+    return changed?.length ?? (end === null ? "undone" : -1);
   }
+  done(): void { this.#letGo(); }
 }
 
 export async function git(c: Call, request: string | null): Promise<Answer> {
   const { files, git, checkpoints = null } = c.s, undo = checkpoints && new GitUndo(c, checkpoints), hidden = (p: string): boolean => files.hidden(p);
   if (!git) throw new ApiError("git is not installed");
   const a = await c.args(request), kind = Git.kind(a), op = asText(a["op"]);
-  // The new folder must pass the file policy like any write (spec 017).
-  if (op === "clone") files.write(git.cloneTarget(a));
+  // The new folder must pass the file policy like any write (spec 017), as the agent wrote it too: the target has its links resolved, and a .jharness that is a
+  // link is off limits by its name.
+  if (op === "clone") {
+    const target = git.cloneTarget(a);
+    for (const p of [asText(a["dir"], target), target]) files.write(p);
+  }
   // Spec 114: staging and unstaging only record files as they are, so project configuration may be staged.
   const stages = op === "add" || op === "restore" && asBool(a["staged"]), turn = pacer();
   Git.checkCount(a["paths"]);
@@ -67,18 +84,28 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     c.live();
     files[kind !== "git-write" ? "read" : stages ? "stage" : "write"](asText(p, "null"));
   }
-  if (op === "pr") return pullRequest(c, git, a, kind);
-  if (Git.pullRead(a)) return pullRead(c, git, a, kind);
+  if (op === "pr") return pullRequest(c, git, a, kind, hidden);
+  if (Git.pullRead(a)) return pullRead(c, git, a, kind, hidden);
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
+  let left: Left | null = null;
+  /** What the call's result can't tell a turn that the user stops, for its event; `git.restored` are files that /undo brings back. */
+  const noted = ({ op, stopped, running, files, user, agent, later = user }: Left): Fields => {
+    const restored = undo?.changed ?? [];
+    if (!stopped && !files && restored.length === 0 && !c.late) return {};
+    const said = !c.late ? { user, agent } : stopped ? { user: later, agent } : endedLate(op);
+    if (files) checkpoints?.gitChangedFiles(c.turn, op);
+    return { git: { op, ...c.late && { call: c.id }, stopped, ...running && { running }, files,
+      ...(stopped || c.late) && { left: said.user, leftForAgent: said.agent }, ...restored.length > 0 && { restored: [...restored] } } };
+  };
   const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
     if (kind === "git-write") await checkpoints?.touchedGit(c.turn, op === "switch" && asBool(a["update"]) ? "switch with update" : op);
     let r: ProcessResult;
     // The question comes along: git does what it said, or nothing.
-    try { r = await c.outside(() => git.run(a, hidden, undo, asked)); }
-    finally { await undo?.done(); }
+    try { r = await c.outside(() => git.run(a, hidden, undo, asked, l => { left = l; })); }
+    finally { undo?.done(); }
     // Spec 134: a missing or refused token says how the user fixes it, to the agent and in the user's view.
     const hint = r.exitCode !== 0 && Git.network(a) ? await c.outside(() => git.credentialHint(a, r)) : null;
     if (hint) credentialsNeeded(c, hint);
@@ -88,10 +115,12 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     if (kind !== "git-write") return ran();
     // One git at a time may write, from the check that it does what its question said to its end: else what another agent adds in between is committed too.
     // It is asked for before the files' own locks, which a restore takes, and whoever has one of those never waits for this one.
-    const letGo = await c.outside(() => lock(["git " + c.root], c.signal));
-    try { return await ran(); }
-    finally { letGo(); }
-  });
+    return c.heard(async () => {
+      const letGo = await lock(["git " + c.root], c.signal);
+      try { return await ran(); }
+      finally { letGo(); }
+    }, 0, () => noted(goesOn(op, CHANGES_FILES.has(op) && !stages)));
+  }, () => left ? noted(left) : {});
 }
 
 /** Spec 134: a git or git host's call failed for want of a token, or with one that was refused. Names the target, key and secret's name only. */
@@ -105,9 +134,9 @@ function credentialsNeeded(c: Call, h: { op: string; target: string; key?: strin
  * Spec 114: opens a pull request. It asks as a git write, and what is posted is the very request the question was made from. Spec 135: the result
  * has `exitCode` 0 and an `output` line, as other git results do; a refusal throws. Spec 172: the remote's host picks the adapter.
  */
-async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
+async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
   let p: Git.PullRequest;
-  try { p = await c.outside(() => git.pullRequest(a)); }
+  try { p = await c.outside(() => git.pullRequest(a, hidden)); }
   catch (e) {
     const u = e instanceof OperationException ? unmapped(message(e)) : null;
     if (u) {
@@ -149,8 +178,8 @@ const to = (c: Call, git: Git.GitOperations, a: Fields, { forge, repo }: { forge
  * Spec 200: prList and prView read pull requests through the API of the remote's host with the git host's token (none if the user mapped none). Git reads: they
  * don't ask, and plan mode allows them; offline mode refuses them.
  */
-async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
-  const p = await c.outside(() => git.pullTarget(a)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
+async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
+  const p = await c.outside(() => git.pullTarget(a, hidden)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
   if (!http) throw new ApiError("reading pull requests needs network access, which this session doesn't have");
   return c.run(kind, Git.pullTargetText(p), a, async () => {
     const token = git.token(repo), asked = to(c, git, a, p, token);

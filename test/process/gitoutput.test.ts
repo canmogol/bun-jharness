@@ -191,6 +191,13 @@ describe("GitOutputFilterTest", () => {
     expect(long.output).not.toContain(".env");
   });
 
+  test("the last line stays whole, however little is kept", async () => {
+    const f = over(() => separate("/ws\n\n"), hidden, 20), all = "one\nfatal: .env\n";
+    const r = await f.withoutHiddenNames({ ...failed(all), output: all.slice(-10), truncated: true });
+    // It started inside the line.
+    expect(r.output).toBe("(1 line not shown: too much text to check for names of hidden files)\n");
+  });
+
   // Esc: no more looks at the disk.
   test("anInterruptEndsTheCheck", async () => {
     let looks = 0;
@@ -427,7 +434,8 @@ describe("HiddenGitOutputTest", () => {
     const tag = await run({ op: "show", rev: "v1" });
     for (const has of ["tagged", "+A2"]) expect(tag.output).toContain(has);
     clean(tag, ...HIDDEN);
-    clean(await run({ op: "log", rev: "HEAD:.env" }), "SECRET");
+    // The original hands it to git, whose answer tells whether there is such a path.
+    await refuse({ op: "log", rev: "HEAD:.env" });
     const walk = await run({ op: "log", max: 10 });
     expect(walk.output).toContain("only hidden");
     clean(walk, ".env", "server.key", "SECRET");

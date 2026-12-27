@@ -1,6 +1,6 @@
 // One tool definition file, NAME.json (spec 028, D-066): the executable, how it reaches the proxy, the folders it may write, and its operations
 // as argv templates over typed fields. Nothing a request carries reaches the command line except checked field values, each in a fixed place.
-import { GlobError, parts } from "../events/glob.ts";
+import { check, GlobError } from "../events/glob.ts";
 import { JavaPattern, PatternError, Unsupported } from "../events/javapattern.ts";
 import { JsonError, Num, parseExact, type Exact, type Fields } from "../events/json.ts";
 import { isBlank } from "../events/paths.ts";
@@ -198,8 +198,8 @@ function read(v: Exact, where: string): string {
   if (rel.split("/").some(p => p === ".." || home && (p === "." || p === ""))) no(`${at}: ${v} can't hold .., . or empty parts`);
   if (!home) {
     if (v.startsWith("~") || rel === ".git" || rel.startsWith(".git/")) no(`${at}: ${v} must be ~/PATH or a workspace glob; .git is never hidden`);
-    try { parts(v); }
-    catch (e) { if (e instanceof GlobError) no(`${at}: ${v} is not a valid glob: ${e.message}`); throw e; }
+    try { check(v); }
+    catch (e) { if (e instanceof GlobError) no(`${at}: ${v} is not a valid glob: ${e.why}`); throw e; }
     return v;
   }
   if (Spelling.inProjectFolder(rel)) no(at + ": ~/.jharness holds JHarness's own settings and secrets; no tool reads it");

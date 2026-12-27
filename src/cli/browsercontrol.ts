@@ -370,7 +370,8 @@ export class BrowserControl implements Control {
     // It only reads, and nothing is noted in the terminal. A running turn holds the loop, so it waits for none.
     diff: async () => {
       if (this.tui.busy) throw notNow("The last diff shows once the main agent's turn ends.");
-      return shortened(await saying(() => this.s.loop.lastTurnDiff())) || "No file changes in the last turn.";
+      const d = await saying(() => this.s.loop.lastTurnDiff()), note = await this.s.loop.lastTurnNote(d), shown = shortened(d);
+      return shown + (shown === "" || shown.endsWith("\n") || note === "" ? "" : "\n") + note;
     },
   };
   /** What changes the conversation or the files back waits for turns and for background subagents, whose writes it would race. */

@@ -57,6 +57,17 @@ describe("AgentIsolateTest", () => {
     expect(r.status).toBe("limit");
     expect(r.output.length).toBeLessThanOrEqual(2048);
   });
+  test("what goes to the error stream counts apart, and stays in its place", async () => {
+    const { e } = make({ output: 1000, errors: 500 }), many = (f: string, n: number): string => `for (let i = 0; i < ${n}; i++) ${f}('x'.repeat(99));`;
+    for (const f of ["console.error", "console.warn", "printErr"]) {
+      const both = await e.run(many("console.log", 10) + many(f, 5) + "'fine'", files);
+      expect([f, both.status, both.value, both.output.length]).toEqual([f, "ok", "fine", 1500]);
+      expect(await e.run(many(f, 6), files)).toMatchObject({ status: "limit", limit: "sandbox.MaxErrorStreamSize", error: "Maximum error stream size of 500 exceeded." });
+    }
+    for (const f of ["print", "console.info", "console.debug", "console.dir"])
+      expect(await e.run(many(f, 5) + many("console.log", 6), files)).toMatchObject({ status: "limit", limit: "sandbox.MaxOutputStreamSize", error: "Maximum output stream size of 1000 exceeded." });
+    expect((await e.run("console.log('a'); console.error('b'); console.log('c'); console.warn('d\\ud800\\ufffd')", files)).output).toBe("a\nb\nc\nd?\ufffd\n");
+  });
   test("wallClockCancelsAndTheNextRunWorks", async () => {
     const { e, events } = make({ wallMs: 1000 }), t0 = performance.now(), r = await e.run("while (true) {}", files);
     expect([r.status, r.limit]).toEqual(["cancelled", "wallClock"]);

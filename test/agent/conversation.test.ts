@@ -123,6 +123,54 @@ describe("UndoTest", () => {
     expect((await s.loop.undo(true)).done).toBeTrue();
     expect(text(s)).toBe("v0");
   });
+  /** Spec 231: /rewind over two turns names the text the user added between them; one /undo at a time brings it back. */
+  test("rewindNamesAUsersChangeBetweenTwoTurnsAndOneUndoBringsItBack", async () => {
+    await using s = await open({ gate: allowAll, before: p => { file(join(p.root, "a.txt"), "v0"); }, replies: [js("api.writeFile('a.txt', 'v1')"), "done",
+      js("api.writeFile('a.txt', 'v2')"), "done"] });
+    await s.turn("one");
+    writeFileSync(join(s.root, "a.txt"), "v1 mine");
+    await s.turn("two");
+    const r = await s.loop.rewind(0), said = Checkpoints.message(r);
+    expect([r.done, r.conflicts], said).toEqual([false, ["a.txt"]]);
+    expect(said).toContain("/undo, one turn at a time, may bring that text back");
+    expect([text(s), s.loop.turns], "the conversation is kept").toEqual(["v2", [1, 2]]);
+    expect((await s.loop.undo()).done).toBeTrue();
+    expect(text(s)).toBe("v1 mine");
+  });
+  /** Spec 231: the message that a change was not saved reaches the user through the loop. */
+  test("undoSaysThatAChangeToADeletedFileIsGone", async () => {
+    await using s = await open({ gate: allowAll, replies: [js("api.writeFile('a.txt', 'v1')"), js("api.deleteFile('a.txt')"), "done"] });
+    // The user edits the file as soon as the agent has written it.
+    s.bus.subscribe(e => { if (e.type === "file.changed" && e.body["deleted"] !== true) writeFileSync(join(s.root, "a.txt"), "v1 mine"); });
+    await s.turn("one");
+    expect(existsSync(join(s.root, "a.txt"))).toBeFalse();
+    const r = await s.loop.undo();
+    expect(r.done, Checkpoints.message(r)).toBeTrue();
+    expect(Checkpoints.message(r)).toContain("a.txt changed before the agent deleted");
+  });
+  test("a start tells of a text that a killed JHarness kept, before it removes old checkpoints", async () => {
+    // The session is old enough to go at once; what was just told stays.
+    const tmp = temp(), root = dir(tmp, "ws"), session = Checkpoints.rootFor(join(tmp, "home"), root, "s-killed"), kept = file(join(session, "3/kept/x/d/a.txt"), "mine");
+    for (let p = kept; p.startsWith(session); p = join(p, "..")) utimesSync(p, Date.now() / 1000 - 40 * 86_400, Date.now() / 1000 - 40 * 86_400);
+    const start = async (): Promise<[string[], number]> => {
+      await using s = await open({ ...at(tmp), gate: allowAll });
+      return [s.of("session.log_notice").map(b => b["notice"] as string).filter(n => n.startsWith("JHarness ended")), s.of("checkpoints.pruned").length];
+    };
+    const found = kept.replace("/kept/", "/found/");
+    expect(await start()).toEqual([[`JHarness ended while an edit gave files each other's names. If the text that d/a.txt had then isn't under another name, it is in ${found}`], 0]);
+    expect(readFileSync(found, "utf8")).toBe("mine");
+    expect(await start()).toEqual([[], 0]);
+    expect(existsSync(found)).toBeTrue();
+  });
+  test("the text that a running session keeps is its own business", async () => {
+    const tmp = temp();
+    await using one = await open({ ...at(tmp), gate: allowAll });
+    const kept = file(join(Checkpoints.rootFor(one.home, one.root, one.session.id), "1/kept/x/a.txt"), "mine");
+    utimesSync(join(kept, ".."), 1, 1);
+    await using two = await open({ ...at(tmp), gate: allowAll });
+    expect(two.of("session.log_notice")).toEqual([]);
+    expect(existsSync(kept)).toBeTrue();
+  });
   /** Two agent turns, then /rewind 0 with the folder held by a race once a.txt is back, so that `z` isn't restored this time; the folder is then put back. */
   const partialRewind = async (z: string, ...more: string[]): Promise<Opened> => {
     const s = await open({ gate: allowAll, before: p => { file(join(p.root, "src/a.txt"), "v0"); file(join(p.root, "src", z), "z0"); }, replies: [

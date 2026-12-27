@@ -161,6 +161,21 @@ describe("EgressProxyTest", () => {
     await until("the connection to end", () => s.proxy.openConnections === 0);
     expect(s.events).toHaveLength(before);
   });
+  // The same for a tunnel that is still connecting: its connect fails because of the close, which is no answer.
+  test("closingNeverAnswersATunnelThatIsStillConnecting", async () => {
+    const s = await start("allow upstream.test"), connecting = Promise.withResolvers<void>(), cut = Promise.withResolvers<void>();
+    s.proxy.beforeTunnelConnects = () => { connecting.resolve(); return cut.promise; };
+    const c = Client.to(s.proxy.address).send(`CONNECT upstream.test:443 HTTP/1.1\r\n${auth(s.proxy.credentials)}\r\n`);
+    await connecting.promise;
+    s.proxy.afterUpstreamsClosed = () => { cut.resolve(); return until("the tunnel to handle the close", () => s.proxy.openConnections === 0); };
+    await s.proxy.close();
+    expect(await c.all(), "the client's connection only ended").toBe("");
+    expect(s.types()).not.toContain("network.failed");
+  });
+  // Tests change these on their own proxy; every other one has the real limits.
+  test("aProxyStartsWithTheRealLimits", async () => {
+    expect((await start("")).proxy.timeouts).toEqual({ connect: 10_000, read: 30_000, silent: 600_000, drain: 2000 });
+  });
   test("aClientsShortBodyIsNotTheHostsFailure", async () => {
     const up = await upstream("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), s = await start(`allow upstream.test:${up.port}`);
     const c = Client.to(s.proxy.address).send(`POST http://upstream.test:${up.port}/ HTTP/1.1\r\n${auth(s.proxy.credentials)}Content-Length: 10\r\n\r\nabc`);

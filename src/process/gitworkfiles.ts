@@ -6,11 +6,11 @@ import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import * as F from "../events/files.ts";
 import * as P from "../events/paths.ts";
 import { inSlices, pacer } from "../events/slices.ts";
-import { HIDDEN, HIDDEN_LINE, mentions, tokens, type Git, type HidesPath } from "./gitoutputfilter.ts";
+import { asOneLine, HIDDEN, HIDDEN_LINE, hides, mentions, namesIn, thereIn, tokens, withoutBrokenNames, withoutGiven, type Git, type HidesPath } from "./gitoutputfilter.ts";
 import { MAX_LOOKS, NameChecks, NOT_SHOWN } from "./namechecks.ts";
-import { OperationException } from "./operationexception.ts";
+import { cutOff, OperationException } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
-import { FULL_OUTPUT_CHARS, type ProcessResult } from "./runner.ts";
+import { FULL_OUTPUT_CHARS, type ProcessResult, type Separate } from "./runner.ts";
 
 /** A listing git refused or that can't be read whole; a question is then asked without a count. */
 export class Unlisted extends OperationException {}
@@ -55,6 +55,8 @@ export interface RestoreLimits {
   changedSince(file: string): boolean | Promise<boolean>;
 }
 
+/** The most characters of git's words that a refusal repeats. */
+export const MESSAGE_CHARS = 30_000;
 const RAW = /^:[0-7]{6} [0-7]{6} [0-9a-f]+ [0-9a-f]+ [A-Z][0-9]*$/;
 /** The most repositories inside this one that an add leaves to be looked at one by one. */
 const MAX_NESTED = 500;
@@ -72,6 +74,7 @@ function look(p: string): Stats | null {
 const tooMany = (what: string): Unlisted =>
   new Unlisted(what + " covers too many files to check them one by one, so nothing was changed; name smaller folders in \"paths\"");
 const unreadable = (what: string): Unlisted => new Unlisted(what + " got a listing that can't be read, so nothing was changed");
+const late = (what: string): Unlisted => new Unlisted(what + " ran out of time, so nothing was changed");
 /** git's answer to a call that changed nothing. */
 export const refusedWith = (exitCode: number, text: string, r: { readonly timedOut: boolean; readonly durationMs: number }): ProcessResult =>
   ({ exitCode, output: text, truncated: false, full: text, fullTruncated: false, timedOut: r.timedOut, durationMs: r.durationMs, unlisted: [] });
@@ -81,8 +84,12 @@ export class GitWorkFiles {
   readonly #hidden: HidesPath;
   readonly #root: string;
   readonly #nested: () => Promise<readonly (string | null)[]>;
-  /** @param nested the repositories inside this one, from the top of it (GitRuns.nested) */
-  constructor(git: Git, hidden: HidesPath, root: string, nested: () => Promise<readonly (string | null)[]> = async () => []) {
+  /**
+   * @param nested the repositories inside this one, from the top of it (GitRuns.nested)
+   * @param given what the call itself named: a message may keep that
+   */
+  constructor(git: Git, hidden: HidesPath, root: string, nested: () => Promise<readonly (string | null)[]> = async () => [],
+    private readonly given: readonly string[] = []) {
     this.#nested = nested;
     this.#git = git;
     this.#hidden = hidden;
@@ -109,9 +116,9 @@ export class GitWorkFiles {
           || l.includes(NOT_SHOWN)))
         [dry, exit, unread] = [rest, 0, true];
       // It names every file git can't read, not only the first.
-      else if (rest.exitCode <= 1) said = rest.stderr;
+      else if (rest.exitCode <= 1 && !rest.timedOut) said = rest.stderr;
     }
-    if (exit > 1 || dry.timedOut) return { refused: refusedWith(exit, await this.#withoutHidden(said) + "Nothing was staged.\n", dry) };
+    if (exit > 1 || dry.timedOut) return { refused: refusedWith(exit, await this.#saidBy(dry, said) + "Nothing was staged.\n", dry) };
     if (dry.stdoutCut) throw tooMany("git add");
     const gone = new Set<string>(), tracked = await this.#tracked(paths, gone), nested = new Set(inside);
     const names = tracked.concat(await this.#list("git add", ["ls-files", "-z", "-o", "--exclude-standard", "--", ...paths]));
@@ -120,7 +127,7 @@ export class GitWorkFiles {
     // One that has another commit now is staged as that commit; the dry run wasn't asked about it.
     if (nested.size > 0) for (const n of tracked) if (nested.has(n.toString()) && !staged.includes(n)) staged.push(n);
     const files = await inSlices(this.#select(staged.concat(await this.#hiddenInTheIndexAt(paths))));
-    return { refused: null, files: { ...files, gone: files.files.filter(f => gone.has(f)) }, exitCode: exit, warnings: await this.#withoutHidden(dry.stderr) };
+    return { refused: null, files: { ...files, gone: files.files.filter(f => gone.has(f)) }, exitCode: exit, warnings: await this.#saidBy(dry) };
   }
   /**
    * The repositories inside this one that are at or below the paths: git add --dry-run would run git status in each, with that one's own filters
@@ -207,7 +214,8 @@ export class GitWorkFiles {
   /** The workspace's place in the repository, such as sub/, as git's bytes; empty at the top. */
   async #prefix(): Promise<string> {
     const r = await this.#git.run(true, ["rev-parse", "--show-prefix"]), p = r.stdout.toString("latin1");
-    if (r.exitCode !== 0 || r.timedOut || !p.endsWith("\n")) throw unreadable("git rev-parse");
+    if (r.timedOut) throw late("git rev-parse");
+    if (r.exitCode !== 0 || !p.endsWith("\n")) throw unreadable("git rev-parse");
     return p.slice(0, -1);
   }
   #isUnreadable(name: Buffer): boolean {
@@ -299,32 +307,51 @@ export class GitWorkFiles {
   /** Runs git with arguments that change nothing: the call's answer when git refuses, ended by `then`, such as for a path it doesn't know; else null. */
   async check(args: readonly string[], then: string): Promise<ProcessResult | null> {
     const r = await this.#git.run(true, args);
-    return r.exitCode === 0 && !r.timedOut ? null : refusedWith(r.exitCode, await this.#withoutHidden(r.stderr) + then, r);
+    return r.exitCode === 0 && !r.timedOut ? null : refusedWith(r.exitCode, await this.#saidBy(r) + then, r);
   }
   async #list(what: string, args: readonly string[]): Promise<Buffer[]> {
     const r = await this.#git.run(true, args);
-    if (r.exitCode !== 0 || r.timedOut) throw new Unlisted(what
-      + (r.timedOut ? " ran out of time" : " failed: " + P.strip(await this.#withoutHidden(r.stderr))));
+    if (r.timedOut) throw late(what);
+    if (r.exitCode !== 0) throw new Unlisted(`${what} failed: ${P.strip(await this.message(r.stderr, false, cutOff(r, r.stderr)))}`);
     if (r.stdoutCut) throw tooMany(what);
     return tokens(r.stdout, false, what);
   }
+  /**
+   * The end of git's words, as a refusal may repeat them: without the names git had listed, each of which ends in NUL, and without a line that names a hidden
+   * file. No line is cut.
+   *
+   * @param cutStart whether the text starts inside a line
+   * @param cutEnd whether it ends inside one
+   */
+  async message(text: string, cutStart = false, cutEnd = false): Promise<string> {
+    let from = Math.max(0, text.length - MESSAGE_CHARS), cut = from === 0 ? cutStart : text[from - 1] !== "\n";
+    const listed = text.lastIndexOf("\0") + 1;
+    if (listed > from) [from, cut] = [listed, false];
+    const shown = await this.#withoutHidden(text.slice(from), cut, cutEnd || text.length >= FULL_OUTPUT_CHARS);
+    // What stands for a line can be longer than the line.
+    return shown.length <= MESSAGE_CHARS ? shown : shown.slice(shown.indexOf("\n", shown.length - MESSAGE_CHARS - 1) + 1);
+  }
+  #saidBy(r: Separate, said = r.stderr): Promise<string> { return this.#withoutHidden(said, false, said.length >= FULL_OUTPUT_CHARS || cutOff(r, said)); }
   /** git's messages with each line that names a hidden file, or can't be checked, replaced. */
-  async #withoutHidden(text: string): Promise<string> {
+  async #withoutHidden(text: string, cutStart = false, cutEnd = text.length >= FULL_OUTPUT_CHARS): Promise<string> {
     if (P.isBlank(text)) return text;
+    if (cutEnd) text = asOneLine(text);
     let top: string | null = null;
     try {
       const r = await this.#git.run(true, ["rev-parse", "--show-prefix"]);
       // 128: no repository, so a name can only be the workspace's.
       if (!r.timedOut) top = r.exitCode === 0 ? P.strip(r.stdout.toString()) : r.exitCode === 128 ? "" : null;
     } catch (e) { if (!(e instanceof OperationException)) throw e; } // out of time: without the workspace's place no name can be told
-    // git's messages name a path from the repository's top or from the workspace.
-    const hides = (p: string): boolean =>
-      !p.startsWith("/") && (this.#hidden(p) || top !== null && top !== "" && p.startsWith(top) && p !== top && this.#hidden(p.slice(top.length)));
-    const checks = new NameChecks(hides, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
+    // git's messages name a path from the repository's top, from the workspace or as an absolute one.
+    const hidden = (p: string): boolean => p.startsWith("/") ? hides(p, this.#root, this.#hidden)
+      : this.#hidden(p) || top !== null && top !== "" && p.startsWith(top) && p !== top && this.#hidden(p.slice(top.length));
+    const checks = new NameChecks(hidden, this.#git.deadline, top === null ? 0 : MAX_LOOKS);
     const lines = text.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
-    return inSlices(checks.lines(lines.map(l => l + "\n").join(""), false, text.length >= FULL_OUTPUT_CHARS,
-      function* (l) { return !checks.fits(l) || (yield* mentions(l, p => checks.hides(p))) ? HIDDEN_LINE : l; }));
+    const { given } = this, plain = lines.map(l => l + "\n").join(""), known = await namesIn(this.#git, plain, p => checks.hides(p), thereIn(this.#root), null),
+      all = await inSlices(withoutBrokenNames(plain, p => checks.hides(p), known, given));
+    return inSlices(checks.lines(cutEnd && !text.endsWith("\n") ? all.slice(0, -1) : all, cutStart, cutEnd,
+      function* (l) { return !checks.fits(l) || (yield* mentions(withoutGiven(l, given), p => checks.hides(p))) ? HIDDEN_LINE : l; }));
   }
 }
 

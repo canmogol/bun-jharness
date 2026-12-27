@@ -10,6 +10,8 @@ import { askBelow, isLocal } from "../../src/config/reviewersettings.ts";
 import * as S from "../../src/config/settings.ts";
 import { STATUS_ITEMS } from "../../src/config/uisettings.ts";
 import { HOUR, KB, MINUTE, SECOND } from "../../src/config/units.ts";
+import { validate } from "../../src/engine/engine.ts";
+import { engineProfile } from "../../src/host/hostapi.ts";
 import { dir, file, link, MAC, temp } from "../support/help.ts";
 import { allBad, bad, badProfile, CLAUDE, layers, LOCAL, parse, profile, refusal } from "./help.ts";
 
@@ -44,6 +46,12 @@ describe("SettingsTest", () => {
     bad({ sandbox: { other: {} } }, "other");
     main({ "engine.MemoryProtection": "true" }, "off, auto or on");
     main({ "sandbox.MaxHeapMemory": "1GB" }, "must be below");
+    const little = { "sandbox.MaxHeapMemory": "16MB", "engine.MaxIsolateMemory": "48MB" };
+    for (const profile of ["main", "subagent", "plugin"]) expect(refusal(() => parse({ sandbox: { [profile]: little } }, "settings.json"))).toBe(
+      `settings.json: sandbox.${profile}.engine.MaxIsolateMemory=48MB: the smallest that agent code can run with is 64MB`);
+    const least = { "sandbox.MaxHeapMemory": "16MB", "engine.MaxIsolateMemory": "64MB" }, { limits } = engineProfile(parse({ sandbox: { main: least } }).sandbox.main);
+    expect(validate(limits)).toBe(limits);
+    expect(() => validate({ ...limits, memory: limits.memory - 1 }), "the engine's own least is this one").toThrow("out of range");
     // Spec 103: 2^63 bytes, which overflowed to a negative size and passed the check above.
     main({ "sandbox.MaxHeapMemory": "8589934592GB" }, "sandbox.main.sandbox.MaxHeapMemory");
     allBad("timeouts", [[{ outputChars: 200_000 }, "outputChars"], [{ process: "20m" }, "processMax"], [{ later: "1s" }, "later"]]);
@@ -127,7 +135,7 @@ describe("SettingsTest", () => {
     expect(refusal(() => parse({ permissions: { mode: "autoo" } }))).toEndWith("permissions.mode=autoo: expected ask, accept-edits, plan or auto");
     bad({ permissions: { level: "ask" } }, "permissions.level");
     const { files } = parse({ files: { mounts: [docs], deny: ["secrets/**"] } });
-    expect(files).toEqual({ mounts: [realpathSync(docs)], deny: ["secrets/**"], checkpointDays: 30 });
+    expect(files).toEqual({ mounts: [realpathSync(docs)], deny: ["secrets/**"], projectDeny: [], checkpointDays: 30 });
     allBad("files", [[{ mounts: ["relative/docs"] }, "absolute"], [{ mounts: [docs + "/missing"] }, "not a folder"], [{ deny: [""] }, "non-empty"], [{ allow: ["x"] }, "files.allow"], [{ mounts: ["/a\0b"] }, "NUL"]]);
     // Spec 057: how long checkpoints are kept.
     for (const days of [0, 7]) expect(parse({ files: { checkpointDays: days } }).files.checkpointDays).toBe(days);

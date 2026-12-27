@@ -11,7 +11,8 @@ import type { Folder } from "../events/safefs.ts";
 import { inSlices } from "../events/slices.ts";
 import * as UserFiles from "../security/userfiles.ts";
 import { NAME } from "./agentdefinition.ts";
-import { entries, folder, gather, isFile, look, MAX_ENTRIES, MAX_NAMES, notListed, open, shown, stamping, text, Watched, type Loaded, type Places,
+import type { DefinitionDeny, Definitions } from "./denieddefinitions.ts";
+import { entries, folder, gather, isFile, look, MAX_ENTRIES, MAX_NAMES, notListed, open, shown, stamping, text, Watched, type Loaded,
   type Scope } from "./extensionfiles.ts";
 import { cut, sorted } from "./javatext.ts";
 
@@ -21,6 +22,9 @@ export const MAX_SKILL_BYTES = 64 * 1024, MAX_HELPERS_BYTES = 32 * 1024, MAX_DES
 const MAX_FILE_BYTES = 1 << 20, MAX_FILES = 200, MAX_DEPTH = 5;
 /** The system prompt lists at most this many, each description cut. */
 const PROMPT_SKILLS = 20, PROMPT_DESCRIPTION = 120;
+
+/** The files a skill's definition is made of. */
+export const FILES = ["SKILL.md", "helpers.js"] as const;
 
 export interface Skill {
   readonly name: string;
@@ -51,32 +55,35 @@ export async function projectSkills(home: string, workspace: string): Promise<st
 export class SkillLibrary {
   readonly #skills: Watched<Skill>;
   readonly #home: string;
+  /** The session's: a skill's files are no way around it. */
+  readonly #deny: DefinitionDeny;
   /** The workspace, when its skills may load. */
   readonly #project: string | null;
   /** The helpers of the skills each agent loaded, by agent, then skill, in the order they were loaded: defined before each of its later blocks. */
   readonly #helpers = new Map<string, Map<string, string>>();
 
-  constructor({ home, workspace, trusted }: Places, private readonly bus: EventBus, private readonly origin: () => Origin) {
+  constructor({ home, workspace, trusted, deny }: Definitions, private readonly bus: EventBus, private readonly origin: () => Origin) {
     this.#home = home;
+    this.#deny = deny;
     this.#project = trusted && !ProjectFolder.isUsers(home, workspace, "skills") ? workspace : null;
     this.#skills = new Watched(this.#stamp.bind(this), this.#load.bind(this));
   }
   *#stamp(): Generator<void, string> {
     const of = (scope: Scope, base: string): Generator<void, string> =>
-      stamping(scope, base, "skills", true, ["SKILL.md", "helpers.js"]);
+      stamping(scope, base, "skills", true, FILES);
     return (yield* of("user", this.#home)) + (this.#project === null ? "" : "\n\n" + (yield* of("project", this.#project)));
   }
   *#load(): Generator<void, Loaded<Skill>> {
-    const found = new Map<string, Skill>(), errors = new Map<string, string>();
-    yield* read("user", this.#home, found, errors);
+    const found = new Map<string, Skill>(), errors = new Map<string, string>(), denied = new Map<string, string>();
+    yield* read("user", this.#home, this.#deny, found, errors, denied);
     if (this.#project !== null) {
       if (ProjectFolder.linkOf(this.#project, "skills") !== null) errors.set(shown("project", "skills"),
         "is behind a link; a project's skills load only from its own folder");
-      else yield* read("project", this.#project, found, errors);
+      else yield* read("project", this.#project, this.#deny, found, errors, denied);
     }
     const all = [...sorted(found)];
     for (const [, s] of all.slice(MAX_SKILLS)) errors.set(path(s), `more than ${MAX_SKILLS} skills; this one isn't loaded`);
-    return { found: new Map(all.slice(0, MAX_SKILLS)), errors: sorted(errors) };
+    return { found: new Map(all.slice(0, MAX_SKILLS)), errors: sorted(errors), denied: sorted(denied) };
   }
 
   /** The loaded skills by name, and why other folders didn't load, by shown path; the folders are read again if one changed. */
@@ -147,9 +154,14 @@ export class SkillLibrary {
     if (!all || !a?.isFolder) throw new Error("the skill's folder is gone");
     return all.folder(s.name);
   }
-  /** The skill's files, relative to its folder: no links, no hidden names, at most MAX_FILES. */
+  /** Whether the deny list names a skill's file, by its path in the skill's folder or, for a project's, in the workspace. */
+  #denied(s: Skill, file: string): boolean {
+    return this.#deny.file(s.scope, file, path(s) + file);
+  }
+  /** The skill's files, relative to its folder: no links, no hidden names, none that the deny list names, at most MAX_FILES. */
   *#list(s: Skill): Generator<void, string[]> {
     const out: string[] = [];
+    const denied = (file: string): boolean => this.#denied(s, file);
     let left = MAX_ENTRIES, through = MAX_NAMES;
     function* walk(dir: Folder, prefix: string, depth: number): Generator<void, void> {
       const { names, passed } = yield* gather(dir, n => !n.startsWith("."), MAX_NAMES, through);
@@ -157,6 +169,8 @@ export class SkillLibrary {
       for (const n of names) {
         if (out.length >= MAX_FILES || left-- <= 0) return;
         if (left % 64 === 0) yield;
+        // Asked before a folder is opened, so that one that can't be isn't named either.
+        if (denied(prefix + n)) continue;
         const a = look(dir, n);
         if (a?.isFile) out.push(prefix + n);
         else if (a?.isFolder && depth + 1 < MAX_DEPTH) {
@@ -190,6 +204,7 @@ export class SkillLibrary {
         }
         if (!last) { using above = dir; dir = above.folder(part); }
       }
+      if (this.#denied(s, file)) throw new Error(file + " is on the deny list (secrets, keys and .git internals are off limits)");
       return text(dir, parts.at(-1)!, MAX_FILE_BYTES, {
         irregular: none().message, large: size => `${file} is ${size} bytes; a skill's file is read up to ${MAX_FILE_BYTES} bytes`,
           bytes: file + " is not UTF-8 text",
@@ -198,7 +213,8 @@ export class SkillLibrary {
   }
 }
 
-function* read(scope: Scope, base: string, found: Map<string, Skill>, errors: Map<string, string>): Generator<void, void> {
+function* read(scope: Scope, base: string, deny: DefinitionDeny, found: Map<string, Skill>, errors: Map<string, string>,
+  denied: Map<string, string>): Generator<void, void> {
   const at = folder(base, "skills");
   try {
     using dir = open(scope, base, "skills", true);
@@ -207,6 +223,8 @@ function* read(scope: Scope, base: string, found: Map<string, Skill>, errors: Ma
       yield;
       const a = look(dir, name);
       if (!a?.isFolder && !a?.isLink) continue;
+      const why = yield* deny.namesFolder("skills", scope, base, name, FILES);
+      if (why !== null) { denied.set(path({ scope, name }), why); continue; }
       try { found.set(name, parse(name, scope, dir, P.resolve(at, name))); }
       catch (e) { errors.set(path({ scope, name }), (e as Error).message); }
     }

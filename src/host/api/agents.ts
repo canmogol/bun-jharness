@@ -53,6 +53,9 @@ export const emit = (c: Call, event: string | null): Promise<Answer> => c.run("e
 
 // ---- Subagents ----
 
+/** What a stopped subagent gets once the wait for its own call is over, so that the main agent's turn ends with what that call left, or that it goes on. */
+const AFTER_ITS_CALL = 5000;
+
 /** @param why what a subagent can't do */
 function subagentsOf(c: Call, why = "start other agents"): Subagents {
   if (!c.s.subagents) throw new ApiError(`${c.api} is not available here (a subagent can't ${why})`);
@@ -65,7 +68,7 @@ export async function spawnAgent(c: Call, request: string | null): Promise<Answe
   const agent = optText(a, "agent"), model = optText(a, "model");
   const summary = `spawn ${agent !== null ? "agent " + agent : "a subagent"}${model !== null ? " on " + model : ""}: ${oneLine(task)}`;
   const detail: Fields = { agent: agent ?? "default", ...model !== null && { model } };
-  return c.run("agent", summary, detail, () => c.outside(() => all.spawn(a)));
+  return c.run("agent", summary, detail, () => c.heard(() => all.spawn(a), AFTER_ITS_CALL));
 }
 /** The model profiles that spawnAgent can run a subagent with. */
 export async function models(c: Call): Promise<Answer> {
@@ -87,5 +90,5 @@ export async function stopAgent(c: Call, name: string | null): Promise<Answer> {
 export async function messageAgent(c: Call, request: string | null): Promise<Answer> {
   const all = subagentsOf(c, "message other agents"), a = await c.args(request), name = optText(a, "agent"), message = optText(a, "message");
   if (name === null || P.isBlank(name)) throw new ApiError('messageAgent needs an "agent", such as sub-2 from api.agents()');
-  return c.run("agent", `message ${name}: ${oneLine(message ?? "")}`, { agent: name }, () => c.outside(() => all.message(a)));
+  return c.run("agent", `message ${name}: ${oneLine(message ?? "")}`, { agent: name }, () => c.heard(() => all.message(a), AFTER_ITS_CALL));
 }

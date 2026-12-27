@@ -1,4 +1,4 @@
-JHarness is a terminal coding agent in one native executable. The model acts only by writing JavaScript that runs in a sandbox and reaches the project through the `api`.
+JHarness is a terminal coding agent: `jharness`, and beside it `jharness-engine`, which runs the agent's code. The model acts only by writing JavaScript that runs in a sandbox and reaches the project through the `api`.
 
 - **Safe changes.** Edits, deletes, commits, builds and network writes ask first: `ask`, `accept-edits`, `plan` or `auto` mode, with saved "always" rules. A deny list keeps secrets out, and `/undo` and `/rewind` restore files.
 - **Build tools.** Maven, Gradle, npm, pnpm, Yarn, Go, gofmt, uv, pip, pytest and Cargo run in an OS sandbox from JSON definitions in `~/.jharness/tools/`, each in the project folder it's given, online only through JHarness's egress proxy and its rules: `~/.jharness/network.rules` and the project's `.jharness/network.rules` (only its `deny` lines while the project is untrusted).

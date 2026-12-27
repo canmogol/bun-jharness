@@ -7,21 +7,24 @@ import { find } from "../../src/agent/sessionstate.ts";
 import { Opening } from "../../src/agent/opening.ts";
 import * as Crash from "../../src/cli/crashreport.ts";
 import { CLOSE, Ending, FINISH } from "../../src/cli/ending.ts";
+import { HeadlessResult } from "../../src/cli/headless.ts";
 import { help, parse } from "../../src/cli/options.ts";
 import { Kept, Lines, output } from "../../src/cli/output.ts";
 import { dollars } from "../../src/cli/usage.ts";
 import * as Safe from "../../src/cli/terminalsafe.ts";
 import { beside } from "../../src/events/bodylog.ts";
+import { EventBus, main } from "../../src/events/bus.ts";
 import { write, type Fields } from "../../src/events/json.ts";
 import { ignored } from "../../src/events/libc.ts";
 import { pathFor } from "../../src/events/sessionlog.ts";
 import { VERSION } from "../../src/events/version.ts";
-import { descriptorBindsForTests } from "../../src/process/childsandbox.ts";
+import { bubblewrapForTests } from "../../src/process/childsandbox.ts";
 import { descendants, stillRuns } from "../../src/process/runner.ts";
 import { seed } from "../../src/process/tooldefinitions.ts";
 import { ProjectRules } from "../../src/security/projectrules.ts";
 import { TrustStore } from "../../src/security/truststore.ts";
 import { js } from "../agent/opened.ts";
+import { bubblewrap } from "../support/bubblewraps.ts";
 import { cleanUp, file, MAC, mode } from "../support/help.ts";
 import { Gen } from "../support/gen.ts";
 import { fair, longestWait } from "../support/holds.ts";
@@ -207,6 +210,15 @@ describe("MainTest", () => {
     const live = ["model.delta", "model.thinking_delta", "result"];
     expect(c.logged().map(e => e["id"]), "all that the log has, in its order").toEqual(lines.filter(l => !live.includes(l["type"] as string)).map(l => l["id"]));
   });
+  test("codeThatNeverRanExitsWithOne", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```", why = "the last reply's code didn't run: a code block with no js label";
+    for (const format of ["text", "json", "stream-json"]) {
+      const c = new Cli();
+      expect(await c.run("--replay", c.replay(miss, miss, miss), "--output", format, "-p", "read it"), format).toBe(1);
+      if (format === "text") expect(c.err).toContain(`jharness: stopped: no_action (${why})`);
+      else expect(JSON.parse(c.out.trim().split("\n").at(-1)!), format).toMatchObject({ stopReason: "no_action", error: why, exitCode: 1 });
+    }
+  });
   test("exitCodesAndBadFlags", async () => {
     const c = new Cli(), loop = c.replay(js("1"), js("2"), js("3"));
     c.settings({ agent: { maxSteps: 1 } });
@@ -222,6 +234,14 @@ describe("MainTest", () => {
     c.settings({ agent: { maxSteps: 0 } });
     expect(await c.run("--output", "json", "-p", "x")).toBe(2);
     expect(c.result, "it failed before a session opened").toMatchObject({ stopReason: "error", exitCode: 2, session: null });
+  });
+  test("a broken trusted.json or permissions.json ends the start with its name", async () => {
+    for (const f of [(c: Cli): string => join(c.home, ".jharness/trusted.json"), (c: Cli): string => ProjectRules.fileFor(c.home, c.ws)]) {
+      const c = new Cli(), broken = file(f(c), "{");
+      expect(await c.run("--replay", c.replay("done"), "-p", "x")).toBe(2);
+      expect(c.err).toContain(`jharness: ${broken}: invalid JSON: `);
+      expect(c.err).not.toContain("internal error");
+    }
   });
   test("headlessOutputIsEscaped", async () => {
     const c = new Cli();
@@ -318,11 +338,22 @@ describe("MainTest", () => {
   }, 30_000);
   test.skipIf(MAC)("anOldBubblewrapIsSaidOnStderr", async () => {
     const c = new Cli();
-    descriptorBindsForTests("bubblewrap 0.6.1");
+    bubblewrapForTests(bubblewrap("0.6.1", ["--clearenv"]));
     try {
       expect(await c.run("--replay", c.replay("Hi."), "-p", "hi")).toBe(0);
       expect(c.err.split("jharness: The OS sandbox can't bind paths by descriptor")).toHaveLength(2);
-    } finally { descriptorBindsForTests(undefined); }
+      expect(c.err).not.toContain("can't run any code");
+    } finally { bubblewrapForTests(); }
+  });
+  // RHEL 9's. Processes run in its sandbox, but the engine doesn't start: without this line each step would fail for no reason that is told.
+  test.skipIf(MAC)("a bubblewrap that agent code can't start with is said, with what to do", async () => {
+    const c = new Cli();
+    bubblewrapForTests(bubblewrap("0.4.1", []));
+    try {
+      expect(await c.run("--replay", c.replay("Hi."), "-p", "hi")).toBe(0);
+      expect(c.err).toContain("jharness: The agent can't run any code here, so it can't do its work: bubblewrap 0.4 has no --clearenv, which agent code's sandbox needs; "
+        + "install bubblewrap 0.5 or later");
+    } finally { bubblewrapForTests(); }
   });
   test.skipIf(!MAC)("aFolderByAReservedNameEndsWithAPlainMessage", async () => {
     const c = new Cli(), r = c.replay("hi");
@@ -380,6 +411,21 @@ const PROGRAM = join(import.meta.dir, "../../bin/here/jharness");
 /** $2 and $10 per million tokens: 10,000 input and 1,000 output tokens cost $0.03 a request. */
 const priced = (price?: Fields): Fields => ({ model: "c", models: { c: { provider: "anthropic", model: "claude-sonnet-5-5", ...price && { price } } } }), PRICED = priced({ input: 2, output: 10 });
 const step = (reply = js('"step"'), inputTokens = 10_000, more: Fields = { outputTokens: 1000 }): Fields => ({ reply, inputTokens, ...more });
+// Spec 234: the result of a headless run names what git restored, and says when it may have changed more.
+describe("HeadlessResultTest", () => {
+  test("whatGitChangedCounts", () => {
+    const bus = new EventBus("s"), r = new HeadlessResult("s"), call = (git: Fields): void => { bus.publish(main(1), "api.call", { api: "git", status: "ok", git }); };
+    bus.subscribe(r.onEvent);
+    call({ op: "restore", stopped: false, files: false, restored: ["a.txt"] });
+    const o = r.result({ reply: "ok", stopReason: "done", steps: 1, error: null }, "ok", 0);
+    expect(o["filesChanged"]).toEqual(["a.txt"]);
+    for (const k of ["gitMayHaveChangedFiles", "notice"]) expect(o).not.toHaveProperty(k);
+    call({ op: "switch", stopped: true, files: true });
+    expect(r.result({ reply: "", stopReason: "interrupted", steps: 1, error: null, notice: "Stopped step 1.", after: "HEAD is on main.", unsent: false }, "", 1))
+      .toMatchObject({ gitMayHaveChangedFiles: true, notice: "Stopped step 1. HEAD is on main." });
+  });
+});
+
 describe("MaxCostTest", () => {
   const capped = async (cap: string, replies: readonly Fields[], settings = PRICED): Promise<[Cli, number]> => {
     const c = new Cli();
@@ -560,8 +606,9 @@ describe("MainEndingTest", () => {
       expect(await r.code(SOON), r.said).toBe(code);
       expect(existsSync(Crash.dir(r.c.home)), "no crash report").toBeFalse();
       expect(r.said).not.toContain("internal error");
-      if (format === "text") expect(r.said).toContain("jharness: stopped: interrupted");
-      else expect(JSON.parse(r.said.trim()) as Fields).toMatchObject({ type: "result", stopReason: "interrupted", exitCode: code });
+      if (format === "text") expect(r.said).toContain("jharness: stopped: interrupted\njharness: Your message is kept to send again.\n");
+      else expect(JSON.parse(r.said.trim()) as Fields).toMatchObject({ type: "result", stopReason: "interrupted", exitCode: code,
+        notice: "Stopped before the model was asked. Your message is kept to send again." });
     }
   }, 30_000);
   test("a signal while the session closes gives its exit code", async () => {

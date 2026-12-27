@@ -9,7 +9,7 @@ import * as Checks from "../../src/agent/checks.ts";
 import { CommandRunner, commentDescription } from "../../src/agent/commandrunner.ts";
 import { CommandStore } from "../../src/agent/commandstore.ts";
 import * as Change from "../../src/agent/extensionchange.ts";
-import type { Places } from "../../src/agent/extensionfiles.ts";
+import { allErrors, DefinitionDeny, type Definitions } from "../../src/agent/denieddefinitions.ts";
 import * as Folders from "../../src/agent/folderinstructions.ts";
 import * as Functions from "../../src/agent/functionlibrary.ts";
 import * as FunctionStores from "../../src/agent/functionstore.ts";
@@ -27,6 +27,7 @@ import * as State from "../../src/agent/sessionstate.ts";
 import * as Skills from "../../src/agent/skilllibrary.ts";
 import { SkillStore } from "../../src/agent/skillstore.ts";
 import * as Prompt from "../../src/agent/systemprompt.ts";
+import { GitSteps } from "../../src/agent/gitsteps.ts";
 import * as Stop from "../../src/agent/turnstop.ts";
 import type { RunResult } from "../../src/engine/agentengine.ts";
 import { EventBus, main } from "../../src/events/bus.ts";
@@ -61,8 +62,35 @@ const pick = (from: readonly string[], most: number, between = ""): string => so
 
 const BLOCK = ["```", "```", "````", "~~~", "`", "js", "javascript", "JS", "json", "ts", "\n", "\n", "\n", "\r\n", "\r", " ", "    ", "\t", "x", "api.y(",
   "const r = ", "await ", "JSON.parse(", "\u2028", "\u0085", "é", "\ud83d", "let {a, b} =", "\u00a0", "\x0b"];
-await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), async ({ text }) => { const f = await find(text);
-  return `${f ? `${f.ignored}|${f.code}` : "none"}|${await unrun(text)}`; });
+/** Pieces of code, of prose and of what may be either, for replies whose code may lack its opening line. */
+const LOOSE = ["api.readFile('a')", "api.readFile(", "api.get(", "api.readFileX(", "fn.a(", "fn.apply(", "fn.", "call.api.tools()", "[...api.tools()]", "`api.tools()`", "`x`",
+  "`", "${", "}", "{", "(", ")", "[", "]", ";", ",", ".", "...", ":", "!", "?", "'", '"', "=", "==", "=>", "+", "-", "--", "->", "/", "//", "// ", "/*", "/* ", "*/", " */ ", "* ",
+  "*", "**", "_", "#", "# ", "> ", "1. ", "2) ", "12", "const ", "let ", "var x", "let me look", "const x = ", "if (", "if", "for (", "for await (", "for example", "while(", "switch (",
+  "try {", "do {", "do it", "try it", "function ", "function f(", "async function* g(", "async ", "class A {", "class A extends B {", "class ", "await ", "return", "throw ", "delete x",
+  "import ", "main", "typescript", "js", "JavaScript", "Ich lösche", "die Datei", "Let me", "look at it", "and then", "a", " ", " ", " ", "  ", "\t", "\u00a0", "\u2003", "\u0085",
+  "\u2028", "é", "\u0301", "\ud83d\ude00", "\ud83d", "—", "’", "…", "%", "@", "&", "|", "~", "\\", "$", "\r"];
+const LABELS = ["", "", "js", "JS", "ts", "python", "Java", "c++", "c#", "hook", "{.js}", "js:a.js", "tool_code", "text", "{python", ".", "ts\u0085", "é", "{.", "{.ts", "..js", "js\u2028x", "PYTHON", "Hook:x", "js\x0b", "api.readFile('a')", "js api.tools()"];
+const FENCE = ["```", "```", "```", "~~~", "````", "``"], DEPTHS = ["", "", "", " ", "   ", "    ", "\t"];
+/** Whole lines that a rule of its own is about. */
+const LINES = ["api.deleteFile('a')", "const t = api.readFile('a');", "fn.toString(this)", "fn.bind(x)", "fn.call(a)", "fn.fix('src')", "fn.toStringX()", "const x == 1", "let y",
+  "var z;", "let a, b", "backup ('a')", "Look here (all of it)", "Look here(all of it)", "one two--three", "count-- now", "see it // here", "'use strict' now", "two words",
+  "Now `a.txt` goes", "- First, a", "1. **Delete** it", "word", "it is `${x}` here", "return it now", "/* one", "two */", "// api.tools()", "async function f() {", "class A extends B.C {",
+  "for await (const x of y) {", "try {", "await fn.a()", "a é b", "Ünö dös", "x => x + 1", "", "",
+  "JSON.parse(api.tools())", "JSON.parse( \tapi.tools())", "var\tx = api.tools()", "let\t x =api.tools()", "await fn.a('b')", "let y\r", "let y\u0085", "let y\u2028", "class A{",
+  "1) two words", "12. two words", "yield two words", "import two words", "delete two words", "if\u0301 two words", "if two words", "a50% of it", "one – two", "a\u0301b words", "a1 b2",
+  "one two;", "one = two", "say '(x) it", "one --x two", "two words.", "“two” ‘words’", "a_b *c*", "@me #1 two"];
+const lineOf = (): string => g.below(3) ? g.of(LINES) : pick(LOOSE, 6), loose = (): string => some(6, lineOf).join("\n");
+const fence = (label: string): string => g.of(DEPTHS) + g.of(FENCE) + label;
+/** What a model sends that forgot the opening line, or put a fence somewhere else. */
+const reply = (): string => [() => `${loose()}\n${fence("")}`, () => `${loose()}\n${fence("")}${g.of(["", "\n", " \n\n", "\r\n", "\u0085"])}`,
+  () => `${loose()}\n${fence(g.of(LABELS))}\n${loose()}\n${fence("")}\n${loose()}`, () => `${loose()}${g.of(FENCE)}${g.below(2) ? "\n" + loose() : ""}`,
+  () => `${loose()}\n${fence("")}\n${loose()}\n${fence(g.of(LABELS))}`][g.below(5)]!();
+await ask("blocks", 6000, () => ({ text: pick(BLOCK, 24) }), blocks);
+await ask("replies", 30_000, () => ({ text: reply() }), blocks);
+async function blocks({ text }: { text: string }): Promise<string> {
+  const f = await find(text);
+  return `${f ? `${f.ignored}|${f.fenceMissing ?? false}|${f.code}` : "none"}|${await unrun(text)}`;
+}
 const REASONS = ["HTTP 502", "HTTP 404", "HTTP 401", "HTTP 429", "HTTP 529", "HTTP 408", "HTTP 500", "HTTP 400", "HTTP 40", "connection: ConnectException",
   "connection: HttpTimeoutException", "connection: HttpConnectTimeoutException",
   "connection: ", "connection: X", "unreachable: Connection Refused", "unreachable: no", "offline", "stalled", "stream: EOF", "stream", "streaming", "",
@@ -206,12 +234,16 @@ const HAPPENS: (() => Fields)[] = [
     body: { api: g.of(["writeFile", " "]), summary: g.of(["", "write  a\n b", "s".repeat(70)]) } }), () => ({ type: "permission.decided", body: {} }),
   () => ({ type: "question.wait_ended", body: { outcome: g.of(["asked", "answered"]) } }), () => ({ type: "file.changed", body: { path: g.of(["a", "b"]) } }),
     () => ({ type: "subagent.started", body: { background: g.below(4) === 0 } }), () => ({ type: "subagent.completed", body: {} }),
-    () => ({ type: "STOP", body: {} }),
+    () => ({ type: "STOP", body: {} }), () => ({ type: "subagent.continued", body: { background: g.below(4) === 0 } }),
+  ...Array(5).fill(() => ({ type: "api.call", body: { api: "git", status: "ok", ...maybe(9, () => ({ git: { op: g.of(["switch", "pull", "restore", "clone"]),
+    stopped: g.below(3) === 0, files: g.below(2) === 0, ...maybe(2, () => ({ left: g.of(["", "HEAD is on a."]), leftForAgent: g.of(["", "HEAD is on b."]) })),
+    ...maybe(2, () => ({ restored: some(3, () => g.of(["a", "b", "c"])) })) } })) } })),
 ];
-await ask("stop", 3000, () => ({ events: some(14, () => ({ agent: g.below(4) ? "main" : g.of(["sub-1", "sub-2"]), ...g.of(HAPPENS)() })) }), q => {
-  const t = new Stop.TurnStop("main");
+await ask("stop", 6000, () => ({ events: some(20, () => ({ agent: g.below(4) ? "main" : g.of(["sub-1", "sub-2"]), ...g.of(HAPPENS)() })) }), q => {
+  const steps = new GitSteps("main"), t = new Stop.TurnStop("main", steps);
   let b = "";
-  for (const e of q.events) { if (e.type === "STOP") t.stopping(); else t.onEvent(e); b += t.where(b.length % 2 === 0) + "\n"; }
+  for (const e of q.events) { if (e.type === "STOP") t.stopping(); else { steps.onEvent(e); t.onEvent(e); } b += t.where(b.length % 2 === 0) + "\n"; }
+  for (const agent of ["main", "sub-1"]) b += steps.ofStoppedStep(agent) + "\n";
   for (const stopReason of ["interrupted", "error", "done"] as const) for (let i = 0; i < 2;
     i++) { const s = t.describe({ stopReason, steps: i }, i === 0, false); b += (s ? Stop.forPrint(write(Stop.fields(s))) : "null") + "\n"; }
   return b;
@@ -344,6 +376,12 @@ function request(): object {
     ...maybe(5, () => ({ narrow: true })) };
 }
 const WS = ["ws", "ws", "ws", "ws", "home"];
+/** Deny lists that name definitions, by their path in the folder of their kind or in the workspace, or the folders as a whole. */
+const DENIED = ["a", "b", "n", "a.*", "b.md", "a.js", "*.js", "*.md", "SKILL.md", "a/SKILL.md", "b/agent.json", "prompt.md", "helpers.js", "x.md", "refs", "refs/y.md", "/a", "./b/**",
+  ".jharness", ".jharness/**", ".jharness/*/*", ".jharness/skills/**", ".jharness/*/a", ".jharness/*/a/**", ".jharness/*/b.*", "**/skills/a/refs/**", "**/agents/a/agent.json", ".jharness/agents/*/helpers.js",
+  ".jharness/{skills/*/*,agents/a}", ".jharness/skills/[!a]*", "agents", "{a,b}", "*", "**/*.js", ".jharness/functions/a.js", ".jharness/commands/a.md"];
+const denied = (): string[] => g.below(4) === 0 ? [] : Array.from({ length: 1 + g.below(3) }, () => g.of(DENIED));
+const under = (deny: string[], steps: readonly object[]): object[] => steps.map(s => ({ ...s, deny }));
 const MARKDOWN = ["AGENTS.md", "JHARNESS.md", "CLAUDE.md", "docs/a.md", "web/AGENTS.md", "web/src/AGENTS.md", "web/JHARNESS.md", "web/x.txt", "web/.env",
   ".jharness/x.md", "home/y.md", "big.md", ".git/AGENTS.md", "web/src/deep/CLAUDE.md"];
 const files = (): Entry[] => some(16, () => { const p = "ws/" + g.of(MARKDOWN), n = g.below(20);
@@ -361,8 +399,8 @@ const settings = (): string => json({ ...maybe(2, () => ({ agent: { maxSteps: 5,
 function scene(): object {
   const ws = g.of(WS), trusted = g.below(4) > 0;
   switch (g.below(7)) {
-    case 0: case 1: return { ws, trusted, tree: tidy([...extensions("home"), ...extensions("ws"), ...ELSEWHERE]), steps: LISTS };
-    case 2: case 3: return { ws, trusted, after: true, tree: tidy([...extensions("home"), ...extensions("ws"), ...ELSEWHERE]), steps: some(4, request) };
+    case 0: case 1: return { ws, trusted, tree: tidy([...extensions("home"), ...extensions("ws"), ...ELSEWHERE]), steps: under(denied(), LISTS) };
+    case 2: case 3: return { ws, trusted, after: true, tree: tidy([...extensions("home"), ...extensions("ws"), ...ELSEWHERE]), steps: under(denied(), some(4, request)) };
     case 4: return { ws: "ws", trusted, tree: tidy([...files(), ...ELSEWHERE, { p: "home/.jharness/x", t: "secret" }]),
       steps: [{ do: "instructions", deny: g.of(DENY), listed: some(7, () => g.of(PATHS)) },
       { do: "folders", deny: g.of(DENY), listed: some(3, () => g.of(["AGENTS.md", "CLAUDE.md", "docs/a.md", "web/AGENTS.md"])),
@@ -388,12 +426,14 @@ function scene(): object {
   }
 }
 async function step(s: any, home: string, ws: string, trusted: boolean, bus: EventBus): Promise<string> {
-  const at: Places = { home, workspace: ws, trusted }, origin = () => main(1), arg: string | null = s.arg?.replaceAll("BASE", base) ?? null;
+  const at: Definitions = { home, workspace: ws, trusted, deny: new DefinitionDeny({ deny: s.deny ?? [] }) }, origin = () => main(1), arg: string | null = s.arg?.replaceAll("BASE", base) ?? null;
   const agents = new AgentStores.AgentStore(at, m => m === "m", a => a === "narrow" ? new Set(["readFile", "grep"]) : null, bus, origin);
   const commands = (): Promise<CommandRunner> => CommandRunner.load(at, () => { throw new Error("no script runs here"); }, new EventBus("quiet"), origin);
   switch (s.do) {
     case "agents": return [await agents.list(), ...await Agents.describe(home, ws, trusted, "a"),
-      ...await Promise.all(["a", "b", "none"].map(n => tried(async () => Prompt.agentPart(await Agents.resolve(home, ws, trusted, n)))))].join("\n");
+      ...await Promise.all(["a", "b", "none"].map(n => tried(async () => Prompt.agentPart(await Agents.resolve(home, ws, trusted, n))))),
+      ...(await Agents.find(home, ws, trusted, at.deny)).map(f => `${f.name} ${f.source} ${f.ignored} ${f.denied !== null}`),
+      ...await Promise.all(["a", "b", "none"].flatMap(n => [true, false].map(user => tried(async () => (await Agents.resolve(home, ws, trusted, n, at.deny, user)).source))))].join("\n");
     case "agent": { const c = await agents.check(arg, s.remove, s.narrow ? "narrow" : "main");
       return write(AgentStores.detail(c)) + c.summary + agents.apply(c); }
     case "skills": {
@@ -401,12 +441,12 @@ async function step(s: any, home: string, ws: string, trusted: boolean, bus: Eve
       let b = await l.list() + await l.prompt() + list(await Skills.projectSkills(home, ws));
       for (const n of ["a", "b"]) for (const f of [() => l.load("main", n, null), ...s.files.map((f: string) => () => l.load("main", n, f)),
         () => l.invoke(n, " x ")]) b += "\n" + await tried(f);
-      return b + l.helpers("main").map(h => `\n${h.name}${h.code}`).join("");
+      return b + l.helpers("main").map(h => `\n${h.name}${h.code}`).join("") + map(allErrors(await l.read()));
     }
     case "skill": { const st = new SkillStore(at, bus, origin), c = await st.check(arg); return write(AgentStores.detail(c)) + c.summary + st.apply(c); }
     case "functions": case "function": {
       const l = new Functions.FunctionLibrary(at), st = new FunctionStores.FunctionStore(at, l, async () => "function", bus, origin);
-      if (s.do === "functions") return await st.list() + await l.prompt() + list(await l.describe());
+      if (s.do === "functions") return await st.list() + await l.prompt() + list(await l.describe()) + map(allErrors(await l.read()));
       const c = await st.check(arg, s.remove, allowAll);
       return write(await FunctionStores.detail(c)) + c.summary + await st.apply(c);
     }
@@ -414,7 +454,7 @@ async function step(s: any, home: string, ws: string, trusted: boolean, bus: Eve
       const r = await commands();
       let b = "";
       for (const c of r.commands.values()) b += `${c.name}|${c.source}|${c.description}|${list(c.args)}|${(await r.run(c.name, "x $1")).prompt}\n`;
-      return b + r.describe().join("\n") + map(r.errors);
+      return b + r.describe().join("\n") + map(r.errors) + map(allErrors(r));
     }
     case "command": {
       let r = await commands();

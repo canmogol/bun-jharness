@@ -34,8 +34,9 @@ export const NONE: Loaded = { listed: [], files: [], missing: [], refused: [] };
  * Reads the listed files and then JHARNESS.md from the workspace.
  * @param home the session's home, whose .jharness no file reaches (spec 212), or null
  */
-export const read = (ws: Workspace, home: string | null, deny: readonly string[], listed: readonly string[]): Promise<Loaded> => inSlices((function* () {
-  const policy = new FilePolicy(ws, { deny, home }), files: InstructionFile[] = [], missing: string[] = [], refused: Refused[] = [], seen = new Set<string>();
+export const read = (ws: Workspace, home: string | null, deny: readonly string[], listed: readonly string[],
+  projectDeny: readonly string[] = []): Promise<Loaded> => inSlices((function* () {
+  const policy = new FilePolicy(ws, { deny, projectDeny, home }), files: InstructionFile[] = [], missing: string[] = [], refused: Refused[] = [], seen = new Set<string>();
   /** The file's text the first time it comes, or null. */
   const fresh = (path: string): string | null => {
     const r = one(ws, policy, path);

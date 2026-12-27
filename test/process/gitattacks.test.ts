@@ -646,7 +646,7 @@ describe("G1 links in the repository's folder", () => {
     const { longest, took } = await longestWait(() => ends(g, { op: "add", paths: ["new.txt"] }));
     expect(longest).toBeLessThan(fair(took));
     const f = { dir: realpathSync(ws + "/.git"), common: realpathSync(ws + "/.git") };
-    expect(() => atOnce(checkGitFolder(f, ws, null, 1000))).toThrow("more than 1000 files in refs/ and logs/");
+    expect(() => atOnce(checkGitFolder(f, ws, null, undefined, 1000))).toThrow("more than 1000 files in refs/ and logs/");
   });
 });
 

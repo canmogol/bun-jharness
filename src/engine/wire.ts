@@ -1,10 +1,10 @@
 // Frames between host and worker: 4 bytes of length, 1 byte of type, then UTF-8. The host trusts none of it.
-export const enum Kind { Ready = 82, Stage = 83, Call = 67, Output = 79, Done = 68, Job = 74, Answer = 65 }
+export const enum Kind { Ready = 82, Stage = 83, Call = 67, Output = 79, Errors = 69, Done = 68, Job = 74, Answer = 65 }
 
 export const MB = 1 << 20;
 /** The largest api call: writeFile's 10 MB, which JSON can make six times as long. The worker refuses a larger one itself. */
 export const MAX_FRAME = 64 * MB;
-/** The largest frame of each other kind from the worker. An output frame also depends on the limit for output. */
+/** The largest frame of each other kind from the worker. One of output or of errors also depends on its limit. */
 export const MAX_SMALL = 64;
 export const MAX_RESULT = 4 * MB;
 /** The largest result: its text and an error, as JSON at its longest. */
@@ -17,6 +17,7 @@ export interface Job {
   code: string;
   parseOnly: boolean;
   outputLimit: number;
+  errorLimit: number;
   functions: Source[];
   /** A custom agent's helpers.js, run before the block. */
   helpers: string | null;

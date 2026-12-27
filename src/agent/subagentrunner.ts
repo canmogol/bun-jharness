@@ -36,8 +36,6 @@ import { TurnCounter } from "./turncounter.ts";
 import type { TurnResult } from "./turnstop.ts";
 
 const MAX_TASK_CHARS = 20_000;
-/** How long /stop and closing the session wait for a stopped subagent to end. */
-const STOP_WAIT_MS = 5000;
 /** Subagents kept open for talking when idle; the oldest idle one beyond this is closed. */
 export const MAX_OPEN = 16;
 /** How long the browser card's current step and reply preview may be (spec 131). */
@@ -130,6 +128,8 @@ const asked = async <T>(body: () => T | Promise<T>): Promise<T> => {
 
 export class SubagentRunner implements SessionSubagents {
   onFinished: () => void = () => {};
+  /** How long /stop, api.stopAgent and closing the session wait for a stopped subagent to end. */
+  stopWaitMs = 5000;
   readonly #runs = new Map<string, Run>();
   /** The highest number given to one. */
   #started = 0;
@@ -156,6 +156,8 @@ export class SubagentRunner implements SessionSubagents {
     const summary = asText(body["summary"]);
     r.current = cardLine(P.isBlank(summary) ? asText(body["api"]) : summary, CARD_LINE);
   };
+  /** For tests: a subagent's loop. */
+  loopOf(name: string): AgentLoop | null { return this.#find(name).live?.loop ?? null; }
   #find(name: string): Run {
     return this.#runs.get(name) ?? fails(`no subagent ${name} in this session${this.#runs.size === 0 ? "" : ` (known: ${[...this.#runs.keys()].join(", ")})`}`);
   }
@@ -178,7 +180,7 @@ export class SubagentRunner implements SessionSubagents {
     if (task === "") fails('spawnAgent needs a "task"');
     if (task.length > MAX_TASK_CHARS) fails(`the task is longer than ${MAX_TASK_CHARS} characters`);
     const { agent = null, model = null, background: bg = null, maxSteps = null, mode: asksMode = null } = req;
-    const def = agent === null ? null : await asked(() => resolve(s.home, s.workspace, s.trusted, asText(agent)));
+    const def = agent === null ? null : await asked(() => resolve(s.home, s.workspace, s.trusted, asText(agent), s.definitionDeny, byUser));
     if (model !== null) {
       if (typeof model !== "string" || P.isBlank(model)) fails('"model" must be a profile name from api.models()');
       await asked(() => settings.models.resolve(model as string));
@@ -273,6 +275,7 @@ export class SubagentRunner implements SessionSubagents {
     l.stepFeedback = parent.stepFeedback;
     // Spec 214: the run's --max-cost covers its requests too, also when it is set later.
     l.requestGate = () => parent.requestGate();
+    l.gitSteps = parent.gitSteps;
     // Spec 164: it runs the checks only with checks.subagents; else main's cover its changes.
     if (parent.checks?.runsFor(name)) l.checks = parent.checks;
     l.folders = s.folders;
@@ -453,7 +456,7 @@ export class SubagentRunner implements SessionSubagents {
       r.questions.stop();
       r.live?.loop.cancel();
     }
-    await within(SYSTEM, STOP_WAIT_MS, Promise.all(all.map(r => r.ended.promise)));
+    await within(SYSTEM, this.stopWaitMs, Promise.all(all.map(r => r.ended.promise)));
   }
   async stop(name: string): Promise<boolean> {
     const r = this.#runs.get(name);
@@ -469,7 +472,11 @@ export class SubagentRunner implements SessionSubagents {
   /** api.stopAgent: stops a running one, or closes an idle one (spec 148), but not one that is the user's. */
   async stopAgent(name: string): Promise<string> {
     const run = this.#find(name), open = run.live !== null;
-    if (await this.stop(name)) return write({ agent: name, status: run.status });
+    if (await this.stop(name)) {
+      // Its files are the main agent's too, and its own conversation is the only other place that says so.
+      const left = this.s.loop.gitSteps?.stoppedAgent(name, !running(run)) ?? [];
+      return write({ agent: name, status: run.status, ...left.length > 0 && { message: left.join(" ") } });
+    }
     if (run.byUser && open) fails(name + " was started by the user (/a-NAME); leave it to them");
     if (name === this.#attended && open) fails(`the user is talking to ${name} (/switch); leave it to them`);
     const message = this.#close(run, "agent", "api.stopAgent");
@@ -507,7 +514,7 @@ export class SubagentRunner implements SessionSubagents {
     const late = [...this.#runs.values()].filter(running);
     for (const r of this.#runs.values()) this.#free(r);
     // Without an engine and a model nothing can hold these for long.
-    if (late.length > 0) await within(SYSTEM, STOP_WAIT_MS, Promise.all(late.map(r => r.ended.promise)));
+    if (late.length > 0) await within(SYSTEM, this.stopWaitMs, Promise.all(late.map(r => r.ended.promise)));
   }
 }
 export const subagents = (o?: SubagentOptions): SubagentsFactory => s => new SubagentRunner(s, o);

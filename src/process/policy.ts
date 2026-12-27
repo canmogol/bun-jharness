@@ -48,15 +48,16 @@ export function hideable(e: string, home: string, workspace: string): boolean {
     .some(keep => P.startsWith(keep, e) || P.startsWith(keep, real));
 }
 
-/** A session's: the home's hidden list, where `env` moves those files (this host's, as read at start), and its files.deny globs. */
+/** A session's: the home's hidden list, where `env` moves those files (this host's, as read at start), and its files.deny globs, of which only the project's file has `projectDeny`; `onSpent` as in FilePolicy. */
 export function sessionPolicy(
   workspace: string, tmp: string, home: string, deny: readonly string[] = [], env?: Readonly<Record<string, string | undefined>>,
+  projectDeny: readonly string[] = [], onSpent?: () => void,
 ): Policy {
   const hidden = HiddenHome.PATHS.map(h => P.resolve(home, h));
   // Spec 212 (D-248): the real user's JHarness folder too, when the session has another home (the test option --home).
   for (const e of [P.resolve(userHome(), ".jharness"), ...(env ? HiddenHome.envHidden(env) : HiddenHome.HOST_ENV)])
     if (!hidden.includes(e) && hideable(e, home, workspace)) hidden.push(e);
-  return { workspace, tmp, hidden, deny: new DenyList(deny), state: P.resolve(home, ".jharness"), readable: [] };
+  return { workspace, tmp, hidden, deny: new DenyList(deny, { bounded: projectDeny, onSpent }), state: P.resolve(home, ".jharness"), readable: [] };
 }
 
 /** Spec 177 (D-213): hidden paths one run may read anyway, read-only. */

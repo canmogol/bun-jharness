@@ -50,6 +50,7 @@ import { threshold, type AgentLoop } from "./agentloop.ts";
 import { BranchWatch } from "./branchwatch.ts";
 import { CHECKING, CommandRunner, type RunScript } from "./commandrunner.ts";
 import { ConfigError } from "../config/check.ts";
+import type { DefinitionDeny } from "./denieddefinitions.ts";
 import { stamping, type Places } from "./extensionfiles.ts";
 import type { FolderInstructions } from "./folderinstructions.ts";
 import type { FunctionLibrary } from "./functionlibrary.ts";
@@ -112,6 +113,7 @@ export interface Made extends Places {
   readonly plans: PlanState;
   readonly functions: FunctionLibrary;
   readonly skills: SkillLibrary;
+  readonly definitionDeny: DefinitionDeny;
   readonly folders: FolderInstructions | null;
   readonly mcp: McpServers;
   readonly lsp: LanguageServers;
@@ -140,6 +142,7 @@ export class Session implements SessionParts {
   readonly plans: PlanState;
   readonly functions: FunctionLibrary;
   readonly skills: SkillLibrary;
+  readonly definitionDeny: DefinitionDeny;
   readonly folders: FolderInstructions | null;
   readonly agent: AgentDefinition | null;
   readonly files: FilePolicy;
@@ -202,6 +205,7 @@ export class Session implements SessionParts {
     this.#made = m;
     ({ home: this.home, workspace: this.workspace, trusted: this.trusted, settings: this.settings, secrets: this.secrets, bus: this.bus, turns: this.turns,
       clock: this.clock, interactive: this.interactive, permissions: this.permissions, plans: this.plans, functions: this.functions, skills: this.skills,
+      definitionDeny: this.definitionDeny,
       folders: this.folders, agent: this.agent, files: this.files, proxy: this.proxy, mcp: this.mcp, lsp: this.lsp, builds: this.builds, branch: this.branch,
       dictationRunner: this.dictationRunner, childTmp: this.childTmp, toolUpdates: this.toolUpdates, projectTools: this.projectTools, theme: this.theme,
       resumed: this.resumed, pluginsOff: this.pluginsOff, tools: this.tools, serverWrites: this.serverWrites, profile: this.#profile,
@@ -272,7 +276,7 @@ export class Session implements SessionParts {
       await this.skills.prompt();
   }
   readInstructions(profile: string | null): Promise<InstructionFiles.Loaded> {
-    return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile));
+    return InstructionFiles.read(this.#made.ws, this.home, this.settings.files.deny, this.models.instructions(profile), this.settings.files.projectDeny);
   }
   /** The main agent's prompt from these parts. */
   systemPrompt = async (p: PromptParts): Promise<string> =>
@@ -307,7 +311,7 @@ export class Session implements SessionParts {
       }
     }
   }
-  mentions(prompt: string): Promise<Mentions.Result> { return Mentions.attach(prompt, this.files, Mentions.budget(this.loop.provider.contextWindow)); }
+  mentions(prompt: string): Promise<Mentions.Result> { return Mentions.attach(prompt, this.files, Mentions.budget(this.loop.provider.contextWindow), Cancel.current()); }
   /** Tab completion for an @path word. */
   completeMention(word: string): Promise<string[]> { return Mentions.complete(word, this.files); }
   /**
@@ -382,7 +386,7 @@ export class Session implements SessionParts {
   }
   /** Spec 072: the custom agents the user can start, by name, each with its description. */
   async customAgents(): Promise<Map<string, string>> {
-    const all = (await Agents.find(this.home, this.workspace, this.trusted)).filter(f => !f.ignored), out = new Map<string, string>();
+    const all = (await Agents.find(this.home, this.workspace, this.trusted, this.definitionDeny)).filter(Agents.loads), out = new Map<string, string>();
     // One that isn't valid can't start; /extensions agents says why.
     for (const d of await Agents.readAll(all)) if (!(d instanceof ConfigError) && !out.has(d.name)) out.set(d.name, d.description);
     return out;
@@ -408,12 +412,13 @@ export class Session implements SessionParts {
     if (this.#loadingCommands.getStore()) throw new Error("the commands are being loaded; a command's file can't ask for them");
     return this.#commandLoads.run(async () => {
       if (this.#closing) throw new Error("the session is closed");
-      const project = this.trusted && ProjectFolder.loads(this.home, this.workspace, "commands"), signal = Cancel.current();
-      const stamp = await inSlices(stamping("user", this.home, "commands", false)) +
-        (project ? "\n\n" + await inSlices(stamping("project", this.workspace, "commands", false)) : "");
+      const { home, workspace, trusted } = this, project = trusted && ProjectFolder.loads(home, workspace, "commands"), signal = Cancel.current();
+      const stamp = await inSlices(stamping("user", home, "commands", false)) +
+        (project ? "\n\n" + await inSlices(stamping("project", workspace, "commands", false)) : "");
       if (this.#commands?.stamp === stamp) return this.#commands.runner;
-      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () => CommandRunner.load(this, this.#runScript, this.bus, this.turns.origin,
-        signal));
+      const stops = this.#stops, runner = await this.#loadingCommands.run(true, () =>
+        CommandRunner.load({ home, workspace, trusted, deny: this.definitionDeny }, this.#runScript,
+        this.bus, this.turns.origin, signal));
       // The last script may have been cut off: that isn't what is wrong with its file.
       if (signal?.aborted || stops !== this.#stops) throw new Interrupted("interrupted");
       this.#commands = { runner, stamp };

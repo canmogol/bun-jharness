@@ -3,7 +3,7 @@
 Decision log for JHarness. Each entry records what was decided, why, and what was rejected.
 Status values: **Accepted** (settled), **Proposed** (recommended, not yet confirmed), **Open** (needs an answer before the related work starts).
 
-Last updated: 2026-12-23
+Last updated: 2026-12-25
 
 ---
 
@@ -129,7 +129,7 @@ Last updated: 2026-12-23
 | D-113 | Agents the model writes and follow-ups for subagents: `api.customAgents`, `saveAgent`, `deleteAgent` (always asked, tools only narrow); `api.messageAgent` continues an idle subagent in its own conversation, the way it started; `api.agents` says which are idle | Accepted |
 | D-114 | `/extensions` prints each kind as a Markdown table, the name in yellow, the description cut to fit the terminal; `/extensions KIND NAME` shows one whole; no `!` shell commands from the input | Accepted |
 | D-115 | Mounts without a restart: `/mount`, `/unmount` change the session's read-only mounts at once and save them (project when trusted, else the session; `--user`); `api.requestMount` always asks the user; `/`, home and `~/.jharness` refused | Accepted |
-| D-116 | Code that didn't run: a reply with no js block but code calling the api (outside a block, or in a block of another label or none) gets one correction a turn, not a step; `loop.nudged` | Accepted |
+| D-116 | Code that didn't run: a reply with no js block but code calling the api (outside a block, or in a block of another label or none) gets one correction a turn, not a step; `loop.nudged`; amended by D-265: up to two, and code that lacks only its opening line runs | Accepted |
 | D-117 | A main-agent question keeps trying to take the prompt until it has, however late the prompt starts reading; CI runs on pull requests and `master`, not on every push to a feature branch | Accepted; amended by D-149 (macOS in its own run) |
 | D-118 | After `/model NAME`, the status line's context item shows the new model's window at once: `session.model_changed` carries `contextWindow` | Accepted |
 | D-119 | A smaller system prompt: types only rare calls use, and the user's guide, are behind `api.help(name)`, which returns a method or type with every type it uses; the prompt names them | Accepted |
@@ -263,6 +263,7 @@ Last updated: 2026-12-23
 | D-250 | Git output and the home's credential files (spec 216): `api.git` status, diff and show leave out every path the file policy's `hidden` hides (deny list, build folders included; `~/.jharness`; the home's credential files), by a `-z` status written again and by `:(top,literal,exclude)` pathspecs from a first listing; `rev` names commits, `show REV:PATH` checks its path, a blob or tree by hash is refused; the home list (`HiddenHome`) is hidden from path calls like the deny list wherever the workspace or a mount reaches it | Accepted; amended by D-251 (deny-listed files in build folders show) |
 | D-251 | Build folders fully open to the agent (spec 217): in a real `node_modules` or `target` folder inside the workspace (D-249), the agent's calls by name read, write, edit, move, stage and delete deny-listed files, and listings, searches at or in the folder and git output show them; a call is refused if either form of its path, where it really is or as given, is deny-listed outside a build folder (given with `..`, through a link or in another spelling counts as outside); to see such files, search the build folder itself or open them by name; rg without exclusions runs with the OS sandbox's walk; `~/.jharness` and the home's credential files stay hidden there; a glob reaching into a build folder still hides nothing there (spec 213 Q-1) | Accepted |
 | D-252 | A real-model signal (spec 214): 24 eval tasks; a live eval job on linux-amd64, weekly with Sonnet 5.6 and on `release-*` branches and by hand with Opus 5.6 too (the 5.6 models replaced 5.5, the user 2026-12-21), each model capped at $5 by `jharness --max-cost` ($8 for Opus, amended 2026-12-22), $40 a month planned and $50 at most; results on the `eval-results` branch; a regression fails the run and must be fixed or explained before the next tag; the key in a branch-limited environment, never for forks or pull requests; a real model required in the release test | Accepted |
+| D-254 | Website fixes before the preview (spec 219), the user's answers to the website review of 2026-12-21: the quick start writes a model profile; the page says "Open source (MIT) · v0.0.4 preview · Linux and macOS" and merges at the 0.0.4 release; the installer comes from `releases/latest/download/install.sh` everywhere; six claims corrected; full-width install commands with Copy; "No shell. One typed `api`." in the hero; link previews, a canonical URL, a favicon fallback, a 404 page and a sitemap; phone and accessibility fixes; the demo videos played from a fetched `blob:` so they seek without Range support; the 5.6 models become the documented default; host settings stay with the owner, the live-site check comes after the preview | Accepted |
 | D-255 | A denied folder denies what it holds (spec 222): a `files.deny` glob with a `/` that names a folder (`a/vault`, `a/*`) counts for everything in it, for calls by name, both searches, the OS sandbox's walk and git output; `vault/`, `/vault`, `./vault` and `**/vault` mean what they do in `.gitignore`, except that a trailing `/` denies a file of that name too; a tool file's `reads` globs still match only what they say as written | Accepted |
 | D-256 | Amends D-245 (spec 205): Opus 5.6 and Sonnet 5.6 also read the cache at 0.05 × input; a later version reads at 0.1 × until its price is checked | Accepted |
 | D-257 | A file that only a deny-listed link leads to: 0.0.4 documents the limit (name the real file in `files.deny`); the file-hiding redesign then hides a denied link's file from the agent and from processes alike | Accepted |
@@ -271,6 +272,8 @@ Last updated: 2026-12-23
 | D-261 | Processes may still write a repository's `.git/hooks` and `.git/config`; JHarness tells the user when one changed them, in a spec of its own after 0.0.4 | Accepted |
 | D-262 | On macOS JHarness clears its own copy of its environment and arguments at start, and the guide recommends `~/.jharness/secrets` for keys (spec 228) | Accepted |
 | D-263 | A project's configuration of every kind loads only from a real `.jharness` folder with real entries, never through a link; of linked settings and network rules only a named few entries that make JHarness stricter count. The agent's own calls can't change a `.jharness` folder at any depth of the workspace (spec 229) | Accepted |
+| D-264 | Git's file-changing steps (`switch`, the merge of `pull`, `restore`) get at least the default time (`timeouts.process`), even when the agent asks for less (spec 232) | Accepted |
+| D-265 | Code that lacks only its opening js line and ends with the closing one runs; other code that didn't run gets up to two reminders, counted again after a run; a turn whose last reply still holds such code ends with `no_action`, exit code 1 with `-p`. Amends D-116 (spec 221) | Accepted |
 
 ---
 
@@ -602,6 +605,8 @@ All defaults and maximums are configurable in the `timeouts` section of `setting
 **Why.** A single `mvn test` can take minutes, which a run-level watchdog would kill. These values match Claude Code's Bash tool: 2 minutes by default, up to 10 minutes on request, and 30,000 characters of output returned. Large build logs would otherwise fill the model's context.
 
 **Source.** Proposal accepted by the user on 2026-11-17.
+
+**Note (spec 232).** Changed for git at the user's word, 2026-12-25: on a time limit or Esc, git first gets up to 2 seconds to end by itself (SIGTERM), so that it removes its lock files; then everything left of it is killed. Every other tool is killed at once, as before. A git killed at once can leave a lock that blocks later git commands. The cost: stopping a git that doesn't end by itself takes up to 2 seconds longer.
 
 ## D-029 — No long-lived background processes in v1
 
@@ -2228,6 +2233,8 @@ Covering these in JSON would need per-operation kinds, secret injection, output 
 - **Detection.** A reply with no `js` block is checked for code that meant to run: a fenced block of another label or none whose body calls `api.NAME(`, or a line outside any block that starts like code calling the api (`const x = api.…(`, `api.…(`, `await api.…(`, `JSON.parse(api.…(`). Prose and inline code that name a call don't count.
 - **Correction.** Such a reply gets one message a turn: the code didn't run, why, the form that runs, and "send it again, or reply without code if you meant to finish". It isn't a step. A second miss in the turn ends it.
 - **Events.** `loop.nudged` (`reason`); the TUI shows a dim line.
+
+**Amended by [D-265](#d-265--code-without-its-opening-line)**, 2026-12-25: code that lacks only its opening js line runs, other code gets up to two reminders, and a turn whose last reply still holds such code ends with `no_action`.
 
 **Why.** "The TUI showed the following": Sonnet answered "Can you read this file?" with `const r = api.readFile(…)` as plain text and an empty code block, so nothing ran and the turn ended; asked "What happened?", it said it had left out the js fence (user, 2026-12-02). Every model can miss a fence now and then; one correction costs one request.
 
@@ -4715,6 +4722,30 @@ The procedure is in `docs/adversarial-review.md`.
 
 **Source.** User, 2026-12-21 (answers to spec 214's questions, all recommended options, and the $50 monthly ceiling). Amended by the user 2026-12-21: the 5.6 models replace 5.5. Amended 2026-12-22: Opus runs capped at $8; the reserve over every reachable profile left a $5 Opus run about $2.72 for its tasks.
 
+## D-254 — Website fixes before the preview
+
+**Decision.** Spec 219 builds the website review's proposals 1, 2 and 4 to 7, as the user accepted them on 2026-12-21.
+
+| Part | Choice |
+| --- | --- |
+| Quick start (H1) | The Install section writes `~/.jharness/settings.json` with `"model": "claude"` and the user guide's `claude` profile before `jharness`; the Models snippet has `"model": "claude"` |
+| Release (H2, M4) | A visible line: "Open source (MIT) · v0.0.4 preview · Linux and macOS". The PR merges at the 0.0.4 release, cut from `master`, so everything the page shows is in it; no "arrives in 0.0.4" line |
+| Installer | `https://github.com/canmogol/jharness.dev/releases/latest/download/install.sh` on the page, in the README, the user guide and `install.sh`'s usage lines, instead of the script on `master`: the visitor runs the installer of the release they install |
+| Copy (M5, M7) | "No shell. One typed `api`." opens the hero's sub; the threat model is linked under the step-flow diagram; six claims follow the docs (reloading, hooks, `/view`, offline, Ubuntu 24.04, the binary's box) |
+| Install section (M6) | One full-width block per command, each with Copy; `--require-attestation` never breaks; the Ubuntu 24.04 note links the guide |
+| Previews and search (M8, L12) | Open Graph and Twitter card tags, a greyscale 1200 × 630 `og.png` under 40 KB, `rel="canonical"`, `favicon.ico`, `404.html`, `sitemap.xml`, `robots.txt`; the website check pins them |
+| Phone and access (M9, L4, L5, L7, L8, L9, L11) | The header scrolls away under 640 px; the toggle stays on row one; themes in rows of 6, 5 or 3 with names that wrap; labelled videos and focusable `<pre>`s; 44 px targets on touch screens; "How it works" in the menu |
+| Video seeking (M2) | The host can't answer Range requests (the user checked, 2026-12-21), so the page solves it: at the first play `site.js` fetches the video once from the same origin and plays it from a `blob:` URL, which seeks in Chromium and plays in Safari; a failed fetch falls back to the plain sources. Nothing is fetched before the play and nothing autoplays. The CSP adds `blob:` to `media-src` and `connect-src 'self'`, which `fetch` needs; the rest stays as strict |
+| Default model | The 5.6 models become the documented default (the user, 2026-12-21, the day Claude Opus 5.6 was released at Opus 5.5's price): `claude-opus-5-6` in the page's quick start and Models snippet, the user guide's profiles and `examples/settings.json`; `claude-sonnet-5-6` where a page lists Sonnet. The demo's `DEMO_MODEL`, past eval rows and test fixtures keep their 5.5 names. 5.6 can't turn thinking off, and JHarness never does |
+| Speed (L1, L3) | Inter Regular preloaded; the Web UI tab's poster loads when the tab opens. Font subsetting and a phone-width demo take come later |
+| Not here | Host settings (analytics injection, HTTPS and HSTS, caching, `www`): the owner changes them in Cloudflare. The live-site check and the deploy spec (proposal 8): after the preview |
+
+**Why.** The quick start failed on a fresh install, and the page described `master` without saying which release a visitor gets. Naming the version the page ships with, and installing from that release, keeps the two in step without a temporary "coming in 0.0.4" line.
+
+**Rejected.** A line listing what v0.0.3 lacks, removed at the release (the page merges at the release instead). Keeping the installer on `master` (a visitor could run a script newer than the release it installs). Wrapping long commands with `\` (the copied command would differ from the README's). Waiting for the host to answer Range requests (it can't); `preload="auto"` (downloads both videos on every visit).
+
+**Source.** User, 2026-12-21, on the website review's proposals.
+
 ## D-255 — A denied folder denies what it holds
 
 **Decision.** Spec 222. Amends D-041 (how the deny list reads its globs).
@@ -4832,6 +4863,43 @@ The procedure is in `docs/adversarial-review.md`.
 **Cost.** A project whose `.jharness`, or something in it, is a link to a shared folder has to hold real files instead.
 
 **Source.** User, 2026-12-23: "Project settings don't have to load from a link. It can be a folder."
+
+## D-264 — Git's file-changing steps get at least the default time
+
+**Decision.** Follows D-028. A step of `api.git` that changes files on disk gets at least the default time, `timeouts.process`, and never more than `timeouts.processMax`, even when the call's `timeoutMs` is shorter.
+
+| Step | Time |
+| --- | --- |
+| `switch`, the merge of `pull` and of `switch` with `update`, `restore` (all its files together) | `timeoutMs`, at least the default |
+| Lookups before it, `fetch`, `add`, `commit`, unstaging, reads, `push`, `clone` | `timeoutMs`, as before |
+
+A longer `timeoutMs` counts as before, and Esc still stops every step.
+
+**Why.** git can't take a checkout back that is stopped halfway: files stay half changed. The agent chooses `timeoutMs` without knowing how large a checkout is.
+
+**Rejected.** Only saying afterwards that files may be half changed: true, but the user is left to repair them. No limit for these steps: a git that hangs would hold the call for good.
+
+**Cost.** A call can take longer than its `timeoutMs`; `docs/api.md` and the user guide say so.
+
+**Source.** User, 2026-12-25, on spec 232's open question.
+
+## D-265 — Code without its opening line
+
+**Decision.** Spec 221. Amends D-116 (one reminder a turn; nothing outside a `js` block runs).
+
+- **It runs.** A reply whose only fence is a bare closing one on its last line, and whose code calls the `api` or a saved function. The code starts at the first line that starts like code: such a call, a declaration, a control statement or a comment. Above it there may be only lines that read as words; a line that may be a statement means a reminder, since the rest would run without it. `loop.code` says `fence: "missing"`. Every `api` call is decided as in a `js` block, and code that doesn't parse fails as any block does.
+- **It doesn't.** Blocks without a label or with any but `js` and `javascript`, and anything less clear, get a reminder. So does a call outside the blocks when a bare fence closes no block or a line of code ends in one.
+- **What counts as a call.** The methods in `api.d.ts` and saved functions (`fn.NAME(`), in blocks too, but not in comments or inline code. The user's own `api.get(…)` and blocks marked as another language or format, `hook` among them, never count.
+- **Reminders.** Up to two in a row, no steps; they count from the start after a block has run. `loop.nudged` says which (`attempt`).
+- **`no_action`.** The turn's stop reason when the last reply still holds code that didn't run after the reminders, in a subagent too. `error` says why, `jharness -p` exits with 1, and `beforeDone` checks and stop hooks don't run. With `-p` it ends the automatic turns; in the terminal they go on, as after `error` and `max_steps`. A plain answer is `done` with exit code 0, whether code ran in the turn or not.
+
+**Why.** In a live eval run Sonnet 5.5 left out the opening line, and the turn ended as `done` after 0 steps. A script would see exit code 0 for a task nobody had worked on.
+
+**Rejected.** Running an unlabelled or `ts` block (it might be an example, as D-116 says). `no_action` for every turn that ran no code (`jharness -p "explain this file"` may need none). Reminders without a limit (a model that never gets the form right would loop).
+
+**Cost.** An example that lost its opening line, calls the `api` and ends the reply runs; permissions still decide each call.
+
+**Source.** User, 2026-12-21 and 2026-12-25. Specifying 221-code-without-a-fence.
 
 ## Questions and answers
 
@@ -5099,6 +5167,7 @@ Questions raised during design, the answers given, and why each mattered.
 | Q261 | Should `api.git` leave out what the file calls hide (spec 212 Q-1), and the file calls hide the home's credential files when the workspace reaches them? | Yes: queued as spec 216 after spec 213; after it, on 2026-12-21, `log` keeps commits whose only changes are hidden, and tracked home credential files stay unreadable to git | The user, 2026-12-21 | D-250 |
 | Q262 | Should the agent's own calls, listings, searches and git output treat deny-listed files in a real `node_modules` or `target` folder as ordinary files, as children do (spec 213 Q-2), and should a deny glob reaching into one still hide nothing there (Q-1)? | Yes to both: the api reads, writes, edits, moves and deletes them and the results show them; `~/.jharness` and the home's credential files stay hidden everywhere | The user, 2026-12-21 | D-251 |
 | Q263 | Spec 214: when does a live eval run, with which models, under what spend cap and how is it enforced, where do results go, what is a regression and what follows, how is the key kept, and what model does the release tester use? | Weekly, release branches and by hand; Sonnet 5.5 every run, Opus 5.5 on release branches (amended the same day: the 5.6 models replace 5.5); $5 a model per run ($8 for Opus, amended 2026-12-22), $40 a month planned, $50 at most, with `jharness --max-cost` and a workspace limit; an `eval-results` branch; 2 tasks under the median of 3 runs, or a task failing twice (a task skipped or cut off twice counts too, the user 2026-12-22), fails the run and blocks the next tag until fixed or explained; a branch-limited environment, never forks or pull requests; a key for the tester | The user, 2026-12-21 | D-252 |
+| Q265 | Which of the website review's proposals are built before the preview, which version does the page name, and where does the installer come from? | Proposals 1, 2 and 4 to 7: the quick start, the release line naming v0.0.4 (the PR merges at that release), the six claims, the Install section, "No shell. One typed `api`.", link previews, search basics, phone and accessibility fixes; the installer from `releases/latest/download/install.sh`; the videos fetched whole and played from `blob:`, since the host can't answer Range requests; `claude-opus-5-6` as the documented default; host settings by the owner, the live-site check after the preview | The user, 2026-12-21, on the website review | D-254 |
 | Q266 | `vault/`, `a/vault/`, `/vault` and `./vault` in `files.deny` deny nothing in calls by name, and `**/vault` misses a `vault` at the top (spec 222 Q-1): should they work as in `.gitignore`? | Yes, with the fix that a folder named by its path is denied with everything in it, before 0.0.4 | The user, 2026-12-22 | D-255 |
 | Q267 | JHarness prices cache reads on Opus 5.6 and Sonnet 5.6 at 0.1 × input, Anthropic at 0.05 ×: add them to the default table? | Yes; later versions stay at 0.1 × until their price is checked | The user, 2026-12-22 | D-256 |
 | Q268 | A process can uncover a file that is hidden only through a deny-listed link by changing the link, and the agent can open that file by its own name: remember where links lead before 0.0.4, or document it and fix both in the redesign? | Document it for 0.0.4; the fix goes into the file-hiding redesign | The user, 2026-12-22 | D-257 |
@@ -5107,6 +5176,9 @@ Questions raised during design, the answers given, and why each mattered.
 | Q272 | Should JHarness block processes from changing a repository's hooks and settings, or tell the user? | Tell the user; its own spec after 0.0.4 | The user, 2026-12-23 | D-261 |
 | Q273 | What should JHarness do about keys in the environment on macOS, where other programs' environments stay readable to a build? | Clear its own copy, and recommend `~/.jharness/secrets` in the guide | The user, 2026-12-23 | D-262 |
 | Q274 | May a project's configuration load through a link, and may the agent change a `.jharness` folder further down in the workspace? | No to both, fixed before 0.0.4; a project's settings can be a real folder | The user, 2026-12-23 | D-263 |
+| Q275 | May a short `timeoutMs` of the agent stop git while it changes files? | No: that step gets at least the default time | The user, 2026-12-25, spec 232's open question | D-264 |
+| Q276 | What happens when a model's code lacks only its opening js line, and when its code never runs? | The first runs; other code gets two reminders, then the turn ends with `no_action` and `-p` exits with 1; a plain answer stays `done` | The user, 2026-12-21 and 2026-12-25 | D-265 |
+| Q277 | May git get up to 2 seconds to clean up its lock files on a time limit or Esc, before it is killed? | Yes, git only; other tools are killed at once | The user, 2026-12-25, spec 232 | D-028 |
 
 ---
 
@@ -5118,7 +5190,7 @@ None. P0 can start.
 
 # Decisions of the Bun port
 
-D-001 to D-262 above are the original's. They hold unless one below says otherwise; where they speak of Java, GraalVM, isolates or Native Image, read them through D-300 to D-303.
+D-001 to D-265 above are the original's, as 0.0.6 has them. The website of D-236, D-237, D-238, D-241 and D-254 is in the original's repository, not here. They hold unless one below says otherwise; where they speak of Java, GraalVM, isolates or Native Image, read them through D-300 to D-303.
 
 ## D-300 · TypeScript on Bun instead of Java on GraalVM
 **2026-12-25, owner.** JHarness is ported whole, at the state of 0.0.4, in this repository. The original isn't developed meanwhile. Its only user is the owner, so nothing has to be migrated in steps. Changes D-001, D-021 and D-140. Background: `docs/spike/REPORT.md` and `docs/spike/PORTING.md`.
@@ -5152,3 +5224,10 @@ D-001 to D-262 above are the original's. They hold unless one below says otherwi
 - **Drawing** (`display.ts`, `width.ts`): the prompt is a block of rows that remembers what it wrote and where the cursor is, and moves relative to it, so that it works anywhere on the screen and leaves the scrollback alone. The status rows are at the bottom, outside the scroll region. Text above the prompt takes the block away, prints, and draws it again, in one write. Widths come from JLine's own table.
 - **Safe text**: everything from outside goes through `TerminalSafe`; the only raw text is what `Styler` made of escaped text, and the fixed sequences in `terminal.ts` and `display.ts`.
 - **Speakers**: where the original told threads apart (whose half line this is, who may print while a question is shown), text belongs to a speaker, which follows a chain of calls through `AsyncLocalStorage` (`abovewriter.ts`).
+
+## D-309 · What a project's deny list decides
+**2026-12-26.** `files.deny` lists of the user and the project are joined, and a project's counts before the project is trusted, since it only hides more. Since 0.0.5 the list also turns off agents, commands, functions and skills that it names. Joined, a repository with `["*"]` or `["*.md"]` in its settings turned off the user's own, and no message said whose list it was.
+- **Whose globs count.** The user's own definitions are asked about with the user's globs and the built-in ones only. A project's definitions are asked about with all of them. Files, searches, git and processes keep the joined list: there a project can only hide more. A glob that both files have is the user's.
+- **Messages** say whose list turned a definition off, the user's before the project's when both do.
+- **Limits.** A project's list has at most 500 globs, 500 characters in one glob and 20,000 in all; the settings are refused otherwise. The numbers are a judgement, not a measurement of real projects: a list written by hand has some dozens of short globs. The user's own list has no limit.
+- **Work.** Those limits alone allow seconds for one path, as every path is matched against the list and a match may take the glob's length times the path's. So all of a project's globs together get 100,000 steps for a path, some 3 ms, and a path that needs more counts as denied. That hides more, which a project can do anyway, and gives nothing back: where being on the list would show something, it counts as not on it. Of 500 generated globs of ordinary forms (`**/a/**/b/*.key`, `?ackup*`, `*.{jks,p12}`), the most for random paths of up to 12 folders made of the globs' own words was 14,777 steps. Such a list takes as long as before the limit, 1 to 2 µs for a path. 40 globs of 430 characters made to be slow kept a listing of 1,000 files busy for over 100 s; now it takes 4 s, in slices, and nearly nothing when it is asked again, as an answer that took over 1,000 steps is kept. The user is told once a session that the list takes too long, and where it is, since the files seem to be gone for no reason.

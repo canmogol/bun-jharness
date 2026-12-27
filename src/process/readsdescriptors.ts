@@ -12,8 +12,6 @@ import { MAX_HIDDEN_FILES } from "./policy.ts";
 
 /** Descriptors left for everything else JHarness has open while a run with many binds starts. */
 const SPARE_DESCRIPTORS = 256;
-/** The first bubblewrap with --ro-bind-fd. */
-const MIN_BUBBLEWRAP = [0, 8, 0];
 
 /** The soft limit on open descriptors. */
 function openFilesLimit(): number {
@@ -78,13 +76,4 @@ export class ReadsDescriptors implements Disposable {
     this.#fds.forEach(fd => closeSync(fd));
   }
   [Symbol.dispose](): void { this.close(); }
-}
-
-/** Why the output of `bwrap --version` names a bubblewrap without --ro-bind-fd, or null when it has it. */
-export function tooOld(output: string): string | null {
-  const m = /bubblewrap (\d+)\.(\d+)(?:\.(\d+))?/.exec(output);
-  if (m === null) return `bubblewrap's version is unknown (${output.trim()}); binding read-back paths safely needs bubblewrap 0.8 or later`;
-  const v = [m[1], m[2], m[3] ?? 0].map(Number), at = v.findIndex((n, i) => n !== MIN_BUBBLEWRAP[i]);
-  return at < 0 || v[at]! > MIN_BUBBLEWRAP[at]! ? null
-    : `bubblewrap ${m[1]}.${m[2]} has no --ro-bind-fd; a run that reads back paths (reads, processes.readable) needs bubblewrap 0.8 or later`;
 }

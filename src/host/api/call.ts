@@ -26,6 +26,8 @@ export class ApiError extends Error {}
 
 /** The longest text one call returns, in UTF-16 units. As JSON it may be six times as long, which the engine still takes. */
 export const MAX_VALUE = 16 << 20;
+/** How long the end of a run waits for a call that is `heard` out: git has some seconds to go, and then says what it left. */
+const HEARD_MS = 30_000;
 /** The most fields of a request object; no method knows more than a few. */
 const MAX_FIELDS = 1000;
 
@@ -34,13 +36,23 @@ export const json = async (v: unknown): Promise<string> => (await inSlices(writi
 /** Text for events and messages, cut when agent code made it that long: it goes into the log several times. */
 const shown = (s: string): string => s.length > CHUNK ? s.slice(0, chunkEnd(s, 0)) + "…" : s;
 
+let made = 0;
 export class Call {
+  /** Tells it from the process's other calls. */
+  readonly id = ++made;
   readonly origin: Origin;
   /** Spec 165: the workspace folders that the call works in, for its api.call. */
   #folders = new Set<string>();
+  /** Whether its run ended without it, so that its api.call comes in another step or turn. */
+  #late = false;
 
-  constructor(readonly s: ApiServices, readonly api: string, readonly clock: Clock, readonly signal: AbortSignal) { this.origin = s.origin(); }
+  constructor(readonly s: ApiServices, readonly api: string, readonly clock: Clock, readonly signal: AbortSignal) {
+    this.origin = s.origin();
+    clock.unheard = this.#unheard;
+  }
+  readonly #unheard = (): Fields => { this.#late = true; return {}; };
 
+  get late(): boolean { return this.#late; }
   get root(): string { return this.s.files.workspace.root; }
   get turn(): number { return this.origin.turn; }
   publish(type: HostType, body: Fields): void { this.s.bus.publish(this.origin, type, body); }
@@ -53,6 +65,19 @@ export class Call {
     try { return await body(); }
     finally { this.clock.resume(); }
   }
+  /**
+   * The same for what still has something to say when the run is stopped, so that the run's end waits longer for it.
+   *
+   * @param more how much longer than others, in ms
+   * @param unheard what there is to say when that was too short
+   */
+  async heard<T>(body: () => Later<T>, more = 0, unheard: () => Fields = () => ({})): Promise<T> {
+    const { clock } = this, { endMs } = clock;
+    clock.endMs = (this.s.heardMs ?? HEARD_MS) + more;
+    clock.unheard = () => ({ ...this.#unheard(), ...unheard() });
+    try { return await this.outside(body); }
+    finally { [clock.endMs, clock.unheard] = [endMs, this.#unheard]; }
+  }
   /** The same for what may not notice the run's end, as questions: then nobody waits for it any more. */
   asking<T>(body: () => Later<T>): Promise<T> {
     return this.outside(async () => {
@@ -64,13 +89,17 @@ export class Call {
     });
   }
 
-  /** Asks the hooks and the gate, runs the body, and tells everyone how it ended. The body runs only after the gate's yes. */
-  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>): Promise<Answer> {
+  /**
+   * Asks the hooks and the gate, runs the body, and tells everyone how it ended. The body runs only after the gate's yes.
+   *
+   * @param more what the body adds to the call's api.call, however it ends; asked then, as the call may be `late` by that time
+   */
+  async run(kind: Kind, summary: string, detail: Fields, body: () => Later<string>, more: () => Fields = () => ({})): Promise<Answer> {
     const { api, s: { hooks = null, gate } } = this, { agent } = this.origin, folders = [...this.#folders];
     this.#folders = new Set();
     summary = shown(summary);
     const ended = async (status: Status, result: string | null, error: string | null, more: Fields = {}): Promise<void> => {
-      this.publish("api.call", { api, status, summary, ...more });
+      this.publish("api.call", { api, status, summary, ...this.#late && { late: true }, ...more });
       // These hooks only watch: one that fails changes nothing that was done, and none runs in the name of a run that is over.
       if (hooks) await this.asking(() => hooks.postTool(agent, api, kind, summary, status, result, error)).catch(() => {});
     };
@@ -98,10 +127,10 @@ export class Call {
       if (value.length > MAX_VALUE) throw new ApiError(`the result has ${value.length} characters; a call returns up to ${MAX_VALUE}`);
     } catch (e) {
       const error = this.said(e);
-      await ended("error", null, error, { error, ...where });
+      await ended("error", null, error, { error, ...more(), ...where });
       return { error };
     }
-    await ended("ok", value, null, where);
+    await ended("ok", value, null, { ...more(), ...where });
     return { value };
   }
 
@@ -146,7 +175,32 @@ export class Call {
     return v;
   }
   /** What the agent is told about an error. */
-  said(e: unknown): string { return this.signal.aborted && e === this.signal.reason ? "interrupted" : shown(message(e)); }
+  said(e: unknown): string { return this.signal.aborted && e === this.signal.reason ? "interrupted" : shown(this.#withoutHidden(message(e), e)); }
+  /** An error of the system's has its file's whole path, which is left out when it is a hidden one: the agent may not have named it. */
+  #withoutHidden(said: string, e: unknown): string {
+    const hides = (path: string): boolean => {
+      try { return this.s.files.hiddenAt(P.resolve(this.root, path)); }
+      catch { return true; }
+    };
+    for (let at = e, n = 0; at instanceof Error && n < 8; at = at.cause, n++) {
+      const { path, dest } = at as NodeJS.ErrnoException & { dest?: string };
+      const found: (string | null)[] = [path, dest].filter((p): p is string => p !== undefined && p !== "" && hides(p));
+      // Ours start with the path; where it ends is where one that is hidden does.
+      if ((at instanceof FileError || at instanceof NotPlain) && at.message.startsWith("/")) found.push(startOf(at.message, hides));
+      for (const p of found) if (p) said = said.replaceAll(p, "a file hidden from the agent");
+    }
+    return said;
+  }
+}
+/** The shortest start of the text, up to the end of a word, that is a hidden path; null for none. */
+function startOf(text: string, hides: (path: string) => boolean): string | null {
+  let n = 0;
+  for (const { index } of text.matchAll(/(?<=[^\s:'])(?=[\s:']|$)/g)) {
+    const p = text.slice(0, index);
+    if (hides(p)) return p;
+    if (++n > 100) return text;
+  }
+  return null;
 }
 
 /** A text field, or null when it is missing. */
@@ -154,6 +208,12 @@ export function optText(a: Fields, name: string): string | null {
   const v = a[name] ?? null;
   if (v !== null && typeof v !== "string") throw new ApiError(`"${name}" must be a string`);
   return v;
+}
+
+/** Waits for a record of a change that has already failed, whose own error says more; false when the record can't be made either. */
+export async function quietly(record: Promise<unknown> | undefined): Promise<boolean> {
+  try { await record; return true; }
+  catch { return false; }
 }
 
 /** The names that the original's messages give the system's errors. */

@@ -119,6 +119,16 @@ export function screens(c: Case, bytes: readonly string[]): string[] {
   }
   return out;
 }
+/**
+ * An intended difference: status rows that went and came back take their own place again here, and in the original the prompt moves up for them. Whether that
+ * is all that tells this screen, after `n` steps, from the original's.
+ */
+export function climbs(c: Case, n: number, theirs = "", ours = ""): boolean {
+  const heights = [c.status?.length ?? 0, ...c.steps.slice(0, n).flatMap(s => "status" in s ? [s.status.length] : [])];
+  const back = heights.some((h, i) => i > 0 && h > heights[i - 1]! && heights.slice(0, i - 1).some(x => x > heights[i - 1]!));
+  const [a, b] = [theirs, ours].map(s => s.replace(/\(cursor \d+, (\d+)\)\s*$/, "(column $1)").split("\n").filter(l => l.trim() !== "")) as [string[], string[]];
+  return back && a.length > 0 && a.length <= b.length && a.every((l, i) => l === b[b.length - a.length + i]);
+}
 /** The text and the cursor. The original cuts characters of two units in half after !N, and places its search's cursor in them wrongly. */
 export const shownAs = (c: Case, d: { text: string; cursor: number } | undefined): string => d === undefined ? "" : c.odd ? d.text.replace(/[\ud800-\udfff?]/g,
   "") : `${d.text} at ${d.cursor}`;

@@ -586,7 +586,7 @@ type MatchesJson = string;
 
 ```ts
 /** {"exitCode": number, "output": string, "truncated": boolean, "timedOut": boolean, "durationMs": number, "hint"?: string}
- *   — output is the last 30,000 characters; on timeout the process tree is killed and output is what it printed so far;
+ *   — output is the last 30,000 characters; a timeout kills the run; git's last line then says what it left;
  *   hint says how the user fixes a missing or refused git token */
 type GitResultJson = string;
 ```
@@ -673,7 +673,7 @@ interface GrepQuery {
 ### Timed
 
 ```ts
-/** Every git and tool request also takes timeoutMs: default 120000 (2 min), at most 600000 (10 min). */
+/** Git and tool requests take timeoutMs: default 120000 (the least git gets to change files), at most 600000. */
 interface Timed {
   timeoutMs?: number;
 }
@@ -840,8 +840,8 @@ interface SpawnRequest {
 
 ```ts
 /** {"agent": string, "status": Status, "reply": string, "stopReason": Status, "steps": number, "error"?: string}
- *   — Status is "done" | "max_steps" | "error" | "interrupted" | "stopped"; reply is the subagent's final
- *   message, cut to the last 30,000 characters. A background spawn returns
+ *   — Status is "done" | "no_action" (code never ran) | "max_steps" | "error" | "interrupted" | "stopped";
+ *   reply is its final message, cut to the last 30,000 characters. With background:
  *   {"agent": string, "status": "running"}. */
 type SpawnResultJson = string;
 ```

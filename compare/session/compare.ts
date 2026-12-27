@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
+import { parse } from "../../src/cli/options.ts";
 import type { run as Run } from "../../src/cli/program.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { forgetReported } from "../../src/llm/contextprobe.ts";
@@ -106,7 +107,8 @@ function reply(): Reply {
   if (n === 23) return { text: "half", cut: true };
   return { text: g.of(TEXT) || "Yes.", ...more };
 }
-const PROMPTS = ["do it", "read a.txt", "", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
+// Not an empty one: it is refused here, and the original sends it (product/differences.md).
+const PROMPTS = ["do it", "read a.txt", "look at @a.txt and @nope.txt", "@sub", "/c-greet Bob  Smith", "/c-say hi", "/c-bad", "/c-none x", "/s-greet Ann", "/s-none", "  spaced  ", "two\nlines", "é😀 \u202e", "Result of your code:\nx"];
 const profile = (more: Fields = {}): Fields => ({ provider: maybe(3) ? "anthropic" : "openai-compatible", baseUrl: url + (maybe(2) ? "/v1" : "/x/v1"), model: "m", retries: g.of([0, 0, 0, 1]), retryMaxWait: "1s", contextWindow: g.of([32768, 32768, 60_000, 200_000]), ...more });
 function files(): Record<string, string> {
   const f: Record<string, string> = { "ws/a.txt": "one\ntwo\nthree\n", "ws/big.txt": Array.from({ length: 4000 }, (_, i) => `line ${i}`).join("\n"), "ws/sub/b.txt": "b\n", "ws/.env": "KEY=hidden\n" };
@@ -159,7 +161,7 @@ const SUBCOMMANDS = ["log", "models", "tools", "usage", "view"];
 /** Command lines that end before a session: no model and no replies. */
 function options(): Session {
   let args: string[];
-  // The subcommands and the terminal's interface aren't here yet, so what would reach them isn't asked.
+  // compare/commands asks about the subcommands.
   do args = [g.of(WORDS), ...some(4, () => g.of(WORDS))]; while (args.some(a => SUBCOMMANDS.includes(a)) || !args.some(a => /^(-p|--print|-h|-V|--n|--mod|--ver|-x|toolz|abc|--max|--out|--mode=)/.test(a)));
   return { kind: "options", files: {}, trusted: false, steps: [{ args, replies: [] }] };
 }
@@ -236,7 +238,10 @@ const git = (...args: string[]): void => { Bun.spawnSync(["git", "-c", "user.nam
 /** The sessions of the made-up run being played, in the order they were made. */
 let ids: string[] = [];
 /** What differs between two runs of the same program. */
-const same = (s: string): string => s.replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
+const same = (s: string): string => s.replace(/^jharness \d+\.\d+\.\d+\S*$/gm, "jharness <version>")
+  // Ours counts what is shown (product/differences.md).
+  .replace(/\{(?:(?!\{\\*"data).)*?\\*"type\\*":\\*"summary\\*"\}|\{\\*"data\\*":\{\\*"elapsed_total(?:(?!\{\\*"data).)*?\\*"type\\*":\\*"summary\\*"\}/g, "SUMMARY")
+  .replace(/\bs-\d{4}-\d\d-\d\dT\d{6}Z-[0-9a-z]+/g, id => `<session ${ids.indexOf(id) + 1}>`).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<time>").replace(/\/tmp\/jharness-\w+/g, "<tmp>")
   .replace(/"id":"[0-9a-f]+"/g, '"id":"<id>"').replace(/[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} [\d:]{8} GMT/g, "<date>").replace(/"(id|bodyId)":"[0-9a-f]{8}-(\d+)"/g, '"$1":"<body $2>"')
   // What --debug adds to a failure: the stack of another program.
   .replace(/^(?:java\.|dev\.|Caused by: |Error: |ConfigError: )[^\n]*\n(?:(?:\t| {4})[^\n]*\n|Caused by: [^\n]*\n)*/gm, "").replace(/"(durationMs|waitMs|pid|port)":\d+/g, '"$1":0').replace(/(\\*"(?:durationMs|nanos)\\*":)\d+/g, "$10").replace(/(\\*"human\\*":\\*")[\d.]+/g, "$10");
@@ -325,7 +330,7 @@ function differences(a: Result, b: Result): string[] {
     if (x === y) return;
     let i = 0;
     while (x && y && x[i] === y[i]) i++;
-    d.push(`${what}\n    0.0.4: ${cut(x, i)}\n    here:  ${cut(y, i)}`);
+    d.push(`${what}\n    0.0.6: ${cut(x, i)}\n    here:  ${cut(y, i)}`);
   };
   a.steps.forEach((s, i) => { eq(`run ${i + 1}: exit code`, String(s.code), String(b.steps[i]!.code)); eq(`run ${i + 1}: stdout`, s.out, b.steps[i]!.out); eq(`run ${i + 1}: stderr`, s.err, b.steps[i]!.err); });
   for (let i = 0; i < Math.max(a.requests.length, b.requests.length); i++) eq(`request ${i + 1}`, a.requests[i], b.requests[i]);
@@ -333,12 +338,20 @@ function differences(a: Result, b: Result): string[] {
   return d;
 }
 
+/** Whether a command line opens the terminal's interface: no prompt, and nothing that is refused before. */
+function forTerminal(args: readonly string[]): boolean {
+  const c = parse(args);
+  if (!("run" in c)) return false;
+  const { prompt, output, maxCost, mode, resume, fork, cwd } = c.run;
+  return prompt === undefined && output === undefined && maxCost === undefined && cwd !== "/nowhere" && (resume === undefined || fork === undefined)
+    && (mode === undefined || ["ask", "accept-edits", "plan", "auto"].includes(mode));
+}
 const count = (n: number): number => Math.ceil(n * Number(size)), sessions = [...acts(), ...Array.from({ length: count(12) }, background), ...Array.from({ length: count(150) }, options), ...Array.from({ length: count(60) }, session)].filter(s => only === "" || s.kind === only);
 let compared = 0, done = 0, crossed = 0, later = 0, requests = 0, wrong = 0;
 const report: string[] = [];
 for (const [i, s] of sessions.entries()) {
-  // What gets as far as the terminal's interface would talk and read on this comparison's own pipes there.
-  if (s.kind === "options" && (await play(s, [port])).steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
+  // What gets as far as the terminal's interface would talk and read on this comparison's own pipes; compare/tui asks about it.
+  if (s.kind === "options" && forTerminal(s.steps[0]!.args)) { later++; continue; }
   const a = await play(s, [original]), show = (what: string, d: string[]): void => {
     if (d.length === 0) return;
     wrong++;
@@ -347,7 +360,6 @@ for (const [i, s] of sessions.entries()) {
   requests += a.requests.length;
   done += a.steps.filter(x => x.code === 0).length;
   const b = await play(s, [port]);
-  if (b.steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
   if (s.kind === "background") show("run", differences(apart(a), apart(b)));
   else if (s.kind === "acts") { const act = s.steps[0]!.act!; show("run", differences(alone(a, act), alone(b, act))); } else show("run", differences(a, b));
   compared++;
@@ -359,5 +371,5 @@ await server.stop(true);
 fs.rmSync(tree, { recursive: true, force: true });
 fs.writeFileSync(join(out, "differences"), report.join("\n\n") + "\n");
 console.log(report.slice(0, 12).map(r => r.split("\n").slice(0, 13).join("\n")).join("\n\n"));
-console.log(`seed ${seed}: ${compared} runs compared, ${crossed} again in turns, ${done} steps ended well, ${requests} requests to the model, ${later} for parts not here yet; ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
+console.log(`seed ${seed}: ${compared} runs compared, ${crossed} again in turns, ${done} steps ended well, ${requests} requests to the model, ${later} for the terminal's interface left out; ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
 process.exit(wrong > 0 ? 1 : 0);

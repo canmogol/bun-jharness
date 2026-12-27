@@ -303,7 +303,8 @@ describe("LanguageServerSessionTest", () => {
       file(join(p.root, "private/k.fake"), "foo CANARY\n");
       file(join(p.root, "b.fake"), "foo()\n");
     } });
-    expect(s.asked(3), "the server's answer names it").toContain("private/k.fake");
+    expect(s.asked(3)).toContain("the server's edit changes a file hidden from the agent");
+    expect(s.asked(3), "the server named it, not the agent").not.toContain("k.fake");
     const got = text(s.root, "received.log");
     expect(got).toContain("foo()");
     expect(got).not.toContain("CANARY");
@@ -434,6 +435,14 @@ describe("ChecksTest", () => {
     open({ settings: `{"checks": ${checks}}`, gate: allowAll, trusted: true, replies, ...o, before: p => { put(p.root, "tools/gitv.json", TOOL); o.before?.(p); } });
   const run = async (...a: Parameters<typeof checked>): Promise<Opened> => { const s = await checked(...a); await s.turn("go"); return s; };
   const EDIT = js("api.writeFile('a.txt', 'x'); 'ok'");
+  test("aTurnThatEndsWithNoActionRunsNoChecksOrStopHook", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```";
+    await using s = await run('{"beforeDone": [{"tool": "gitv", "op": "marker"}]}', [EDIT, miss, miss, miss, "never"],
+      { before: ({ home }) => file(join(home, ".jharness/hooks/more.js"), "function stop(turn) { return {continue: 'go on'}; }") });
+    expect(s.replay.requests).toHaveLength(4);
+    expect(s.of("turn.completed")[0]).toMatchObject({ stopReason: "no_action" });
+    expect([...s.of("check.started"), ...s.of("hook.ran")], "they are for finished work").toEqual([]);
+  });
   test("afterEditRunsOncePerStepThatChangedMatchingFiles", async () => {
     await using s = await run('{"afterEdit": [{"tool": "gitv", "op": "version", "label": "src check", "paths": ["src/**"]}, {"tool": "gitv", "op": "bad", "label": "docs check", "paths": ["*.md"]}]}',
       [js("api.writeFile('src/a.txt', 'one'); api.writeFile('src/b.txt', 'two'); 'wrote'"), js("api.readFile('src/a.txt')"), js("api.writeFile('docs/README.md', 'hi'); 'doc'"), "done"]);
@@ -543,6 +552,20 @@ describe("MentionsTest", () => {
     const attached = s.events.filter(e => e.type === "prompt.attached");
     expect(attached, "only a turn with mentions").toHaveLength(1);
     expect(attached[0]).toMatchObject({ turn: 1, body: { files: [{ path: "README.md" }], skipped: [{ mention: "nope.txt" }] } });
+  });
+  // One thread reads them, in slices: without the stop reaching them, the user would wait for folders on a slow disk to be listed for a turn that is over.
+  test("Esc ends the reading of what a prompt mentions, and the prompt is as never sent", async () => {
+    await using s = await open({ replies: ["done"], before: p => {
+      for (let i = 0; i < 6000; i++) file(join(p.root, "many/f" + i), "");
+      file(join(p.root, "last.txt"), "x");
+    } });
+    s.bus.subscribe(e => { if (e.type === "turn.started" && e.turn === 1) setTimeout(() => s.loop.interrupt(), 1); });
+    expect(await s.turn("Look at @many and @last.txt")).toMatchObject({ stopReason: "interrupted", steps: 0, error: null });
+    expect(s.of("prompt.attached"), "nothing was read to its end").toEqual([]);
+    expect(s.of("model.request")).toEqual([]);
+    await s.turn("Go on with @last.txt");
+    expect(s.asked(0)).toStartWith("Go on with @last.txt\n\n# Attached files");
+    expect(s.of("prompt.attached")).toHaveLength(1);
   });
 });
 

@@ -4,11 +4,12 @@
 import type { EventBus, Origin } from "../events/bus.ts";
 import { utf8, write } from "../events/json.ts";
 import * as P from "../events/paths.ts";
+import { inSlices } from "../events/slices.ts";
 import { asText } from "../net/jsonfields.ts";
 import type { PermissionGate } from "../security/permissions.ts";
 import { MAX_FILE_BYTES, NAME, type Command, type CommandRunner } from "./commandrunner.ts";
-import { folder, forChange, foundIn, isFile, look, notOther, put, request, scopeOf, shown, toShow, writable, type Places,
-  type Scope } from "./extensionfiles.ts";
+import { refuse, type Definitions } from "./denieddefinitions.ts";
+import { folder, forChange, isFile, look, notOther, put, request, scopeOf, shown, toShow, writable, type Scope } from "./extensionfiles.ts";
 
 /** A checked change. */
 export interface Change {
@@ -27,7 +28,8 @@ export class CommandStore {
    * @param runner the loaded commands now
    * @param reload loads them again, after a change
    */
-  constructor(private readonly at: Places, private readonly runner: () => CommandRunner | Promise<CommandRunner>, private readonly reload: () => Promise<void>,
+  constructor(private readonly at: Definitions,
+    private readonly runner: () => CommandRunner | Promise<CommandRunner>, private readonly reload: () => Promise<void>,
     private readonly bus: EventBus,
     private readonly origin: () => Origin) {}
   #base(scope: Scope): string { return scope === "user" ? this.at.home : this.at.workspace; }
@@ -41,28 +43,48 @@ export class CommandStore {
     });
   }
 
+  /** Why a command's file doesn't load when a deny list names it. */
+  #denied(scope: Scope, file: string): Promise<string | null> { return inSlices(this.at.deny.names("commands", scope, file)); }
+  /**
+   * The scope of a call that gives none: the project, but for a delete where only the user has one. A project's own on the deny list is left out, so that the
+   * user's of the same name can be saved and deleted.
+   */
+  async #defaultScope(name: string, saved: string, remove: boolean): Promise<Scope> {
+    const { home, workspace, trusted } = this.at, there = (base: string, file: string): boolean => isFile(P.resolve(folder(base, "commands"), file));
+    if (!remove && await this.#denied("project", `${name}.${saved}`) === null) return "project";
+    for (const file of KINDS.map(k => `${name}.${k}`)) {
+      if (remove && trusted && there(workspace, file) && await this.#denied("project", file) === null) return "project";
+      if (there(home, file)) return "user";
+    }
+    return trusted || !remove ? "project" : "user";
+  }
+
   /** Checks a save or delete request; throws for a bad one. */
   async check(json: string | null, remove: boolean, gate: PermissionGate): Promise<Change> {
     const q = await request(json, '{name: "review", text: "…"}', remove ? ["name", "scope"] : ["name", "text", "kind", "scope"], false),
       name = asText(q["name"]).replace(/^c-/, "");
     if (!NAME.test(name)) throw new Error("\"name\" uses lower-case letters, digits and '-', starting with a letter, at most 40 (it becomes /c-NAME)");
-    const there = (base: string): boolean => KINDS.some(k => isFile(P.resolve(folder(base, "commands"), `${name}.${k}`)));
-    const scope = scopeOf(this.at, "commands", asText(q["scope"], remove ? foundIn(this.at, there) : "project")),
+    const scope = scopeOf(this.at, "commands", asText(q["scope"], await this.#defaultScope(name, asText(q["kind"], "md"), remove))),
       path = (kind: string): string => `${shown(scope, "commands")}${name}.${kind}`;
+    // One that the deny list names is as if it weren't there: it doesn't load.
+    const denied = { md: await this.#denied(scope, name + ".md"), js: await this.#denied(scope, name + ".js") };
     if (remove) {
       using dir = forChange(this.#base(scope), FOLDER, false);
-      const kind = KINDS.find(k => dir !== null && look(dir, `${name}.${k}`)?.isFile);
+      refuse(denied.md && denied.js, "command", name);
+      const kind = KINDS.find(k => denied[k] === null && dir !== null && look(dir, `${name}.${k}`)?.isFile);
       if (kind === undefined) throw new Error(`there is no ${"scope" in q ? scope + " " : ""}command ${name}`);
       return { name, kind, scope, text: toShow(dir!, `${name}.${kind}`) ?? "", remove, summary: `delete /c-${name} (${path(kind)})`, path: path(kind) };
     }
     forChange(this.#base(scope), FOLDER, false)?.close();
     const kind = asText(q["kind"], "md"), { text } = q, file = `${name}.${kind}`, other = `${name}.${kind === "md" ? "js" : "md"}`;
     if (kind !== "md" && kind !== "js") throw new Error('"kind" is md (a prompt) or js (a run(args) function)');
+    refuse(denied[kind], "command", name);
     if (typeof text !== "string" || P.isBlank(text)) throw new Error('"text" is the command file\'s content');
     if (utf8(writable("text", text)).length > MAX_FILE_BYTES) throw new Error('"text" is larger than 64 KB');
     const replaces = (): boolean => {
       using dir = forChange(this.#base(scope), FOLDER, false);
-      if (dir && look(dir, other)) throw new Error(`${other} already defines /c-${name}; delete it first`);
+      // A message about the other file would tell that there is one; a hidden one doesn't load beside this.
+      if (dir && denied[kind === "md" ? "js" : "md"] === null && look(dir, other)) throw new Error(`${other} already defines /c-${name}; delete it first`);
       return dir !== null && notOther(dir, file) !== null;
     };
     replaces();

@@ -19,6 +19,7 @@ import * as State from "../../src/agent/sessionstate.ts";
 import { SkillLibrary } from "../../src/agent/skilllibrary.ts";
 import { SkillStore } from "../../src/agent/skillstore.ts";
 import * as Prompt from "../../src/agent/systemprompt.ts";
+import { GitSteps } from "../../src/agent/gitsteps.ts";
 import { fields, filesLine, forPrint, HINT, KEPT, OFFLINE_HINT, PRINT_HINT, TurnStop } from "../../src/agent/turnstop.ts";
 import { DEFAULTS, type Check, type CheckSettings } from "../../src/config/checksettings.ts";
 import { parse as settings } from "../../src/config/settings.ts";
@@ -545,7 +546,7 @@ describe("TurnStopTest", () => {
   test("wordsForEachState", () => {
     expect([filesLine(0, 2), filesLine(0, 0), filesLine(3, 1)]).toEqual(["No files changed.", "",
       "The 3 file changes from this turn are kept; /undo reverts them."]);
-    const bus = new EventBus("s"), t = new TurnStop("main"), says = (type: HostType, body: Fields, agent = "main"): string =>
+    const bus = new EventBus("s"), t = new TurnStop("main", new GitSteps("main")), says = (type: HostType, body: Fields, agent = "main"): string =>
       { bus.publish({ agent, turn: 1 }, type, body); return t.where(false); };
     bus.subscribe(t.onEvent);
     const waited = (what: string): string => `Stopped while a question waited for you (Allow writeFile: ${what}); it was denied.`,
@@ -572,8 +573,37 @@ describe("TurnStopTest", () => {
     expect(says("subagent.started", { task: "t", customAgent: "default", maxSteps: 5, background: false },
       "sub-1")).toBe("Stopped while sub-1 worked; it was stopped too.");
   });
+  test("what a foreground subagent changed is this turn's, and its processes aren't where this agent stood", () => {
+    const bus = new EventBus("s"), g = new GitSteps("main"), t = new TurnStop("main", g), at = (type: HostType, body: Fields, agent = "main"): void =>
+      { bus.publish({ agent, turn: 1 }, type, body); };
+    bus.subscribe(g.onEvent);
+    bus.subscribe(t.onEvent);
+    const calls = (op: string, more: Fields, agent = "main"): void => at("api.call", { api: "git", status: "ok", git: { op, stopped: false, files: false, ...more } }, agent);
+    const after = (): string => t.describe({ stopReason: "interrupted", steps: 1 }, false, false)!.after;
+    at("turn.started", { prompt: "x" });
+    at("loop.code", { step: 1, lines: 1 });
+    at("subagent.continued", { message: "m", background: false }, "sub-1");
+    at("process.started", { executable: "/usr/bin/git", args: [], background: false });
+    expect(t.where(false)).toBe("Stopped while sub-1 worked; it was stopped too.");
+    at("file.changed", { path: "a", diff: "" }, "sub-1");
+    calls("restore", { restored: ["a", "b"] }, "sub-1");
+    expect(after(), "each file once").toBe("The 2 file changes from this turn are kept; /undo reverts them.");
+    calls("switch", { files: true }, "sub-1");
+    calls("pull", { files: true });
+    // A background one goes on, and says it in its own conversation.
+    at("subagent.started", { task: "t", customAgent: "default", maxSteps: 5, background: true }, "sub-2");
+    calls("clone", { files: true }, "sub-2");
+    t.stopping();
+    at("subagent.completed", { stopReason: "interrupted", steps: 1, durationMs: 1 }, "sub-1");
+    expect(t.where(false), "what the stop ends doesn't move it").toBe("Stopped while sub-1 worked; it was stopped too.");
+    expect(after()).toBe("The 2 file changes from this turn are kept; /undo reverts them. The agent's git pull and sub-1's git switch may have changed files too,"
+      + " which /undo doesn't revert.");
+    expect(g.ofStoppedStep("main")).toBe(" Before that its git pull and sub-1's git restore and sub-1's git switch had ended.");
+    at("turn.started", { prompt: "y" });
+    expect(g.ofStoppedStep("main")).toBe("");
+  });
   test("a failed turn says what failed and what to do", () => {
-    const bus = new EventBus("s"), t = new TurnStop("main"), error = (reason: string): void =>
+    const bus = new EventBus("s"), t = new TurnStop("main", new GitSteps("main")), error = (reason: string): void =>
       { bus.publish(main(1), "model.error", { provider: "p", message: "gave up", profile: "qwen", server: "localhost:1234", reason, attempts: 3 }); };
     bus.subscribe(t.onEvent);
     expect(t.describe({ stopReason: "error", steps: 0 }, true, false)).toBeNull();

@@ -69,7 +69,7 @@ describe("ViewerAgentCardsTest", () => {
   test("everyStatusHasAPill", () => {
     for (const [status, cls, label] of [["running", "running", "running"], ["waiting", "waiting", "waiting"], ["done", "done", "done"],
       ["stopped", "stopped", "stopped"], ["interrupted", "stopped", "interrupted"],
-      ["error", "failed", "failed"], ["max_steps", "failed", "out of steps"], ["odd_one", "stopped", "odd one"]]) {
+      ["error", "failed", "failed"], ["max_steps", "failed", "out of steps"], ["no_action", "failed", "code didn't run"], ["odd_one", "stopped", "odd one"]]) {
       const { pill } = card({ name: "sub-1", status, steps: 0 });
       expect(pill).toMatchObject({ cls, label });
       expect(pill.icon).not.toBe("");
@@ -113,6 +113,16 @@ describe("ViewerEventsTest", () => {
   test("theFilterMatchesTheTerminals", () => {
     for (const c of LEVELS) for (const l of [...LEVELS, "bogus", "", undefined]) expect(page["jharnessShows"]!(c, l), `${c} ${l}`).toBe(l === undefined
       ? c === "all" : shows(c, l));
+  });
+  test("codeWithoutItsOpeningLine", () => {
+    for (const [e, says] of [[{ step: 1, lines: 1 }, "step 1: running 1 line"],
+      [{ step: 2, lines: 3, fence: "missing" }, "step 2: running 3 lines (the js line before them was missing)"],
+      [{ step: 3, lines: 1, fence: "missing" }, "step 3: running 1 line (the js line before it was missing)"]] as const) expect(page["jharnessCodeStep"]!(e)).toBe(says);
+    const reason = "code outside a code block", first = `that code didn't run (${reason}); asking for it in a js block`;
+    expect(page["jharnessNudgeLine"]!({ reason }), "a log from before the attempts").toBe(first);
+    expect(page["jharnessNudgeLine"]!({ reason, attempt: 1 })).toBe(first);
+    expect(page["jharnessNudgeLine"]!({ reason, attempt: 2 })).toBe(`that code didn't run (${reason}); asking again for it in a js block`);
+    has(app, "step(ev, jharnessCodeStep(ev));", "step(ev, jharnessNudgeLine(ev));");
   });
   test("theStoredChoice", () => {
     for (const [now, before, choice] of [["all", null, "all"], ["none", "on", "none"], [null, "on", "details"], [null, "off", "steps"],
