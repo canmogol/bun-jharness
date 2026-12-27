@@ -115,7 +115,10 @@ describe("CheckpointsTest", () => {
     if (how === "touch") utimesSync(at("c.txt"), new Date(), new Date());
     else if (how === "chmod") chmodSync(at("c.txt"), 0o600);
     else put("c.txt", "v0");
-    expect(await cp.restore(0, false)).toMatchObject({ done: false, conflicts: ["c.txt"] });
+    const no = await cp.restore(0, false);
+    expect(no).toMatchObject({ done: false, conflicts: ["c.txt"] });
+    // Who changed it isn't known.
+    expect(C.message(no)).toBe("Not undone: a git that was stopped, or somebody after it, changed c.txt. Use --force to restore them anyway.");
     expect(copies()).toBe(2);
     // One turn at a time the text comes back.
     const forced = await cp.restore(1, true);

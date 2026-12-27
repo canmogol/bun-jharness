@@ -12,7 +12,7 @@ import { RipgrepSearch, search, type Search } from "../../src/process/search.ts"
 import { WalkSearch } from "../../src/process/walksearch.ts";
 import { FilePolicy } from "../../src/security/filepolicy.ts";
 import { Workspace } from "../../src/security/workspace.ts";
-import { boxOf, commitFile, gitIn, policyFor, repository, sh, stub, type Setup } from "../support/git.ts";
+import { boxOf, commitFile, gitIn, holds, outOfTimeAt, policyFor, repository, sh, stub, type Setup } from "../support/git.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { longestWait } from "../support/holds.ts";
 import { box, failure, policyOf, runner, sandbox } from "../support/sandbox.ts";
@@ -242,6 +242,24 @@ describe("git's names of hidden files", () => {
     expect(said).toContain("Aborting");
     expect(said).not.toContain("Please commit");
     expect(said).not.toContain("m-secret");
+  });
+  // A git that is killed, or whose time is up, stops anywhere: the rest of a name is missing then, and no glob matches what is there.
+  test("a hidden name that the end of git cut off comes out in no part", async () => {
+    const reached = ws + "/.git/reached", stops = (words: string, how: string): string => `printf '%b' "${words}" >&2; ${how}`;
+    sh(ws, "branch", "other");
+    file(ws + "/b.txt", "b\n");
+    for (const [how, waiting] of [["kill -9 $$", undefined], [`: > '${reached}'; exec sleep 60`, true]] as const) for (const [req, command, words] of [
+      [{ op: "switch", branch: "other" }, "switch --no-overwrite-ignore", "error: ok\nerror: open(plan-of-t"], [{ op: "commit", message: "m" }, "commit --no-verify", "error: ok\nerror: open(plan\nof-t"],
+      [{ op: "status" }, "status -z", "error: open(plan-of-t"], [{ op: "add", paths: ["b.txt"] }, "add --dry-run", "error: ok\nerror: open(plan-of-t"],
+      [{ op: "restore", staged: true, paths: ["b.txt"] }, "ls-files --error-unmatch", "error: ok\nerror: open(plan-of-t"],
+      [{ op: "log" }, "log", "error: open(plan-of-t"], [{ op: "switch", branch: "other" }, "rev-parse --git-dir", "error: open(plan-of-t"]] as const) {
+      rmSync(reached, { force: true });
+      const g = await gitIn(ws, { sandbox: at!, exe: stub(ws, command, stops(words, how)), ...waiting && { waiting: outOfTimeAt(reached, a => holds(a, command)) } }), what = `${command}, ${how}`;
+      let said: string;
+      try { said = (await g.run(req, policyFor(ws, home, ["*.secret"]))).full; } catch (e) { said = (e as Error).message; }
+      expect(said, what).not.toMatch(/plan|of-t/);
+      if (words.includes("ok")) expect(said, what).toContain("error: ok");
+    }
   });
   test("a name that reads as a pattern of git's hides no other removed file", async () => {
     const names = [":(glob)x", "what?.txt", "b.txt"];

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compares the terminal's interface with the original's own: compare/tui/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND]. KIND is editor (the line editor, key by
+# Compares the terminal's interface with the original's own: compare/tui/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE] [KIND]. KIND is editor (the line editor, key by
 # key), text (what styles, wraps and measures text) or program (both programs in a pseudo-terminal, screen by screen); all of them when it isn't given.
 # Needs what compare/session needs. PLANT=NAME puts a mistake into this port's side (see plants.ts), to show that the comparison finds it.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-[0-9]*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core; g=org/graalvm; cp=$HOME/.m2/repository/io/github/java-diff-utils/java-diff-utils/4.18/java-diff-utils-4.18.jar
 for x in $j/jackson-core $j/jackson-databind $j/jackson-annotations org/jsoup/jsoup $g/sdk/{nativeimage,jniutils,nativebridge,collections,word} $g/polyglot/polyglot \

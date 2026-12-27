@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Compares the agent's parts that need no session with the original's own classes: compare/agent/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [KIND].
-# The source has to be 0.0.6's: what it says of a stopped turn needs that.
+# Compares the agent's parts that need no session with the original's own classes: compare/agent/run.sh [JHARNESS_SOURCE] OUT [SEED] [SIZE] [KIND].
 # Needs a JDK 25, and in ~/.m2 (building JHarness puts them there) or in the JARS variable: Jackson's three jars, jsoup, java-diff-utils 4.18 and
 # GraalVM's polyglot, collections and nativeimage. GraalVM's are only compiled against: nothing asked here runs JavaScript.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; shift 2
+here=$(cd "$(dirname "$0")" && pwd); . "$here/../source.sh"
 jar() { find ~/.m2/repository/"$1" -name "$2-[0-9]*.jar" | sort -V | tail -1; }
 j=com/fasterxml/jackson/core; g=org/graalvm
 cp=${JARS:-$(jar $j/jackson-core jackson-core):$(jar $j/jackson-databind jackson-databind):$(jar $j/jackson-annotations jackson-annotations):$(jar org/jsoup/jsoup jsoup):$HOME/.m2/repository/io/github/java-diff-utils/java-diff-utils/4.18/java-diff-utils-4.18.jar:$(jar $g/polyglot/polyglot polyglot):$(jar $g/sdk/collections collections):$(jar $g/sdk/nativeimage nativeimage)}

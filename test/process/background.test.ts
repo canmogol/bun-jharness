@@ -162,6 +162,8 @@ describe("BackgroundProcessesTest", () => {
     expect(await ops.serving("ticker", { op: "listen" })).toStartWith("serving http://localhost:" + port);
     expect(await ops.serving("ticker", { op: "serve" })).toBeNull();
     expect(bodies("process.started").map(x => x["serves"])).toEqual([port]);
+    // As the original writes them: who reads a log finds the arguments, which may be long, at the end.
+    expect(Object.keys(bodies("process.started")[0]!)).toEqual(["executable", "path", "cwd", "sandbox", "network", "loopback", "process", "background", "serves", "args"]);
     expect(await refusal(() => start("listen"))).toStartWith(`port ${port} on this computer is in use`);
     expect(ops.started().length).toBe(1);
     await ops.stopProcess("p1");

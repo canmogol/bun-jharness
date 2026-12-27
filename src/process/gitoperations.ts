@@ -137,8 +137,10 @@ interface Plan extends Question {
 const NAMING = ["commit", "switch", "pull"];
 /** The most time each lookup gets that says what a stopped call left: the user waits for the turn to end. */
 const AFTER_A_STOP = 2000;
-/** Ops that list commits or branches, so only an error of theirs can name a file. */
-const LISTING = ["log", "branch"];
+/** Ops that list commits or branches, or whose files are listed before, so only an error of theirs can name another file. */
+const LISTING = ["log", "branch", "add", "restore"];
+/** Ops in which a server has a say. */
+const REMOTE = ["push", "fetch", "clone", "pull"];
 /** Spec 227: the most characters of a commit message a question shows. */
 const MESSAGE_SHOWN = 200;
 /** One line for each branch of the remote; a repository can have tens of thousands. */
@@ -167,6 +169,8 @@ const LACKS = /could not fetch [0-9a-f]{40,64} from promisor remote|lazy fetchin
 /** The names of commits, branches and remotes that a request gives, both sides of a range by themselves too. */
 const named = (req: Fields): string[] => ["rev", "branch", "ref", "remote", "base", "head"].map(k => req[k]).filter(v => typeof v === "string" && v !== "")
   .flatMap(v => [v as string, ...(v as string).includes("..") ? (v as string).split(/\.{2,3}/).filter(s => s !== "") : []]);
+/** A remote's URL as git's messages have it. */
+const urls = (url: string): string[] => [url, url + "/", url.replace(/^(https:\/\/[^/]*).*$/, "$1")];
 const NOTHING_HIDDEN: HidesPath = () => false;
 const DONE = refusedWith(0, "", { timedOut: false, durationMs: 0 });
 /** What is left of a call's time for checking its output: a second at least, so that a call that used it all can say why. */
@@ -240,7 +244,7 @@ export class GitOperations {
       if (!(e instanceof GitSaid)) throw e;
       const g = this.#runs(), files = new GitWorkFiles(g.apart("check", g.checkTime, []), hidden ?? NOTHING_HIDDEN, this.#workspace.root, undefined,
         named(req));
-      throw await e.shown((words, cutStart) => files.message(words, cutStart));
+      throw await e.shown((words, cutStart, cutEnd) => files.message(words, cutStart, cutEnd));
     }
   }
   #refuseOffline(op: string): void { if (this.#o.offline) no(`offline mode: git ${op} needs the network`); }
@@ -277,17 +281,17 @@ export class GitOperations {
   async #ran(
     req: Fields, hidden: HidesPath | null, undo: Undo | null, agreed: Question | null, closing: GitClosing, git: (r: Ended) => void,
   ): Promise<ProcessResult> {
-    const t0 = performance.now(), op = Request.op(req), g = this.#runs();
+    const t0 = performance.now(), op = Request.op(req), g = this.#runs(), given = named(req);
     let r: ProcessResult;
-    try { r = await this.#telling(req, hidden, () => this.#run(req, hidden, undo, agreed, closing)); }
+    try { r = await this.#telling(req, hidden, () => this.#run(req, hidden, undo, agreed, closing, given)); }
     catch (e) { if (e instanceof OperationException && LACKS.test(e.message)) throw new OperationException(e.message + await this.#howToFill()); throw e; }
     const own = r;
     git(own);
     if (r.exitCode !== 0 && LACKS.test(r.full)) r = suffixed(r, (await this.#howToFill()).trimStart() + "\n");
-    // Spec 216: what commit, switch and pull print about the files they changed, and why a listing failed.
-    if (hidden !== null && (NAMING.includes(op) || r.exitCode !== 0 && LISTING.includes(op)))
-      r = await this.#filter(g, op, hidden, left(closing.ms, t0), [], named(req))
-        .withoutHiddenNames(r, op === "switch" && !Request.bool(req, "create") && typeof req["branch"] === "string" ? req["branch"] : null);
+    // Spec 216: what commit, switch and pull print about the files they changed, and why a listing failed. And what a server says, who may name any file.
+    if (hidden !== null && !P.isBlank(r.full) && (NAMING.includes(op) || REMOTE.includes(op) || r.exitCode !== 0 && LISTING.includes(op)))
+      r = await this.#filter(g, op, hidden, left(closing.ms, t0), [], given)
+        .withoutHiddenNames(r, op === "switch" && !Request.bool(req, "create") && typeof req["branch"] === "string" ? req["branch"] : null, closing.folder);
     // Last, as a call without time left has none to check these lines, which name no file.
     return suffixed(r, await closing.lines(own));
   }
@@ -301,12 +305,16 @@ export class GitOperations {
     return ` This is a partial clone, which lacks files that JHarness doesn't let git fetch on its way. The user (not the agent) gets them all, once, with:`
       + ` git config --unset remote.${name}.partialclonefilter; git fetch --refetch ${name}`;
   }
-  async #run(req: Fields, hidden: HidesPath | null, undo: Undo | null, agreed: Question | null, closing: GitClosing): Promise<ProcessResult> {
+  /** @param given gets what else git may repeat of the call: the remote's URL */
+  async #run(
+    req: Fields, hidden: HidesPath | null, undo: Undo | null, agreed: Question | null, closing: GitClosing, given: string[],
+  ): Promise<ProcessResult> {
     const op = Request.op(req);
     if (op === "pr") no("git pr opens a pull request through GitHub, not git");
     if (Request.pullRead(req)) no(`git ${op} reads pull requests through the host's API, not git`);
     const args = await this.#args(req), t = this.timeout(req);
     const plan = Request.network(req) ? await this.#plan(req, args, t, hidden) : null;
+    if (plan) given.push(...urls(plan.url), ...op === "clone" ? [args.at(-1)!] : []);
     if (agreed) sameAsAsked(agreed, plan ?? await this.#asks(req, hidden, undo));
     if (op === "pull") return this.#pull(plan!, hidden, t, closing);
     if (op === "clone") closing.clones(P.resolve(this.#workspace.root, args.at(-1)!), args.at(-1)!);

@@ -641,7 +641,7 @@ export class ProcessRunner {
     }
     this.#publish("process.started", {
       executable: exe.name, path: exe.path, cwd: this.cwdShown(cwd), sandbox: sandbox.mechanism, network: grants.network, loopback: grants.loopback,
-      args: [...args], ...more,
+      ...more, args: more["args"] ?? [...args],
     }, by);
     return { exe, argv, cwd, env: childEnv, grants, launch, askFirst };
   }
