@@ -52,7 +52,10 @@ class Run {
     return all.length === 0 ? null : this.random.of(all);
   }
   /** Any name, as the disk has it when it is there: the api takes a file by its real path. */
-  #name(): string { const n = this.random.of(this.any ? SPELLINGS : NAMES); return this.at(n).slice(this.ws.length + 1); }
+  #name(): string {
+    const n = this.random.of(this.any ? SPELLINGS : NAMES);
+    return this.any ? readdirSync(this.ws).find(there => same(there, n)) ?? n : n;
+  }
   #before(name: string): Promise<boolean> { return this.cp.beforeChange(this.turn, this.file(name), name); }
   #after(name: string): Promise<void> { return this.cp.afterChange(this.turn, this.file(name)); }
   async #write(name: string, s: string): Promise<void> {
