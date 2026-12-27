@@ -12,7 +12,6 @@ import * as C from "../../src/host/checkpoints.ts";
 import { unifying } from "../../src/host/diffs.ts";
 import * as Plain from "../../src/host/plainfiles.ts";
 import * as Reads from "../../src/host/reads.ts";
-import { same } from "../../src/security/spelling.ts";
 import { Gen } from "../../test/support/gen.ts";
 
 const [out = "", seed = "1", size = "1", only = ""] = process.argv.slice(2), g = new Gen(Number(seed)), k = Number(size);
@@ -183,13 +182,13 @@ const own = (f: () => void): null => { try { f(); } catch (e) { if (!(e as { cod
  * Turns of an agent that writes, deletes, moves and renames a few files, with a user who changes them in between, then undoes and rewinds: what spec 231 is
  * about. Mostly as HostApi does it; at times a step fails, or a move stops half way.
  */
-function history(FILES = ["a", "b", "c", "d/a"]): Json[][] {
-  const all: Json[][] = [["mkdir", "d"]], f = (): string => g.of(FILES), chance = (n: number): boolean => g.below(n) === 0;
+function history(): Json[][] {
+  const FILES = ["a", "b", "c", "d/a"], all: Json[][] = [["mkdir", "d"]], f = (): string => g.of(FILES), chance = (n: number): boolean => g.below(n) === 0;
   let texts = 0;
   const own = (): string => `agent${++texts}\n`, user = (): Json[] => {
     const what = g.below(20);
     return what < 6 ? ["add", f(), `user${++texts}\n`] : what < 10 ? ["put", f(), `user${++texts}\n`] : what < 13 ? ["rm", f()] : what < 15 ? ["chmod", f(), g.of([0o644, 0o700])]
-      : what < 18 ? ["put", f(), "first\n"] : what < 19 ? ["mv", f(), f()] : FILES.includes("A") ? ["add", f(), "more\n"] : ["big", f()];
+      : what < 18 ? ["put", f(), "first\n"] : what < 19 ? ["mv", f(), f()] : ["big", f()];
   };
   const saved = (t: number, ...names: string[]): Json[][] => names.map(n => ["before", t, n, false]);
   const agent = (t: number): Json[][] => {
@@ -219,16 +218,6 @@ function history(FILES = ["a", "b", "c", "d/a"]): Json[][] {
   for (let i = 1 + g.below(3); i > 0; i--) all.push(...undo(g.below(turns), false), ...chance(2) ? [user()] : [], ...chance(3) ? agent(turns + 1) : [], ["turns"]);
   all.push(...undo(g.below(turns), chance(2)), ["restore", 0, true], ["turns"]);
   return all;
-}
-/** Where a disk that ignores case finds a path; no folder has more than one other spelling of a name here. */
-function disk(root: string, p: string): string {
-  if (!P.startsWith(p, root) || p === root) return p;
-  const folder = disk(root, P.parent(p)!), name = p.slice(p.lastIndexOf("/") + 1), at = P.resolve(folder, name);
-  if (fs.lstatSync(at, { throwIfNoEntry: false }) || !fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return at;
-  let names: string[];
-  try { names = fs.readdirSync(folder); } catch { return at; }
-  const found = names.find(n => same(n, name));
-  return found === undefined ? at : P.resolve(folder, found);
 }
 const held = new Map<string, Plain.Kept>();
 async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Promise<string | null> {
@@ -298,7 +287,7 @@ function tree(top: string, dir: string): string {
   }).join("");
 }
 let scenes = 0;
-const play = async (kind: "scene" | "history" | "case", n: number, make: () => Json[][]): Promise<void> => times(kind, n, async () => {
+const play = async (kind: "scene" | "history", n: number, make: () => Json[][]): Promise<void> => times(kind, n, async () => {
   const all = make();
   held.clear();
   await ask({ kind, ops: all }, async () => {
@@ -308,7 +297,7 @@ const play = async (kind: "scene" | "history" | "case", n: number, make: () => J
     const bus = new EventBus("s-1");
     let said = "";
     bus.subscribe(e => { said += `event ${write({ type: e.type, ...e.body as Fields })}\n`; });
-    const cp = new C.Checkpoints(root, ws, bus, () => main(1), kind === "case" ? p => disk(ws, p) : undefined);
+    const cp = new C.Checkpoints(root, ws, bus, () => main(1));
     for (const op of all) {
       let r: string | null;
       try { r = await step(op, ws, top, cp); }
@@ -325,10 +314,7 @@ const play = async (kind: "scene" | "history" | "case", n: number, make: () => J
   });
 });
 await play("scene", 1500, ops);
-await play("history", 3000, () => history());
-// Spec 234: names that differ in letter case only, on a disk that ignores it as far as /undo can tell. Without files over 10 MB, as two names of one
-// would show the known difference there.
-await play("case", 2000, () => history(["a", "A", "b", "d/a", "d/A", ...g.below(3) === 0 ? ["D/a"] : []]));
+await play("history", 3000, history);
 
 fs.writeFileSync(join(out, "questions"), questions.join("\n") + "\n");
 fs.writeFileSync(join(out, "bun"), answers.join("\n") + "\n");

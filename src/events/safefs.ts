@@ -7,7 +7,7 @@
 //     followed: opens have O_NOFOLLOW, and lstat, mkdir, rename, unlink and rmdir don't follow it.
 //   macOS: openat and its relatives, through src/events/libc.ts, as there is no /proc.
 import * as fs from "node:fs";
-import { reason } from "./files.ts";
+import { onDisk, reason } from "./files.ts";
 import { linuxParts, macAt } from "./libc.ts";
 
 const MAC = process.platform === "darwin";
@@ -59,7 +59,7 @@ export class Attributes {
 type Raw = { dev: bigint; ino: bigint; mode: number | bigint; nlink: number | bigint; size: number | bigint };
 const attributesOf = (s: Raw): Attributes => new Attributes(`${BigInt.asUintN(MAC ? 32 : 64, s.dev)}:${BigInt.asUintN(64, s.ino)}`, Number(s.mode), Number(s.nlink), Number(s.size));
 /** What has an absolute path, its last name not followed. Only for what is said or compared: by the next call it may be another. */
-export const lookAt = (path: string): Attributes => attributesOf(fs.lstatSync(path, { bigint: true }));
+export const lookAt = (path: string): Attributes => attributesOf(fs.lstatSync(onDisk(path), { bigint: true }));
 const ofDescriptor = (fd: number): Attributes => attributesOf(fs.fstatSync(fd, { bigint: true }));
 
 /** A name as a folder's listing has it: text, or its bytes where they aren't valid text (Linux only). */
@@ -72,12 +72,13 @@ interface Calls {
   remove(dir: number, name: Name, folder: boolean): void;
   list(dir: number): Name[];
 }
-const inside = (dir: number, name: Name): Name => typeof name === "string" ? `/proc/self/fd/${dir}/${name}` : Buffer.concat([Buffer.from(`/proc/self/fd/${dir}/`), name]);
+const inside = (dir: number, name: Name): Name => typeof name === "string" ? onDisk(`/proc/self/fd/${dir}/${name}`) : Buffer.concat([Buffer.from(`/proc/self/fd/${dir}/`), name]);
 const LINUX: Calls = {
   open: (dir, name, flags, mode) => fs.openSync(inside(dir, name), flags, mode),
   stat: (dir, name) => fs.lstatSync(inside(dir, name), { bigint: true }),
   mkdir: (dir, name, mode) => fs.mkdirSync(inside(dir, name), mode),
-  rename: (dir, from, to) => fs.renameSync(inside(dir, from), inside(dir, to)),
+  // Where both are one entry, that gets the other spelling.
+  rename: (dir, from, to) => { const a = inside(dir, from), b = inside(dir, to); fs.renameSync(a, a === b ? `/proc/self/fd/${dir}/${to}` : b); },
   remove: (dir, name, folder) => (folder ? fs.rmdirSync : fs.unlinkSync)(inside(dir, name)),
   list: dir => fs.readdirSync(`/proc/self/fd/${dir}`, { encoding: "buffer" }).map(b => { const s = b.toString(); return Buffer.from(s).equals(b) ? s : b; }),
 };

@@ -6,6 +6,7 @@
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import type { EventBus, Origin } from "../events/bus.ts";
+import * as Files from "../events/files.ts";
 import { type Fields, write } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import * as P from "../events/paths.ts";
@@ -216,7 +217,7 @@ function permissionsOf(path: string): number | null {
  */
 export function stampOf(path: string): string | null {
   try {
-    const s = fs.lstatSync(path, { bigint: true });
+    const s = fs.lstatSync(Files.onDisk(path), { bigint: true });
     return `${s.dev}:${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs} ${s.mode}`;
   } catch (e) { return code(e) === "ENOENT" ? ABSENT : null; }
 }
@@ -231,6 +232,22 @@ interface Unread {
   /** Whether the change's own copy is the first of the turn. */
   readonly first: boolean;
 }
+/** Whether anything has the path; an error where that can't be seen, as in a folder that may not be searched. */
+function isThere(path: string): boolean {
+  try { lookAt(path); return true; }
+  catch (e) {
+    if (code(e) === "ENOENT" || code(e) === "ENOTDIR") return false;
+    throw e;
+  }
+}
+/** The same, where what can't be seen may be there. */
+const mayBeThere = (path: string): boolean => { try { return isThere(path); } catch { return true; } };
+/** Whether two paths are one entry of the disk's, which then ignores their letter case. Neither a link nor a second name (a hard link) is. */
+function oneEntry(a: string, b: string): boolean {
+  try { return lookAt(a).key === lookAt(b).key && RealPath.of(a) === RealPath.of(b); }
+  catch { return false; }
+}
+const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).normalize("NFC");
 const refused = (e: unknown): e is Error => e instanceof Plain.NotPlain || e instanceof PathError;
 
 /** Whether the file, in this state now, has the text and permission bits it was saved with. */
@@ -250,6 +267,17 @@ const asLeft = (e: Entry, state: string): boolean =>
 const wantedPermissions = (newestFirst: readonly Entry[], now: number | null): number | null =>
   newestFirst.reduce((p, e) => e.afterPermissions === null || e.afterPermissions === p ? e.permissions : p, now);
 
+/** One file of the undone turns, whatever spellings of its name the disk found it under. */
+interface Undone {
+  /** Its first entry: what to restore. */
+  readonly first: Entry;
+  /** The entry of the agent's last change. */
+  readonly last: Entry;
+  readonly newestFirst: readonly Entry[];
+  /** The name it gets back: the first entry's, unless someone else gave it another spelling since. */
+  readonly name: string;
+}
+
 export class Checkpoints {
   readonly #lock = new Mutex();
   /** turn -> path -> entry, in the order files were first changed. */
@@ -265,18 +293,32 @@ export class Checkpoints {
   /** Numbers the deny-listed files saved, so each masked name is its own. */
   #masked = 0;
 
-  /**
-   * @param workspace the workspace the files are in: every read and write of them goes from here, without following a link
-   * @param disk where the disk finds a path: the path itself, or in tests what a disk that ignores case would find
-   */
-  constructor(readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin,
-    private readonly disk: (path: string) => string = p => p) {}
+  /** The changed files' paths by `Spelling.key`, and the first path of those that turned out to be one entry of the disk's. */
+  readonly #spellings = new Map<string, Set<string>>();
+  readonly #oneFile = new Map<string, string>();
+
+  /** @param workspace the workspace the files are in: every read and write of them goes from here, without following a link */
+  constructor(readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin) {}
 
   /** Everything that looks at the entries goes through here, so that what git left is read before. */
   #run<T>(work: () => Generator<void, T>, signal?: AbortSignal): Promise<T> { return this.#lock.run(() => inSlices(this.#read(work), signal)); }
   *#read<T>(work: () => Generator<void, T>): Generator<void, T> {
     yield* this.#readRest();
     return yield* work();
+  }
+  /** The first path the file was changed under. */
+  #id(file: string): string { return this.#oneFile.get(file) ?? file; }
+  /**
+   * Looks whether the disk finds the file under another spelling that was changed too. Asked whenever a change is recorded, as neither may be there later: a
+   * file that is gone by the time of the undo no longer tells whether its two names were one.
+   */
+  #meet(file: string): void {
+    const key = Spelling.key(file), all = this.#spellings.get(key) ?? new Set<string>();
+    this.#spellings.set(key, all.add(file));
+    for (const other of all) if (this.#id(other) !== this.#id(file) && oneEntry(other, file)) {
+      const [id, was] = [this.#id(other), this.#id(file)];
+      for (const p of all) if (this.#id(p) === was) this.#oneFile.set(p, id);
+    }
   }
   #at<T>(work: () => T): Promise<T> { return this.#run(function* () { return work(); }); }
 
@@ -289,6 +331,7 @@ export class Checkpoints {
   *#before(turn: number, file: string, display: string, hidden: boolean): Generator<void, boolean> {
     let t = this.#turns.get(turn);
     if (t === undefined) this.#turns.set(turn, t = new Map());
+    this.#meet(file);
     const had = t.get(file);
     if (had !== undefined) {
       const { state, saved } = yield* this.#stateOf(file), changed = !asLeft(had, state), sameText = state === leftBy(had);
@@ -426,6 +469,7 @@ export class Checkpoints {
     const t = this.#turns.get(turn), e = t?.get(file);
     if (e === undefined) return;
     let left = { state: CHANGED_SINCE, saved: (look(file)?.size ?? 0) > MAX_BYTES ? TOO_LARGE : CHANGED_SINCE };
+    this.#meet(file);
     const afterPermissions = permissionsOf(file);
     try {
       const read = yield* this.#stateOf(file);
@@ -497,6 +541,7 @@ export class Checkpoints {
   *#after(turn: number, file: string, left: Wrote | null): Generator<void, void> {
     const t = this.#turns.get(turn), e = t?.get(file);
     if (e === undefined) return;
+    this.#meet(file);
     const last = this.#stepsOf(turn).last(file);
     let state: string, saved: string, permissions: number | null;
     if (left === null) {
@@ -545,16 +590,18 @@ export class Checkpoints {
    * The file's state for the undo conflict check: its hash (or `stamp`), ABSENT, or NOT_PLAIN for a link or anything else, read
    * without following a link, so a link never matches a saved hash. `saved` is the same but for a file that no turn would save:
    * TOO_LARGE, as an entry says of it.
+   *
+   * @param strict whether a folder on the way that can't be read is an error, not something else in the file's place
    */
-  *#stateOf(file: string): Generator<void, { state: string; saved: string }> {
+  *#stateOf(file: string, strict = false): Generator<void, { state: string; saved: string }> {
     let state: string;
     try {
-      using f = Plain.openForReading(this.workspace, this.disk(file));
+      using f = Plain.openForReading(this.workspace, file);
       const { size } = f;
       state = size > MAX_HASHED ? stamp(f) : yield* hash(f, size);
       if (size > MAX_BYTES) return { state, saved: TOO_LARGE };
     } catch (e) {
-      if (refused(e)) state = NOT_PLAIN;
+      if (refused(e) && !(strict && code(e.cause) === "EACCES")) state = NOT_PLAIN;
       else if (code(e) === "ENOENT" && Plain.exists(this.workspace)) state = ABSENT;
       else throw e;
     }
@@ -566,7 +613,7 @@ export class Checkpoints {
     try { return nfc(RealPath.of(this.workspace), RealPath.of(file)) === nfc(this.workspace, file); }
     catch { return false; }
   }
-  *#hashOf(file: string): Generator<void, string> { return (yield* this.#stateOf(file)).state; }
+  *#hashOf(file: string, strict = false): Generator<void, string> { return (yield* this.#stateOf(file, strict)).state; }
 
   /**
    * The copy, open. Another program of the user's may have put anything in its place, and a FIFO would be waited on for ever.
@@ -628,118 +675,114 @@ export class Checkpoints {
   }
   /** @param at what is read, for the error; null from the first write on */
   *#restoring(keepThrough: number, force: boolean, at: { reading: string | null | undefined }): Generator<void, Restore> {
-    const turns = this.turns().filter(t => t > keepThrough), newestFirst = new Map<string, Entry[]>();
-    for (const t of turns) for (const e of this.#turns.get(t)?.values() ?? []) newestFirst.set(e.path, [e, ...newestFirst.get(e.path) ?? []]);
-    /** The earliest entry of each file: what to restore. */
-    const first = [...newestFirst.values()].map(all => all.at(-1)!);
+    const turns = this.turns().filter(t => t > keepThrough), files = yield* this.#undone(turns);
     const gitOps = [...new Set(turns.flatMap(t => [...this.#git.get(t) ?? []]))];
-    const others = yield* OthersText.following(turns.map(t => [t, this.#stepsOf(t)] as const), new Map(first.map(e => [e.path, e.before])));
-    const conflicts = new Set<string>(), already = new Set<string>(), wanted = new Map<string, number | null>(), inCopies: string[] = [], gone: string[] = [], only: Only[] = [];
+    const others = yield* OthersText.following(turns.map(t => [t, this.#stepsOf(t)] as const), new Map([...files].map(([id, f]) => [id, f.first.before])),
+      p => this.#id(p));
+    const conflicts = new Set<string>(), already = new Set<Undone>(), wanted = new Map<Undone, number | null>(), inCopies: string[] = [], gone: string[] = [], only: Only[] = [];
     let blocked: Blocked[] = [], allAsLeft = true;
     /** What each file holds before the undo. */
-    const states = new Map<string, string>();
-    const undoes = new Set(first.map(e => e.path)), key = (e: Entry): string => Spelling.key(e.path), going = new Set<string>();
-    for (const e of first) {
+    const states = new Map<Undone, string>();
+    for (const [id, f] of files) {
       yield;
-      const p = e.path;
-      at.reading = e.display;
+      const { first, last, name } = f, p = last.path, shown = last.display;
+      at.reading = shown;
       // A file whose first text wasn't saved isn't written, but the undo drops the later copies of it.
-      if (e.tooLarge && !others.saved(p)) continue;
-      const entries = newestFirst.get(p)!, now = yield* this.#hashOf(p), left = now === leftBy(entries[0]!);
-      const bits = permissionsOf(this.disk(p)), want = wantedPermissions(entries, bits);
-      wanted.set(p, want);
-      states.set(p, now);
+      if (first.tooLarge && !others.saved(id)) continue;
+      const now = yield* this.#hashOf(p, true), left = now === leftBy(last);
+      const bits = permissionsOf(p), want = wantedPermissions(f.newestFirst, bits);
+      wanted.set(f, want);
+      states.set(f, now);
       allAsLeft &&= left;
+      /** Whether the agent gave the file its name, or the letter case of it, so that the undo takes that back. */
+      const respelled = first.existed && name !== p, isBack = now === first.before && (!respelled || baseName(this.#nameOnDisk(p)) === baseName(name));
       let conflict: boolean;
-      if (now === e.before) {
-        if (!e.existed || want === null || want === bits) already.add(p);
+      if (now === first.before) {
+        if (isBack && (!first.existed || want === null || want === bits)) already.add(f);
         // The agent itself left the file so, and someone else's text may be in a later copy. When the agent left another text, a partial
         // undo or the user put this one back: it counts as restored.
-        conflict = left && others.onlyInCopy(p);
-      } else conflict = !left || others.heldBy(p) || others.onlyInCopy(p) || others.bitsChanged(p);
-      if (!e.existed && now !== ABSENT) {
-        going.add(key(e));
-        // Under another spelling it may be someone else's file by now, so it isn't removed unasked.
-        conflict ||= !this.#named(p);
-      }
-      const from = conflict && left && !others.bitsChanged(p) ? others.onlyFrom(p, now) : null;
+        conflict = left && others.onlyInCopy(id);
+      } else conflict = !left || others.heldBy(id) || others.onlyInCopy(id) || others.bitsChanged(id);
+      // Under another spelling it may be someone else's file by now, so it isn't removed or respelled unasked.
+      if ((!first.existed || respelled && !isBack) && now !== ABSENT) conflict ||= !this.#named(p);
+      const from = conflict && left && !others.bitsChanged(id) ? others.onlyFrom(id, now) : null;
       // The user may have put the text back in the meantime: then nothing is lost with this file, unless the undo changes that one too.
-      const back = from !== null && (yield* this.#hashOf(from.path)) === now;
-      if (back && !undoes.has(from.path) && !others.onlyInCopy(p)) conflict = false;
+      const back = from !== null && (yield* this.#holds(from.path, now));
+      if (back && !files.has(this.#id(from.path)) && !others.onlyInCopy(id)) conflict = false;
       if (!conflict) {
-        if (others.gone(p)) gone.push(e.display);
+        if (others.gone(id)) gone.push(shown);
         continue;
       }
-      conflicts.add(e.display);
-      if (from !== null && !back) only.push({ file: e.display, from: from.rel, replaces: e.existed });
-      if (others.undoMayBring(p)) inCopies.push(e.display);
-      const b = this.#blocker(e);
+      conflicts.add(shown);
+      if (from !== null && !back) only.push({ file: shown, from: from.rel, replaces: first.existed });
+      if (others.undoMayBring(id)) inCopies.push(shown);
+      const b = this.#blocker(first, shown);
       if (b !== null) blocked.push(b);
     }
-    // Where both names are one entry of the disk's, the old text is there only until the new name goes.
-    for (const e of first) if (e.existed && going.has(key(e))) already.delete(e.path);
     // Another file that changed since makes the next /undo stop too.
     if (conflicts.size > 0 && !force) return outcome({ done: false, conflicts: [...conflicts], gitOps, turns, blocked, only, notes: inCopies.length === 0 || !allAsLeft ? []
       : [`Someone else's text in ${inCopies.join(", ")} was saved by a later turn: /undo, one turn at a time, may bring that text back.`] });
     // A copy that can't be read stops the undo here, before anything is written.
-    for (const e of first) if (e.blob !== null && !already.has(e.path)) {
-      at.reading = e.display;
-      yield* this.#readable(e);
+    for (const f of files.values()) if (f.first.blob !== null && !already.has(f)) {
+      at.reading = f.first.display;
+      yield* this.#readable(f.first);
     }
     at.reading = null;
 
     blocked = [];
-    const onlyFiles = new Map(only.map(o => [o.file, o])), named = (e: Entry): void => {
-      const o = onlyFiles.get(e.display);
-      // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
-      if (o === undefined) { if (conflicts.has(e.display)) overwrote.push(e.display); } else notes.push(`${e.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
-    };
     const restored: string[] = [], notRestorable: string[] = [], notes: string[] = [], again: string[] = [], overwrote: string[] = [];
-    // What comes back goes first, so that a moved file is never in neither place. Only a name that goes away in another spelling goes before it: on a disk that
-    // ignores case, it may be what the old name leads to.
-    const leaving = new Set(first.filter(e => !e.existed).map(key)), when = (e: Entry): number => !e.existed ? 1 : leaving.has(key(e)) ? 2 : 0;
+    const onlyFiles = new Map(only.map(o => [o.file, o])), done = (f: Undone): void => {
+      restored.push(...new Set(f.newestFirst.map(e => e.display)));
+      texts.add(f.first.before);
+      const shown = f.last.display, o = onlyFiles.get(shown);
+      // Named as overwritten changes, without claiming whose (the user's, or text an earlier, partial undo put back).
+      if (o === undefined) { if (conflicts.has(shown)) overwrote.push(shown); } else notes.push(`${f.first.existed ? "Replaced" : "Removed"} ${o.file}, which had ${onlyCopy(o)}.`);
+    };
     // The texts that couldn't go back, and whether the disk refused one; then what may hold them stays.
-    const missing = new Set<string>(), staying = new Set<string>(), held: string[] = [], waiting: Entry[] = [], texts = new Set<string>();
+    const missing = new Set<string>(), held: string[] = [], waiting: Undone[] = [], texts = new Set<string>();
     let disk = false;
-    for (const e of first.toSorted((a, b) => when(a) - when(b))) {
+    // What comes back goes first, so that a moved file is never in neither place.
+    for (const f of [...files.values()].toSorted((a, b) => Number(b.first.existed) - Number(a.first.existed))) {
       yield;
+      const e = f.first;
       if (e.tooLarge) {
         notRestorable.push(e.display);
         notes.push(e.display + " was over 10 MB, so it wasn't saved.");
         continue;
       }
-      if (already.has(e.path)) {
-        restored.push(e.display);
-        texts.add(e.before);
-        named(e);
+      if (already.has(f)) {
+        done(f);
         continue;
       }
-      if (e.existed ? staying.has(key(e)) : disk || missing.has(leftBy(newestFirst.get(e.path)![0]!))) {
-        staying.add(key(e));
+      if (!e.existed && (disk || missing.has(leftBy(f.last)))) {
         held.push(e.display);
-        waiting.push(e);
+        waiting.push(f);
         continue;
       }
       // Written or removed only as a plain file, through folders opened without following a link. A file with a second name is
       // replaced under this name only, which never writes the others.
       try {
-        const path = this.disk(e.path), there = Plain.exists(path);
+        const path = e.existed ? f.name : f.last.path, there = isThere(path);
         if (!e.existed) {
-          if (there) Plain.remove(this.workspace, path, true);
-        } else if (Plain.restore(this.workspace, path, this.#copied(e), !there, wanted.get(e.path)!))
-          notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
-        restored.push(e.display);
-        texts.add(e.before);
-        named(e);
+          // Two names that no change showed to be one: this one now leads to what is back already.
+          if (there && (this.#spellings.get(Spelling.key(path))!.size === 1 || this.#named(path))) Plain.remove(this.workspace, path, true);
+        } else {
+          if (Plain.restore(this.workspace, path, this.#copied(e), !there, wanted.get(f)!))
+            notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
+          // Where the disk ignores letter case, what is replaced keeps the spelling it had.
+          const now = this.#nameOnDisk(path);
+          if (baseName(now) !== baseName(path)) Plain.respell(this.workspace, path, now.slice(now.lastIndexOf("/") + 1));
+        }
+        done(f);
       } catch (x) {
         // Left as it is, for whatever reason (forced or a swap after its check): the turns stay too.
         again.push(e.display);
-        waiting.push(e);
+        waiting.push(f);
         if (!refused(x)) {
           // Such as a folder that can't be written. The other files go back, and the turns stay.
           disk = true;
           notes.push(`${e.display} couldn't be put back (${code(x) === "EACCES" ? "permission denied" : "the disk refused it"}); `
-            + (Plain.exists(e.path) ? "it was left as it is." : "it isn't there now, and its saved copy is kept."));
+            + (mayBeThere(e.path) ? "it was left as it is." : "it isn't there now, and its saved copy is kept."));
           continue;
         }
         missing.add(e.before);
@@ -754,11 +797,11 @@ export class Checkpoints {
       again.push(...held);
     }
     // Where the agent swapped the texts of two files, the one that is back took the other's place. When that one couldn't go back, the user should know.
-    for (const e of waiting) texts.add(states.get(e.path)!);
-    const had = new Set(states.values()), copies = waiting.filter(e => e.blob !== null && had.has(e.before) && !texts.has(e.before));
+    for (const f of waiting) texts.add(states.get(f)!);
+    const had = new Set(states.values()), copies = waiting.map(f => f.first).filter(e => e.blob !== null && had.has(e.before) && !texts.has(e.before));
     if (copies.length > 0) notes.push(`What ${copies.map(e => e.display).join(", ")} had before is only in ${copies.length === 1 ? "its saved copy" : "their saved copies"} until then.`);
     // Named in the order the turns changed them.
-    const nth = new Map(first.map((e, i) => [e.display, i])), order = (a: string, b: string): number => nth.get(a)! - nth.get(b)!;
+    const nth = new Map([...new Set(turns.flatMap(t => [...this.#turns.get(t)?.values() ?? []]).map(e => e.display))].map((n, i) => [n, i])), order = (a: string, b: string): number => nth.get(a)! - nth.get(b)!;
     for (const l of [restored, notRestorable, again, overwrote]) l.sort(order);
     blocked.sort((a, b) => order(a.file, b.file));
     if (overwrote.length > 0) notes.unshift(`Overwrote changes made since the agent's edit: ${overwrote.join(", ")}.`);
@@ -774,17 +817,55 @@ export class Checkpoints {
     return outcome({ done: again.length === 0, restored, conflicts: [...conflicts], notRestorable, gitOps, turns, notes, again, blocked, only });
   }
 
+  /** The files of these turns by the first path each was changed under, in the order they were first changed. */
+  *#undone(turns: readonly number[]): Generator<void, Map<string, Undone>> {
+    const entries = new Map<string, [turn: number, Entry][]>(), files = new Map<string, Undone>();
+    for (const t of turns) for (const e of this.#turns.get(t)?.values() ?? []) {
+      yield;
+      this.#meet(e.path);
+    }
+    for (const t of turns) for (const e of this.#turns.get(t)?.values() ?? []) {
+      const id = this.#id(e.path), all = entries.get(id);
+      if (all) all.push([t, e]);
+      else entries.set(id, [[t, e]]);
+    }
+    /** For files with several spellings: the change before, and the name to give back. */
+    const names = new Map<string, { path: string; left: string; name: string }>();
+    for (const t of turns) for (const s of this.#stepsOf(t)) {
+      if (!("path" in s) || !this.#oneFile.has(s.path) && (this.#spellings.get(Spelling.key(s.path))?.size ?? 0) < 2) continue;
+      const id = this.#id(s.path), was = names.get(id), left = s.left ?? s.found;
+      // It went on under another spelling, though the agent had left it there: someone else's, which stays.
+      const name = was === undefined ? s.path : was.path !== s.path && was.left !== ABSENT && was.name === was.path ? s.path : was.name;
+      names.set(id, { path: s.path, left, name });
+    }
+    for (const [id, all] of entries) {
+      const [turn] = all.at(-1)!, nr = (e: Entry): number => this.#stepsOf(turn).last(e.path)?.nr ?? 0;
+      const last = all.filter(([t]) => t === turn).map(([, e]) => e).reduce((a, b) => nr(b) > nr(a) ? b : a), first = all[0]![1];
+      files.set(id, { first, last, newestFirst: all.map(([, e]) => e).reverse(), name: names.get(id)?.name ?? first.path });
+    }
+    return files;
+  }
+  /** Whether the file is known to be in this state; one that can't be read isn't. */
+  *#holds(file: string, state: string): Generator<void, boolean> {
+    try { return (yield* this.#hashOf(file)) === state; }
+    catch { return false; }
+  }
+  /** The file's path as the disk has it, in another spelling maybe; the path itself when it isn't there. */
+  #nameOnDisk(file: string): string {
+    try { return RealPath.of(file); }
+    catch { return file; }
+  }
   /**
    * What keeps this file from being restored until the user acts, as it is now: a link, a file or another non-folder at a folder on its
    * way; a folder, a link or another non-file at its name; or a setuid or setgid bit on a file to be replaced. Null when nothing is in
    * the way (a race), so a rerun may finish. Read by path without following a link, only to word the message.
    */
-  #blocker(e: Entry): Blocked | null {
+  #blocker(e: Entry, file = e.display): Blocked | null {
     if (!P.startsWith(e.path, this.workspace) || e.path === this.workspace) return null;
     const names = P.names(P.relativize(this.workspace, e.path));
     for (let i = 1; i <= names.length; i++) {
       const rel = names.slice(0, i).join("/"), last = i === names.length, a = look(P.resolve(this.workspace, rel));
-      const found = (kind: Blocked["kind"]): Blocked => ({ file: e.display, kind, at: last ? e.display : rel });
+      const found = (kind: Blocked["kind"]): Blocked => ({ file, kind, at: last ? file : rel });
       if (a === null) return null;
       if (a.isLink) return found("link");
       if (!last) {

@@ -18,6 +18,8 @@ export interface Change {
   readonly only: Source | null;
   /** The state the agent left; null when the change failed and recorded nothing. */
   left: string | null;
+  /** Its place among the turn's changes. */
+  readonly nr: number;
   /** Whether the file's text was moved away, to where an Arrival says once the whole edit was done. */
   moved: boolean;
 }
@@ -34,10 +36,11 @@ export interface Source { readonly path: string; readonly rel: string }
 /** What the agent did in one turn, in order. Every question about one file takes the same time, however many there are. */
 export class Steps {
   readonly #all = new Set<Change | Arrival | Copies>();
+  #count = 0;
   readonly #of = new Map<string, Change[]>();
 
   add(c: Pick<Change, "path" | "found"> & Partial<Change>): void {
-    const change = { first: false, bits: false, others: false, only: null, left: null, moved: false, ...c }, all = this.#of.get(c.path);
+    const change = { first: false, bits: false, others: false, only: null, left: null, moved: false, nr: ++this.#count, ...c }, all = this.#of.get(c.path);
     this.#all.add(change);
     if (all) all.push(change);
     else this.#of.set(c.path, [change]);
@@ -74,6 +77,8 @@ export class OthersText {
   readonly #at = new Map<string, Set<Piece>>();
   /** The state the agent left each file in. */
   readonly #expected = new Map<string, string>();
+  /** The turn that changed each file last. */
+  readonly #lastTurn = new Map<string, number>();
   readonly #onTheWay = new Map<Change, Piece[]>();
   readonly #bits = new Set<string>();
   /** The newest turn in which, and before which, someone else changed a file: undoing one turn at a time stops there. */
@@ -83,17 +88,21 @@ export class OthersText {
   readonly #held = new Map<string, Piece[]>();
 
   /** @param targets the state the undo gives each file */
-  private constructor(private readonly targets: ReadonlyMap<string, string>) {}
-  /** @param undone the turns to undo, oldest first */
-  static *following(undone: Iterable<readonly [turn: number, Steps]>, targets: ReadonlyMap<string, string>): Generator<void, OthersText> {
-    const o = new OthersText(targets);
+  private constructor(private readonly targets: ReadonlyMap<string, string>, private readonly idOf: (path: string) => string) {}
+  /**
+   * @param undone the turns to undo, oldest first
+   * @param idOf the one name of a file that the disk finds under several spellings; `targets` and every question use it
+   */
+  static *following(undone: Iterable<readonly [turn: number, Steps]>, targets: ReadonlyMap<string, string>, idOf = (path: string): string => path)
+    : Generator<void, OthersText> {
+    const o = new OthersText(targets, idOf);
     for (const [turn, steps] of undone) for (const s of steps) {
       yield;
       if ("arrived" in s) for (const [from, [to, ...more]] of s.arrived) for (const p of o.#onTheWay.get(from) ?? []) {
-        o.#put(p, to!);
-        for (const m of more) o.#add(p.text, m, m, { saved: p.saved, copy: p.copy });
+        o.#put(p, idOf(to!));
+        for (const m of more.map(idOf)) o.#add(p.text, m, m, { saved: p.saved, copy: p.copy });
       }
-      else if ("copies" in s) for (const [from, to] of s.copies) o.#copy(from, to);
+      else if ("copies" in s) for (const [from, to] of s.copies) o.#copy(idOf(from), idOf(to));
       else o.#follow(turn, s);
     }
     for (const p of o.#pieces) {
@@ -127,20 +136,23 @@ export class OthersText {
   }
 
   #follow(turn: number, s: Change): void {
-    const { path, found, first } = s, target = this.targets.get(path), before = this.#expected.get(path), left = s.left ?? found;
+    const { found, first } = s, path = this.idOf(s.path), target = this.targets.get(path), before = this.#expected.get(path), left = s.left ?? found;
     if (s.bits) {
       this.#bits.add(path);
       this.#changedIn = turn;
     }
+    // The second spelling's first change in a turn has a copy too, but undoing the turn gives back what the first one's has.
+    const begins = first && this.#lastTurn.get(path) !== turn;
+    this.#lastTurn.set(path, turn);
     if (before !== undefined && (before !== found || s.others)) {
-      if (first) this.#changedBefore = turn;
+      if (begins) this.#changedBefore = turn;
       else this.#changedIn = turn;
-      this.#changed(s, target);
+      this.#changed(s, path, target);
     }
     const held = this.#in(path);
     if (first && found !== ABSENT) for (const p of held) {
       p.saved = true;
-      if (found === p.text && found !== TOO_LARGE) p.copy = turn;
+      if (begins && found === p.text && found !== TOO_LARGE) p.copy = turn;
     }
     if (s.moved) {
       for (const p of held) this.#put(p, null);
@@ -153,7 +165,7 @@ export class OthersText {
     this.#expected.set(path, left);
   }
   /** Someone else changed the file since the agent's last change of it. */
-  #changed({ path, found, first, only }: Change, target: string | undefined): void {
+  #changed({ found, first, only }: Change, path: string, target: string | undefined): void {
     const deleted = found === ABSENT;
     // They took out what the file held, so only a copy may have it still.
     if (deleted || found === target) for (const p of this.#in(path)) {

@@ -1,42 +1,34 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import * as P from "../../src/events/paths.ts";
+import { join } from "node:path";
+import * as F from "../../src/events/files.ts";
 import { sameFile } from "../../src/host/api/files.ts";
 import { Checkpoints, message, stampOf, type Restore } from "../../src/host/checkpoints.ts";
-import { same } from "../../src/security/spelling.ts";
-import { isThere, text } from "../support/files.ts";
+import { anyCase, spelled } from "../support/anycase.ts";
+import { text } from "../support/files.ts";
 import { Fixture } from "../support/fixture.ts";
-import { cleanUp, mode } from "../support/help.ts";
+import { cleanUp, MAC, mode } from "../support/help.ts";
 
 setDefaultTimeout(60_000);
 const HOW = "; to change only the letter case of a name, move the file to another name first, then to the new one";
 
 /**
- * Spec 234: a file whose name gets another letter case. On a disk that ignores case (macOS) both names are one entry of the folder, and these tests see that
- * disk's own behaviour; on another, `disk` finds files for /undo as such a disk does, which shows what /undo does there. Only macOS shows the
- * rest: that the api refuses the move to the other letter case (aMoveToAnotherLetterCaseOfItsNameSaysHow), what git's restore does to such a name
- * (gitsSpellingIsntTakenForTheAgentsFile), and that the disk gives a file's real name (`#named` in checkpoints.ts), which all of them need there.
+ * Spec 234: a file whose name gets another letter case, on a disk that ignores it. That is macOS's own, and elsewhere the one of test/support/anycase.ts, which
+ * takes in every look and write of JHarness's but not what git does. What only macOS shows: that its disk says a file's real name (`#nameOnDisk` in
+ * checkpoints.ts) and gives it another spelling by a rename (`Plain.respell`), and what git's restore does (gitsSpellingIsntTakenForTheAgentsFile).
  */
 describe("LetterCaseTest", () => {
-  let fx: Fixture, root: string, cp: Checkpoints, ignoresCase: boolean;
+  let fx: Fixture, root: string, cp: Checkpoints;
   beforeEach(async () => {
     fx = await Fixture.create();
     ({ root } = fx);
-    cp = new Checkpoints(join(fx.home, ".jharness/checkpoints/s-234"), root, fx.bus, fx.origin, disk);
-    ignoresCase = isThere(fx.path("SRC/app.JAVA"));
+    cp = new Checkpoints(join(fx.home, ".jharness/checkpoints/s-234"), root, fx.bus, fx.origin);
+    anyCase(root);
+    expect(F.isThere(fx.path("SRC/app.JAVA")), "a disk that ignores letter case").toBe(true);
     chmodSync(fx.write("price.js", "text\n"), 0o700);
   });
-  afterEach(() => { fx.close(); cleanUp(); });
+  afterEach(() => { anyCase(null); fx.close(); cleanUp(); });
 
-  /** Where a disk that ignores case finds a path: the entry whose name, and whose folders' names, spell the same. */
-  function disk(p: string): string {
-    if (ignoresCase || !P.startsWith(p, root) || p === root) return p;
-    const folder = disk(dirname(p)), name = p.slice(p.lastIndexOf("/") + 1), at = join(folder, name);
-    if (isThere(at) || !isThere(folder)) return at;
-    const found = readdirSync(folder).find(n => same(n, name));
-    return found === undefined ? at : join(folder, found);
-  }
   const services = (): ReturnType<Fixture["services"]> => fx.services(undefined, { checkpoints: cp });
   const js = (code: string): Promise<string> => fx.ok(code, services()), refused = (code: string): Promise<string> => fx.fails(code, services());
   /** The files of the folder, but for the fixture's. */
@@ -47,7 +39,7 @@ describe("LetterCaseTest", () => {
     expect(r.done, message(r)).toBe(true);
     return r;
   };
-  /** It stops first, as the old name seems changed since; nothing is touched. Forced, it is all back. */
+  /** It stops first; nothing is touched. Forced, it is all back. The original stops in three more of these tests, as it takes the two names for two files. */
   const stopsThenForced = async (keep: number): Promise<void> => {
     const before = names();
     expect((await cp.restore(keep, false)).done).toBe(false);
@@ -60,11 +52,6 @@ describe("LetterCaseTest", () => {
 
   test("aMoveToAnotherLetterCaseOfItsNameSaysHow", async () => {
     expect(sameFile(fx.path("Price.js"), fx.path("price.js"))).toBe("from and to are the same file" + HOW);
-    if (!ignoresCase) {
-      await js("api.moveFile('price.js', 'Price.js')");
-      expect(names()).toEqual(["Price.js"]);
-      return;
-    }
     expect(await refused("api.moveFile('price.js', 'Price.js')")).toContain("from and to are the same file" + HOW);
     expect(cp.turns()).toEqual([]);
     isBack();
@@ -75,12 +62,10 @@ describe("LetterCaseTest", () => {
     expect(sameFile(file, file)).toBe(said);
     expect(sameFile(fx.path("cafe\u0301.js"), fx.path("caf\u00e9.js"))).toBe(said);
     expect(await refused("api.moveFile('price.js', 'price.js')")).toContain(said);
-    for (const link of ["link.js", ...ignoresCase ? [] : ["Price.js"]]) {
-      symlinkSync(file, fx.path(link));
-      const error = await refused(`api.moveFile('price.js', '${link}')`);
-      expect(error).toContain(said);
-      expect(error).not.toContain(HOW);
-    }
+    symlinkSync(file, fx.path("link.js"));
+    const error = await refused("api.moveFile('price.js', 'link.js')");
+    expect(error).toContain(said);
+    expect(error).not.toContain(HOW);
     linkSync(file, fx.path("second.js"));
     expect(await refused("api.moveFile('price.js', 'second.js')")).toContain("already exists");
   });
@@ -107,10 +92,10 @@ describe("LetterCaseTest", () => {
   });
   test("twoMovesAndAnEditAreUndone", async () => {
     await js(TWO_MOVES + " api.writeFile('Price.js', 'edited\\n')");
-    await stopsThenForced(0);
+    await undo(0);
     isBack();
   });
-  /** With the same text the old name seems back already; with another it seems changed since. */
+  /** With the same text only the name is another. */
   test("aFileMadeUnderTheOtherSpellingAfterADeleteIsUndone", async () => {
     await js("api.deleteFile('price.js'); api.writeFile('Price.js', 'text\\n')");
     chmodSync(fx.path("Price.js"), 0o700);
@@ -118,7 +103,7 @@ describe("LetterCaseTest", () => {
     await undo(0);
     isBack();
     await js("api.deleteFile('price.js'); api.writeFile('Price.js', 'another\\n')");
-    await stopsThenForced(0);
+    await undo(0);
     isBack();
   });
   /** The files of a folder whose name got another letter case. The folder may keep the new one; the files are all there. */
@@ -129,7 +114,7 @@ describe("LetterCaseTest", () => {
     rmdirSync(fx.path("lib"));
     await js("['a', 'b'].forEach(n => api.moveFile('tmp/' + n + '.js', 'Lib/' + n + '.js'));");
     await undo(0);
-    for (const n of ["a", "b"]) expect(text(disk(fx.path(`lib/${n}.js`)))).toBe(n + "\n");
+    for (const n of ["a", "b"]) expect(text(spelled(root, fx.path(`lib/${n}.js`)))).toBe(n + "\n");
   });
   /** git's restore of the folder gives the file its index's name again, which the agent's new name then leads to. */
   test("gitsSpellingIsntTakenForTheAgentsFile", async () => {
@@ -137,7 +122,7 @@ describe("LetterCaseTest", () => {
     git("add", "price.js");
     git("commit", "-q", "-m", "price");
     await js(TWO_MOVES);
-    if (ignoresCase) {
+    if (MAC) {
       // git leaves a file alone, its name too, while the text is the index's; and in the turn of the moves api.git doesn't restore it, as it can't tell whose
       // change it is.
       await js("api.writeFile('Price.js', 'edited\\n')");
@@ -150,7 +135,7 @@ describe("LetterCaseTest", () => {
       await cp.settle(1, before, new Set());
     }
     expect(names()).toEqual(["price.js"]);
-    await stopsThenForced(0);
+    await undo(0);
     isBack();
   });
   /** A spelling the user gave the file since: whose it is isn't known, so it isn't removed unasked. */
@@ -179,4 +164,80 @@ describe("LetterCaseTest", () => {
     rmSync(fx.path("other.js"));
     isBack();
   });
+
+  // What the original's tests don't have: someone else's text under another spelling. One file of the disk's is one file for /undo, whatever its names.
+  const NEW = "the user's new";
+  test("a text someone wrote under the other spelling is named, and forced the oldest comes back", async () => {
+    await js("api.deleteFile('price.js')");
+    fx.write("Price.js", NEW);
+    await js("api.deleteFile('Price.js')");
+    const r = await cp.restore(0, false);
+    expect([r.done, r.conflicts, names()], message(r)).toEqual([false, ["Price.js"], []]);
+    expect(message(r), "it is in the copy that goes").not.toContain("one turn at a time");
+    expect(message(await undo(0, true))).toBe("Undid turn 1. Restored price.js, Price.js. Overwrote changes made since the agent's edit: Price.js.");
+    isBack();
+  });
+  test("the same over two turns, after a move", async () => {
+    await js("api.moveFile('price.js', 'old.js')");
+    fx.write("Price.js", NEW);
+    fx.turn = 2;
+    await js("api.writeFile('Price.js', 'agent')");
+    const r = await cp.restore(0, false);
+    expect([r.done, r.conflicts, names()], message(r)).toEqual([false, ["Price.js"], ["Price.js", "old.js"]]);
+    expect(message(r)).toContain("/undo, one turn at a time, may bring that text back");
+    await undo(1);
+    expect(text(fx.path("Price.js"))).toBe(NEW);
+    await stopsThenForced(0);
+    expect(names().map(n => n.toLowerCase())).toEqual(["price.js"]);
+    expect(text(spelled(root, fx.path("price.js")))).toBe("text\n");
+  });
+  test("a name someone respelled between two turns stays, with the oldest text", async () => {
+    for (const second of ["text\\n", "agent 2"]) {
+      fx.turn = 1;
+      await js("api.writeFile('price.js', 'agent')");
+      spell("price.js", "Price.js");
+      fx.turn = 2;
+      await js(`api.writeFile('Price.js', '${second}')`);
+      expect((await undo(0)).restored).toEqual(["price.js", "Price.js"]);
+      expect([names(), text(fx.path("Price.js"))]).toEqual([["Price.js"], "text\n"]);
+      spell("Price.js", "price.js");
+    }
+  });
+  test("an undo that stopped half way is finished by the very same command", async () => {
+    fx.write("d/z", "z");
+    await js(TWO_MOVES + " api.deleteFile('d/z')");
+    chmodSync(fx.path("d"), 0o555);
+    const r = await cp.restore(0, false);
+    chmodSync(fx.path("d"), 0o755);
+    expect([r.done, r.again], message(r)).toEqual([false, ["d/z"]]);
+    isBack();
+    expect(message(r)).toContain("run the same command again to finish");
+    await undo(0);
+    isBack();
+    expect(text(fx.path("d/z"))).toBe("z");
+  });
+  test("a folder that can't be written leaves the only file where it is, under its new name", async () => {
+    fx.write("d/a.js", "a");
+    await js("api.moveFile('d/a.js', 'd/tmp.js'); api.moveFile('d/tmp.js', 'd/A.js')");
+    chmodSync(fx.path("d"), 0o555);
+    const r = await cp.restore(0, false);
+    chmodSync(fx.path("d"), 0o755);
+    expect([r.done, readdirSync(fx.path("d")), text(fx.path("d/A.js"))], message(r)).toEqual([false, ["A.js"], "a"]);
+    await undo(0);
+    expect(readdirSync(fx.path("d"))).toEqual(["a.js"]);
+  });
+});
+/** Where the disk minds the case, two spellings are two files, also when one is a link to the other or a second name of it. */
+test.skipIf(MAC)("two files whose names differ in letter case only", async () => {
+  const fx = await Fixture.create(), cp = fx.checkpoints(), js = (code: string): Promise<string> => fx.ok(code, fx.services(undefined, { checkpoints: cp }));
+  try {
+    fx.write("a", "a0");
+    linkSync(fx.path("a"), fx.path("A"));
+    fx.write("b", "b0");
+    fx.write("B", "B0");
+    await js("api.writeFile('a', 'a1'); api.writeFile('A', 'A1'); api.deleteFile('b'); api.writeFile('B', 'B1')");
+    const r = await cp.restore(0, false);
+    expect([r.done, r.restored, r.conflicts], message(r)).toEqual([true, ["a", "A", "b", "B"], []]);
+    expect(["a", "A", "b", "B"].map(n => text(fx.path(n)))).toEqual(["a0", "a0", "b0", "B0"]);
+  } finally { fx.close(); cleanUp(); }
 });

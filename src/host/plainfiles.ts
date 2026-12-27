@@ -16,7 +16,7 @@ import { PathError } from "../security/workspace.ts";
 /** A path that isn't plain any more: a folder became a link, a file or a FIFO, or a new file appeared. */
 export class NotPlain extends Error {
   /** @param wrote whether the file's old text is gone from its place by this very write, so that only a copy still has it */
-  constructor(message: string, readonly wrote = false) { super(message); }
+  constructor(message: string, readonly wrote = false, options?: ErrorOptions) { super(message, options); }
 }
 
 /**
@@ -79,7 +79,7 @@ function inFolder<T>(root: string, file: string, create: boolean, at: Hook, use:
     return use(dir, last);
   } finally { dir.close(); }
 }
-const notAFolder = (path: string, e: unknown): unknown => e instanceof FileError ? new NotPlain(`${path} isn't a plain folder: ${e.message}`) : e;
+const notAFolder = (path: string, e: unknown): unknown => e instanceof FileError ? new NotPlain(`${path} isn't a plain folder: ${e.message}`, false, { cause: e }) : e;
 /**
  * Makes the missing folder `name` in `dir` and opens it. It is made in the open folder, so never elsewhere; when the path to `dir`
  * leads to another folder by then, the file asked for isn't there any more, so nothing is made.
@@ -114,7 +114,7 @@ export const restore = (root: string, file: string, data: Uint8Array, create: bo
 export function save(root: string, file: string, data: Uint8Array, permissions: number | null = null): void {
   const create = !exists(file);
   if (!create) {
-    try { accessSync(file, constants.W_OK); }
+    try { accessSync(F.onDisk(file), constants.W_OK); }
     // The rename would replace a file whose mode keeps it from being written.
     catch { throw new FileError("EACCES", file + ": the file isn't writable"); }
   }
@@ -320,6 +320,8 @@ export const remove = (root: string, file: string, otherNames: boolean): void =>
   plainFile(dir, name, file, otherNames);
   dir.deleteFile(name);
 });
+/** Gives the file this very name, where the disk ignores letter case and finds it under the name `was`. */
+export const respell = (root: string, file: string, was: string): void => inFolder(root, file, false, noHook, (dir, name) => dir.rename(was, name));
 /** Deletes the empty folder. */
 export const removeFolder = (root: string, folder: string): void => inFolder(root, folder, false, noHook, (dir, name) => dir.deleteFolder(name));
 /**
