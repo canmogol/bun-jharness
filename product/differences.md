@@ -10,7 +10,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
 | Agent code: `e.stack` | The agent's own lines | Lines of the engine's program follow, such as `at eval_ (…jharness-engine…)` | Names and line numbers only; a hook that leaves them out would be handed the program's own functions |
 | Agent code: `console.trace` | Not a function | Writes its text, as `console.log` does | It does no harm |
-| `api.help("jharness")`: its first sentence | "one native executable" | Names both programs | The engine is a program of its own (D-301) |
+| `api.help("jharness")`: its first sentence | "… in one native executable" | Names both programs | The engine is a program of its own (D-301) |
 | Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
 | Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
 | Agent code: nesting | About 15,000 calls of a small function, fewer of larger ones; syntax tree limit of 100 | About 45,000 to 69,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
@@ -24,6 +24,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Names that aren't UTF-8: another program's socket in a process's reach that got such a name after it was bound | A process can connect to it | Nothing runs until it is renamed or gone | The same |
 | A process's arguments that aren't valid Unicode | Passed on, changed | Refused | The program would get another text than the one checked |
 | Start-up notice about binding by descriptor | Also for glibc before 2.34, and says so | Only for bubblewrap before 0.8 | Bun hands descriptors on without glibc's help |
+| Linux with bubblewrap before 0.5, such as RHEL 9's 0.4.1 | Agent code runs | It doesn't | The engine's process starts with an empty environment, by `--clearenv` (D-301) |
 | Messages that quote the system (`cannot start …`, `cannot list …`) | The JDK's words for the reason | Bun's, such as `EACCES: permission denied` | Another runtime |
 | Output of a program that left another holding its pipe (macOS) | Read until the program ends | Read until 0.3 s after it ends, or 5 s while more comes | The host has one thread and can't drain a pipe in one step |
 | Names and patterns compared without case | Unicode as in Java 25 | A few letters added to Unicode since also count as the same in either case | Bun's Unicode version is newer. It can only hide or refuse more names, and only ones with those letters |
@@ -134,7 +135,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | A name with more than 64 addresses | All are checked | Refused | Bounded work; no real name has so many |
 | `api.fetch`: `timeoutMs` and Esc | End the request only | Also the reading of the page | A hostile page could go on for long |
 | `api.fetch`: a link whose address, or whose page's `<base>`, is over 8192 characters | With its address | Its text only | A small page could become gigabytes; api.fetch takes no longer URL |
-| `api.fetch`: a link that starts with `FTP://`, `MAILTO:` or another scheme in capitals | As the page has it | The scheme in lower case | Bun's URL writes it so; it is the same address |
+| `api.fetch`: a link that starts with `FTP://` or `MAILTO:`, in capitals | As the page has it | The scheme in lower case | Bun's URL writes it so; it is the same address |
 | Interim (1xx) answers before the real one | More than 8 are an error | More than 20 are | Another client |
 | A header that can't be sent, or came broken | The error quotes its value | It names the header | The value may be a secret, and errors are logged |
 | A client of the proxy that ends its side while its plain HTTP/1.1 request waits | Nothing until the server answers | `100 Continue` first | Only writing tells whether the client is gone; every client has to pass over it |
