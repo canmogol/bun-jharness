@@ -494,9 +494,9 @@ export class Checkpoints {
       // Only the file git left may be taken for it: whoever changed it since, /undo must not write over that.
       if (stamp !== null && stamp === stampOf(file)) left = read;
     } catch { /* it can't be read, so what git left isn't known */ }
-    if (first && !e.tooLarge && e.before === left.state && e.permissions === afterPermissions) { this.#drop(turn, file); return; }
+    const last = this.#stepsOf(turn).last(file), sameName = last === undefined || last.as === this.#nameOnDisk(file);
+    if (first && !e.tooLarge && e.before === left.state && e.permissions === afterPermissions && sameName) { this.#drop(turn, file); return; }
     t!.set(file, { ...e, after: left.state, afterPermissions });
-    const last = this.#stepsOf(turn).last(file);
     if (last) last.left = left.saved;
   }
 

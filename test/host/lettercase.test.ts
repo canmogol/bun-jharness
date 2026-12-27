@@ -138,6 +138,15 @@ describe("LetterCaseTest", () => {
     await undo(0);
     isBack();
   });
+  /** The text is the same, so only the name tells that git changed something. */
+  test("a restore that gave the file another spelling only is undone", async () => {
+    const p = fx.path("Price.js"), stamps = new Map([[p, stampOf(p)]]);
+    await cp.beforeChange(1, p, "Price.js");
+    spell("price.js", "Price.js");
+    await cp.settle(1, stamps, new Set([p]));
+    expect((await undo(0)).restored).toEqual(["Price.js"]);
+    isBack();
+  });
   /** A spelling the user gave the file since: whose it is isn't known, so it isn't removed unasked. */
   test("theUsersSpellingIsAConflict", async () => {
     await js(TWO_MOVES);
