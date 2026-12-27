@@ -232,6 +232,14 @@ describe("MainTest", () => {
     expect(await c.run("--output", "json", "-p", "x")).toBe(2);
     expect(c.result, "it failed before a session opened").toMatchObject({ stopReason: "error", exitCode: 2, session: null });
   });
+  test("a broken trusted.json or permissions.json ends the start with its name", async () => {
+    for (const f of [(c: Cli): string => join(c.home, ".jharness/trusted.json"), (c: Cli): string => ProjectRules.fileFor(c.home, c.ws)]) {
+      const c = new Cli(), broken = file(f(c), "{");
+      expect(await c.run("--replay", c.replay("done"), "-p", "x")).toBe(2);
+      expect(c.err).toContain(`jharness: ${broken}: invalid JSON: `);
+      expect(c.err).not.toContain("internal error");
+    }
+  });
   test("headlessOutputIsEscaped", async () => {
     const c = new Cli();
     await c.run("--replay", c.replay("Hi \x1b]0;pwned\x07\x9b2J\u202e."), "-p", "x");

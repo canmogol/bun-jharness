@@ -270,7 +270,7 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | `jharness log`, `usage`: a log named after a time that doesn't exist, such as month 13 | Ends the command | Left out, as other files there | A file that JHarness didn't write shouldn't hide the sessions |
 | `jharness log`: a reader that goes away (`\| head`) | The rest is still made | It ends, with the same exit code | A log may be large |
 | `jharness view`: a terminal that reads too slowly | What waits for it is kept without a limit | Past 200,000 events, the rest isn't printed, and a line says how many | Bounded memory |
-| `jharness tools` when `trusted.json` isn't JSON | A stack trace, exit code 1 | The same, but only for `list` and `show` | The other actions don't read it |
+| `trusted.json`, or a project's saved approvals (`permissions.json`), that isn't JSON | An internal error with exit code 3 at a start, and a stack trace with 1 from `jharness tools` | A line that names the file, and exit code 2; from `tools` only for `list` and `show`, which need it | As for the settings: the user can mend it |
 | `jharness models pull`: a server that stops sending | Waits for ever | Ends after 60 seconds without a byte | It could never end by itself |
 | `jharness models pull` ended by Ctrl-C or a signal | Leaves the part that was downloaded in the models folder | Takes it away | It would never be used |
 | Letters of options together that end in `=`, such as `view -qh=` | Takes the next argument as the value | The same as without the `=`, as `-h=` alone does in both | Nobody writes it |

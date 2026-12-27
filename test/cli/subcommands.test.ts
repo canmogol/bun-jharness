@@ -442,6 +442,15 @@ describe("ToolsFlowTest", () => {
     async tools(code: number, ...args: string[]): Promise<string> { expect(await this.sub("tools", ...args), this.out + this.err).toBe(code); return this.out; }
     mine(name: string, text: string): string { const f = file(join(userFolder(this.home), name + ".json"), text); chmodSync(f, 0o600); return f; }
   }
+  test("a file of JHarness's own that isn't JSON is a line that names it, not a crash", async () => {
+    const c = new ToolsOf(), trusted = file(join(c.home, ".jharness/trusted.json"), "{");
+    for (const args of [["list"], ["show", "go"]]) {
+      await c.tools(2, ...args);
+      expect(c.err).toStartWith(`jharness tools: ${trusted}: invalid JSON: `);
+      expect(c.err.trimEnd()).not.toContain("\n");
+    }
+    await c.tools(0, "check");
+  });
   /** The header, then rows whose columns start where the header's do. */
   function aligned(o: string): void {
     const lines = o.split("\n"), h = lines.findIndex(l => l.startsWith("NAME ")), header = lines[h]!,
