@@ -764,11 +764,9 @@ export class Checkpoints {
       // replaced under this name only, which never writes the others.
       try {
         const path = e.existed ? f.name : f.last.path, there = isThere(path);
-        if (!e.existed) {
-          // Of two names that no change showed to be one, this one may lead to what is back already.
-          const isBack = [...this.#spellings.get(Spelling.key(path))!].some(p => files.get(p)?.first.existed && files.get(p) !== f && oneEntry(files.get(p)!.name, path));
-          if (there && !isBack) Plain.remove(this.workspace, path, true);
-        } else {
+        // One that wasn't there above leads to nothing of the undo's own: it counts as gone already.
+        if (!e.existed) { if (there) Plain.remove(this.workspace, path, true); }
+        else {
           if (Plain.restore(this.workspace, path, this.#copied(e), !there, wanted.get(f)!))
             notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
           // Where the disk ignores letter case, what is replaced keeps the spelling it had.

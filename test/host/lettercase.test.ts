@@ -216,6 +216,15 @@ describe("LetterCaseTest", () => {
     isBack();
     expect(text(fx.path("d/z"))).toBe("z");
   });
+  /** Neither was there when the other was recorded, so nothing showed that both names are one file. */
+  test("a name that leads to what is back already takes nothing away", async () => {
+    const after = cp.afterChange.bind(cp);
+    cp.afterChange = async (turn, file, left) => { if (file.endsWith("/Price.js")) rmSync(fx.path("Price.js")); return after(turn, file, left); };
+    await js("api.deleteFile('price.js'); api.writeFile('Price.js', 'agent')");
+    expect(names()).toEqual([]);
+    await undo(0, true);
+    isBack();
+  });
   test("a file of the agent's that someone respelled goes when forced", async () => {
     await js("api.writeFile('New.js', 'new'); api.moveFile('New.js', 'tmp.js'); api.moveFile('tmp.js', 'NEW.js')");
     spell("NEW.js", "new.js");

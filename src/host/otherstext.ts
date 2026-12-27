@@ -154,7 +154,7 @@ export class OthersText {
     const held = this.#in(path);
     if (first && found !== ABSENT) for (const p of held) {
       p.saved = true;
-      if (begins && found === p.text && found !== TOO_LARGE) p.copy = turn;
+      if (found === p.text && found !== TOO_LARGE) p.copy = turn;
     }
     if (s.moved) {
       for (const p of held) this.#put(p, null);
