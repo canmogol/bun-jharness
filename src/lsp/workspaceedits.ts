@@ -5,7 +5,7 @@
 // or `editBytes`, or takes longer than its deadline to plan.
 import type { Edits } from "../config/languageserversettings.ts";
 import * as F from "../events/files.ts";
-import { utf8, type Exact } from "../events/json.ts";
+import { utf8Length, type Exact } from "../events/json.ts";
 import * as P from "../events/paths.ts";
 import * as RealPath from "../events/realpath.ts";
 import { type Attributes, code, FileError, Folder, NotAFile, NotTheFileChecked, type OpenFile } from "../events/safefs.ts";
@@ -111,7 +111,7 @@ class Planner {
       if (e.original === e.current && e.movedFrom === null) continue;
       out.push({ path: e.path, before: e.original, after: e.current, edits: e.edits, movedFrom: e.movedFrom });
       edits += e.edits;
-      if (e.current !== null) bytes += e.current.isWellFormed() ? Buffer.byteLength(e.current) : utf8(e.current).length;
+      if (e.current !== null) bytes += utf8Length(e.current);
       yield;
     }
     const { maxFiles, maxBytes } = this.#limits;

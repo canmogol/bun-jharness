@@ -311,7 +311,7 @@ export class Session implements SessionParts {
       }
     }
   }
-  mentions(prompt: string): Promise<Mentions.Result> { return Mentions.attach(prompt, this.files, Mentions.budget(this.loop.provider.contextWindow)); }
+  mentions(prompt: string): Promise<Mentions.Result> { return Mentions.attach(prompt, this.files, Mentions.budget(this.loop.provider.contextWindow), Cancel.current()); }
   /** Tab completion for an @path word. */
   completeMention(word: string): Promise<string[]> { return Mentions.complete(word, this.files); }
   /**

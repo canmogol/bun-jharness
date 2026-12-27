@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { isNotFound } from "./files.ts";
 import { parse, write } from "./json.ts";
 
-/** The JSON in a file, or null when there is none. */
+/** The JSON in a file, or null when there is none. What it throws is a plain Error that names the file: the user can mend that, so it is no crash. */
 export function readJson(file: string): unknown {
   let text: string;
   try { text = readFileSync(file, "utf8"); }
@@ -12,7 +12,7 @@ export function readJson(file: string): unknown {
     throw new Error("cannot read " + file, { cause: e });
   }
   try { return parse(text); }
-  catch (e) { throw new SyntaxError(`${file}: ${(e as Error).message}`); }
+  catch (e) { throw new Error(`${file}: ${(e as Error).message}`); }
 }
 /** Writes a file only the user can read, in one step, in folders only the user can enter, up to the .jharness one. */
 export function writeJson(file: string, value: unknown): void {

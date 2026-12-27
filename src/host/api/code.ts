@@ -2,7 +2,7 @@
 // The server's WorkspaceEdit is a plan. Every path in it must be one that api.editFile could write; then the whole edit is asked as one write, and applied
 // through checkpoints and file.changed, or not at all. An action's command is asked as a build, and each edit that the server sends while it runs is checked
 // and asked again.
-import { utf8, type Fields } from "../../events/json.ts";
+import { utf8, utf8Length, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
 import { Breath } from "../../events/slices.ts";
 import { Failed, type CommandResult, type Edit, type Uses } from "../../lsp/codeedits.ts";
@@ -111,9 +111,9 @@ async function checkPlan(c: Call, plan: Plan): Promise<Checked[]> {
     if ([f.path, f.movedFrom].some(p => p !== null && c.s.files.hiddenAt(p))) throw new PathError(`the edit changes ${HIDDEN}; api.code doesn't apply that`);
     const t = allowed(c, f);
     if (!t) throw new PathError(f.path + " goes through a link; api.code edits only plain workspace paths");
-    if (f.before !== null && Buffer.byteLength(f.before) > MAX_BYTES)
+    if (f.before !== null && utf8Length(f.before) > MAX_BYTES)
       throw new ApiError(`${t.display} is larger than ${MAX_BYTES} bytes, so that undo couldn't bring it back`);
-    if (f.after !== null && Buffer.byteLength(f.after) > MAX_WRITE_BYTES)
+    if (f.after !== null && utf8Length(f.after) > MAX_WRITE_BYTES)
       throw new ApiError(`the edit makes ${t.display} larger than ${MAX_WRITE_BYTES} bytes`);
     rels.set(f.path, t.display);
   }

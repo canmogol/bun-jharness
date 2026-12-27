@@ -2,9 +2,9 @@
 // one from the workspace's root and none followed if it is a link, so what is used is at the very path that was checked (plainfiles.ts).
 import { readdir } from "node:fs/promises";
 import * as F from "../../events/files.ts";
-import { utf8, type Fields } from "../../events/json.ts";
+import { utf8, utf8Length, type Fields } from "../../events/json.ts";
 import * as P from "../../events/paths.ts";
-import { code, lookAt, type Attributes, type OpenFile } from "../../events/safefs.ts";
+import { code, FileError, lookAt, type Attributes, type OpenFile } from "../../events/safefs.ts";
 import { CHUNK, inSlices, pacer } from "../../events/slices.ts";
 import { decoded } from "../../lsp/workspaceedits.ts";
 import { DEFAULT_MAX, MAX } from "../../process/search.ts";
@@ -326,7 +326,7 @@ export async function writeFile(c: Call, path: string | null, content: string | 
   const t = c.touch(c.s.files.write(path ?? "")), rel = t.display;
   if (content === null) throw new ApiError("content is missing");
   // Before anything is made of it. A text has at least as many bytes as characters.
-  const size = Buffer.byteLength(content);
+  const size = utf8Length(content);
   if (size > MAX_WRITE_BYTES) throw new ApiError(`content is ${size} bytes; the limit is ${MAX_WRITE_BYTES}`);
   const bytes = utf8(content), diff = await Diffs.unified(rel, F.exists(t.path) ? await currentText(c, t.path) : null, content, c.signal);
   return c.run("write", `write ${rel} (${bytes.length} bytes)`, { path: rel, bytes: bytes.length, diff }, async () => {
@@ -447,12 +447,13 @@ function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
   const shown = (r: string): string =>
     files.hidden(r) && ![".git", ".jharness"].includes(r.slice(r.lastIndexOf("/") + 1)) ? "something hidden from the agent" : r;
   /** What is still to be looked at, the next one last. */
-  const todo: [path: string, a: Attributes][] = [[folder, lookAt(folder)]];
+  const todo: [path: string, a: Attributes | null][] = [[folder, lookAt(folder)]];
   for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
     yield;
     const [p, a] = next, r = workspace.relative(p);
     // Spec 213 (D-249): what a build folder (node_modules, target) holds doesn't keep it.
     if (files.keepsFolder(r) || P.names(r).includes(".git")) throw new ApiError(`${rel} holds ${shown(r)}, which is off limits; the folder can't be deleted`);
+    if (a === null) throw notText(files.hidden(r) ? shown(r) : P.fileName(p)!);
     // Never followed: a link could lead out of the workspace, and undo can't bring one back.
     if (a.isLink) throw new ApiError(files.hidden(r) ? `${rel} holds ${shown(r)}; the folder can't be deleted`
       : `${rel} holds the link ${r}; delete it with api.deleteFile first`);
@@ -471,9 +472,16 @@ function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
   }
   return out;
 }
+/** For a name that no call can open: what a listing shows for it would be another one. */
+const notText = (name: string): FileError => new FileError("EINVAL", name + ": a name that isn't valid text here; refused");
+function isOdd(root: string, path: string): boolean {
+  try { return Plain.isOddName(root, path); }
+  catch { return false; /* there is no such folder on the way */ }
+}
 export async function deleteFolder(c: Call, path: string | null): Promise<Answer> {
   const t = c.touch(c.s.files.delete(path ?? "")), rel = t.display, { files: policy } = c.s, relative = (p: string): string => policy.workspace.relative(p);
-  if (!F.isRealDirectory(t.path)) throw new ApiError(F.isThere(t.path) ? rel + " is not a folder; use api.deleteFile" : "no such folder: " + rel);
+  if (!F.isRealDirectory(t.path)) throw F.isThere(t.path) ? new ApiError(rel + " is not a folder; use api.deleteFile")
+    : isOdd(c.root, t.path) ? notText(P.fileName(t.path)!) : new ApiError("no such folder: " + rel);
   let all: Held;
   try { all = await inSlices(held(c, t.path, rel), c.signal); }
   catch (e) { throw e instanceof Plain.NotPlain ? new ApiError(`${rel} changed while it was looked at (${e.message})`) : e; }

@@ -48,7 +48,8 @@ export class WaitingLine {
     if (agent !== this.#agent) return false;
     const before = this.#phase, now = this.clock();
     switch (type) {
-      case "turn.started": case "turn.completed": case "loop.result":
+      // A compaction between turns has no turn.completed after it.
+      case "turn.started": case "turn.completed": case "loop.result": case "context.compacted": case "context.compact_failed":
         this.#phase = this.#retry = null;
         this.#inRun = false;
         this.#again = 0;

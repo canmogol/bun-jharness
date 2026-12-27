@@ -391,15 +391,17 @@ function httpDate(s: string): number | null {
   if (Number(h) > 23 || Number(min) > 59 || Number(sec) > 59 || Number(zh) > 18 || Number(zm) > 59) return null;
   return d.setUTCHours(Number(h), Number(min), Number(sec)) - (sign === "-" ? -1 : 1) * (Number(zh) * 60 + Number(zm)) * MINUTE;
 }
+/** The longest time that the original can name, in milliseconds: what a server asks for that is longer, or without an end. */
+const FOREVER = 2 ** 63;
 /** How long the server asks to wait, in milliseconds: retry-after-ms, else retry-after in seconds or as an HTTP date; null when neither can be used. */
 export function retryAfter(ms: string | null, value: string | null, now: number): number | null {
   if (ms !== null) {
     const n = strip(ms);
-    return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(n) ? Math.max(0, Math.round(Number(n))) : null;
+    return /^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|Infinity)$/.test(n) ? Math.min(FOREVER, Math.max(0, Math.round(Number(n)))) : null;
   }
   if (value === null) return null;
   const v = strip(value);
-  if (/^[0-9]+(\.[0-9]+)?$/.test(v)) return Math.round(Number(v) * 1000);
+  if (/^[0-9]+(\.[0-9]+)?$/.test(v)) return Math.min(FOREVER, Math.round(Number(v) * 1000));
   const at = httpDate(v);
   return at === null ? null : Math.max(0, at - now);
 }

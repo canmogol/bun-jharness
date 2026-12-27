@@ -199,7 +199,9 @@ export class Folder implements Disposable {
   }
 
   /** Every name in it, read at once; one that isn't valid text is given with U+FFFD in it, and opens nothing. */
-  names(): string[] { return tried(".", () => at.list(this.#still())).map(String); }
+  names(): string[] { return this.listed().map(([name]) => name); }
+  /** The same, each with whether the name is valid text. */
+  listed(): [name: string, isText: boolean][] { return tried(".", () => at.list(this.#still())).map(n => [String(n), typeof n === "string"]); }
   /** The same a part at a time, about a thousand, for a folder that may hold any number: its reader may stop or pause after each. */
   *parts(): Generator<string[]> {
     const own = tried(".", () => MAC ? macAt.open(this.#still(), ".", O.DIRECTORY | ALWAYS)

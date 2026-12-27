@@ -50,6 +50,18 @@ describe("WaitingLineTest", () => {
     expect(at(80)).toBeNull();
     expect(on("model.delta"), "no change, no redraw").toBe(false);
   });
+  // Between turns no other event follows: the line would go on under the prompt for a request that is over.
+  test("a compaction's end is the wait's end, however it ended", () => {
+    for (const end of ["context.compact_failed", "context.compacted"]) {
+      const { on, at } = line();
+      on("model.request");
+      on("model.retry", { attempt: 2, attempts: 5, waitMs: 2000 });
+      expect(on(end)).toBe(true);
+      expect(at(80), end).toBeNull();
+      on("model.request");
+      expect(at(80), "the next is a first attempt").toContain("is thinking");
+    }
+  });
   test("hiddenThinkingKeepsItShownThinkingEndsIt", () => {
     const hidden = line(), shown = line(true);
     hidden.on("model.request");

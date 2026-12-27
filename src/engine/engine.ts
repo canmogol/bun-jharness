@@ -13,10 +13,10 @@ import { usage } from "./mac.ts";
 import { outer } from "./seccomp.ts";
 import { frame, Kind, MAX_DONE, MAX_FRAME, MAX_RESULT, MAX_SMALL, MB, texts, type Done, type Job } from "./wire.ts";
 
-export interface Limits { memory: number; heap: number; cpuMs: number; wallMs: number; output: number }
+export interface Limits { memory: number; heap: number; cpuMs: number; wallMs: number; output: number; errors: number }
 
 const profile = (memory: number, heap: number, cpu: number, wall: number): Limits =>
-  ({ memory: memory * MB, heap: heap * MB, cpuMs: cpu * 1000, wallMs: wall * 1000, output: 256 << 10 });
+  ({ memory: memory * MB, heap: heap * MB, cpuMs: cpu * 1000, wallMs: wall * 1000, output: 256 << 10, errors: 256 << 10 });
 /** The three profiles of product/tech-stack.md. */
 export const PROFILES = { main: profile(512, 256, 30, 900), subagent: profile(256, 128, 30, 900), plugin: profile(128, 64, 2, 60) };
 
@@ -149,6 +149,7 @@ class Worker {
   readonly #in: FileSink;
   readonly #out: { read(): Promise<{ done: boolean; value?: Uint8Array | undefined }> };
   readonly #maxOutput: number;
+  readonly #maxErrors: number;
   #have: Uint8Array[] = [];
   #size = 0;
   #state: "starting" | "doomed" | "ready" = "starting";
@@ -165,6 +166,7 @@ class Worker {
       BUN_JSC_numberOfGCMarkers: "2", ...o.env,
     };
     this.#maxOutput = 3 * l.output + MAX_SMALL;
+    this.#maxErrors = 3 * l.errors + MAX_SMALL;
     const prog = o.program ? [realpathSync(o.program)] : program(), cpu = o.reuse ? "" : "cpu=" + (Math.ceil(l.cpuMs / 1000) + 5);
     const direct = o.bare || MAC, scoped = !direct && o.cgroup !== "none" && scopes;
     // systemd-run needs the user's bus; the worker itself gets nothing of this environment.
@@ -234,7 +236,8 @@ class Worker {
     const head = this.#have[0]!;
     const n = head[0]! | (head[1]! << 8) | (head[2]! << 16) | (head[3]! << 24);
     const kind = head[4]!;
-    const most = kind === Kind.Call ? MAX_FRAME : kind === Kind.Done ? MAX_DONE : kind === Kind.Output ? this.#maxOutput : MAX_SMALL;
+    const most = kind === Kind.Call ? MAX_FRAME : kind === Kind.Done ? MAX_DONE : kind === Kind.Output ? this.#maxOutput
+      : kind === Kind.Errors ? this.#maxErrors : MAX_SMALL;
     if (n < 0 || n > most) throw new Refused("a frame of " + (n >>> 0) + " bytes");
     if (!(await want(5 + n))) return null;
     const all = this.#have[0]!;
@@ -316,7 +319,7 @@ function below(pid: number): number[] {
 
 class Refused extends Error {}
 
-type Stop = "cpu" | "wall" | "output" | "heap" | "threads" | "cancel";
+type Stop = "cpu" | "wall" | "output" | "errors" | "heap" | "threads" | "cancel";
 
 /** One agent's engine. One run at a time; cancel() may be called whenever. */
 export class Engine {
@@ -383,8 +386,8 @@ export class Engine {
     const b = typeof block === "string" ? { code: block } : block;
     const l = this.limits, t0 = performance.now(), clock = new Clock(), abort = new AbortController();
     const r: Result = { status: "failed", value: null, error: "", line: 0, limit: "", output: "", ms: 0, cpuMs: 0, peakMB: 0 };
-    const output: string[] = [];
-    let stage = "", printed = 0, why: Stop | null = null, w: Worker | null = null;
+    const output: string[] = [], printed = { output: 0, errors: 0 };
+    let stage = "", why: Stop | null = null, w: Worker | null = null;
     // What the run waits for right now, if anything: halt() and the worker's end cut it short. Not a race with one promise that
     // lives as long as the run: that would keep every frame and every answer until the end.
     let wake: (() => void) | null = null, calling = false;
@@ -432,16 +435,16 @@ export class Engine {
         };
         timer = setTimeout(watch, 2);
         void box.proc.exited.then(() => { if (calling) { abort.abort(); wake?.(); } });
-        await waitFor(box.send(Kind.Job, JSON.stringify({ functions: [], helpers: null, skillHelpers: [], ...b, code: b.code.toWellFormed(), parseOnly, outputLimit: l.output, owned: this.#o.owned ?? false } satisfies Job)));
+        await waitFor(box.send(Kind.Job, JSON.stringify({ functions: [], helpers: null, skillHelpers: [], ...b, code: b.code.toWellFormed(), parseOnly, outputLimit: l.output, errorLimit: l.errors, owned: this.#o.owned ?? false } satisfies Job)));
         for (let frames = 1; !why; frames++) {
           // Many small frames come in one piece: let the clocks and the prompt have their turn.
           if (frames % 256 === 0) await Bun.sleep(0);
           const f = await waitFor(box.read());
           if (!f) break;
-          if (f.kind === Kind.Output) {
+          if (f.kind === Kind.Output || f.kind === Kind.Errors) {
             if (f.text === "") throw new Refused("empty output");
-            printed += Buffer.byteLength(f.text);
-            if (printed > l.output) halt("output");
+            const to = f.kind === Kind.Output ? "output" : "errors";
+            if ((printed[to] += Buffer.byteLength(f.text)) > l[to]) halt(to);
             else output.push(f.text);
           } else if (f.kind === Kind.Stage) stage = f.text === "helpers" ? "in the agent's helpers.js: " : "";
           else if (f.kind === Kind.Call) {
@@ -502,6 +505,7 @@ function name(r: Result, why: Stop, l: Limits): void {
   else if (why === "heap") limit(r, "sandbox.MaxHeapMemory", `Maximum heap memory limit of ${l.heap} bytes exceeded.`);
   else if (why === "threads") r.error = `the engine's process started more than ${MAX_THREADS} threads and was stopped`;
   else if (why === "output") limit(r, "sandbox.MaxOutputStreamSize", `Maximum output stream size of ${l.output} exceeded.`);
+  else if (why === "errors") limit(r, "sandbox.MaxErrorStreamSize", `Maximum error stream size of ${l.errors} exceeded.`);
   else {
     r.status = "cancelled";
     r.limit = why === "wall" ? "wallClock" : "";

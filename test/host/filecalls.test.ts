@@ -1,6 +1,6 @@
 import { longestWait } from "../support/holds.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FileError } from "../../src/events/safefs.ts";
 import { Clock } from "../../src/engine/engine.ts";
@@ -239,4 +239,44 @@ test("an error's path is left out when it is a hidden file's", () => {
     [new NotPlain(at("c d.txt") + " is gone"), `NotPlain: ${at("c d.txt")} is gone`],
     [new Error("cannot list " + at(".git/x"), { cause: system("EACCES", at(".git/x")) }), "UncheckedIOException: cannot list " + HIDDEN],
   ] as const) expect(c.said(e)).toBe(says);
+});
+
+// Bun writes half a surrogate pair as U+FFFD, so the file touched would be another than the one the agent, the policy and the question named.
+test("half a surrogate pair is no path, and a question mark in a file", async () => {
+  fx.write("a.txt", "hello\n");
+  // What a name with a half in it would lead to, were it written as Bun writes it.
+  fx.write("q\ufffd", "decoy\n");
+  const bad = "'q\\ud800'", calls = [`readFile(${bad})`, `readFile({path: ${bad}})`, `readBytes(${bad})`, `writeFile(${bad}, 'x')`, `writeFile({path: 'q\\ud800/x', content: 'x'})`,
+    `editFile(${bad}, 'decoy', 'x')`, `moveFile(${bad}, 'n.txt')`, `moveFile('a.txt', ${bad})`, `deleteFile(${bad})`, `deleteFolder(${bad})`, `stat(${bad})`,
+    `listFiles({path: ${bad}})`, `grep({pattern: 'decoy', path: ${bad}})`, `git({op: 'add', paths: [${bad}]})`];
+  for (const r of await fx.each(calls.map(c => "api." + c), api()))
+    expect(r).toEqual({ js: r.js, error: "invalid path q\ud800" + (r.js.includes("/x") ? "/x" : "") });
+  expect([text(fx.path("q\ufffd")), there("n.txt"), text(fx.path("a.txt"))]).toEqual(["decoy\n", false, "hello\n"]);
+  expect(await fx.ok("api.writeFile('t.txt', 'a\\ud800b\\udc00\\ufffd\\ud83d\\ude00')", api())).toBe('{"path":"t.txt","bytes":11}');
+  expect(text(fx.path("t.txt"))).toBe("a?b?\ufffd\u{1f600}");
+  await fx.ok("api.editFile('a.txt', 'hello', 'x\\udc00')", api());
+  expect(text(fx.path("a.txt"))).toBe("x?\n");
+  // The text on the disk has no half to find, nor a U+FFFD that wasn't asked for.
+  fx.write("u.txt", "a\ufffd\n");
+  expect(await fx.fails("api.editFile('u.txt', 'a\\ud800', 'x')", api())).toBe("Error: oldText was not found in u.txt");
+  // Counted as it is written, and named as it was given.
+  expect(await fx.ok("api.writeFile('big.txt', '\\ud800'.repeat(4 << 20))", api())).toBe('{"path":"big.txt","bytes":4194304}');
+  // An answer names what was given.
+  expect((await fx.each([`api.help(${bad})`], api()))[0]!.error).toStartWith('api.help knows no "q\ud800"');
+});
+
+test("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
+  const raw = (rel: string): Buffer => Buffer.from(fx.path(rel).replaceAll("?", "\xff"), "latin1"), odd = ": a name that isn't valid text here; refused";
+  for (const d of ["d1", "d1/in", "d1/in/b?", "d2", "d3", "o?"]) mkdirSync(raw(d));
+  for (const f of ["d2/f?.txt", "d3/k?.pem"]) writeFileSync(raw(f), "x");
+  const says = async (f: string): Promise<string | undefined> => (await fx.each([`api.deleteFolder('${f}')`], api("auto")))[0]!.error;
+  expect(await says("d1")).toBe("FileSystemException: b\ufffd" + odd);
+  expect(await says("d2")).toBe("FileSystemException: f\ufffd.txt" + odd);
+  expect(await says("d3")).toBe("d3 holds something hidden from the agent, which is off limits; the folder can't be deleted");
+  expect(await says("o\ufffd"), "the folder itself, by the name that api.listFiles gives it").toBe("FileSystemException: o\ufffd" + odd);
+  expect(await says("d1/in/b\ufffd")).toBe("FileSystemException: b\ufffd" + odd);
+  expect(await says("p\ufffd")).toBe("no such folder: p\ufffd");
+  expect(readdirSync(fx.root, { encoding: "buffer" }).filter(n => /^[do]/.test(n.toString()))).toHaveLength(4);
+  fx.write("e/b\ufffd/x");
+  expect(await fx.ok("api.deleteFolder('e')", api("auto")), "a name that has the mark itself").toContain('"files":1');
 });

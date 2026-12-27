@@ -1,6 +1,6 @@
 // What the documents say about the program is so (specs 063 and 065).
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { build, guide } from "../../src/agent/systemprompt.ts";
 import { COMMANDS } from "../../src/cli/helptext.ts";
@@ -47,6 +47,11 @@ describe("DocsTest", () => {
     const guide = text("docs/user-guide.md"), installer = text("scripts/install.sh");
     for (const [v] of guide.matchAll(/JHARNESS_(?:VERSION|INSTALL_DIR|DOC_DIR|ATTESTATION)\b/g)) expect(installer).toContain(v);
     expect(guide).toContain("canmogol/bun-jharness/master/scripts/install.sh | sh\n");
+  });
+  test("the agent's guide is about this program too", () => { expect(guide()).not.toMatch(/native executable|GraalVM|isolate/); });
+  test("the testing documents name scripts and tests that are here", () => {
+    for (const f of readdirSync(join(ROOT, "docs/testing"))) for (const [path] of text("docs/testing/" + f).matchAll(/(?<![\w/.~-])(?:scripts|test)\/[\w./-]+\.(?:sh|py|mjs|ts)\b(?!\d)/g))
+      expect(existsSync(join(ROOT, path)), `docs/testing/${f} names ${path}`).toBe(true);
   });
   test("theReadmeLinksTheGuides", () => { for (const doc of [...GUIDES, "docs/api.md"]) expect(text("README.md")).toContain(`](${doc})`); });
 });

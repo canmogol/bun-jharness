@@ -1,12 +1,12 @@
 // Runs inside the agent's context, before any agent code. `raw(text)` is a function of the worker's own realm: it
 // stays in closures here and no agent code ever holds it, nor an error it threw. Strict code gives no caller, no arguments.
-(function (rawOutside, printOutside, shimText, fnText) {
+(function (rawOutside, printOutside, printErrOutside, shimText, fnText) {
   'use strict';
   const G = globalThis, {defineProperty, getOwnPropertyNames, getOwnPropertyDescriptor} = Object, {construct, apply} = Reflect;
   const Str = String, Err = Error, parse = JSON.parse, stringify = JSON.stringify, floor = Math.floor, whole = Number.isSafeInteger, evil = G.eval;
   // An error thrown out there, as when the stack runs out in it, leads to all of Bun: only one of this realm's own may get in.
   const inside = (f) => (text) => { try { return f(text); } catch { throw new RangeError('Maximum call stack size exceeded.'); } };
-  const raw = inside(rawOutside), print = inside(printOutside);
+  const raw = inside(rawOutside), print = inside(printOutside), printErr = inside(printErrOutside);
   const isErr = Err.isError ?? ((v) => v instanceof Err);
 
   // What JHarness's engine doesn't offer. ShadowRealm matters most: in Bun a new realm has all of Bun in it.
@@ -34,11 +34,14 @@
     }
     return Str(v);
   };
-  const log = (...a) => { let s = ''; for (let i = 0; i < a.length; i++) s += (i ? ' ' : '') + show(a[i]); print(s + '\n'); };
+  const line = (a) => { let s = ''; for (let i = 0; i < a.length; i++) s += (i ? ' ' : '') + show(a[i]); return s + '\n'; };
+  const log = (...a) => { print(line(a)); }, error = (...a) => { printErr(line(a)); };
   const console = {};
-  for (const k of ['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir']) console[k] = {f: (...a) => log(...a)}.f;
+  for (const k of ['log', 'info', 'debug', 'trace', 'dir']) console[k] = {f: (...a) => log(...a)}.f;
+  for (const k of ['warn', 'error']) console[k] = {f: (...a) => error(...a)}.f;
   G.console = console;
-  G.print = G.printErr = (...a) => log(...a);
+  G.print = (...a) => log(...a);
+  G.printErr = (...a) => error(...a);
 
   // Each api method, as the shim calls it: undefined or null, or text. Anything else is refused here, and again by the host.
   const host = new Proxy({__proto__: null}, {
