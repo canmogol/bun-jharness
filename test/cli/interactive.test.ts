@@ -52,15 +52,6 @@ describe("ToolsFlowTest", () => {
       expect(tools(c)).toEqual([...DEFAULTS].sort().map(t => t + ":user"));
     }
   });
-  // BadGlobTest: the project's list is read only once the trust question is answered, either way.
-  test("inTheTerminalAfterTheTrustQuestion", async () => {
-    for (const [answer, where] of [["n\n", "ws"], ["y\n", "ws"], ["y\n", "home"]] as const) {
-      const c = new Cli(), at = file(join(c[where], ".jharness/settings.json"), '{"files":{"deny":["*.{key,{pem,crt}}"]}}');
-      await lines(c, answer, { code: 2 });
-      expect(c.err).toContain(`${at}: files.deny: "*.{key,{pem,crt}}" is not a valid glob: Cannot nest groups`);
-      expect(existsSync(join(c.home, ".jharness/crash"))).toBe(false);
-    }
-  });
   test("theHomeFoldersTrustQuestionListsNothingOfTheUsers", async () => {
     const c = new Cli();
     seed(c.home);
@@ -460,4 +451,16 @@ describe("the built program on a terminal", () => {
     for (const s of ["Hello.\n", "Usage this session:"]) expect(out).toContain(s);
     expect(out).not.toMatch(/[\x1b\r]/);
   }, 30_000);
+});
+
+describe("BadGlobTest", () => {
+  // The project's list is read only once the trust question is answered, either way.
+  test("inTheTerminalAfterTheTrustQuestion", async () => {
+    for (const [answer, where] of [["n\n", "ws"], ["y\n", "ws"], ["y\n", "home"]] as const) {
+      const c = new Cli(), at = file(join(c[where], ".jharness/settings.json"), '{"files":{"deny":["*.{key,{pem,crt}}"]}}');
+      await lines(c, answer, { code: 2 });
+      expect(c.err).toContain(`${at}: files.deny: "*.{key,{pem,crt}}" is not a valid glob: Cannot nest groups`);
+      expect(existsSync(join(c.home, ".jharness/crash"))).toBe(false);
+    }
+  });
 });

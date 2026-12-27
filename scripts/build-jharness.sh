@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds JHarness 0.0.4 from its tag, as its release.yml does, into tools/jharness: there is no published 0.0.4 release.
+# Builds JHarness 0.0.6 from its tag, as its release.yml does, into tools/jharness.
 # Needs Oracle GraalVM 25 as JAVA_HOME (or on PATH) and Maven; about 14 minutes and 7 GB of memory. The clone in third_party
 # stays as it is: the build runs in a copy.
 set -euo pipefail

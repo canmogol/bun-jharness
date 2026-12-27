@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-JHarness is a terminal coding agent whose model acts only by writing JavaScript that runs in a locked process. This repository ports JHarness 0.0.4 from Java to TypeScript on Bun. **The original (`third_party/jharness`, tag `v0.0.4`) is the specification**; read its code and tests, not your memory of them.
+JHarness is a terminal coding agent whose model acts only by writing JavaScript that runs in a locked process. This repository ports JHarness 0.0.6, the last Java version, from Java to TypeScript on Bun. **The original (`third_party/jharness`, tag `v0.0.6`) is the specification**; read its code and tests, not your memory of them.
 
 Read first: `product/constitution.md`, `product/architecture.md`, `product/differences.md`. Decisions: `product/decisions.md` (D-300 on are the port's).
 

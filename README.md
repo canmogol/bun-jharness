@@ -1,10 +1,10 @@
 # JHarness on Bun
 
-A terminal coding agent whose model acts only by writing JavaScript, run in a locked process of its own. This is a port of [JHarness 0.0.4](https://github.com/canmogol/jharness.dev) from Java to TypeScript on Bun. **It isn't finished:** use the original until a release here says otherwise.
+A terminal coding agent whose model acts only by writing JavaScript, run in a locked process of its own. This is a port of [JHarness 0.0.6](https://github.com/canmogol/jharness.dev) from Java to TypeScript on Bun. **It isn't finished:** use the original until a release here says otherwise.
 
 | Where | What |
 | --- | --- |
-| `product/` | The rules, decisions, architecture, and [every difference from 0.0.4](product/differences.md) |
+| `product/` | The rules, decisions, architecture, and [every difference from 0.0.6](product/differences.md) |
 | `src/`, `test/` | The programs and their tests; `product/architecture.md` explains the folders |
 | `compare/` | The original's own classes, asked the same questions as ours |
 | `docs/` | The [user guide](docs/user-guide.md), [extending JHarness](docs/extensions.md) and the [`api` reference](docs/api.md) |
