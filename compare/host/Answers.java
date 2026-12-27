@@ -293,6 +293,20 @@ public final class Answers {
             case "before" -> {
                 return "" + cp.beforeChange(one.asInt(), ws.resolve(two.asText()), two.asText(), three.asBoolean());
             }
+            case "restores" -> {
+                Path f = ws.resolve(two.asText());
+                String stamp = Checkpoints.stamp(f), text = three.asText();
+                boolean saved = cp.beforeChange(one.asInt(), f, two.asText(), false);
+                if (!text.isEmpty()) {
+                    Files.deleteIfExists(f);
+                }
+                if (!text.isEmpty() && !text.equals("none")) {
+                    Files.writeString(f, text);
+                }
+                Map<Path, String> stamps = new HashMap<>();
+                stamps.put(f, stamp);
+                return saved + " " + cp.settle(one.asInt(), stamps, saved ? Set.of(f) : Set.of());
+            }
             case "after" -> cp.afterChange(one.asInt(), ws.resolve(two.asText()));
             case "hold" -> {
                 var k = PlainFiles.keep(ws, ws.resolve(one.asText()));

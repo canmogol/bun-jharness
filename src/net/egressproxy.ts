@@ -51,9 +51,10 @@ export interface Options {
 
 /**
  * How long a connection to a server may take to open, a client to send the next bytes of its request, and a server to say or take
- * something for a client that has ended its side: that client may be gone, which its end alone doesn't tell.
+ * something for a client that has ended its side: that client may be gone, which its end alone doesn't tell. And how long what a client still
+ * sends is read after the proxy's own answer.
  */
-const TIMEOUTS = { connect: 10_000, read: 30_000, silent: 600_000 };
+const TIMEOUTS = { connect: 10_000, read: 30_000, silent: 600_000, drain: 2000 };
 /** How long the last bytes of a client that is gone may take to the server. */
 const GONE_MS = 1000;
 /** The most addresses of a name that are checked, as each is before any is connected to. */
@@ -84,8 +85,8 @@ export const REFUSAL_REASONS: ReadonlySet<string> = new Set([
 export const REFUSALS_PER_MINUTE = 20, MINUTE_MS = 60_000;
 /** A summary names at most this many of the hosts it left out, each cut to this length. */
 export const SUMMARY_HOSTS = 3, SUMMARY_HOST_LENGTH = 64;
-/** How long, and how much of, a refused request's body is read after the answer. */
-const DRAIN_MS = 2000, DRAIN_BYTES = 16 * 1024 * 1024;
+/** How much of what a client still sends is read after the proxy's own answer. */
+export const DRAIN_BYTES = 16 * 1024 * 1024;
 /** Marks the proxy's own refusals, so that a client can tell them from a server's 403 (spec 016). */
 export const DENIED = "X-JHarness-Proxy";
 
@@ -119,7 +120,7 @@ export class EgressProxy {
   readonly #o: Options;
   readonly #prompter: Prompter;
   readonly #resolve: Resolver;
-  readonly #timeouts: typeof TIMEOUTS;
+  readonly timeouts: typeof TIMEOUTS;
   #rules: NetworkRules;
   /** A caller's name to its password; main's is the session's own. */
   readonly #tokens = new Map<string, string>([["main", randomBytes(32).toString("hex")]]);
@@ -140,6 +141,8 @@ export class EgressProxy {
   now: () => number = () => performance.now();
   /** Runs in `close` between closing the servers' connections and the clients'; tests order against it. */
   afterUpstreamsClosed: () => Promise<void> = async () => {};
+  /** Runs right before a tunnel connects to its server; tests hold it there. */
+  beforeTunnelConnects: () => void | Promise<void> = () => {};
 
   private constructor(server: Server, o: Options, rules: NetworkRules) {
     this.#server = server;
@@ -147,7 +150,7 @@ export class EgressProxy {
     this.#rules = rules;
     this.#prompter = o.prompter ?? noPrompter;
     this.#resolve = o.resolve ?? systemResolver;
-    this.#timeouts = { ...TIMEOUTS, ...o.timeouts };
+    this.timeouts = { ...TIMEOUTS, ...o.timeouts };
   }
   static async start(o: Options): Promise<EgressProxy> {
     const rules = o.rules(), server = createServer({ allowHalfOpen: true }, s => proxy.#accept(s)), proxy = new EgressProxy(server, o, rules);
@@ -210,25 +213,35 @@ export class EgressProxy {
     // What is thrown here is the client's or the server's going away.
     this.#handle(client).catch(() => {}).finally(() => { client.destroy(); this.#live.delete(client); });
   }
+  /**
+   * Handles the one request of a connection. When the proxy answered it itself, what the client still sends is read before the connection closes: `#serve`,
+   * `#connect` and `#plain` say whether it did.
+   */
   async #handle(client: Conn): Promise<void> {
     let head: Head | null;
-    try { head = await readHead(client, this.#timeouts.read); }
+    try { head = await readHead(client, this.timeouts.read); }
     catch (e) {
-      if (e instanceof BadHead) return this.#refuse(client, null, 400, "Bad Request", e.message, null);
+      if (e instanceof BadHead) {
+        await this.#refuse(client, null, 400, "Bad Request", e.message, null);
+        return new Body(client, null).drain(this.timeouts.drain);
+      }
       // No answer fits after a head this long, but the refusal is still logged.
       if ((e as Error).message.startsWith("head over")) this.refusedEvent(null, 431, HEAD_TOO_LONG, null);
       throw e;
     }
     if (head === null) return;
+    const body = new Body(client, head);
+    if (await this.#serve(client, head, body)) await body.drain(this.timeouts.drain);
+  }
+  async #serve(client: Conn, head: Head, body: Body): Promise<boolean> {
     const { start, headers } = head, caller = this.#caller(head);
     if (caller === null) {
       // D-221: logged too, so that a tool that never sends its credentials shows in the log.
-      await this.#refuse(client, null, 407, "Proxy Authentication Required", header(headers, "proxy-authorization") === null ? NO_CREDENTIALS
+      return this.#refuse(client, null, 407, "Proxy Authentication Required", header(headers, "proxy-authorization") === null ? NO_CREDENTIALS
         : WRONG_CREDENTIALS, start,
         'Proxy-Authenticate: Basic realm="jharness"\r\n');
-      return drain(client, head);
     }
-    const bad = (why: string): Promise<void> => this.#refuse(client, caller, 400, "Bad Request", why, start);
+    const bad = (why: string): Promise<true> => this.#refuse(client, caller, 400, "Bad Request", why, start);
     // RFC 9112 2.2: a bare CR or LF inside a line could carry a second Host or a Transfer-Encoding past these checks to a server
     // that reads it as a line's end; so could NUL and the other controls. A tab may stand in a value.
     if (/[\0-\x1f\x7f]/.test(start) || headers.some(([, v]) => /[\0-\x08\x0a-\x1f\x7f]/.test(v))) return bad(CONTROL_CHARACTER);
@@ -239,7 +252,7 @@ export class EgressProxy {
     if (method === "" || !isToken(method)) return bad(METHOD_NOT_TOKEN);
     if (version !== "HTTP/1.1" && version !== "HTTP/1.0") return bad(BAD_VERSION);
     if (method === "CONNECT") return this.#connect(client, target, caller, header(headers, NO_HALF_CLOSE.toLowerCase()) !== null);
-    if (/^http:\/\//i.test(target)) return this.#plain(client, head, method, target, version, caller);
+    if (/^http:\/\//i.test(target)) return this.#plain(client, head, body, method, target, version, caller);
     return bad(NOT_PROXIED);
   }
   /** The caller that the credentials name; null for none or wrong ones. */
@@ -252,34 +265,38 @@ export class EgressProxy {
     return null;
   }
 
-  async #connect(client: Conn, authority: string, caller: string, endIsGone: boolean): Promise<void> {
+  async #connect(client: Conn, authority: string, caller: string, endIsGone: boolean): Promise<boolean> {
     const to = hostPort(authority);
     if (!to) return this.#refuse(client, caller, 400, "Bad Request", BAD_CONNECT_TARGET, "CONNECT " + authority);
     const ip = await this.#address(client, to, caller);
-    if (ip === undefined) return;
+    if (ip === undefined) return true;
     if (!ip) return respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
-    await this.#withUpstream(client, async open => {
+    return this.#withUpstream(client, async open => {
       let up: Conn;
-      try { up = await open(ip, to.port); }
-      catch (e) {
+      try {
+        await this.beforeTunnelConnects();
+        up = await open(ip, to.port);
+      } catch (e) {
         // Only a failure to reach the host is the host's; the client's own failures below aren't logged as it.
         this.#failed(caller, to, e as Error);
-        if (!this.#closed && !client.destroyed) await client.write(badGateway(to.host + ":" + to.port, e as Error));
-        return;
+        if (this.#closed || client.destroyed) return false;
+        await client.write(badGateway(to.host + ":" + to.port, e as Error));
+        return true;
       }
       await client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      const idle = new Idle(this.#timeouts.silent, () => up.destroy());
+      const idle = new Idle(this.timeouts.silent, () => up.destroy());
       try {
         const toUp = pipe(client, up, b => idle.during(() => up.write(b))).then(() => idle.start(endIsGone ? GONE_MS : undefined));
         await pipe(up, client, b => idle.not(() => client.write(b)));
         // Once the server has said all, the client has a moment to say the rest.
         await within(SYSTEM, GONE_MS, toUp);
       } finally { idle.end(); }
+      return false;
     });
   }
 
-  async #plain(client: Conn, head: Head, method: string, target: string, version: string, caller: string): Promise<void> {
-    const asked = `${method} ${target}`, bad = (why: string): Promise<void> => this.#refuse(client, caller, 400, "Bad Request", why, asked);
+  async #plain(client: Conn, head: Head, body: Body, method: string, target: string, version: string, caller: string): Promise<boolean> {
+    const asked = `${method} ${target}`, bad = (why: string): Promise<true> => this.#refuse(client, caller, 400, "Bad Request", why, asked);
     const u = Uri.parse(target);
     if (!u) return bad(BAD_URL);
     if (u.host === null) return bad(NO_HOST);
@@ -288,14 +305,10 @@ export class EgressProxy {
     // is refused before any rule or connection.
     const lengths = head.headers.filter(([n]) => n.toLowerCase() === "content-length");
     if (lengths.length > 1) return bad(TWO_LENGTHS);
-    const length = lengths[0] ? contentLength(lengths[0][1]) : 0;
-    if (length < 0) return bad(BAD_LENGTH);
+    if (lengths[0] && contentLength(lengths[0][1]) < 0) return bad(BAD_LENGTH);
     const to = { host: u.host.replace(/^\[(.*)\]$/, "$1"), port: u.port < 0 ? 80 : u.port }, ip = await this.#address(client, to, caller);
-    if (ip === undefined) return drain(client, head);
-    if (!ip) {
-      await respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
-      return drain(client, head);
-    }
+    if (ip === undefined) return true;
+    if (!ip) return respond(client, 403, "Forbidden", DENIED + ": denied\r\n");
     /** Set once the answer's head is on its way: after that a 502 would land inside the body, and a failure to write is the client's. */
     let answering = false;
     /** A look for a client that is gone, which nothing else may be written into. */
@@ -303,17 +316,12 @@ export class EgressProxy {
     try {
       await this.#withUpstream(client, async open => {
         const up = await open(ip, to.port);
-        const silence = idle = new Idle(this.#timeouts.silent, () => up.destroy());
+        const silence = idle = new Idle(this.timeouts.silent, () => up.destroy());
         // The Host is the target that the rules checked, never one the client sent.
         const kept = head.headers.filter(([n]) => !/^(proxy-.*|connection|keep-alive|host)$/i.test(n)).map(([n, v]) => `${n}: ${v}\r\n`).join("");
         await up.write(Buffer.from(`${method} ${u.path || "/"}${u.query === null ? "" : "?"
           + u.query} ${version}\r\nHost: ${hostHeader(u)}\r\n${kept}Connection: close\r\n\r\n`, "latin1"));
-        for (let left = length; left > 0;) {
-          const b = await client.read(left, this.#timeouts.read).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
-          if (b === null) throw new ClientSide(BODY_SHORT);
-          await silence.during(() => up.write(b));
-          left -= b.length;
-        }
+        await body.relay(b => silence.during(() => up.write(b)), this.timeouts.read);
         void drained(client).then(ended => {
           if (!ended) return;
           silence.start();
@@ -329,26 +337,29 @@ export class EgressProxy {
         for (let b = await up.read(); b !== null; b = await up.read()) await silence.not(() => client.write(b!));
       });
     } catch (e) {
-      if (answering) return;
+      if (answering) return false;
       answering = true;
       await looking;
       // The client's body ended early or stalled: the host did nothing wrong. A connection that the close cut isn't answered.
-      if (e instanceof ClientSide) return this.#closed || client.destroyed ? undefined : bad(e.message);
+      if (e instanceof ClientSide) return this.#closed || client.destroyed ? false : bad(e.message);
       this.#failed(caller, to, e as Error);
-      if (!this.#closed && !client.destroyed) await client.write(badGateway(to.host + ":" + to.port, e as Error));
+      if (this.#closed || client.destroyed) return false;
+      await client.write(badGateway(to.host + ":" + to.port, e as Error));
+      return true;
     } finally { idle?.end(); }
+    return false;
   }
   /** Runs `body` with a way to open one connection to a checked address, which ends with it, or a moment after the client is gone. */
-  async #withUpstream(client: Conn, body: (open: (ip: A.Address, port: number) => Promise<Conn>) => Promise<void>): Promise<void> {
+  async #withUpstream<T>(client: Conn, body: (open: (ip: A.Address, port: number) => Promise<Conn>) => Promise<T>): Promise<T> {
     let up: Conn | undefined, cancel = (): void => {}, over = false;
     try {
-      await body(async (ip, port) => {
+      return await body(async (ip, port) => {
         const s = dial({ host: A.text(ip), port, allowHalfOpen: true, noDelay: true });
         up = new Conn(s);
         this.#upstreams.add(up);
         if (this.#closed || client.destroyed) up.destroy();
         void client.closed.then(() => { if (!over) cancel = SYSTEM.after(GONE_MS, () => up!.destroy()); });
-        await connected(s, up, this.#timeouts.connect);
+        await connected(s, up, this.timeouts.connect);
         return up;
       });
     } finally {
@@ -470,9 +481,9 @@ export class EgressProxy {
     if (!this.#closed) this.#publish(caller, "network.failed", { host, port, reason: oneLine(e) });
   }
   /** Answers with `status` and logs it, for a request turned away before the rules. `request` is the method and target, never a header. */
-  async #refuse(client: Conn, caller: string | null, status: number, text: string, reason: string, request: string | null, extra = ""): Promise<void> {
+  async #refuse(client: Conn, caller: string | null, status: number, text: string, reason: string, request: string | null, extra = ""): Promise<true> {
     this.refusedEvent(caller, status, reason, request);
-    await respond(client, status, text, extra);
+    return respond(client, status, text, extra);
   }
   refusedEvent(caller: string | null, status: number, given: string, request: string | null): void {
     const reason = REFUSAL_REASONS.has(given) ? given : OTHER_REFUSAL;
@@ -571,20 +582,51 @@ export function badGateway(target: string, e: Error): Buffer {
   return Buffer.concat([Buffer.from(`HTTP/1.1 502 Bad Gateway\r\n${DENIED}: upstream\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length:`
     + ` ${body.length}\r\nConnection: close\r\n\r\n`), body]);
 }
-const respond = (to: Conn, code: number, text: string, extra = ""): Promise<void> =>
-  to.write(`HTTP/1.1 ${code} ${text}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+async function respond(to: Conn, code: number, text: string, extra = ""): Promise<true> {
+  await to.write(`HTTP/1.1 ${code} ${text}\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+  return true;
+}
 
-/**
- * After a refusal, reads what is left of the request's body: closing a connection with unread bytes resets it, and the client then
- * often loses the answer. Bounded in time and bytes, so no client holds the connection open.
- */
-async function drain(client: Conn, { headers }: Head): Promise<void> {
-  const declared = contentLength(header(headers, "content-length") ?? "0"), until = performance.now() + DRAIN_MS;
-  client.end();
-  for (let left = header(headers, "transfer-encoding") !== null || declared < 0 ? DRAIN_BYTES : Math.min(declared, DRAIN_BYTES); left > 0;) {
-    const b = await client.read(left, until - performance.now());
-    if (b === null) return;
-    left -= b.length;
+/** What follows a request's head on the client's connection, and how much of it is still to come. */
+export class Body {
+  readonly #client: Pick<Conn, "read" | "end">;
+  /**
+   * The bytes that weren't read yet; Infinity when their number isn't known: of a chunked body, with a length that is refused, and after a CONNECT, whose
+   * client may send the tunnel's first bytes without waiting for the answer.
+   */
+  #left = Infinity;
+  /** @param head the request's, or null for one that can't be read */
+  constructor(client: Pick<Conn, "read" | "end">, head: Head | null) {
+    this.#client = client;
+    if (head === null || head.start.startsWith("CONNECT ") || header(head.headers, "transfer-encoding") !== null) return;
+    const lengths = head.headers.filter(([n]) => n.toLowerCase() === "content-length").map(([, v]) => contentLength(v));
+    if (lengths.length === 0) this.#left = 0;
+    else if (lengths.length === 1 && lengths[0]! >= 0) this.#left = lengths[0]!;
+  }
+  /** Gives the whole body to `write`; what was read counts as read, also when passing it on fails. */
+  async relay(write: (b: Buffer) => Promise<void>, ms: number): Promise<void> {
+    while (this.#left > 0) {
+      const b = await this.#client.read(this.#left, ms).catch(e => { throw new ClientSide(BODY_STALLED, { cause: e }); });
+      if (b === null) throw new ClientSide(BODY_SHORT);
+      this.#left -= b.length;
+      await write(b);
+    }
+  }
+  /**
+   * After the proxy's own answer, ends this side, so that the client sees the answer's end at once, and reads what the client still sends: closing a connection
+   * with unread bytes, or before more arrive, resets it, and the client then often loses the answer. Bounded in time and bytes, so no client holds the
+   * connection open.
+   */
+  async drain(ms: number): Promise<void> {
+    const until = performance.now() + ms;
+    this.#client.end();
+    try {
+      for (let left = Math.min(this.#left, DRAIN_BYTES); left > 0;) {
+        const b = await this.#client.read(left, until - performance.now());
+        if (b === null) return;
+        left -= b.length;
+      }
+    } catch { /* the time is up, or the client went away: it had its answer */ }
   }
 }
 /** Copies until the end, then ends the other side, so that the peer sees it. */

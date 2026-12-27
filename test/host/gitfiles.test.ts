@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Clock } from "../../src/engine/engine.ts";
+import type { Fields } from "../../src/events/json.ts";
+import { hostApi } from "../../src/host/hostapi.ts";
 import type { ApiServices } from "../../src/host/apiservices.ts";
 import { MAX_DELETE_FILES } from "../../src/host/api/files.ts";
 import { MAX_BYTES, message, type Checkpoints, type Restore } from "../../src/host/checkpoints.ts";
@@ -43,6 +47,73 @@ describe("GitFileSafetyTest", () => {
   const chmod = (p: string, bits: number): void => chmodSync(fx.path(p), bits), bits = (p: string): string => mode(fx.path(p));
   const commitAll = (): void => { host("add", "-A", "-f"); host("commit", "-q", "--no-verify", "-m", "base"); };
   const undo = (): Promise<Restore> => cp.restore(fx.turn - 1, false);
+
+  /** One call that ends when `stop` does; its api.call. */
+  const stoppable = async (stop: AbortController, req: Fields): Promise<Fields> => {
+    fx.events.length = 0;
+    await hostApi(services(allowAll))("git", [JSON.stringify(req)], new Clock(), stop.signal);
+    expect(fx.of("api.call")).toHaveLength(1);
+    return fx.of("api.call")[0]!;
+  };
+  // Spec 234: a restore stopped while it saves is a stopped one, though dropping its copies fails too.
+  test("aStopWhileSavingIsntHiddenByAnotherFailure", async () => {
+    for (const f of ["a.md", "b.md"]) write(f, "base\n");
+    commitAll();
+    for (const f of ["a.md", "b.md"]) write(f, "mine\n");
+    const stop = new AbortController(), list = join(fx.home, ".jharness/checkpoints/s-test/1/manifest.json");
+    fx.bus.subscribe(e => {
+      if (e.type !== "checkpoint.saved") return;
+      // The list of the turn's copies can't be written or deleted from here on.
+      rmSync(list);
+      mkdirSync(join(list, "in the way"), { recursive: true });
+      stop.abort();
+    });
+    expect(await stoppable(stop, { op: "restore", paths: ["."] })).toMatchObject({ status: "error",
+      git: { op: "restore", stopped: true, files: false, left: "", leftForAgent: "Nothing was changed." } });
+    expect([read("a.md"), read("b.md")]).toEqual(["mine\n", "mine\n"]);
+  });
+  test("a restore that ended names its files, and a switch says that it may have changed some", async () => {
+    write("a.md", "base\n");
+    commitAll();
+    host("branch", "other");
+    write("a.md", "mine\n");
+    host("commit", "-q", "-am", "mine");
+    write("a.md", "again\n");
+    const go = new AbortController();
+    expect((await stoppable(go, { op: "restore", paths: ["."] }))["git"]).toEqual({ op: "restore", stopped: false, files: false, restored: ["a.md"] });
+    expect(cp.gitNote(fx.turn)).toBe("");
+    expect((await stoppable(go, { op: "switch", branch: "other" }))["git"]).toEqual({ op: "switch", stopped: false, files: true });
+    expect(await stoppable(go, { op: "status" })).not.toHaveProperty("git");
+    expect(cp.gitNote(fx.turn)).toBe(
+      "The agent's git switch may have changed files in the last turn, which /diff doesn't show: look at git status and git log.");
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(cp.gitNote(fx.turn), "an undone turn has nothing to note").toBe("");
+  });
+
+  // What git left is read only when the undo needs it, and what the user did before and after counts as theirs all the same.
+  test("after a restore that Esc ended, /undo stops at what the user changed in the turn, before the restore and since", async () => {
+    for (const f of ["agent.md", "both.md", "mine.md", "since.md"]) write(f, "base\n");
+    commitAll();
+    await run("api.writeFile('agent.md', 'agent\\n'); api.writeFile('both.md', 'agent\\n')");
+    write("both.md", "agent, then mine\n");
+    for (const f of ["mine.md", "since.md"]) write(f, "mine\n");
+    const stop = new AbortController();
+    fx.bus.subscribe(e => { if (e.type === "process.completed" && read("since.md") === "base\n") stop.abort(); });
+    expect((await stoppable(stop, { op: "restore", paths: ["."] }))["git"]).toMatchObject({ restored: ["agent.md", "mine.md", "since.md"] });
+    expect(stop.signal.aborted).toBeTrue();
+    expect(read("both.md"), "left as it is").toBe("agent, then mine\n");
+    write("since.md", "anew\n");
+    const no = await undo();
+    expect([no.done, [...no.conflicts].sort()]).toEqual([false, ["both.md", "since.md"]]);
+    expect(["agent.md", "both.md", "mine.md", "since.md"].map(read)).toEqual(["base\n", "agent, then mine\n", "base\n", "anew\n"]);
+    // In the next turn the agent moves the file away: its new name is where the user's text is.
+    fx.turn++;
+    await run("api.moveFile('since.md', 'moved.md')");
+    const both = await cp.restore(0, false);
+    expect([both.done, [...both.conflicts].sort()]).toEqual([false, ["both.md", "moved.md"]]);
+    expect((await cp.restore(0, true)).done).toBeTrue();
+    expect(["agent.md", "both.md", "mine.md", "since.md"].map(read)).toEqual(["base\n", "base\n", "mine\n", "mine\n"]);
+  });
 
   test("addingAFolderLeavesHiddenFilesOutAndSaysSo", async () => {
     write("a.txt", "a\n");

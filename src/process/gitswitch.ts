@@ -78,6 +78,13 @@ export interface FastForward {
   /** Such as "2 commits". */
   readonly counted: string;
 }
+/** Where the branch of an update is, now that git has it at this commit; undefined when git couldn't say. */
+function standing({ branch, from, to, upstream }: FastForward, now: string | null | undefined): string {
+  const was = brief(from);
+  if (now === undefined) return `Where ${branch} is couldn't be read; it was at ${was}.`;
+  if (now === from) return `${branch} was left at ${was}.`;
+  return `${branch} is now ${now === null ? "gone" : "at " + brief(now)}${now === to ? ` (${upstream})` : ""}; it was at ${was}.`;
+}
 const commits = (n: number): string => `${n} commit${n === 1 ? "" : "s"}`;
 
 export class GitSwitch {
@@ -276,11 +283,12 @@ export class GitSwitch {
       closing.movesTo(to);
       const m = await g.changeFiles([...FAST_FORWARD, to], timeoutMs, closing);
       if (m.exitCode === 0) return prefixed(m, moved);
-      if (m.timedOut || closing.inDoubt(m)) closing.add(await this.#standing(ff));
+      if (m.timedOut || closing.inDoubt(m)) closing.add(standing(ff, await g.branch(branch)));
       return m;
     }
     if (answered(await g.asked("worktree", "list", "--porcelain")).full.split("\n").includes("branch " + local))
       throw new OperationException(branch + " is checked out in another worktree; \"update\" won't move it there. Ask the user");
+    closing.standsAs(async now => standing(ff, await now.branch(branch)));
     const u = await g.asked("update-ref", "-m", "jharness: switch --update to " + upstream, local, to, from);
     // It may have moved the branch all the same.
     if (u.timedOut || killed(u))
@@ -317,13 +325,6 @@ export class GitSwitch {
         // Where the branch is now says it.
       }
     }
-    return this.#standing(ff);
-  }
-  /** Where the branch of an update is, as git has it now. */
-  async #standing({ branch, from, to, upstream }: FastForward): Promise<string> {
-    const now = await orElse(() => this.#g.commitOf("refs/heads/" + branch), undefined), was = brief(from);
-    if (now === undefined) return `Where ${branch} is couldn't be read; it was at ${was}.`;
-    if (now === from) return `${branch} was left at ${was}.`;
-    return `${branch} is now ${now === null ? "gone" : "at " + brief(now)}${now === to ? ` (${upstream})` : ""}; it was at ${was}.`;
+    return standing(ff, await this.#g.branch(branch));
   }
 }

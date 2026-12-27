@@ -150,15 +150,21 @@ public final class Answers {
     }
 
     static String stop(JsonNode q) {
-        TurnStop t = new TurnStop("main");
+        GitSteps steps = new GitSteps("main");
+        TurnStop t = new TurnStop("main", steps);
         StringBuilder b = new StringBuilder();
         for (JsonNode e : q.get("events")) {
             if (e.get("type").asText().equals("STOP")) {
                 t.stopping();
             } else {
-                t.onEvent(new Event("e", Instant.EPOCH, "s", e.get("agent").asText(), 1, "host", e.get("type").asText(), (ObjectNode) e.get("body")));
+                var event = new Event("e", Instant.EPOCH, "s", e.get("agent").asText(), 1, "host", e.get("type").asText(), (ObjectNode) e.get("body"));
+                steps.onEvent(event);
+                t.onEvent(event);
             }
             b.append(t.where(b.length() % 2 == 0)).append('\n');
+        }
+        for (String a : List.of("main", "sub-1")) {
+            b.append(steps.ofStoppedStep(a)).append('\n');
         }
         for (String r : List.of("interrupted", "error", "done")) {
             for (int i = 0; i < 2; i++) {

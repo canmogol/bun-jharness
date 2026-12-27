@@ -3,7 +3,7 @@ import { chmodSync, linkSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmS
 import { dirname, join } from "node:path";
 import * as P from "../../src/events/paths.ts";
 import { sameFile } from "../../src/host/api/files.ts";
-import { Checkpoints, message, type Restore } from "../../src/host/checkpoints.ts";
+import { Checkpoints, message, stampOf, type Restore } from "../../src/host/checkpoints.ts";
 import { same } from "../../src/security/spelling.ts";
 import { isThere, text } from "../support/files.ts";
 import { Fixture } from "../support/fixture.ts";
@@ -144,10 +144,10 @@ describe("LetterCaseTest", () => {
       fx.turn = 2;
       await js("api.git({op: 'restore', paths: ['.']})");
     } else {
-      const p = fx.path("Price.js");
+      const p = fx.path("Price.js"), before = new Map([[p, stampOf(p)]]);
       await cp.beforeChange(1, p, "Price.js");
       spell("Price.js", "price.js");
-      await cp.afterChange(1, p);
+      await cp.settle(1, before, new Set());
     }
     expect(names()).toEqual(["price.js"]);
     await stopsThenForced(0);

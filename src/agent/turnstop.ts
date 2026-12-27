@@ -5,6 +5,7 @@ import type { Fields } from "../events/json.ts";
 import { isBlank, strip } from "../events/paths.ts";
 import { asBool, asInt, asText } from "../net/jsonfields.ts";
 import { cut, oneLine } from "./javatext.ts";
+import { forUser, type GitSteps } from "./gitsteps.ts";
 import { failed, OFFLINE } from "./modeltrouble.ts";
 
 export interface TurnResult {
@@ -24,9 +25,17 @@ export interface TurnResult {
 }
 type Phase = "start" | "model" | "reply" | "retry" | "code" | "process" | "question" | "subagent";
 /** A stopped or failed turn: the notice, the line after it (may be empty), and what turn.completed says of it. */
-export interface Stop { readonly notice: string; readonly after: string; readonly unsent: boolean; readonly filesChanged: number; readonly stoppedAt: Phase }
-export const fields = ({ notice, after, stoppedAt, unsent, filesChanged }: Stop): Fields =>
-  ({ notice: after === "" ? notice : `${notice} ${after}`, stoppedAt, unsent, filesChanged });
+export interface Stop {
+  readonly notice: string;
+  readonly after: string;
+  readonly unsent: boolean;
+  readonly filesChanged: number;
+  /** Whether git may have changed files that the count doesn't hold. */
+  readonly gitFiles: boolean;
+  readonly stoppedAt: Phase;
+}
+export const fields = ({ notice, after, stoppedAt, unsent, filesChanged, gitFiles }: Stop): Fields =>
+  ({ notice: after === "" ? notice : `${notice} ${after}`, stoppedAt, unsent, filesChanged, ...gitFiles && { gitMayHaveChangedFiles: true } });
 
 export class TurnStop {
   #phase: Phase = "start";
@@ -42,13 +51,19 @@ export class TurnStop {
   /** Spec 186: set when the turn is being stopped; where it stood stays as it was, whatever the stop ends after it. */
   #stopping = false;
 
-  constructor(private readonly agent: string) {}
+  /** @param git what git calls left; it hears each event first */
+  constructor(private readonly agent: string, private readonly git: GitSteps) {}
 
   readonly onEvent = ({ type, agent, body: b }: Event): void => {
     if (agent !== this.agent) {
       // A foreground subagent works inside this agent's step.
-      if (type === "subagent.started" && !asBool(b["background"]) && this.#phase === "code") [this.#phase, this.#subagent] = ["subagent", agent];
-      else if (type === "subagent.completed" && this.#phase === "subagent" && agent === this.#subagent) this.#phase = "code";
+      if ((type === "subagent.started" || type === "subagent.continued") && !asBool(b["background"]) && this.#phase === "code")
+        [this.#phase, this.#subagent] = ["subagent", agent];
+      else if (this.#phase === "subagent" && agent === this.#subagent) {
+        if (type === "subagent.completed" && !this.#stopping) this.#phase = "code";
+        // Its changes are this turn's for /undo and /diff.
+        else if (type === "file.changed") this.#files.add(asText(b["path"]));
+      }
       return;
     }
     if (type === "file.changed") this.#files.add(asText(b["path"]));
@@ -77,7 +92,8 @@ export class TurnStop {
         if ("step" in b) this.#step = asInt(b["step"]);
         break;
       case "process.started":
-        if (asBool(b["background"])) break;
+        // While a subagent works this agent's code waits, so the process is the subagent's.
+        if (asBool(b["background"]) || this.#phase === "subagent") break;
         this.#phase = "process";
         this.#executable = program(asText(b["executable"], "a tool"));
         break;
@@ -119,10 +135,14 @@ export class TurnStop {
    * @param unsent whether the user's message was taken back out of the conversation
    */
   describe(r: Pick<TurnResult, "stopReason" | "steps">, unsent: boolean, partialKept: boolean): Stop | null {
-    const e = this.#lastError, filesChanged = this.#files.size;
+    const e = this.#lastError;
     if (r.stopReason !== "interrupted" && (r.stopReason !== "error" || e === null)) return null;
     const notice = r.stopReason === "interrupted" ? this.where(partialKept) : `${failed(e!)} ${asText(e!["reason"]) === OFFLINE ? OFFLINE_HINT : HINT}`;
-    return { notice, after: unsent ? KEPT : filesLine(filesChanged, r.steps), unsent, filesChanged, stoppedAt: this.#phase };
+    const calls = this.git.ofTurn(this.agent), gitFiles = calls.some(c => c.files);
+    const filesChanged = new Set([...this.#files, ...calls.flatMap(c => c.restored)]).size;
+    // "No files changed." is said only when nothing the turn ran may have changed one.
+    const line = filesChanged === 0 && gitFiles ? "" : filesLine(filesChanged, r.steps), said = forUser(calls, this.agent, filesChanged > 0);
+    return { notice, after: unsent ? KEPT : [line, said].filter(s => s !== "").join(" "), unsent, filesChanged, gitFiles, stoppedAt: this.#phase };
   }
 }
 function program(path: string): string {

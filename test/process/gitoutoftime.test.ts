@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { Event } from "../../src/events/bus.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { Cancel, Interrupted } from "../../src/process/cancel.ts";
 import type { ChildSandbox } from "../../src/process/childsandbox.ts";
 import { GitClosing, killed } from "../../src/process/gitclosing.ts";
-import type { GitOperations } from "../../src/process/gitoperations.ts";
+import type { Left } from "../../src/process/gitclosing.ts";
+import type { GitOperations, Undo } from "../../src/process/gitoperations.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { StillRunning, within, type ProcessResult, type Waiting } from "../../src/process/runner.ts";
-import { boxOf, commitFile, gitIn, GIT, holds, noTimeFor, outOfTimeAt, repository, sh, stub, tryGit, type Setup } from "../support/git.ts";
+import { argvs, boxOf, commitFile, gitIn, GIT, holds, noTimeFor, outOfTimeAt, repository, sh, stub, tryGit, type Setup } from "../support/git.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 import { failure } from "../support/sandbox.ts";
 import { until } from "../support/until.ts";
@@ -113,6 +115,125 @@ describe("GitOutOfTimeTest", () => {
     stop.abort();
     expect(await thrown).toBeInstanceOf(Interrupted);
     expect(locked(), "git removed its lock").toBeFalse();
+  });
+
+  // ---- A call that is stopped (spec 234) ----
+
+  /** Stops a call as Esc does, once `when` is there; what it says it left. */
+  async function stopped(g: GitOperations, req: Fields, when = reached, undo: Undo | null = null): Promise<Left> {
+    const stop = new AbortController(), left: Left[] = [];
+    const thrown = Cancel.by(stop.signal, () => failure(() => g.run(req, () => false, undo, null, l => { left.push(l); })));
+    await until("git to get there", () => existsSync(when), 60_000);
+    stop.abort();
+    expect(await thrown, JSON.stringify(req)).toBeInstanceOf(Interrupted);
+    expect(left, JSON.stringify(req)).toHaveLength(1);
+    expect(left[0]!.stopped).toBeTrue();
+    return left[0]!;
+  }
+  /** A stand-in as `standIn`, whose time never runs out: only the stop ends it. */
+  const held = (command: string, instead: string): Promise<GitOperations> => standIn(command, instead, ended => within(ended, 60_000));
+  const GO_ON = " before you go on.", HALF_USER = "HEAD is on work, and files may be half changed: look at git status" + GO_ON;
+
+  test("aStoppedSwitchSaysWhatItLeft", async () => {
+    here("branch", "-q", "-f", "up", "origin/up");
+    expect(await stopped(await held(SWITCH, STUCK), PLAIN)).toEqual({ op: "switch", stopped: true, files: true, user: HALF_USER,
+      agent: `HEAD is on work, and files may be half changed: look at api.git({op: "status"})${GO_ON}` });
+    here("checkout", "-q", "-f", "work");
+    expect(await stopped(await held(SWITCH, DONE), PLAIN)).toMatchObject({ files: true, user: "HEAD is on up, so the switch was made." });
+    here("switch", "-q", "work");
+    // A new branch at the same commit changes no file.
+    expect(await stopped(await held(SWITCH, DONE), { op: "switch", branch: "made", create: true }))
+      .toMatchObject({ files: false, user: "HEAD is on made, so the switch was made." });
+  });
+
+  test("aStoppedUpdateSaysWhereTheBranchIs", async () => {
+    const from = short("up"), to = short("origin/up"), moved = `up is now at ${to} (origin/up); it was at ${from}.`;
+    expect(await stopped(await held(SWITCH, STUCK), UPDATE)).toMatchObject({ files: true, user: `${HALF_USER} ${moved}` });
+    here("checkout", "-q", "-f", "work");
+    here("branch", "-q", "-f", "up", from);
+    here("branch", "-q", "--set-upstream-to=origin/up", "up");
+    // Once the branch has moved, but before the switch.
+    expect(await stopped(await held("update-ref", DONE), UPDATE)).toMatchObject({ files: false, user: moved, agent: moved });
+  });
+
+  test("theOtherStoppedWritesSayWhatTheyLeft", async () => {
+    file(ws + "/a.txt", "mine\n");
+    // Without copies nobody can tell.
+    expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["a.txt"] }))
+      .toMatchObject({ files: true, user: "0 files were restored for certain, and more may be: look at git status" + GO_ON });
+    expect(await stopped(await held("update-index --add", DONE), { op: "add", paths: ["a.txt"] }))
+      .toMatchObject({ files: false, user: "0 files were staged for certain, and more may be: look at git status" + GO_ON });
+    expect((await stopped(await held(COMMITS, DONE), COMMIT)).user).toBe(`The commit was made: ${short("HEAD")}.`);
+  });
+
+  // Before git has started on the files nothing is changed, whatever it was asked for.
+  test("aCallStoppedBeforeGitBeganLeftNothing", async () => {
+    here("branch", "-q", "-f", "up", "origin/up");
+    file(ws + "/z.slow", "mine\n");
+    for (const req of [PLAIN, { op: "restore", paths: ["z.slow"] }, COMMIT, { op: "add", paths: ["z.slow"] }]) {
+      const l = await stopped(await held("--name-only --list", NEVER), req);
+      expect([l.files, l.user, l.agent], JSON.stringify(req)).toEqual([false, "", "Nothing was changed."]);
+    }
+    expect(read("z.slow")).toBe("mine\n");
+  });
+
+  // Right after each of the processes before it has ended, git's own start among them, and after the switch itself.
+  test("anInterruptBeforeGitStartsKeepsItFromStarting", async () => {
+    here("branch", "-q", "-f", "up", "origin/up");
+    let made = false;
+    for (let n = 1; !made; n++) {
+      const stop = new AbortController(), events: Event[] = [], left: Left[] = [], g = await git({ events, runner: r => {
+        const real = r.run.bind(r), apart = r.runSeparate.bind(r);
+        let ended = 0;
+        const counted = <T>(p: Promise<T>): Promise<T> => p.then(x => { if (++ended === n) stop.abort(); return x; });
+        r.run = (...a) => counted(real(...a));
+        r.runSeparate = (...a) => counted(apart(...a));
+      } });
+      const e = await Cancel.by(stop.signal, () => failure(() => g.run(PLAIN, () => false, null, null, l => { left.push(l); })));
+      expect(e, `after ${n}`).toBeInstanceOf(Interrupted);
+      made = argvs(events).some(a => a.includes("switch"));
+      expect([HEAD(), left], `after ${n}`).toEqual(made
+        ? ["ref: refs/heads/up\n", [{ op: "switch", stopped: true, files: true, user: "HEAD is on up, so the switch was made.",
+          agent: "HEAD is on up, so the switch was made." }]]
+        : ["ref: refs/heads/work\n", [{ op: "switch", stopped: true, files: false, user: "", agent: "Nothing was changed." }]]);
+      if (n > 60) throw new Error("it never switches");
+    }
+  });
+
+  // A stop stays one when noting what git left fails too.
+  test("aFailureAfterAStopDoesntHideIt", async () => {
+    file(ws + "/a.txt", "mine\n");
+    const undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: () => { throw new Error("disk full"); } };
+    expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["a.txt"] }, reached, undo)).toMatchObject({ files: true });
+  });
+
+  test("a stopped restore says how many files it changed, by the copies that were made", async () => {
+    file(ws + "/a.txt", "mine\n");
+    file(ws + "/z.slow", "mine\n");
+    for (const [changed, agent] of [[1, `1 of 2 files was restored, perhaps not all in full: look at api.git({op: "status"})${GO_ON}`], [0, "No file was restored."]] as const) {
+      const undo: Undo = { maxFiles: 10, maxBytes: 1000, changedSince: () => false, save: () => {}, settle: () => changed };
+      // The user reads of them among the turn's changes, which /undo reverts.
+      expect(await stopped(await held("restore --", NEVER), { op: "restore", paths: ["."] }, reached, undo)).toMatchObject({ files: false, user: "", agent });
+    }
+  });
+
+  // What a call that ended by itself may have changed.
+  test("aCallThatEndedSaysWhetherFilesMayHaveChanged", async () => {
+    here("branch", "-q", "-f", "up", "origin/up");
+    const g = await git(), left: Left[] = [], run = async (req: Fields, on = g): Promise<Left> => {
+      left.length = 0;
+      await on.run(req, () => false, null, null, l => { left.push(l); });
+      expect(left).toHaveLength(1);
+      return left[0]!;
+    };
+    for (const [i, [req, files]] of ([[PLAIN, true], [PLAIN, false], [{ op: "switch", branch: "work" }, true], [{ op: "switch", branch: "new", create: true }, false],
+      [{ op: "switch", branch: "new", create: true }, false], [{ op: "status" }, false]] as const).entries())
+      expect(await run(req), `${i} ${JSON.stringify(req)}`).toMatchObject({ files, stopped: false, user: "", agent: "" });
+    // Refused for the user's changes, and one whose time ran out on the way.
+    file(ws + "/a.txt", "mine\n");
+    expect((await run(PLAIN)).files).toBeFalse();
+    here("checkout", "-q", "-f", "work");
+    expect((await run(PLAIN, await standIn(SWITCH, STUCK))).files).toBeTrue();
   });
 
   /** The call must end so, and never with words that claim an answer. */
@@ -560,7 +681,7 @@ describe("GitOutOfTimeTest", () => {
 
   // What counts is git's first line, after what a merge says it is about to do.
   test("onlyTheFirstLineTellsARefusal", () => {
-    const c = new GitClosing("pull", 1000, { head: async () => null, lock: async () => null, clone: async () => "unknown", commit: async () => null });
+    const c = new GitClosing("pull", 1000, { head: async () => null, lock: async () => null, clone: async () => "unknown", commit: async () => null, branch: async () => null });
     c.movesTo("0".repeat(40));
     const failed = (full: string) => ({ exitCode: 128, full, timedOut: false }), merging = "Updating 1a2b3c4..5d6e7f8\n",
       local = "error: Your local changes to the following files would be overwritten by merge:\n\ta\nAborting\n";

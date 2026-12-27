@@ -29,6 +29,7 @@ import { cut, grouped } from "./javatext.ts";
 import * as JsBlocks from "./jsblocks.ts";
 import * as Mentions from "./mentions.ts";
 import type { TurnCounter } from "./turncounter.ts";
+import { GitSteps } from "./gitsteps.ts";
 import { fields, TurnStop, type TurnResult } from "./turnstop.ts";
 
 export const RESULT_PREFIX = "Result of your code:\n";
@@ -212,6 +213,9 @@ export class AgentLoop {
   /** Called with a snapshot after each turn, compaction, undo and rewind; the session writes it to disk. */
   stateSink: ((s: Snapshot) => Promise<void>) | null = null;
 
+  /** What the session's git calls left (spec 234); a subagent's is the main agent's, which hears its calls too. Null where no main agent tracks its stops. */
+  gitSteps: GitSteps | null = null;
+
   readonly #bus: EventBus;
   readonly #stops: TurnStop | null;
   readonly #one = new Mutex();
@@ -254,8 +258,11 @@ export class AgentLoop {
     this.maxSteps = o.maxSteps;
     this.resultChars = o.resultChars;
     this.#bus = o.services.bus;
-    this.#stops = o.tracksStops ? new TurnStop(this.agent) : null;
-    if (this.#stops) this.#bus.subscribe(this.#stops.onEvent);
+    this.#stops = null;
+    if (!o.tracksStops) return;
+    this.gitSteps = new GitSteps(this.agent);
+    this.#stops = new TurnStop(this.agent, this.gitSteps);
+    for (const s of [this.gitSteps, this.#stops]) this.#bus.subscribe(s.onEvent);
   }
   get agent(): string { return this.turnCounter.agent; }
   /** Steps run so far in the current turn, for /agents (spec 027). */
@@ -435,6 +442,13 @@ export class AgentLoop {
   /** /diff: the last turn's file changes as unified diffs. */
   lastTurnDiff(): Promise<string> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
     "" : this.checkpoints?.diff(t) ?? ""; }); }
+  /** The line below `diff`, which lastTurnDiff gave: that git may have changed more files, or that nothing changed; empty when the diff says it all. */
+  lastTurnNote(diff: string): Promise<string> {
+    return this.#one.run(() => {
+      const t = this.turns.at(-1), git = t === undefined ? "" : this.checkpoints?.gitNote(t) ?? "";
+      return git === "" && diff === "" ? "No file changes in the last turn." : git;
+    });
+  }
   /** /undo: restores the last turn's files and removes the turn from the conversation (D-044). */
   undo(force = false): Promise<Restore> { return this.#one.run(() => { const t = this.turns.at(-1); return t === undefined ?
     outcome() : this.#rewind(t - 1, force); }); }
@@ -620,7 +634,10 @@ export class AgentLoop {
     const r = await this.#execute(code), folders = await this.#folderText(), said = resultText(r);
     this.#publish("loop.result", { step, status: r.status, ...r.limit !== null && { limit: r.limit },
       ...r.status !== "ok" && { error: cut(r.error ?? said, ERROR_CHARS), line: r.line } });
-    if (this.#interrupted) return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${folders}${this.#hookNotes()}`);
+    if (this.#interrupted) {
+      const git = this.gitSteps?.ofStoppedStep(agent) ?? "";
+      return this.#tell(`${RESULT_PREFIX}The user stopped this code with Esc.${git}${folders}${this.#hookNotes()}`);
+    }
     // The folder files, the checks and diagnostics, and what the hooks said come after the cap, so that it cuts none of them.
     const found = await feedback?.afterStep(this.turnCounter.origin(), step, () => this.#interrupted) ?? "";
     this.#tell(RESULT_PREFIX + capped(said, this.resultChars) + ignoredNote(ignored) + folders + found + this.#hookNotes() +

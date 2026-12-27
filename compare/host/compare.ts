@@ -196,6 +196,8 @@ function history(FILES = ["a", "b", "c", "d/a"]): Json[][] {
     const a = f(), b = g.of(FILES.filter(n => n !== a)), what = g.below(20), between = chance(12) ? [user()] : [], more = chance(2) ? "" : own(), after = (n: string): Json[] => ["after", t, n];
     if (what < 6) return [...saved(t, a), ...between, ["save", a, chance(4) ? "first\n" : own(), null], after(a)];
     if (what < 7) return saved(t, a);
+    // As api.git's restore: the file is another one, gone, or as it was. No two of these texts are equally long, so that the disk's word on the file differs.
+    if (what === 7) return [["restores", t, a, g.of(["", "none", "g".repeat(40 + ++texts)])]];
     if (what < 9) return [...saved(t, a), ["delete", a, true], after(a)];
     // As api.moveFile; the target may be there, and then nothing is moved.
     if (what < 13) return [["changed", t, a], ["hold", a], ...saved(t, b), ["give", a, b, ""], after(b), ...between, ...saved(t, a), ["delete", a, true], ["moved", t, [[a, b]]], after(a)];
@@ -250,6 +252,12 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
     case "delete": Plain.remove(ws, f, two); return "ok";
     case "removeFolder": Plain.removeFolder(ws, f); return "ok";
     case "before": return String(await cp.beforeChange(one, at, two, three));
+    case "restores": {
+      const stamp = C.stampOf(at), saved = await cp.beforeChange(one, at, two, false), text = op[3] as string;
+      if (text !== "") fs.rmSync(at, { force: true });
+      if (text !== "" && text !== "none") fs.writeFileSync(at, text);
+      return `${saved} ${list(await cp.settle(one, new Map([[at, stamp]]), new Set(saved ? [at] : [])))}`;
+    }
     case "after": await cp.afterChange(one, at); return "ok";
     case "hold": {
       let kept = Plain.keep(ws, f);
@@ -265,7 +273,7 @@ async function step(op: Json[], ws: string, top: string, cp: C.Checkpoints): Pro
       return "ok";
     }
     case "moved": case "copied": await cp[what](one, new Map((op[2] as string[][]).map(m => [P.resolve(ws, m[0]!), P.resolve(ws, m[1]!)]))); return "ok";
-    case "changed": return String(cp.changed(one, at));
+    case "changed": return String(await cp.changed(one, at));
     case "forget": await cp.forget(one, at); return "ok";
     case "forgetUnchanged": await cp.forgetUnchanged(one, at); return "ok";
     case "changedSince": return String(await cp.changedSince(one, at));

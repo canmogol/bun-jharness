@@ -118,7 +118,7 @@ async function change(c: Call, to: Step, diff: string, bytes: Uint8Array): Promi
 async function move(c: Call, from: Step, to: Step, diff: string, { data, permissions }: Plain.Kept): Promise<void> {
   const { s: { checkpoints }, turn, root } = c, moves = [[from.path, to.path]] as const;
   // Whether the turn had changed the old file before this move, so its record isn't this move's to drop.
-  const known = checkpoints?.changed(turn, from.path) ?? false, first = await checkpoints?.beforeChange(turn, to.path, to.rel) ?? false;
+  const known = await checkpoints?.changed(turn, from.path) ?? false, first = await checkpoints?.beforeChange(turn, to.path, to.rel) ?? false;
   let made: Wrote;
   try {
     c.live();

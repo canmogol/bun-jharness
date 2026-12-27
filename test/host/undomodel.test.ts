@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EventBus, main } from "../../src/events/bus.ts";
-import { Checkpoints, message, rootFor } from "../../src/host/checkpoints.ts";
+import { Checkpoints, message, rootFor, stampOf } from "../../src/host/checkpoints.ts";
 import { isThere, text } from "../support/files.ts";
 import { Gen } from "../support/gen.ts";
 import { cleanUp, dir, temp } from "../support/help.ts";
@@ -53,6 +53,25 @@ class Run {
     await this.#after(name);
   }
   #start(): Files { return this.starts[this.random.below(this.starts.length)]!; }
+
+  /** Spec 234: api.git restore of some files, which Esc may stop while copies are saved, while git is at work, or before what git left was read. */
+  async git(): Promise<void> {
+    const { cp, turn, random: g } = this, head = this.starts[0]!, stop = new AbortController(), stamps = new Map<string, string | null>(), saved = new Set<string>();
+    const all: string[] = [];
+    // One that someone else changed after the agent is left as it is.
+    for (const n of NAMES) if (head[n] !== undefined && g.below(3) > 0 && !await cp.changedSince(turn, this.file(n))) all.push(n);
+    const saves = g.below(4) === 0 ? g.below(all.length + 1) : all.length, changes = g.below(all.length + 1);
+    this.log.push(`agent restores ${all.join(" ")}, ${saves < all.length ? `stopped after ${saves} copies` : `stopped after ${changes} files`}`);
+    for (const n of all.slice(0, saves)) {
+      const stamp = stampOf(this.file(n));
+      if (await this.#before(n)) saved.add(this.file(n));
+      stamps.set(this.file(n), stamp);
+    }
+    if (saves < all.length) return cp.unchanged(turn, stamps.keys(), saved);
+    for (const n of all.slice(0, changes)) { rmSync(this.file(n), { force: true }); this.put(n, head[n]!); }
+    if (g.below(4) > 0) stop.abort();
+    await cp.settle(turn, stamps, saved, stop.signal);
+  }
 
   async agent(): Promise<void> {
     const there = this.#pick(true), free = this.#pick(false), what = this.random.below(10), { cp, turn, log } = this;
@@ -156,7 +175,7 @@ class Run {
  * Every text of the user's is a marker of its own, so a lost one shows. The seeds are fixed: a failure names its sequence and repeats.
  */
 describe("UndoModelTest", () => {
-  test("anUndoThatRunsLosesNoTextOfTheUsers", async () => {
+  test.each([["anUndoThatRunsLosesNoTextOfTheUsers", false], ["nor with restores of git's that Esc stops in between", true]] as const)("%s", async (_, git) => {
     const top = temp();
     let ran = 0, refused = 0;
     for (let seed = 0; seed < SEQUENCES; seed++) {
@@ -168,8 +187,9 @@ describe("UndoModelTest", () => {
         r.starts.push(r.files());
         r.log.push("turn " + r.turn);
         for (let i = 1 + g.below(4); i > 0; i--) {
-          await r.agent();
-          if (withUser && g.below(4) === 0) r.user();
+          if (git && g.below(3) === 0) await r.git(); else await r.agent();
+          // Right after a restore that was stopped nothing has read yet what git left.
+          if (withUser && g.below(git ? 3 : 4) === 0) r.user();
         }
       }
       // The user may act on a refusal, then try again.

@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
-/** JHarness 0.0.5's own answers to the questions about git calls that run out of time in a file made by time.ts, one line of JSON each, in order. */
+/** JHarness 0.0.6's own answers to the questions about git calls that run out of time in a file made by time.ts, one line of JSON each, in order. */
 public final class TimeAnswers {
     static GitClosing.Head head(JsonNode h) {
         return h.isNull()
@@ -25,7 +25,7 @@ public final class TimeAnswers {
     }
 
     static Object lines(JsonNode q) {
-        var c = new GitClosing(q.get("op").asText(), Duration.ofMillis(q.get("ms").asLong()), new GitClosing.Repository() {
+        var repository = new GitClosing.Repository() {
             @Override
             public GitClosing.Head head() {
                 return TimeAnswers.head(q.get("head"));
@@ -40,7 +40,8 @@ public final class TimeAnswers {
             public GitClosing.Clone clone(Path folder) {
                 return GitClosing.Clone.valueOf(q.get("clone").asText().toUpperCase(java.util.Locale.ROOT).replace(' ', '_'));
             }
-        });
+        };
+        var c = new GitClosing(q.get("op").asText(), Duration.ofMillis(q.get("ms").asLong()), repository);
         c.clones(Path.of(q.get("folder").get(0).asText()), q.get("folder").get(1).asText());
         for (JsonNode d : q.get("does")) {
             JsonNode a = d.get(1);
@@ -52,13 +53,21 @@ public final class TimeAnswers {
                 case "changesFiles" -> c.changesFiles(a.asText());
                 case "locksIndex" -> c.locksIndex();
                 case "gets" -> c.gets(Duration.ofMillis(a.asLong()));
+                case "begins" -> c.begins();
+                case "fetches" -> c.fetches();
+                case "standsAs" -> c.standsAs(a::asText);
+                case "restored" -> c.restored(a.asInt(), d.get(2).asInt(), d.get(3).asInt());
                 case "did" -> c.did(a.asInt());
                 default -> c.add(a.asText());
             }
         }
         String said = q.get("said").asText();
         var r = new ProcessResult(q.get("exit").asInt(), said, false, said, false, q.get("late").asBoolean(), 1);
-        return List.of(c.lines(r), c.inDoubt(r), GitClosing.killed(r), c.committed(), c.time().toMillis());
+        return List.of(c.lines(r), c.inDoubt(r), GitClosing.killed(r), c.committed(), c.time().toMillis(), told(c.ended(r)), told(c.stopped(repository)));
+    }
+
+    static Object told(GitOperations.Left l) {
+        return List.of(l.op(), l.stopped(), l.files(), l.user(), l.agent());
     }
 
     static boolean holds(List<String> args, String command) {
@@ -95,14 +104,21 @@ public final class TimeAnswers {
                     return true;
                 }
             }
+            if (q.get("stops").asBoolean()) {
+                Thread.currentThread().interrupt();
+                return p.waitFor(60, TimeUnit.SECONDS);
+            }
             return false;
         });
         var g = new GitOperations(runner, new Executable("git", root.resolve(".git/stub-git")), new Workspace(root), Duration.ofSeconds(60));
         List<Object> out = new ArrayList<>();
-        out.add(GitAnswers.tried(() -> {
-            ProcessResult r = g.run((ObjectNode) q.get("req"), p -> false);
+        List<Object> left = new ArrayList<>();
+        Object answer = GitAnswers.tried(() -> {
+            ProcessResult r = g.run((ObjectNode) q.get("req"), p -> false, null, l -> left.add(told(l)));
             return List.of(r.exitCode(), r.output(), r.full(), r.timedOut());
-        }));
+        });
+        Thread.interrupted();
+        out.add(List.of(answer, left));
         Path lock = root.resolve(".git/index.lock");
         out.add(Files.deleteIfExists(lock));
         out.add(Files.exists(root.resolve(".git/HEAD.lock")));
