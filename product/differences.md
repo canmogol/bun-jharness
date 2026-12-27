@@ -8,12 +8,14 @@ Every difference a user, a model or a script could notice, with its reason. One 
 | Agent code: errors | GraalJS's wording | JavaScriptCore's wording, the same types | Another engine |
 | Agent code: the line an error names, when a call or a throw goes over several lines, or an error is caught and thrown again | The first line; for an error thrown again, the line where it first happened | The line of the call itself, such as that of `.call()`; for a throw, the line its expression ends on, so for an error thrown again that of the last throw | Another engine |
 | Agent code: a result over 4 MB, an error over 64 KB | Whole | Cut; a cut result says so | The model never sees that much; it keeps the host's memory bounded |
+| Agent code: `e.stack` | The agent's own lines | Lines of the engine's program follow, such as `at eval_ (…jharness-engine…)` | JavaScriptCore has no way to end a stack before them |
+| Agent code: `console.trace` | Not a function | Writes its text, as `console.log` does | It does no harm |
 | Agent code: a script that made too large arguments for `api` | The method's own answer | Over 64 MB as JSON: an error that says they are too large | One message to the host has a limit |
 | Agent code: a built-in replaced under a computed name, such as `globalThis['M' + 'ap'] = f` | Seen by later uses of `Map` | Not seen in that same block | Names a block only uses are bound for speed |
 | Agent code: nesting | About 15,000 calls of a small function, fewer of larger ones; syntax tree limit of 100 | About 45,000 to 69,000 calls; no tree limit, too deep source is a `RangeError` | Another engine |
 | Agent code: heap limit | Counts live objects | Counts the process's memory above idle, garbage included | It is measured from outside |
 | Hard memory limit | Always | Linux with a systemd user session only | D-302 |
-| Settings `engine.MemoryProtection`, `sandbox.MaxASTDepth`, `sandbox.MaxErrorStreamSize`, `watchdog.engineCloseAfter` and `watchdog.failAfter` | Used | Accepted, no effect | D-301 |
+| Settings `engine.MemoryProtection`, `sandbox.MaxASTDepth`, `watchdog.engineCloseAfter` and `watchdog.failAfter` | Used | Accepted, no effect | D-301 |
 | File names on the disk that aren't valid Unicode | Sometimes usable | Refused | Bun would open another name than the one checked |
 | Tool files: `env` | Any name but the listed ones | Names that start with `BUN_`, in any case, are refused too | On Linux the proxy bridge that starts the tool is a Bun program and would obey them; `BUN_BE_BUN` makes it another program |
 | Names that aren't UTF-8 in the workspace: deny-listed files | The run gets a rule for another name, so a process can read them | Hidden with the folder they are in; directly in the workspace, or where a deny-listed link leads, no tool, build or server runs until they are renamed (git and searches do, and leave them out) | No rule can name them |

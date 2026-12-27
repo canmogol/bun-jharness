@@ -57,7 +57,7 @@ export const runJs = (e: AgentEngine, js: string, s: ApiServices): Promise<RunRe
 export const engineProfile = (p: Profile): EngineProfile => ({
   name: p.name, values: p.values, limits: {
     memory: p.bytes("engine.MaxIsolateMemory"), heap: p.bytes("sandbox.MaxHeapMemory"), cpuMs: p.millis("sandbox.MaxCPUTime"), wallMs: p.millis("wallClock"),
-    output: p.bytes("sandbox.MaxOutputStreamSize"),
+    output: p.bytes("sandbox.MaxOutputStreamSize"), errors: p.bytes("sandbox.MaxErrorStreamSize"),
   },
 });
 /** A new engine for an agent, with the limits of its sandbox profile. */

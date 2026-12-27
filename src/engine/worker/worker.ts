@@ -35,7 +35,7 @@ function receive(kind: Kind): string {
   return readExactly(n).toString("utf8");
 }
 
-const wellFormed = (s: string): string => (s.isWellFormed() ? s : s.toWellFormed().replaceAll("\ufffd", "?"));
+const wellFormed = (s: string): string => (s.isWellFormed() ? s : s.replace(/\p{Surrogate}/gu, "?"));
 
 interface Realm {
   values: Record<string, unknown>;
@@ -46,6 +46,9 @@ interface Realm {
 }
 interface Box { context: vm.Context; realm: Realm; options: (filename: string) => vm.RunningScriptOptions }
 
+/** What goes to the console counts apart for each of these. */
+type To = "output" | "errors";
+
 /** What the realm calls out to: the host over the descriptors, or for a measurement a function in this same process. */
 let wall = {
   call: (text: string): string => {
@@ -53,7 +56,7 @@ let wall = {
     send(Kind.Call, text);
     return receive(Kind.Answer);
   },
-  out: (text: string): void => send(Kind.Output, text),
+  out: (text: string, to: To = "output"): void => send(to === "output" ? Kind.Output : Kind.Errors, text),
   stage: (name: string): void => send(Kind.Stage, name),
 };
 
@@ -64,7 +67,7 @@ function fresh(): Box {
   const options = (filename: string) => ({ filename, importModuleDynamically: () => { throw realm?.noImport(); } }) as vm.RunningScriptOptions;
   const make = vm.runInContext(realmText, context, options("jharness-realm.js")) as (...a: unknown[]) => Realm;
   const raw = (call: string): string => wall.call(wellFormed(call));
-  realm = make(raw, print, shimText.trim(), fnText.trim());
+  realm = make(raw, (s: string) => print(s), (s: string) => print(s, "errors"), shimText.trim(), fnText.trim());
   return { context, realm, options };
 }
 
@@ -86,11 +89,11 @@ function bind({ context, realm, options }: Box, sources: readonly string[]): voi
   (vm.runInContext(`let {${names.join()}} = {}; (v) => { ({${names.join()}} = v); }`, context, options("jharness-realm.js")) as (v: unknown) => void)(realm.values);
 }
 
-let room = 0;
-function print(s: string): void {
+const room = { output: 0, errors: 0 };
+function print(s: string, to: To = "output"): void {
   const n = Buffer.byteLength(s);
-  wall.out(wellFormed(n > room ? s.slice(0, room + 1) : s)); // one byte too many tells the host to stop this run
-  room -= n;
+  wall.out(wellFormed(n > room[to] ? s.slice(0, room[to] + 1) : s), to); // one byte too many tells the host to stop this run
+  room[to] -= n;
 }
 
 /** The next run's context, made while the worker waits. */
@@ -98,7 +101,8 @@ let prepared: Box | null = null;
 
 function run(job: Job): Done {
   if (job.owned) return owned(job.code);
-  room = job.outputLimit;
+  room.output = job.outputLimit;
+  room.errors = job.errorLimit;
   if (job.parseOnly) {
     try { new vm.Script(job.code, { filename: "agent.js" }); }
     catch (e) { return failed(prepared ??= fresh(), e); }
@@ -143,7 +147,7 @@ function failed({ realm }: Box, e: unknown): Done {
 function owned(code: string): Done {
   try {
     const f = new Function("require", "send", "Kind", "readSync", "writeSync", code) as (...a: unknown[]) => unknown;
-    const v = f(require, send, { Call: Kind.Call, Output: Kind.Output, Done: Kind.Done, Ready: Kind.Ready }, readSync, writeSync);
+    const v = f(require, send, { Call: Kind.Call, Output: Kind.Output, Errors: Kind.Errors, Done: Kind.Done, Ready: Kind.Ready }, readSync, writeSync);
     return { ok: true, value: typeof v === "string" ? v : JSON.stringify(v) ?? null, error: "", line: 0 };
   } catch (e) {
     return { ok: false, value: null, error: String(e), line: 0 };
@@ -158,7 +162,7 @@ export function runHere(job: Job, call: (text: string) => string): Done {
 
 export function worker(options: string): never {
   // Made once before the lock, so that what the engine loads late is loaded, and code for the first run is warm.
-  run({ code: "1", parseOnly: false, outputLimit: 0, functions: [], helpers: null, skillHelpers: [], owned: false });
+  run({ code: "1", parseOnly: false, outputLimit: 0, errorLimit: 0, functions: [], helpers: null, skillHelpers: [], owned: false });
   new Intl.DateTimeFormat("en-US").format(0);
   prepared = fresh();
   const locked = options.includes("nolock") ? "not locked" : lock(Number(/cpu=(\d+)/.exec(options)?.[1] ?? 0));
