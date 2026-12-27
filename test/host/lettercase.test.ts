@@ -14,8 +14,9 @@ const HOW = "; to change only the letter case of a name, move the file to anothe
 
 /**
  * Spec 234: a file whose name gets another letter case. On a disk that ignores case (macOS) both names are one entry of the folder, and these tests see that
- * disk's own behaviour; on another, `disk` finds files for /undo as such a disk does. So all of them prove their point only on macOS: elsewhere the api's own
- * moves and writes still take the two names for two files.
+ * disk's own behaviour; on another, `disk` finds files for /undo as such a disk does, which shows what /undo does there. Only macOS shows the
+ * rest: that the api refuses the move to the other letter case (aMoveToAnotherLetterCaseOfItsNameSaysHow), what git's restore does to such a name
+ * (gitsSpellingIsntTakenForTheAgentsFile), and that the disk gives a file's real name (`#named` in checkpoints.ts), which all of them need there.
  */
 describe("LetterCaseTest", () => {
   let fx: Fixture, root: string, cp: Checkpoints, ignoresCase: boolean;
