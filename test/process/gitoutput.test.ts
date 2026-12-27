@@ -191,6 +191,13 @@ describe("GitOutputFilterTest", () => {
     expect(long.output).not.toContain(".env");
   });
 
+  test("the last line stays whole, however little is kept", async () => {
+    const f = over(() => separate("/ws\n\n"), hidden, 20), all = "one\nfatal: .env\n";
+    const r = await f.withoutHiddenNames({ ...failed(all), output: all.slice(-10), truncated: true });
+    // It started inside the line.
+    expect(r.output).toBe("(1 line not shown: too much text to check for names of hidden files)\n");
+  });
+
   // Esc: no more looks at the disk.
   test("anInterruptEndsTheCheck", async () => {
     let looks = 0;

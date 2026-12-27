@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync } from "node:fs";
 import type { Fields } from "../../src/events/json.ts";
-import { boxOf, commitFile, gitIn, ok, policyFor, repository, sh, stub } from "../support/git.ts";
+import { boxOf, commitFile, gitIn, noTimeFor, ok, policyFor, repository, sh, stub } from "../support/git.ts";
 import { GitServer } from "../support/gitserver.ts";
 import { cleanUp, dir, file, temp } from "../support/help.ts";
 
@@ -118,6 +118,14 @@ describe("hidden names in what a git server says", () => {
 
 describe("hidden names when files are unstaged", () => {
   afterEach(cleanUp);
+  // What JHarness says itself stays, also when git can't tell in time where the workspace is.
+  test("a refused add still says that nothing was staged", async () => {
+    const ws = repository(temp() + "/repo"), home = dir(temp(), "home");
+    commitFile(ws, "a.txt", "one\n");
+    const g = await gitIn(ws, { sandbox: await boxOf(ws, home), waiting: noTimeFor("rev-parse --show-toplevel --show-prefix") });
+    const r = await g.run({ op: "add", paths: ["nope"] }, policyFor(ws, home));
+    expect(r.full).toBe("fatal: pathspec 'nope' did not match any files\nNothing was staged.\n");
+  });
   test("a failure names none", async () => {
     const ws = repository(temp() + "/repo"), home = dir(temp(), "home");
     commitFile(ws, "a.txt", "one\n");

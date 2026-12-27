@@ -236,7 +236,8 @@ export class GitOutputFilter {
     const there = await this.#names(all, checks, target), part = same ? null : await inSlices(withoutNames(text(r.output), !whole, cut, checks, this.#given, there));
     const full = await inSlices(withoutNames(text(all), false, r.fullTruncated || cut, checks, this.#given, there)), shown = part ?? full;
     // What stands for a line can be longer than the line.
-    const from = Math.max(0, shown.length - Math.max(this.#outputChars, r.output.length)), output = from === 0 ? shown : shown.slice(shown.indexOf("\n", from - 1) + 1 || from);
+    const from = Math.max(0, shown.length - Math.max(this.#outputChars, r.output.length)), lastLine = shown.lastIndexOf("\n", shown.length - 2) + 1;
+    const output = from === 0 ? shown : shown.slice(Math.min(shown.indexOf("\n", from - 1) + 1 || lastLine, lastLine));
     return full === all && output === r.output ? r : { ...r, output, truncated: r.truncated || from > 0, full };
   }
 

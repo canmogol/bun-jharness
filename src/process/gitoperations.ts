@@ -137,8 +137,8 @@ interface Plan extends Question {
 const NAMING = ["commit", "switch", "pull"];
 /** The most time each lookup gets that says what a stopped call left: the user waits for the turn to end. */
 const AFTER_A_STOP = 2000;
-/** Ops that list commits or branches, or whose files are listed before, so only an error of theirs can name another file. */
-const LISTING = ["log", "branch", "add", "restore"];
+/** Ops that list commits or branches, so only an error of theirs can name a file. */
+const LISTING = ["log", "branch"];
 /** Ops in which a server has a say. */
 const REMOTE = ["push", "fetch", "clone", "pull"];
 /** Spec 227: the most characters of a commit message a question shows. */
@@ -370,7 +370,7 @@ export class GitOperations {
     return this.#changed(g, s, [
       [["update-index", "--force-remove", "--"], s.gone],
       [["update-index", "--add", "--remove", "--replace", "--"], s.files.filter(f => !gone.has(f))],
-    ], refusedWith(add.exitCode, add.warnings, { timedOut: false, durationMs: 0 }), "staged", "stage", t, closing, await g.gitOnly());
+    ], refusedWith(add.exitCode, add.warnings, { timedOut: false, durationMs: 0 }), "staged", "stage", t, closing, hidden, await g.gitOnly());
   }
 
   /**
@@ -409,7 +409,7 @@ export class GitOperations {
       // git reset of paths is restore --staged without its check that each path is still there, which fails where a file and a folder of one name take
       // each other's place. It moves no branch and touches no file on disk.
       const u = await w.toUnstage(paths);
-      return this.#changed(g, u, [[["reset", "-q", "--"], u.files]], DONE, "unstaged", "unstage", t, closing, await g.gitOnly());
+      return this.#changed(g, u, [[["reset", "-q", "--"], u.files]], DONE, "unstaged", "unstage", t, closing, hidden, await g.gitOnly());
     }
     const s = await this.#toRestore(w, paths, undo), links = new Set(s.links), kept = s.files.filter(f => !links.has(f));
     const saved = undo !== null && kept.length > 0;
@@ -418,7 +418,7 @@ export class GitOperations {
     };
     if (saved) await undo.save(kept);
     let r: ProcessResult;
-    try { r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t, closing); }
+    try { r = await this.#changed(g, s, [[["restore", "--"], s.files]], DONE, "restored", "restore", t, closing, hidden); }
     catch (e) {
       // Why the restore ended counts, above all that the user stopped it.
       await settle(closing.begun ? endAfter(e) : null).catch((x: unknown) => { (e as Error).cause ??= x; });
@@ -432,10 +432,10 @@ export class GitOperations {
   /** Runs git commands with the files each gets, after `first`, whose exit code stands when they succeed, then says what was left out. */
   async #changed(
     g: GitRuns, s: Selection, steps: readonly (readonly [command: readonly string[], files: readonly string[]])[], first: ProcessResult, done: string,
-      user: string, t: number, closing: GitClosing, given: Grants = LOCAL,
+      user: string, t: number, closing: GitClosing, hidden: HidesPath | null, given: Grants = LOCAL,
   ): Promise<ProcessResult> {
     // All commands that change files on disk share one time, however many the files need.
-    const step = g.stepTime(t);
+    const step = g.stepTime(t), t0 = performance.now();
     let all = first, before = 0, deadline = 0;
     const ran = (args: readonly string[]): Promise<ProcessResult> => {
       if (done !== "restored") return g.local(args, t, given, t, closing);
@@ -456,6 +456,8 @@ export class GitOperations {
         if (!(e instanceof OutOfTime) || before === 0) throw e;
         r = refusedWith(-1, "", { timedOut: true, durationMs: 0 }); // the groups before this one are done
       }
+      // Its files were shown; why it failed can name another.
+      if (hidden !== null && r.exitCode !== 0 && !P.isBlank(r.full)) r = await this.#filter(g, done === "staged" ? "add" : "restore", hidden, left(step, t0)).withoutHiddenNames(r);
       all = prefixed(r, all.full);
       if (r.exitCode !== 0) return before === 0 || r.timedOut || killed(r) ? all : suffixed(all, `The first ${count(before, "file")} were ${done}.\n`);
       before += group.length;
