@@ -149,9 +149,13 @@ describe("GitWorkFilesTest", () => {
       "\tmodified:   \"cl\\303\\251.key\"", "error: open(\".env\"): Permission denied",
         "error: Untracked working tree file '.env' would be overwritten by merge.", "error: unable to create file sub/.env: File exists",
       "warning: in the working copy of 'it's.key', LF will be replaced by CRLF the next time Git touches it",
-        "fatal: pathspec 'a b.key' is beyond a symbolic link", `error: ${"word ".repeat(400)}'.env'`])
+        "fatal: pathspec 'a b.key' is beyond a symbolic link", "fatal: bad config line 1 in file .git/../my.key", "fatal: bad config line 1 in file x/.git/.././my.key",
+        "fatal: bad config line 1 in file my.key/.git/config", "fatal: bad config line 1 in file my.key/.git/modules/x/config", "fatal: bad config line 1 in file .git/modules/my.key",
+        "fatal: bad config line 1 in file .git/modules/x/modules/my.key", "fatal: Unable to create '/w/my.key/.git/index.lock': File exists.", `error: ${"word ".repeat(400)}'.env'`])
       expect(names(line), line).toBeTrue();
     for (const line of ["\tmodified:   a.txt", "fatal: not a git repository (or any of the parent directories): .git",
+      "fatal: bad config line 1 in file .git/config", `fatal: Unable to create '${repo}/.git/index.lock': File exists.`, "error: could not lock config file sub/.git/config: File exists",
+      "fatal: bad config line 1 in file .git/modules/lib/config",
       "error: Your local changes to the following files would be overwritten by merge:"])
       expect(names(line, hidden()), line).toBeFalse();
   });

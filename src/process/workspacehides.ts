@@ -83,7 +83,7 @@ class Walk {
     this.#ws = p.workspace;
     this.#tmp = p.tmp;
     this.#deny = p.deny;
-    this.#asWritten = DenyList.only(p.deny.globs);
+    this.#asWritten = p.deny.asWritten();
     this.#reads = DenyList.only(reads);
     this.#homeHidden = homeHidden.flatMap(h => [P.absolute(h), realOrAbsolute(h)]);
     this.#homeBack = homeBack;
@@ -240,13 +240,7 @@ class Walk {
    * denied, so it still does. A glob such as vault/** matches every link in vault only because it names the folder:
    * vault/readme doesn't hide the README it leads to.
    */
-  #deniedByItself(link: string): boolean {
-    return (this.#each ??= this.#deny.each()).some(one => {
-      if (!one.deniedEntry(link)) return false;
-      for (let up = P.parent(link); up !== null; up = P.parent(up)) if (one.deniedEntry(up)) return false;
-      return true;
-    });
-  }
+  #deniedByItself(link: string): boolean { return DenyList.byItself(this.#each ??= this.#deny.each(), link); }
 
   /**
    * Whether a reads glob gives this denied entry back. Only what the workspace really holds, through no link below it, so a

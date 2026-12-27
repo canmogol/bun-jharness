@@ -42,7 +42,7 @@ The checksums come from the same release, so they only show the download is whol
 
 | `gh` | What `install.sh` does |
 | --- | --- |
-| Installed and logged in | Checks the attestation; installs nothing if it fails |
+| Installed and logged in | Checks the attestation; installs nothing if it fails, or if `gh` can't start its verifier or get its trust data (a network that blocks `tuf-repo-cdn.sigstore.dev`, say), which the message tells apart |
 | Missing, logged out or too old | Installs after the checksum and prints how to check the attestation by hand |
 | Any, with `--require-attestation` or `JHARNESS_ATTESTATION=require` | Installs nothing unless the attestation passes |
 
@@ -341,7 +341,7 @@ Reads never ask. Changes ask according to the permission mode, set with `"permis
   | `a/*` | everything in `a` |
   | `a/vault/**` | `a/vault` at every level (`b/a/vault` too) |
 
-  - A folder a glob names is denied with everything in it. A trailing `/` also denies a file of that name, so `*/` and `**/` deny everything, as `**` does. `!` and comments aren't supported, `a/**/b` doesn't match `a/b`, and `a**b` also matches `a/x/b`. Write `[!x]`, not `[^x]`, for "not x".
+  - A folder a glob names is denied with everything in it. A trailing `/` also denies a file of that name, so `*/` and `**/` deny everything, as `**` does. `!` and comments aren't supported, `a/**/b` doesn't match `a/b`, and `a**b` also matches `a/x/b`. Write `[!x]`, not `[^x]`, for "not x". Braces can't be nested. A glob that isn't valid (`{a,b`, `[z`, `*.{key,{pem,crt}}`), a project's too, stops the start with the file, the key and the glob, whether or not you trust the project: leaving it out would deny less than the list says.
   - On macOS the globs match names in any case: one character to one (`.ENV` is `.env`) and characters that fold to several (`paßwords` is `passwords`, `conﬁg` is `config`); a name that exists on disk is also checked as the file system spells it. On Linux case counts. Other names the file system takes as equal are not matched yet.
   - **Build folders.** In a real folder named exactly `node_modules` or `target` inside the workspace (not a link, spelled as stored) deny-listed files are ordinary files to the agent, as to every process (D-249, D-251): it reads, writes, edits, moves and deletes them, `api.deleteFolder` deletes the folder with them, and `api.git` shows them. A glob that reaches into such a folder (`target/*.key`, `target/classes`) hides nothing there. A build folder that `files.deny` names, or one inside a folder it names, stays denied, and `~/.jharness` and the home's credential files stay hidden there too.
   - **Paths into build folders.** A call is refused if its path matches the deny list outside such a folder in either form, as given or where it really is; a path given with `..`, through a link or in another spelling (`TARGET` for `target` on macOS) counts as outside. So `lnk/s.key` is refused when `lnk` is a link to `target`, but a link with a harmless name (`pub.txt` to `target/s.key`) opens the file. A deny-listed link (`certs/prod.key`) that leads into such a folder hides the file it leads to from processes, `rg` included.
@@ -957,7 +957,7 @@ Only devices on your tailnet reach it, and it stops when you quit. The terminal 
 
 ## Settings reference
 
-Settings live in `~/.jharness/settings.json`. A trusted project's `.jharness/settings.json` (a real file, not a link) is merged over it key by key, and `files.deny` lists are joined. Durations are written like `30s`, `10m` or `2h`; sizes like `256KB` or `512MB`.
+Settings live in `~/.jharness/settings.json`. A trusted project's `.jharness/settings.json` (a real file, not a link) is merged over it key by key, and `files.deny` lists are joined. A project's list counts before you trust the project, may have at most 500 globs of up to 500 characters each and 20,000 in all (a path that takes too long to match against it counts as denied, and a notice says so once a session), and turns off none of your own agents, commands, functions and skills. Durations are written like `30s`, `10m` or `2h`; sizes like `256KB` or `512MB`.
 
 | Key | What it holds | Defaults and ranges |
 | --- | --- | --- |

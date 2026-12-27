@@ -13,7 +13,8 @@ import { inSlices } from "../events/slices.ts";
 import { asText, at as within } from "../net/jsonfields.ts";
 import type { PermissionGate } from "../security/permissions.ts";
 import * as UserFiles from "../security/userfiles.ts";
-import { entries, folder, open, shown, text, type Places, type Scope } from "./extensionfiles.ts";
+import type { DefinitionDeny, Definitions } from "./denieddefinitions.ts";
+import { entries, folder, open, shown, text, type Scope } from "./extensionfiles.ts";
 import { cut, firstLine, sorted } from "./javatext.ts";
 import { FRONT, unquoted } from "./skilllibrary.ts";
 
@@ -45,17 +46,19 @@ export const CHECKING = "a command only loads to be checked; it changes nothing"
 export class CommandRunner {
   #commands = new Map<string, Command>();
   #errors = new Map<string, string>();
+  #denied = new Map<string, string>();
   private constructor(private readonly runs: RunScript, private readonly bus: EventBus, private readonly origin: () => Origin) {}
 
   /** Spec 069: commands are /c-NAME, so a file may take any name, a built-in's too. */
-  static async load({ home, workspace, trusted }: Places, runs: RunScript, bus: EventBus, origin: () => Origin, signal?: AbortSignal): Promise<CommandRunner> {
+  static async load({ home, workspace, trusted, deny }: Definitions, runs: RunScript, bus: EventBus, origin: () => Origin,
+    signal?: AbortSignal): Promise<CommandRunner> {
     const r = new CommandRunner(runs, bus, origin);
-    await r.#read("user", home, signal);
-    if (trusted && ProjectFolder.loads(home, workspace, "commands")) await r.#read("project", workspace, signal);
+    await r.#read("user", home, deny, signal);
+    if (trusted && ProjectFolder.loads(home, workspace, "commands")) await r.#read("project", workspace, deny, signal);
     // Thousands of them take their time to sort, and their event to write.
     await inSlices((function* () {
       yield;
-      [r.#commands, r.#errors] = [sorted(r.#commands), sorted(r.#errors)];
+      [r.#commands, r.#errors, r.#denied] = [sorted(r.#commands), sorted(r.#errors), sorted(r.#denied)];
     })());
     await new Promise<void>(next => { setImmediate(next); });
     bus.publish(origin(), "commands.loaded", {
@@ -64,11 +67,11 @@ export class CommandRunner {
     });
     return r;
   }
-  async #read(source: Scope, base: string, signal?: AbortSignal): Promise<void> {
+  async #read(source: Scope, base: string, deny: DefinitionDeny, signal?: AbortSignal): Promise<void> {
     const at = folder(base, "commands");
     let files: { name: string; text: string | Error }[];
     // All of a folder at once: running the scripts takes long, and what was looked at first and last would be from different times.
-    try { files = await this.#texts(source, base, at, signal); }
+    try { files = await this.#texts(source, base, deny, at, signal); }
     catch (e) {
       signal?.throwIfAborted();
       this.#errors.set(shown(source, "commands"), "can't be read: " + (e as Error).message);
@@ -85,12 +88,15 @@ export class CommandRunner {
       } catch (e) { this.#errors.set(shown(source, "commands") + fn, (e as Error).message); }
     }
   }
-  #texts(source: Scope, base: string, at: string, signal?: AbortSignal): Promise<{ name: string; text: string | Error }[]> {
+  #texts(source: Scope, base: string, deny: DefinitionDeny, at: string, signal?: AbortSignal): Promise<{ name: string; text: string | Error }[]> {
+    const denied = this.#denied;
     return inSlices((function* () {
       using dir = open(source, base, "commands");
       const out: { name: string; text: string | Error }[] = [];
       for (const fn of yield* entries(source, base, "commands", dir)) {
         yield;
+        const why = yield* deny.names("commands", source, fn);
+        if (why !== null) { denied.set(shown(source, "commands") + fn, why); continue; }
         try {
           if (!NAME.test(fn.slice(0, -3))) throw new Error("command names use lower-case letters, digits and '-', starting with a letter");
           const t = text(dir!, fn, MAX_FILE_BYTES, { irregular: "must be a regular file, not a link", large: "is larger than 64 KB" });
@@ -119,8 +125,10 @@ export class CommandRunner {
 
   /** The commands by name. */
   get commands(): ReadonlyMap<string, Command> { return this.#commands; }
-  /** Why other files didn't load, by shown path. */
+  /** Why other files didn't load, by shown path; not those that the deny list names, as the agent reads these. */
   get errors(): ReadonlyMap<string, string> { return this.#errors; }
+  /** Those that the deny list names, for the user. */
+  get denied(): ReadonlyMap<string, string> { return this.#denied; }
 
   /** Spec 069: checks a command's text before it is saved, as loading it would; throws with the reason. */
   async check(name: string, kind: Command["kind"], file: string, content: string, gate: PermissionGate): Promise<void> {

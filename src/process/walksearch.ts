@@ -13,7 +13,7 @@ import type { Workspace } from "../security/workspace.ts";
 import { Cancel, Interrupted } from "./cancel.ts";
 import { OperationException } from "./operationexception.ts";
 import {
-  clip, DEFAULT_MAX, display, inBuildFolder, type GrepOptions, type Listing, type ListOptions, type Match, type Matches, type Search,
+  clip, DEFAULT_MAX, display, inBuildFolder, type GrepOptions, type Listing, type ListOptions, type Match, type Matches, type Hides, type Search,
 } from "./search.ts";
 
 export const MAX_FILE_BYTES = 10 << 20;
@@ -69,8 +69,10 @@ export class WalkSearch implements Search {
   readonly #timeoutMs: number;
   readonly #deny: DenyList;
   readonly #mounts: () => readonly string[];
-  constructor(ws: Workspace, timeoutMs: number, deny: DenyList, mounts: () => readonly string[] = () => []) {
-    [this.#ws, this.#timeoutMs, this.#deny, this.#mounts] = [ws, timeoutMs, deny, mounts];
+  readonly #hides: Pick<Hides, "hidden">;
+  constructor(ws: Workspace, timeoutMs: number, deny: DenyList, mounts: () => readonly string[] = () => [],
+    hides: Pick<Hides, "hidden"> = { hidden: () => false }) {
+    [this.#ws, this.#timeoutMs, this.#deny, this.#mounts, this.#hides] = [ws, timeoutMs, deny, mounts, hides];
   }
 
   /** Runs one search in slices, within its time and until the call is cancelled. */
@@ -122,8 +124,19 @@ export class WalkSearch implements Search {
   }
 
   async listFiles(dir: string, { max = DEFAULT_MAX, ...o }: ListOptions = {}): Promise<Listing> {
-    const { files } = await this.#within(meter => this.#walk({ dir, ...o }, meter));
-    return { files: files.slice(0, max).map(f => display(this.#ws, f)), truncated: files.length > max };
+    const ws = this.#ws, { hidden } = this.#hides, search = this.#walk.bind(this);
+    return this.#within(function* (meter): Generator<void, Listing> {
+      const { files } = yield* search({ dir, ...o }, meter), shown: string[] = [];
+      // What the file policy hides besides the deny list counts for nothing, so `truncated` doesn't tell of it.
+      for (const f of files) {
+        if (meter.add(OPENING)) yield;
+        const path = display(ws, f);
+        if (hidden(path)) continue;
+        if (shown.length >= max) return { files: shown, truncated: true };
+        shown.push(path);
+      }
+      return { files: shown, truncated: false };
+    });
   }
   async grep(pattern: string, at: string, { ignoreCase = false, max = DEFAULT_MAX, ...o }: GrepOptions = {}): Promise<Matches> {
     const file = F.isFile(at);
@@ -136,10 +149,10 @@ export class WalkSearch implements Search {
 
   /** @param walk what to search below `at`, or null for the file `at` itself */
   #grep(p: JavaPattern, at: string, max: number, walk: Walk | null): Promise<Matches> {
-    const ws = this.#ws, root = this.#denyRoot(walk ? at : P.parent(at) ?? at), search = this.#walk.bind(this);
+    const ws = this.#ws, { hidden } = this.#hides, root = this.#denyRoot(walk ? at : P.parent(at) ?? at), search = this.#walk.bind(this);
     return this.#within(function* (meter): Generator<void, Matches> {
       const { files, unread } = walk ? yield* search(walk, meter) : { files: [at], unread: [] }, matches: Match[] = [],
-        unsearched = unread.map(d => display(ws, d));
+        unsearched = unread.map(d => display(ws, d)).filter(d => !hidden(d));
       const result = (truncated: boolean): Matches => ({ matches, truncated, ...unsearched.length > 0 ? { unsearched } : {} });
       if (files.length === 0) return result(false);
       using opened = new Opened(root);
@@ -147,6 +160,7 @@ export class WalkSearch implements Search {
         const path = display(ws, f);
         let text: string | null;
         if (meter.add(OPENING)) yield;
+        if (hidden(path)) continue;
         // Unreadable files are left out, as rg does with --no-messages.
         try { text = textOf(opened.folder(P.parent(f)!), P.fileName(f)!); }
         catch { unsearched.push(path); continue; }

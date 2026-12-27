@@ -12,7 +12,7 @@ import { OperationException } from "../../process/operationexception.ts";
 import type { ProcessResult } from "../../process/runner.ts";
 import type { Target } from "../../security/filepolicy.ts";
 import type { Kind } from "../../security/operation.ts";
-import { goesOn, type Left } from "../../process/gitclosing.ts";
+import { endedLate, goesOn, type Left } from "../../process/gitclosing.ts";
 import { MAX_BYTES, stampOf, type Checkpoints } from "../checkpoints.ts";
 import { lock } from "../filelocks.ts";
 import { ApiError, json, message, type Answer, type Call } from "./call.ts";
@@ -84,8 +84,8 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
     c.live();
     files[kind !== "git-write" ? "read" : stages ? "stage" : "write"](asText(p, "null"));
   }
-  if (op === "pr") return pullRequest(c, git, a, kind);
-  if (Git.pullRead(a)) return pullRead(c, git, a, kind);
+  if (op === "pr") return pullRequest(c, git, a, kind, hidden);
+  if (Git.pullRead(a)) return pullRead(c, git, a, kind, hidden);
   // After the path checks, since for add and restore it lists the files (spec 227). For fetch, pull and push this reads the remote's URL, and refuses remotes
   // without HTTPS and offline mode.
   const asked = await c.outside(() => git.question(a, hidden, undo));
@@ -93,10 +93,11 @@ export async function git(c: Call, request: string | null): Promise<Answer> {
   /** What the call's result can't tell a turn that the user stops, for its event; `git.restored` are files that /undo brings back. */
   const noted = ({ op, stopped, running, files, user, agent, later = user }: Left): Fields => {
     const restored = undo?.changed ?? [];
-    if (!stopped && !files && restored.length === 0) return {};
+    if (!stopped && !files && restored.length === 0 && !c.late) return {};
+    const said = !c.late ? { user, agent } : stopped ? { user: later, agent } : endedLate(op);
     if (files) checkpoints?.gitChangedFiles(c.turn, op);
     return { git: { op, ...c.late && { call: c.id }, stopped, ...running && { running }, files,
-      ...stopped && { left: c.late ? later : user, leftForAgent: agent }, ...restored.length > 0 && { restored: [...restored] } } };
+      ...(stopped || c.late) && { left: said.user, leftForAgent: said.agent }, ...restored.length > 0 && { restored: [...restored] } } };
   };
   const ran = async (): Promise<string> => {
     // Spec 136: undo doesn't move a fast-forwarded branch back; its note names the op, and the result names the old commit.
@@ -133,9 +134,9 @@ function credentialsNeeded(c: Call, h: { op: string; target: string; key?: strin
  * Spec 114: opens a pull request. It asks as a git write, and what is posted is the very request the question was made from. Spec 135: the result
  * has `exitCode` 0 and an `output` line, as other git results do; a refusal throws. Spec 172: the remote's host picks the adapter.
  */
-async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
+async function pullRequest(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
   let p: Git.PullRequest;
-  try { p = await c.outside(() => git.pullRequest(a)); }
+  try { p = await c.outside(() => git.pullRequest(a, hidden)); }
   catch (e) {
     const u = e instanceof OperationException ? unmapped(message(e)) : null;
     if (u) {
@@ -177,8 +178,8 @@ const to = (c: Call, git: Git.GitOperations, a: Fields, { forge, repo }: { forge
  * Spec 200: prList and prView read pull requests through the API of the remote's host with the git host's token (none if the user mapped none). Git reads: they
  * don't ask, and plan mode allows them; offline mode refuses them.
  */
-async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind): Promise<Answer> {
-  const p = await c.outside(() => git.pullTarget(a)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
+async function pullRead(c: Call, git: Git.GitOperations, a: Fields, kind: Kind, hidden: (p: string) => boolean): Promise<Answer> {
+  const p = await c.outside(() => git.pullTarget(a, hidden)), { forge, repo } = p, { http } = c.s, at_ = `${repo.host}/${fullName(repo)}`;
   if (!http) throw new ApiError("reading pull requests needs network access, which this session doesn't have");
   return c.run(kind, Git.pullTargetText(p), a, async () => {
     const token = git.token(repo), asked = to(c, git, a, p, token);

@@ -36,16 +36,19 @@ function look(p: string | Buffer): Stats | null {
  * Refuses a repository whose folder isn't its own, or has a link or something else that isn't plain where git writes. `workspace` is where git runs. Pauses;
  * the caller bounds its time. What another process puts there after this isn't seen: the sandbox then still keeps git's writes in the repository's folder,
  * except where the operation is there to change the workspace's files.
+ *
+ * @param hidden whether an absolute path is hidden from the agent, so that no message names it: whoever made a link chose where it leads
  */
-export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, worktree: string | null, most = MAX_ENTRIES): Generator<void, void> {
-  belongs(dir, common, workspace, worktree);
+export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, worktree: string | null, hidden: (path: string) => boolean = () => false,
+  most = MAX_ENTRIES): Generator<void, void> {
+  belongs(dir, common, workspace, worktree, hidden);
   const shown = (p: string): string => P.startsWith(p, workspace) ? P.relativize(workspace, p) : p;
   const refuse = (path: string | Buffer, s: Kind): never => {
     const at = shown(path.toString());
     let what = kind(s);
     if (s.isSymbolicLink()) {
       let to = "";
-      try { to = " to " + readlinkSync(path as string); } catch { /* it is gone */ }
+      try { to = " to " + leadsTo(path.toString(), hidden); } catch { /* it is gone */ }
       what = "a link" + to;
     }
     return no(`${at} is ${what}, and git would write through it; it isn't one that git makes. The user looks at it and removes it`);
@@ -88,20 +91,26 @@ export function* checkGitFolder({ dir, common }: GitFolders, workspace: string, 
   }
 }
 
+/** Where a link leads, as its text has it, unless the agent may not know of that place. */
+function leadsTo(link: string, hidden: (path: string) => boolean): string {
+  const to = readlinkSync(link), at = P.normalize(P.resolve(P.parent(link)!, to));
+  return hidden(at) ? "a place hidden from the agent" : to;
+}
 /**
  * Refuses a .git that is a link, and one that names a folder outside the workspace which doesn't name this one back, as a linked worktree's and a submodule's
  * do: git would write in a repository that nobody opened here. Without a .git in the workspace itself the repository is one above it, where git found it.
  */
-function belongs(dir: string, common: string, workspace: string, worktree: string | null): void {
+function belongs(dir: string, common: string, workspace: string, worktree: string | null, hidden: (path: string) => boolean): void {
+  const shown = (p: string): string => hidden(p) ? "a place hidden from the agent" : p;
   const at = P.resolve(workspace, ".git"), s = look(at);
-  if (s?.isSymbolicLink()) no(`.git is a link to ${readlinkSync(at)}, so git would write in another place than this folder; the user replaces it with the repository's own folder`);
+  if (s?.isSymbolicLink()) no(`.git is a link to ${leadsTo(at, hidden)}, so git would write in another place than this folder; the user replaces it with the repository's own folder`);
   const linked = common !== dir;
   if (linked && (P.fileName(P.parent(dir) ?? "/") !== "worktrees" || P.parent(P.parent(dir)!) !== common))
-    no(`the repository's folder ${dir} says that it shares ${common}, which has no such worktree; the user removes the file commondir in it`);
+    no(`the repository's folder ${shown(dir)} says that it shares ${shown(common)}, which has no such worktree; the user removes the file commondir in it`);
   if (s === null || P.startsWith(dir, workspace) && P.startsWith(common, workspace)) return;
   let back: string | null = null;
   if (linked) try { back = P.strip(readText(P.resolve(dir, "gitdir"), { limit: 8192 })); } catch { /* it names none */ }
   else if (worktree !== null) back = P.resolve(P.resolve(dir, worktree), ".git");
   if (back === null || RealPath.orAbsolute(P.resolve(dir, back)) !== RealPath.orAbsolute(at))
-    no(`.git leads to ${dir}, a repository outside the workspace that doesn't name this folder as its own; git isn't let write there`);
+    no(`.git leads to ${shown(dir)}, a repository outside the workspace that doesn't name this folder as its own; git isn't let write there`);
 }

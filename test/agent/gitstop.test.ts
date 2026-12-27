@@ -181,6 +181,21 @@ describe("GitStopTest", () => {
     await until("git's end", () => s.of("session.log_notice").length > 0);
     expect(s.of("session.log_notice")[0]!["notice"]).toMatch(/^git restore, which was told to stop earlier, has ended now: (1 of 1 file was restored|No file was restored)/);
   });
+  // It wasn't stopped at all, so nothing was read of what it left.
+  test("a late call whose git had done its work says that it may have", async () => {
+    await using s = await opened(SWITCH, "1");
+    const { git } = s.session.services, real = git!.run.bind(git!);
+    let done = false;
+    git!.run = async (...a) => { try { return await real(...a); } finally { done = true; } };
+    const go = endless(s);
+    await esc(s, () => done);
+    go();
+    await until("git's end", () => s.of("session.log_notice").length > 0);
+    const DONE = "it wasn't stopped in time, and may have done all of it: look at ";
+    expect(s.of("session.log_notice")[0]!["notice"]).toBe(`git switch, ${ENDED}${DONE}git status before you go on.`);
+    await s.turn("more");
+    expect(s.loop.conversation.find(m => m.content.endsWith("more"))!.content).toContain(`[git switch, ${ENDED}${DONE}${GIT_STATUS}]`);
+  });
   test("one that can't be ended at all is told without a contradiction", () => {
     const g = new GitSteps("main"), said: string[] = [], git = { op: "switch", call: 7, stopped: true, running: true, files: true, left: "goes on.", leftForAgent: "goes on." };
     g.onLate = s => { said.push(s); };

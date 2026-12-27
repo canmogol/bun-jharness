@@ -175,7 +175,32 @@ export class Call {
     return v;
   }
   /** What the agent is told about an error. */
-  said(e: unknown): string { return this.signal.aborted && e === this.signal.reason ? "interrupted" : shown(message(e)); }
+  said(e: unknown): string { return this.signal.aborted && e === this.signal.reason ? "interrupted" : shown(this.#withoutHidden(message(e), e)); }
+  /** An error of the system's has its file's whole path, which is left out when it is a hidden one: the agent may not have named it. */
+  #withoutHidden(said: string, e: unknown): string {
+    const hides = (path: string): boolean => {
+      try { return this.s.files.hiddenAt(P.resolve(this.root, path)); }
+      catch { return true; }
+    };
+    for (let at = e, n = 0; at instanceof Error && n < 8; at = at.cause, n++) {
+      const { path, dest } = at as NodeJS.ErrnoException & { dest?: string };
+      const found: (string | null)[] = [path, dest].filter((p): p is string => p !== undefined && p !== "" && hides(p));
+      // Ours start with the path; where it ends is where one that is hidden does.
+      if ((at instanceof FileError || at instanceof NotPlain) && at.message.startsWith("/")) found.push(startOf(at.message, hides));
+      for (const p of found) if (p) said = said.replaceAll(p, "a file hidden from the agent");
+    }
+    return said;
+  }
+}
+/** The shortest start of the text, up to the end of a word, that is a hidden path; null for none. */
+function startOf(text: string, hides: (path: string) => boolean): string | null {
+  let n = 0;
+  for (const { index } of text.matchAll(/(?<=[^\s:'])(?=[\s:']|$)/g)) {
+    const p = text.slice(0, index);
+    if (hides(p)) return p;
+    if (++n > 100) return text;
+  }
+  return null;
 }
 
 /** A text field, or null when it is missing. */

@@ -443,15 +443,19 @@ interface Held { readonly files: string[]; readonly folders: string[]; bytes: nu
 /** Everything in a folder to delete, folders before what is in them. Refuses the folder for anything in it that may not go or couldn't be brought back. */
 function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
   const { files, files: { workspace } } = c.s, out: Held = { files: [], folders: [], bytes: 0 };
+  /** What a message calls it: a file that the policy hides isn't named, but for git's and JHarness's own folders, whose names say nothing. */
+  const shown = (r: string): string =>
+    files.hidden(r) && ![".git", ".jharness"].includes(r.slice(r.lastIndexOf("/") + 1)) ? "something hidden from the agent" : r;
   /** What is still to be looked at, the next one last. */
   const todo: [path: string, a: Attributes][] = [[folder, lookAt(folder)]];
   for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
     yield;
     const [p, a] = next, r = workspace.relative(p);
     // Spec 213 (D-249): what a build folder (node_modules, target) holds doesn't keep it.
-    if (files.keepsFolder(r) || P.names(r).includes(".git")) throw new ApiError(`${rel} holds ${r}, which is off limits; the folder can't be deleted`);
+    if (files.keepsFolder(r) || P.names(r).includes(".git")) throw new ApiError(`${rel} holds ${shown(r)}, which is off limits; the folder can't be deleted`);
     // Never followed: a link could lead out of the workspace, and undo can't bring one back.
-    if (a.isLink) throw new ApiError(`${rel} holds the link ${r}; delete it with api.deleteFile first`);
+    if (a.isLink) throw new ApiError(files.hidden(r) ? `${rel} holds ${shown(r)}; the folder can't be deleted`
+      : `${rel} holds the link ${r}; delete it with api.deleteFile first`);
     if (a.isFolder) {
       if (out.folders.push(p) > MAX_DELETE_FOLDERS) throw new ApiError(`${rel} has more than ${MAX_DELETE_FOLDERS} folders; delete smaller ones`);
       let left = MAX_DELETE_FILES;
@@ -459,9 +463,9 @@ function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
       for (const [name, x] of inside.reverse()) todo.push([P.resolve(p, name), x]);
       continue;
     }
-    if (!a.isFile) throw new ApiError(`${rel} holds ${r}, which is not a file or folder`);
+    if (!a.isFile) throw new ApiError(`${rel} holds ${shown(r)}, which is not a file or folder`);
     if (a.size > MAX_BYTES)
-      throw new ApiError(`${r} is ${a.size} bytes; a folder can be deleted only if every file is up to ${MAX_BYTES}, so that undo can bring it back`);
+      throw new ApiError(`${shown(r)} is ${a.size} bytes; a folder can be deleted only if every file is up to ${MAX_BYTES}, so that undo can bring it back`);
     out.bytes += a.size;
     if (out.files.push(p) > MAX_DELETE_FILES) throw new ApiError(`${rel} has more than ${MAX_DELETE_FILES} files; delete smaller folders`);
   }

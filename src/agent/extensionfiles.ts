@@ -173,7 +173,13 @@ export function* stamping(scope: Scope, base: string, kind: Kind, linked: boolea
 }
 
 /** What was read from a kind's folders, and why some of it wasn't, by shown path. */
-export interface Loaded<T> { readonly found: ReadonlyMap<string, T>; readonly errors: ReadonlyMap<string, string> }
+export interface Loaded<T> {
+  readonly found: ReadonlyMap<string, T>;
+  /** Not those that the deny list names, as the agent reads these. */
+  readonly errors: ReadonlyMap<string, string>;
+  /** Those that the deny list names (spec 220), for the user; plugins on it load. */
+  readonly denied?: ReadonlyMap<string, string>;
+}
 /** What `load` read last, read again when `stamp` says that something changed. Calls at the same time share one reading. */
 export class Watched<T> {
   #now: Loaded<T> = { found: new Map(), errors: new Map() };
@@ -287,6 +293,9 @@ export function scopeOf({ home, workspace, trusted }: Places, kind: Kind, given:
   if (scope === "project" && !trusted) throw new Error(`this project isn't trusted, so its ${kind} don't load; use scope "user"`);
   return scope;
 }
-/** The scope of a delete that names none: the project's first, as it hides the user's. */
-export const foundIn = ({ home, workspace, trusted }: Places, there: (base: string) => boolean): Scope =>
-  trusted && there(workspace) ? "project" : there(home) ? "user" : trusted ? "project" : "user";
+/**
+ * The scope of a change that names none: the project, but for a delete where only the user has one. A project's own that the deny list names (`hidden`) is left
+ * out, so that the user's of the same name can be saved and deleted.
+ */
+export const defaultScope = ({ home, workspace, trusted }: Places, remove: boolean, hidden: boolean, there: (base: string) => boolean): Scope =>
+  !hidden && (!remove || trusted && there(workspace)) ? "project" : there(home) ? "user" : trusted || !remove ? "project" : "user";

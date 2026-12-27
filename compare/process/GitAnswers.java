@@ -133,10 +133,17 @@ public final class GitAnswers {
         return out;
     }
 
+    static Object message(JsonNode q) {
+        String prefix = q.get("prefix").isNull() ? null : q.get("prefix").asText();
+        GitOutputFilter.Git git = (literal, args) -> new ProcessRunner.Separate(
+                prefix == null ? 128 : 0, (prefix == null ? "" : prefix + "\n").getBytes(StandardCharsets.UTF_8), false, "", false, 1);
+        return tried(() -> new GitWorkFiles(git, GitAnswers::hidden, Path.of(q.get("root").asText())).message(q.get("said").asText(), q.get("cutStart").asBoolean()));
+    }
+
     static Object words(JsonNode q) {
         String s = q.get("text").asText();
         return List.of(
-                GitOutputFilter.quote(Base64.getDecoder().decode(q.get("bytes").asText())), GitOutputFilter.sides(s), GitOutputFilter.colon(s), GitOutputFilter.mentions(s, GitAnswers::hidden),
+                GitOutputFilter.quote(Base64.getDecoder().decode(q.get("bytes").asText())), GitOutputFilter.sides(s), GitOutputFilter.filesNamed(s), GitOutputFilter.colon(s), GitOutputFilter.mentions(s, GitAnswers::hidden),
                 GitWorkFiles.clean(s, q.get("max").asInt()), GitWorkFiles.names(List.of(s, "x")), String.valueOf(GitOperations.unmapped(s)), GitOperations.AUTH_FAILED.matcher(s).find());
     }
 
@@ -148,6 +155,7 @@ public final class GitAnswers {
                     case "filter" -> filter(q);
                     case "args" -> args(q);
                     case "real" -> real(q);
+                    case "message" -> message(q);
                     default -> words(q);
                 });
                 out.write(JSON.writeValueAsString(a) + "\n");

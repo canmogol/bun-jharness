@@ -49,6 +49,22 @@ describe("LayeredSettingsTest", () => {
       expect(message).toContain(says);
     }
   });
+  // Ours: a project's list is matched against every path before anyone trusts the project, so its size is bounded. The user's own isn't.
+  test("a project's deny list has limits", () => {
+    const list = (deny: string[]): (() => unknown) => { const l = layers(temp(), { files: { deny: ["a".repeat(5000)] } }, { files: { deny } }); return () => l.get(false); };
+    list(Array.from({ length: 500 }, (_, i) => "g" + i))();
+    list(["a".repeat(500)])();
+    for (const [deny, says] of [[Array.from({ length: 501 }, (_, i) => "g" + i), "501 globs; a project's deny list may have at most 500"], [["ok", "a".repeat(501)], "a glob of 501 characters; in a project's deny list one may have at most 500"],
+      [Array.from({ length: 41 }, (_, i) => String(i).padEnd(490, "x")), "20090 characters in all; a project's deny list may have at most 20000"]] as const) {
+      const said = refusal(list([...deny]));
+      expect(said).toContain(".jharness/settings.json: files.deny has " + says);
+      expect(said.length).toBeLessThan(400);
+    }
+  });
+  test("which globs only the project's file has is kept", () => {
+    const { settings } = layers(temp(), { files: { deny: ["mine", "both"] } }, { files: { deny: ["both", "theirs"] } }).get(false);
+    expect(settings.files).toMatchObject({ deny: ["mine", "both", "theirs"], projectDeny: ["theirs"] });
+  });
   test("missingFilesMeanDefaults", () => {
     const t = temp(), { settings } = S.layered(dir(t, "nohome"), dir(t, "empty"), false);
     expect([settings.permissions.mode, settings.models.defaultName]).toEqual(["ask", null]);

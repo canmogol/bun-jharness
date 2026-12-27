@@ -6,7 +6,7 @@ import type { ModelProfile } from "../config/modelprofiles.ts";
 import { readablePaths } from "../config/processsettings.ts";
 import { linkNotice } from "../config/projectfolder.ts";
 import { load as loadSecrets, type Lookup } from "../config/secrets.ts";
-import type { Settings } from "../config/settings.ts";
+import { projectFile, type Settings } from "../config/settings.ts";
 import * as Themes from "../config/themes.ts";
 import type { Options as EngineOptions } from "../engine/engine.ts";
 import { BodyLog } from "../events/bodylog.ts";
@@ -46,6 +46,7 @@ import { AgentStore } from "./agentstore.ts";
 import { BranchWatch } from "./branchwatch.ts";
 import { Checks } from "./checks.ts";
 import { CommandStore } from "./commandstore.ts";
+import { DefinitionDeny } from "./denieddefinitions.ts";
 import { FolderInstructions } from "./folderinstructions.ts";
 import { FunctionLibrary } from "./functionlibrary.ts";
 import { FunctionStore } from "./functionstore.ts";
@@ -124,7 +125,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   let { resume = null } = o;
   const { home, settings, trusted = false, agent = null, prompter = null, clock = SYSTEM, interactive = false } = o,
     engineOptions = o.engine ?? {};
-  const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny } } = settings;
+  const ws = new Workspace(o.workspace), workspace = ws.root, at = { home, workspace, trusted }, { files: { deny, projectDeny } } = settings;
   const secrets = loadSecrets(home, o.env ?? Environment.get), lookup: Lookup = n => secrets.get(n), tokens = gitTokens(settings, secrets);
   const knownForges = forges(settings), key = reviewerKey(settings, secrets), first = o.provider ? null : settings.models.resolve(o.profile ?? null);
 
@@ -141,6 +142,14 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   if (o.listener) bus.subscribe(o.listener);
   const publish = (type: HostType, body: Fields): void => { bus.publish(origin(), type, body); },
     notice = (text: string): void => publish("session.log_notice", { notice: text });
+  // A project's deny list may be slow to match, by accident or not: the user hears once why files are hidden, and where to look.
+  let told = false;
+  const onSpent = (): void => {
+    if (told) return;
+    told = true;
+    setImmediate(notice, `files.deny in ${projectFile(workspace)} takes too long to match. Files whose path takes more than its share of time count as hidden from`
+      + " the agent and its processes. Shorter globs with fewer braces and stars in one glob help.");
+  };
   // Spec 163: a log that can't write says so on the screen. Not at once, as it says it from inside a publish.
   log.onNotice(n => setImmediate(notice, n));
   if (!log.locked) notice("This session can't be locked, as the file system of ~/.jharness has no locks: don't open it in two programs at a time.");
@@ -182,7 +191,7 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const sandbox = await opening.during(childSandbox());
   async function childSandbox(): Promise<ChildSandbox> {
     // Specs 177 and 197: the deny list's files are hidden from children too, and on Linux they see these folders of the user's settings.
-    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny), readable: readablePaths(settings.processes, home) });
+    const box = await ChildSandbox.detect({ ...sessionPolicy(workspace, childTmp, home, deny, undefined, projectDeny, onSpent), readable: readablePaths(settings.processes, home) });
     if (!box.available) return box;
     const socket = join(F.toRealPath(net), "proxy.sock"), { user, password } = proxy.credentials;
     if (box.mechanism === "bubblewrap") await proxy.serveUnix(socket);
@@ -215,9 +224,10 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   opening.keep(() => builds.close());
   builds.useProcessLimits(settings.processes.max, settings.processes.outputChars);
   // Spec 212 (D-248): the session's home too, so that its .jharness is out of reach as the user's is.
-  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, home });
+  const files = new FilePolicy(ws, { mounts: settings.files.mounts, deny, projectDeny, onSpent, home });
   builds.useDenyList(files.denyList);
-  const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts);
+  const search = makeSearch(ws, runner, settings.timeouts, files.denyList, () => files.mounts, { places: () => files.hiddenPlaces(),
+    hidden: p => files.hidden(p) });
 
   // ---- Who decides. A custom agent's mode only makes the session stricter (spec 069).
   const startMode = stricter(modeOf(settings.permissions.mode), agent?.mode ? modeOf(agent.mode) : undefined);
@@ -243,15 +253,16 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   const mcp = await opening.during(McpServers.start(settings.mcp, { runner, workspace, home, secrets: lookup }, bus, origin), late => late.close());
   opening.keep(() => mcp.close());
   // Spec 166 (D-202): they check the files that the agents change, and start only in a trusted project.
-  const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p) });
+  const lsp = new LanguageServers({ settings: settings.languageServers, runner, workspace, home, trusted, bus, origin, readable: p => files.readsPlain(p),
+    hidden: p => files.hiddenAt(p) });
   opening.keep(() => lsp.close());
-  const functions = new FunctionLibrary(at), skills = new SkillLibrary(at, bus, origin),
-    folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true) : null;
+  const definitionDeny = new DefinitionDeny(settings.files, onSpent), definitions = { ...at, deny: definitionDeny }, functions = new FunctionLibrary(definitions), skills = new SkillLibrary(definitions, bus, origin),
+    folders = settings.folderInstructions ? new FolderInstructions(ws, home, deny, true, projectDeny) : null;
 
   const s = new Session({
     ...at, settings, secrets, bus, log, bodies, turns, clock, interactive, profile: first?.name ?? null, agent, permissions, startMode, ws, files, proxy, temp,
       childTmp,
-    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, folders, mcp, lsp, reviewing, theme, resumed: resume,
+    runner, dictationRunner, tools, toolUpdates, projectTools, builds, plans, functions, skills, definitionDeny, folders, mcp, lsp, reviewing, theme, resumed: resume,
       contextNotice,
     branch, serverWrites, engineOptions: { without, ...engineOptions },
     pluginsOff: !o.plugins ? "plugins are off for this session (--no-plugins, or a -p run)"
@@ -337,10 +348,12 @@ async function build(o: SessionOptions, opening: Opening): Promise<Session> {
   });
   s.mounts = new MountStore(at, files, bus, origin, note => plans.addNote(note));
   Object.assign(plans.stores, {
-    commands: new CommandStore(at, () => s.commands(), async () => s.forgetCommands(), bus, origin),
+    commands: new CommandStore(definitions, () => s.commands(), async () => s.forgetCommands(), bus, origin),
     // Spec 080: the session's custom agent for main, a subagent's own for a subagent.
-    agents: new AgentStore(at, m => settings.models.all.has(m), who => who === "main" ? agent?.tools ?? null : s.subagents?.tools(who) ?? null, bus, origin),
-    mounts: s.mounts, functions: new FunctionStore(at, functions, s.checkFunction, bus, origin), skills, skillStore: new SkillStore(at, bus, origin),
+    agents: new AgentStore(definitions, m => settings.models.all.has(m),
+      who => who === "main" ? agent?.tools ?? null : s.subagents?.tools(who) ?? null, bus, origin),
+    mounts: s.mounts, functions: new FunctionStore(definitions, functions, s.checkFunction, bus, origin),
+    skills, skillStore: new SkillStore(definitions, bus, origin),
   } satisfies PlanState["stores"]);
   return s;
 }

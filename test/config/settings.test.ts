@@ -127,7 +127,7 @@ describe("SettingsTest", () => {
     expect(refusal(() => parse({ permissions: { mode: "autoo" } }))).toEndWith("permissions.mode=autoo: expected ask, accept-edits, plan or auto");
     bad({ permissions: { level: "ask" } }, "permissions.level");
     const { files } = parse({ files: { mounts: [docs], deny: ["secrets/**"] } });
-    expect(files).toEqual({ mounts: [realpathSync(docs)], deny: ["secrets/**"], checkpointDays: 30 });
+    expect(files).toEqual({ mounts: [realpathSync(docs)], deny: ["secrets/**"], projectDeny: [], checkpointDays: 30 });
     allBad("files", [[{ mounts: ["relative/docs"] }, "absolute"], [{ mounts: [docs + "/missing"] }, "not a folder"], [{ deny: [""] }, "non-empty"], [{ allow: ["x"] }, "files.allow"], [{ mounts: ["/a\0b"] }, "NUL"]]);
     // Spec 057: how long checkpoints are kept.
     for (const days of [0, 7]) expect(parse({ files: { checkpointDays: days } }).files.checkpointDays).toBe(days);

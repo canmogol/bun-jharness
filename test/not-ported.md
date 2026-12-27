@@ -4,6 +4,8 @@
 | --- | --- |
 | `AnswerSourceAndEventsTest.takeReturnsTheAnswerOnceThenNothing` | Who answered is part of the answer here, not kept beside it |
 | `DenyListLineBreakTest.theGlobReadingMatchesTheJdksMatcher` | `compare/security` asks the JDK's matcher through the original's classes |
+| `GlobTest.itAgreesWithTheJdksMatcher`, `GlobTest.ignoringCaseItAgreesWithTheJdksMatcherToo` | The same, which asks more and longer globs and measures the time |
+| `GlobTest.ignoringCaseTakesTheSameLettersForOne` | "folds case as the patterns that ignore it do" in `test/security/denylist.test.ts` asks it of every letter |
 | `AgentIsolateTest.memoryProtectionSettings` | Memory protection keys guard isolates in one process; there are none here (D-301) |
 | `AgentIsolateTest.limitNames` | The host names the limits itself, so no message of an engine is read |
 | `WatchdogTest.escalatesWhenClosingDoesNotStopTheRun`, `WatchdogTest.stopsEscalatingWhenEngineCloseWorks`, `WatchdogTest.finishedRunsAreNotTouched` | There is nothing to escalate to: a run is stopped by killing its process, which always works |

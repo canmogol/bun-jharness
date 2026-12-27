@@ -48,6 +48,11 @@ export interface Left {
   /** What the user is told once the turn is over, when that is more: nothing else names the files then that a restore changed. */
   readonly later?: string;
 }
+/** What there is to say of a call that ended by itself, when that was after its turn. */
+export function endedLate(op: string): Pick<Left, "user" | "agent"> {
+  const said = (reader: Reader): string => `it wasn't stopped in time, and may have done all of it: ${look(reader, op === "commit" ? "log" : "status", "go on")}`;
+  return { user: said("user"), agent: said("agent") };
+}
 /** What there is to say of a call that was stopped while its git goes on: nothing of the repository, which may change yet. */
 export function goesOn(op: string, files: boolean): Left {
   const said = (reader: Reader): string =>

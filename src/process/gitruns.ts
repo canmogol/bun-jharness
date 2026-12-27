@@ -10,10 +10,10 @@ import type { Executable } from "./executables.ts";
 import { filterOverrides, LIST, settings, VALUES, type Setting } from "./gitconfig.ts";
 import { type Clone, type GitClosing, type Head, type Made } from "./gitclosing.ts";
 import { checkGitFolder, type GitFolders } from "./gitfolder.ts";
-import { HASH, type Git } from "./gitoutputfilter.ts";
+import { filesNamed, HASH, hides, type Git, type HidesPath } from "./gitoutputfilter.ts";
 import { HARDENING, HARDENING_MAGIC } from "./gitrequest.ts";
 import { Tokens } from "./nestedrepositories.ts";
-import { inTime, OperationException, OutOfTime, SETTINGS } from "./operationexception.ts";
+import { GitSaid, inTime, OperationException, OutOfTime, SETTINGS } from "./operationexception.ts";
 import { utf8 } from "./otherspellings.ts";
 import { DENIED_FILES, grants, type Grants } from "./policy.ts";
 import type { Env, ProcessResult, ProcessRunner, RunOptions, Separate } from "./runner.ts";
@@ -29,12 +29,14 @@ export const LOCAL = grants({ reads: DENIED_FILES });
  */
 export const ENV: Env = { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 
-export const unchecked = (timedOut: boolean, exitCode: number, said: string): OperationException =>
-  new (timedOut ? OutOfTime : OperationException)("JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: "
-    + (timedOut ? "git ran out of time" : P.isBlank(said) ? "git ended with exit code " + exitCode : P.strip(said)));
+const UNCHECKED = "JHarness couldn't check that .jharness/ stays as it is, so it didn't go on: ";
+/** @param why in JHarness's own words; git's go through GitSaid */
+export const unchecked = (why: string): OperationException => new OperationException(UNCHECKED + why);
+const late = (): OutOfTime => new OutOfTime(UNCHECKED + "git ran out of time");
 /** The result of a check, which counts only when git finished it: anything else refuses the call. */
-export function answered(r: ProcessResult): ProcessResult {
-  if (r.timedOut || r.exitCode !== 0) throw unchecked(r.timedOut, r.exitCode, r.output);
+export function answered<T extends ProcessResult | Separate>(r: T): T {
+  if (r.timedOut) throw late();
+  if (r.exitCode !== 0) throw "stderr" in r ? new GitSaid(UNCHECKED, r.exitCode, r.stderr) : new GitSaid(UNCHECKED, r.exitCode, r.output, r.truncated);
   return r;
 }
 /** Whether git answered a --quiet question with no: exit code 1 without a word. */
@@ -49,7 +51,7 @@ export async function orElse<T>(ask: () => Promise<T>, none: T): Promise<T> {
 /** Ends a check that takes longer than its time. */
 function* within(work: Generator<void, void>, deadline: number): Generator<void, void> {
   while (!work.next().done) {
-    if (performance.now() > deadline) throw unchecked(true, 0, "");
+    if (performance.now() > deadline) throw late();
     yield;
   }
 }
@@ -88,16 +90,17 @@ export class GitRuns {
   async folders(): Promise<GitFolders | null> {
     if (!await this.inRepository()) return null;
     const lines = answered(await this.asked("rev-parse", "--git-dir", "--git-common-dir")).full.split("\n");
-    if (lines.length !== 3) throw unchecked(false, 0, "it can't tell the repository's folder");
+    if (lines.length !== 3) throw unchecked("it can't tell the repository's folder");
     const [dir, common] = lines.slice(0, 2).map(l => RealPath.of(P.resolve(this.#cwd, l)));
     return { dir: dir!, common: common! };
   }
-  /** Refuses the call when git's own folder would lead its writes elsewhere (gitfolder.ts). */
-  async checkFolder(): Promise<void> {
+  /** Refuses the call when git's own folder would lead its writes elsewhere (gitfolder.ts). The message names no file that `hidden` hides. */
+  async checkFolder(hidden: HidesPath | null): Promise<void> {
     const f = await this.folders();
     if (f === null) return;
     const own = inTime(await this.asked("config", "--local", "--get", "core.worktree"), SETTINGS), worktree = own.exitCode === 0 ? P.strip(own.full) : null;
-    await inSlices(within(checkGitFolder(f, this.#cwd, worktree), performance.now() + this.checkTime), Cancel.current());
+    await inSlices(within(checkGitFolder(f, this.#cwd, worktree, hidden === null ? undefined : p =>
+      filesNamed(p).some(f => P.isAbsolute(f) ? hides(f, this.#cwd, hidden) : hidden(f))), performance.now() + this.checkTime), Cancel.current());
   }
   /**
    * What an operation gets that writes in git's folder alone, such as a fetch or a commit: the workspace is read-only then, but for that folder. So a link that
@@ -178,7 +181,7 @@ export class GitRuns {
       r = await this.#runner.runSeparate(this.#git, [...HARDENING_MAGIC, ...args], this.#cwd, this.checkTime, this.#own, b => {
         if (wrong !== null) return;
         waiting += b.length;
-        if (waiting > GitRuns.maxWaiting) { wrong = unchecked(false, 0, "git lists too many names"); queue.length = 0; return; }
+        if (waiting > GitRuns.maxWaiting) { wrong = unchecked("git lists too many names"); queue.length = 0; return; }
         queue.push(b);
         bell.ring();
       });
@@ -188,8 +191,8 @@ export class GitRuns {
       await working;
     }
     if (wrong !== null) throw wrong as Error;
-    if (r.timedOut || r.exitCode !== 0) throw unchecked(r.timedOut, r.exitCode, r.stderr);
-    if (r.stdoutCut || !names.whole) throw unchecked(false, 0, "git's list of names ended too early");
+    answered(r);
+    if (r.stdoutCut || !names.whole) throw unchecked("git's list of names ended too early");
   }
 
   /**
@@ -232,7 +235,7 @@ export class GitRuns {
     const r = await this.asked("rev-parse", "--verify", "--quiet", ref + "^{commit}");
     if (saidNo(r)) return null;
     const h = P.strip(answered(r).full);
-    if (!HASH.test(h)) throw unchecked(false, 0, h);
+    if (!HASH.test(h)) throw new GitSaid(UNCHECKED, 0, h);
     return h;
   }
   /** The full name of the current branch, or null when git says that HEAD is a commit of its own. */
@@ -288,7 +291,7 @@ export class GitRuns {
   /** Refuses a remote's branch that is a symbolic ref out of refs/remotes/REMOTE/: git would follow it and move a branch of the user's. */
   async refuseLinkedBranches(remote: string): Promise<void> {
     const own = `refs/remotes/${remote}/`, r = await this.asked("for-each-ref", "--format=%(if)%(symref)%(then)%(refname) %(symref)%(end)", own);
-    if (answered(r).fullTruncated) throw unchecked(false, 0, `there are too many branches in ${own}`);
+    if (answered(r).fullTruncated) throw unchecked(`there are too many branches in ${own}`);
     for (const line of r.full.split("\n")) {
       const [name = "", to = ""] = line.split(" ");
       if (name.startsWith(own) && !to.startsWith(own))
@@ -296,11 +299,10 @@ export class GitRuns {
     }
   }
   async topFolder(): Promise<string> {
-    const r = await this.apart("rev-parse", this.checkTime, []).run(true, ["rev-parse", "--show-toplevel"]);
-    if (r.timedOut || r.exitCode !== 0) throw unchecked(r.timedOut, r.exitCode, r.stderr);
+    const r = answered(await this.apart("rev-parse", this.checkTime, []).run(true, ["rev-parse", "--show-toplevel"]));
     const top = utf8(r.stdout);
-    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0")) throw unchecked(false, 0,
-      "it can't tell the repository's folder");
+    if (r.stdoutCut || top === null || !top.startsWith("/") || !top.endsWith("\n") || top.includes("\0"))
+      throw unchecked("it can't tell the repository's folder");
     return P.of(top.slice(0, -1));
   }
 }

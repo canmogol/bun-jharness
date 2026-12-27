@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { chmodSync, statSync } from "node:fs";
 import type { Fields } from "../../src/events/json.ts";
 import { DenyList } from "../../src/security/denylist.ts";
-import { keychainHint, mavenSettings, property, type BuildOperations } from "../../src/process/buildoperations.ts";
+import { hiddenOnes, keychainHint, mavenSettings, property, type BuildOperations } from "../../src/process/buildoperations.ts";
 import { callTimeout } from "../../src/process/calltimeout.ts";
 import { resolve } from "../../src/process/executables.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
@@ -196,6 +196,12 @@ describe("BuildOperationsTest", () => {
   const hint = async (tool: string, r: ReturnType<typeof ended>): Promise<string | undefined> =>
     (JSON.parse(await ops.toJson(tool, r)) as { hint?: string }).hint;
 
+  test("theReadsHintFitsTheSystem", () => {
+    expect(hiddenOnes("seatbelt")).toContain("are refused");
+    expect(hiddenOnes("seatbelt")).not.toContain("empty");
+    expect(hiddenOnes("bubblewrap")).toContain("read as empty");
+    expect(hiddenOnes("bubblewrap")).not.toContain("refused");
+  });
   // Spec 177 AC-04.
   test("aHiddenFileGetsAReadsHint", async () => {
     const npmrc = await hint("go", ended(1, `npm ERR! 401 Unauthorized; config from ${home}/.npmrc\n`));

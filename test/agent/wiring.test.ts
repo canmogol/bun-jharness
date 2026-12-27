@@ -303,7 +303,8 @@ describe("LanguageServerSessionTest", () => {
       file(join(p.root, "private/k.fake"), "foo CANARY\n");
       file(join(p.root, "b.fake"), "foo()\n");
     } });
-    expect(s.asked(3), "the server's answer names it").toContain("private/k.fake");
+    expect(s.asked(3)).toContain("the server's edit changes a file hidden from the agent");
+    expect(s.asked(3), "the server named it, not the agent").not.toContain("k.fake");
     const got = text(s.root, "received.log");
     expect(got).toContain("foo()");
     expect(got).not.toContain("CANARY");

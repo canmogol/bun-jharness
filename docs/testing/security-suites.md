@@ -2,7 +2,7 @@
 
 Spec 018, decision D-056. These are the Phase 2 gate's evidence: "every runaway, out-of-memory, injection and escape test is contained on Linux and macOS".
 
-Every case below is mapped to the threat it proves in [threat-model.md](threat-model.md), next to the unit tests and the known gaps.
+Every case below is mapped to the threat it proves in [threat-model.md](threat-model.md), next to the unit tests and the known gaps. What comes out of a session is searched for hidden files by a suite of its own, the [canary leak test](canary-leak-test.md).
 
 ## How the cases work
 
