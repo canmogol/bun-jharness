@@ -3,9 +3,9 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, type BigI
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-let finds: ((p: string) => string) | null = null;
-/** For tests of a disk that ignores letter case, on one that doesn't: gives the path that such a disk finds for one; null for the host's own. */
-export function diskForTests(f: ((p: string) => string) | null): void { finds = f; }
+let finds: ((p: string) => string) | null = null, says: (p: string) => string = realpathSync.native;
+/** For tests of a disk that ignores letter case, on one that doesn't: gives the path that such a disk finds for one, and its realpath; null for the host's own. */
+export function diskForTests(f: ((p: string) => string) | null, real: (p: string) => string = realpathSync.native): void { [finds, says] = [f, real]; }
 /** The path itself, but in such tests. Whatever looks at a file of the workspace by its path goes through here. */
 export const onDisk = (p: string): string => finds === null ? p : finds(p);
 const stat = (p: string, follow: boolean): BigIntStats | null => {
@@ -37,7 +37,7 @@ export function existing(p: string, there: (p: string) => boolean = isThere): st
   }
   return found;
 }
-export const toRealPath = (p: string): string => realpathSync.native(onDisk(p));
+export const toRealPath = (p: string): string => says(p);
 /** What the disk says a file is, or null. */
 export function fileKey(p: string): string | null {
   const s = stat(p, true);

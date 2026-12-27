@@ -10,7 +10,6 @@ import * as Files from "../events/files.ts";
 import { type Fields, write } from "../events/json.ts";
 import { Mutex } from "../events/mutex.ts";
 import * as P from "../events/paths.ts";
-import * as RealPath from "../events/realpath.ts";
 import { type Attributes, code, Folder, lookAt, OpenFile } from "../events/safefs.ts";
 import { projectFolder } from "../events/sessionlog.ts";
 import { inSlices } from "../events/slices.ts";
@@ -18,6 +17,7 @@ import { decoded } from "../lsp/workspaceedits.ts";
 import * as Spelling from "../security/spelling.ts";
 import { PathError } from "../security/workspace.ts";
 import { oneLine, unifying } from "./diffs.ts";
+import { DiskNames } from "./disknames.ts";
 import { type Kept, keep } from "./kepttexts.ts";
 import { ABSENT, type Change, type Moves, OthersText, type Source, Steps, TOO_LARGE } from "./otherstext.ts";
 import * as Plain from "./plainfiles.ts";
@@ -242,11 +242,6 @@ function isThere(path: string): boolean {
 }
 /** The same, where what can't be seen may be there. */
 const mayBeThere = (path: string): boolean => { try { return isThere(path); } catch { return true; } };
-/** Whether two paths are one entry of the disk's, which then ignores their letter case. Neither a link nor a second name (a hard link) is. */
-function oneEntry(a: string, b: string): boolean {
-  try { return lookAt(a).key === lookAt(b).key && RealPath.of(a) === RealPath.of(b); }
-  catch { return false; }
-}
 const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).normalize("NFC");
 const refused = (e: unknown): e is Error => e instanceof Plain.NotPlain || e instanceof PathError;
 
@@ -300,6 +295,7 @@ export class Checkpoints {
   /** The changed files' paths by `Spelling.key`, and the first path of those that turned out to be one entry of the disk's. */
   readonly #spellings = new Map<string, Set<string>>();
   readonly #oneFile = new Map<string, string>();
+  readonly #disk = new DiskNames();
 
   /** @param workspace the workspace the files are in: every read and write of them goes from here, without following a link */
   constructor(readonly root: string, private readonly workspace: string, private readonly bus: EventBus, private readonly origin: () => Origin) {}
@@ -319,11 +315,18 @@ export class Checkpoints {
   #meet(file: string): void {
     const key = Spelling.key(file), all = this.#spellings.get(key) ?? new Set<string>();
     this.#spellings.set(key, all.add(file));
-    for (const other of all) if (this.#id(other) !== this.#id(file) && oneEntry(other, file)) {
+    for (const other of all) if (this.#id(other) !== this.#id(file) && this.#oneEntry(other, file)) {
       const [id, was] = [this.#id(other), this.#id(file)];
       for (const p of all) if (this.#id(p) === was) this.#oneFile.set(p, id);
     }
   }
+  /** Whether two paths are one entry of the disk's, which then ignores their letter case. Neither a link nor a second name (a hard link) is. */
+  #oneEntry(a: string, b: string): boolean {
+    try { return lookAt(a).key === lookAt(b).key && this.#nameOnDisk(a) === this.#nameOnDisk(b); }
+    catch { return false; }
+  }
+  /** The file's path as the disk has it, in another spelling maybe; the path itself when it isn't there. */
+  #nameOnDisk(file: string): string { return this.#disk.of(this.workspace, file); }
   #at<T>(work: () => T): Promise<T> { return this.#run(function* () { return work(); }); }
 
   /**
@@ -336,7 +339,7 @@ export class Checkpoints {
     let t = this.#turns.get(turn);
     if (t === undefined) this.#turns.set(turn, t = new Map());
     this.#meet(file);
-    const disk = this.#nameOnDisk(file), as = Spelling.same(disk, file) ? disk : file, had = t.get(file);
+    const as = this.#nameOnDisk(file), had = t.get(file);
     if (had !== undefined) {
       const { state, saved } = yield* this.#stateOf(file), changed = !asLeft(had, state), sameText = state === leftBy(had);
       if (changed) t.set(file, { ...had, mixed: true, mixedText: had.mixedText || !sameText && state !== ABSENT });
@@ -613,9 +616,7 @@ export class Checkpoints {
   }
   /** Whether the disk has the file under this very name, with its folders; on one that ignores case it may have another. */
   #named(file: string): boolean {
-    const nfc = (root: string, p: string): string => P.relativize(root, p).normalize("NFC");
-    try { return nfc(RealPath.of(this.workspace), RealPath.of(file)) === nfc(this.workspace, file); }
-    catch { return false; }
+    return look(file) !== null && this.#nameOnDisk(file).normalize("NFC") === file.normalize("NFC");
   }
   *#hashOf(file: string, strict = false): Generator<void, string> { return (yield* this.#stateOf(file, strict)).state; }
 
@@ -773,8 +774,8 @@ export class Checkpoints {
         else {
           if (Plain.restore(this.workspace, path, this.#copied(e), !there, wanted.get(f)!))
             notes.push(`${e.display} had a second name (a hard link); only ${e.display} was restored, and the other name keeps the text it had.`);
-          // Where the disk ignores letter case, what is replaced keeps the spelling it had.
-          const now = this.#nameOnDisk(path);
+          // Where the disk ignores letter case, what is replaced keeps the spelling it had. Without another one in these turns there is nothing to look for.
+          const now = f.displays.length > 1 || path !== f.last.path ? this.#nameOnDisk(path) : path;
           if (baseName(now) !== baseName(path)) Plain.respell(this.workspace, path, now.slice(now.lastIndexOf("/") + 1));
         }
         done(f);
@@ -855,11 +856,6 @@ export class Checkpoints {
   *#holds(file: string, state: string): Generator<void, boolean> {
     try { return (yield* this.#hashOf(file)) === state; }
     catch { return false; }
-  }
-  /** The file's path as the disk has it, in another spelling maybe; the path itself when it isn't there. */
-  #nameOnDisk(file: string): string {
-    try { return RealPath.of(file); }
-    catch { return file; }
   }
   /**
    * What keeps this file from being restored until the user acts, as it is now: a link, a file or another non-folder at a folder on its
