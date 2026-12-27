@@ -69,8 +69,14 @@ async function told(program: readonly string[], recording: string): Promise<stri
     // git gets a rev of log as nothing but a rev.
     .replace(/fatal: ambiguous argument 'nope': unknown revision or path not in the working tree\.\\+nUse '--' to separate paths from revisions, like this:\\+n'git <command> \[<revision>\.\.\.\] -- \[<file>\.\.\.\]'/g, "fatal: bad revision 'nope'")
     .replace(/(sub holds )(sub\/[^",]+\/\.jharness|something hidden from the agent)/g, "$1one of them");
+  /** The original lists commands in an order of chance. */
+  const inOrder = (s: string): string => {
+    if (!s.startsWith('ok {"commands":')) return s;
+    const { commands, ...more } = parse(s.slice(3)) as { commands: { name: string }[] };
+    return "ok " + write({ commands: commands.toSorted((a, b) => a.name < b.name ? -1 : 1), ...more });
+  };
   return text.trim().split("\n").map(l => parse(l) as Fields).flatMap((e): string[] => {
-    if (e["type"] === "agent.note") return (e["said"] as string[]).map((s, i) => `${CALLS[i]} → ${plain(s)}`);
+    if (e["type"] === "agent.note") return (e["said"] as string[]).map((s, i) => `${CALLS[i]} → ${plain(inOrder(s))}`);
     if (e["type"] === "commands.loaded") return [write([e["type"], e["commands"], e["errors"] ?? null])];
     if (e["type"] === "process.completed" && e["executable"] === "rg") return ["rg's event: " + plain(String(e["output"])).split(/\n|\0/).sort().join("\n")];
     return e["type"] === "api.call" && e["status"] === "error" ? [plain(write([e["type"], e["api"], e["error"]]))] : [];

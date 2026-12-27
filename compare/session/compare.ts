@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
+import { parse } from "../../src/cli/options.ts";
 import type { run as Run } from "../../src/cli/program.ts";
 import type { Fields } from "../../src/events/json.ts";
 import { forgetReported } from "../../src/llm/contextprobe.ts";
@@ -159,7 +160,7 @@ const SUBCOMMANDS = ["log", "models", "tools", "usage", "view"];
 /** Command lines that end before a session: no model and no replies. */
 function options(): Session {
   let args: string[];
-  // The subcommands and the terminal's interface aren't here yet, so what would reach them isn't asked.
+  // compare/commands asks about the subcommands.
   do args = [g.of(WORDS), ...some(4, () => g.of(WORDS))]; while (args.some(a => SUBCOMMANDS.includes(a)) || !args.some(a => /^(-p|--print|-h|-V|--n|--mod|--ver|-x|toolz|abc|--max|--out|--mode=)/.test(a)));
   return { kind: "options", files: {}, trusted: false, steps: [{ args, replies: [] }] };
 }
@@ -333,12 +334,20 @@ function differences(a: Result, b: Result): string[] {
   return d;
 }
 
+/** Whether a command line opens the terminal's interface: no prompt, and nothing that is refused before. */
+function forTerminal(args: readonly string[]): boolean {
+  const c = parse(args);
+  if (!("run" in c)) return false;
+  const { prompt, output, maxCost, mode, resume, fork, cwd } = c.run;
+  return prompt === undefined && output === undefined && maxCost === undefined && cwd !== "/nowhere" && (resume === undefined || fork === undefined)
+    && (mode === undefined || ["ask", "accept-edits", "plan", "auto"].includes(mode));
+}
 const count = (n: number): number => Math.ceil(n * Number(size)), sessions = [...acts(), ...Array.from({ length: count(12) }, background), ...Array.from({ length: count(150) }, options), ...Array.from({ length: count(60) }, session)].filter(s => only === "" || s.kind === only);
 let compared = 0, done = 0, crossed = 0, later = 0, requests = 0, wrong = 0;
 const report: string[] = [];
 for (const [i, s] of sessions.entries()) {
-  // What gets as far as the terminal's interface would talk and read on this comparison's own pipes there.
-  if (s.kind === "options" && (await play(s, [port])).steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
+  // What gets as far as the terminal's interface would talk and read on this comparison's own pipes; compare/tui asks about it.
+  if (s.kind === "options" && forTerminal(s.steps[0]!.args)) { later++; continue; }
   const a = await play(s, [original]), show = (what: string, d: string[]): void => {
     if (d.length === 0) return;
     wrong++;
@@ -347,7 +356,6 @@ for (const [i, s] of sessions.entries()) {
   requests += a.requests.length;
   done += a.steps.filter(x => x.code === 0).length;
   const b = await play(s, [port]);
-  if (b.steps.some(x => /isn't in this version yet/.test(x.err))) { later++; continue; }
   if (s.kind === "background") show("run", differences(apart(a), apart(b)));
   else if (s.kind === "acts") { const act = s.steps[0]!.act!; show("run", differences(alone(a, act), alone(b, act))); } else show("run", differences(a, b));
   compared++;
@@ -359,5 +367,5 @@ await server.stop(true);
 fs.rmSync(tree, { recursive: true, force: true });
 fs.writeFileSync(join(out, "differences"), report.join("\n\n") + "\n");
 console.log(report.slice(0, 12).map(r => r.split("\n").slice(0, 13).join("\n")).join("\n\n"));
-console.log(`seed ${seed}: ${compared} runs compared, ${crossed} again in turns, ${done} steps ended well, ${requests} requests to the model, ${later} for parts not here yet; ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
+console.log(`seed ${seed}: ${compared} runs compared, ${crossed} again in turns, ${done} steps ended well, ${requests} requests to the model, ${later} for the terminal's interface left out; ${wrong} differ${plant === "" ? "" : ` (planted: ${plant})`}`);
 process.exit(wrong > 0 ? 1 : 0);

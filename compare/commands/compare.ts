@@ -206,7 +206,7 @@ async function port({ args, color, typed }: Case): Promise<Ran> {
       { setTimeout(() => end.abort(), 50); } } });
   return { code, out: utf8(o).toString(), err: utf8(e).toString() };
 }
-const same = (s: string): string => s.replace(/127\.0\.0\.1:\d+\/\?t=[\w-]+/g, "<address>").replaceAll(String(server.port), "<port>");
+const same = (s: string): string => s.replace(/^jharness \d+\.\d+\.\d+\S*$/gm, "jharness <version>").replace(/127\.0\.0\.1:\d+\/\?t=[\w-]+/g, "<address>").replaceAll(String(server.port), "<port>");
 /** A failure in the system's words, which another runtime chooses. */
 const system = (s: string): string => s.replace(/^(jharness \w+: )(java\.\S*Exception: |E[A-Z]+: ).*$/gm, "$1<system>");
 function left(): Record<string, string> {

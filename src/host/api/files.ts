@@ -471,7 +471,7 @@ function* held(c: Call, folder: string, rel: string): Generator<void, Held> {
       if (out.folders.push(p) > MAX_DELETE_FOLDERS) throw new ApiError(`${rel} has more than ${MAX_DELETE_FOLDERS} folders; delete smaller ones`);
       let left = MAX_DELETE_FILES;
       const inside = yield* Plain.entries(c.root, p, x => x.isFile && left-- === 0);
-      for (const [name, x] of inside.reverse()) todo.push([P.resolve(p, name), x]);
+      for (const [name, x] of inside) todo.push([P.resolve(p, name), x]);
       continue;
     }
     if (!a.isFile) throw new ApiError(`${rel} holds ${shown(r)}, which is not a file or folder`);

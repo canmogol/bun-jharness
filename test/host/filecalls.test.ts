@@ -265,6 +265,14 @@ test("half a surrogate pair is no path, and a question mark in a file", async ()
   expect((await fx.each([`api.help(${bad})`], api()))[0]!.error).toStartWith('api.help knows no "q\ud800"');
 });
 
+// The question names the first ones, so who compares it with the original's sees the same.
+test("a folder's files are named from the disk's last to its first, as the original does", async () => {
+  for (const n of ["b.txt", "a.txt", "c/d.txt", "c/e.txt"]) fx.write("some/" + n, "x");
+  const on = (d: string): string[] => readdirSync(fx.path(d), { withFileTypes: true }).reverse().flatMap(e => e.isDirectory() ? on(`${d}/${e.name}`) : [`${d}/${e.name}`]);
+  const expected = on("some");
+  await fx.fails("api.deleteFolder('some')", api("ask", "deny"));
+  expect(asked.map(o => o.summary)).toEqual([`delete folder some/ and its 4 files (4 bytes): ${expected.join(", ")}`]);
+});
 test("a folder with a name that isn't valid Unicode is refused with that reason, and a hidden name isn't told", async () => {
   const raw = (rel: string): Buffer => Buffer.from(fx.path(rel).replaceAll("?", "\xff"), "latin1"), odd = ": a name that isn't valid text here; refused";
   for (const d of ["d1", "d1/in", "d1/in/b?", "d2", "d3", "o?"]) mkdirSync(raw(d));

@@ -9,6 +9,10 @@ const same = (s: string): string => s
   .replace(/\.jh-[0-9a-f]{16}\.tmp/g, ".jh-X.tmp")
   // An undo that leaves a swapped file's text in no file says so.
   .replace(/ What [^\n"]*? had before is only in (its saved copy|their saved copies) until then\./g, "")
+  // A search that failed after rg had printed something says so in a sentence, as what it printed may be a hidden file's.
+  .replace(/rg failed: (?:\{.*?type\\*":\\*"summary\\*"\}|it couldn't look into everything)/g, "rg failed: COUNTS")
+  // A name with a line break is on one line of a diff's head.
+  .replace(/((?:---|\+\+\+) [ab]\/a)\\+nb\.txt/g, "$1 b.txt")
   // Java gives no reason for a folder that isn't empty.
   .replace(/DirectoryNotEmptyException: null|FileSystemException: [^"\\]*: Directory not empty/g, "not empty")
   // The made MCP servers have no client: a call that is allowed ends there, in each runtime's own words.
@@ -42,11 +46,23 @@ const near = (a = "(nothing)", b = "(nothing)"): string => { let i = 0; while (i
  */
 const oldNameLast = (a = "", b = ""): boolean => /these couldn't be put back: (Gadget\.fake, Widget\.fake|Widget\.fake, Gadget\.fake); /.test(b)
   && /these couldn't be put back: (Gadget|Widget)\.fake; /.test(a);
+/**
+ * An intended difference, from the same order of writing: when the edit fails at a new file, the port hasn't come to the renamed one yet, so there is no copy
+ * of that, and undo has nothing to restore of it.
+ */
+const notComeTo = (a: string[], b: string[]): boolean => {
+  const [x, y] = [a, b].map(all => all.filter(l => !/ checkpoint\.saved /.test(l)).map(l => l.startsWith("undo Undid") ? "undo" : l)) as [string[], string[]];
+  return a.some(l => /^= .*couldn't write the edit \(refused: .*the files it touched were put back/.test(l)) && x.length === y.length && x.every((l, i) => l === y[i]);
+};
 let both = 0;
 let expected = 0, unexpected = 0, calls = 0, differ = 0, refused = 0, changes = 0;
 const kinds = new Map<string, number>();
-for (const [i, a] of own.entries()) {
-  const q = questions[i], b = java[i]!;
+/** An intended difference: the question about an edit whose old text is half an emoji shows no change in the original. */
+const withoutDiff = (l: string): string => l.replace(/^(asked \S+ editFile write .*"diff":").*"\}$/, "$1\"}");
+for (let [i, a] of own.entries()) {
+  const q = questions[i];
+  let b = java[i]!;
+  if (q.calls.some((c: unknown[]) => c[0] === "editFile" && typeof c[2] === "string" && !c[2].isWellFormed())) [a, b] = [a.map(withoutDiff), b.map(withoutDiff)];
   calls += q.calls.length;
   refused += a.filter((l: string) => l.startsWith('= {"error"')).length;
   changes += a.filter((l: string) => /^! .* (file\.changed|folder\.deleted|code\.applied) /.test(l)).length;
@@ -63,7 +79,7 @@ for (const [i, a] of own.entries()) {
   }
   const at = a.findIndex((l: string, j: number) => l !== b[j]);
   if (at < 0 && a.length === b.length) continue;
-  if (oldNameLast(a[at], b[at])) {
+  if (oldNameLast(a[at], b[at]) || notComeTo(a, b)) {
     both++;
     continue;
   }
