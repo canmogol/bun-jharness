@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compares the port's rules for child processes with JHarness's own Java classes on random questions:
 #   compare/process/run.sh JHARNESS_SOURCE OUT [SEED] [SIZE] [PART]
-# PART is child (runs, the default), git, pattern, tools, search or time (git calls that run out of time, for the source of 0.0.5).
+# PART is child (runs, the default), git, pattern, tools, search or time (git calls that run out of time or are stopped, for the source of 0.0.6).
 # Needs a JDK 25 and Jackson's three jars in ~/.m2 (building JHarness puts them there), or in
 # the JACKSON variable.
 set -euo pipefail

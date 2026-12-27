@@ -1,11 +1,12 @@
-// Asks this port and JHarness 0.0.5's own Java classes what git calls say and leave that run out of time, are killed, fail or can't be looked up, on copies of random
+// Asks this port and JHarness 0.0.6's own Java classes what git calls say and leave that run out of time, are stopped, killed, fail or can't be looked up, on copies of random
 // repositories in the real sandbox: a stand-in git does something else for one command, and the time of one command is out once that one has made a file, or at once.
-// And the closing lines for made-up answers of git. Give compare/process/run.sh the source of 0.0.5 for this part.
+// And the closing lines for made-up answers of git. Give compare/process/run.sh the source of 0.0.6 for this part.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fields } from "../../src/events/json.ts";
 import { ChildSandbox } from "../../src/process/childsandbox.ts";
-import { GitClosing, killed, type Clone, type Head } from "../../src/process/gitclosing.ts";
+import { GitClosing, killed, type Clone, type Head, type Left, type Repository } from "../../src/process/gitclosing.ts";
+import { Cancel } from "../../src/process/cancel.ts";
 import { OperationException } from "../../src/process/operationexception.ts";
 import { sessionPolicy } from "../../src/process/policy.ts";
 import type { Waiting } from "../../src/process/runner.ts";
@@ -28,6 +29,8 @@ function ask(q: Fields, a: unknown, kind: string): void {
   answers.push(a);
 }
 
+const told = (l: Left): unknown[] => [l.op, l.stopped, l.files, l.user, l.agent];
+
 // ---- The lines for what git may have said ----
 
 const SAID = ["error: Your local changes to the following files would be overwritten by merge:\n\ta\n", "error: Your local changes to the following files would be overwritten by checkout:\n",
@@ -49,24 +52,25 @@ for (let i = 0; i < 20_000 * k; i++) {
   const q = {
     kind: "lines", op, ms: g.of([1, 60_000, 600_000]), head: heads(), lock: g.of([null, null, ".git/index.lock", "/a b/\n.git/index.lock"]), clone: g.of(CLONES),
     exit: g.of([0, 1, 1, 128, 128, 129, 130, 137, 143, 192, 193, 255, -1]), late: chance(3), said: text(SAID, 4),
-    does: Array.from({ length: g.below(4) }, () => g.of<() => unknown[]>([
+    does: Array.from({ length: g.below(6) }, () => g.of<() => unknown[]>([
       () => ["switchesTo", g.of(NAMES), chance(2)], () => ["makesBranch", g.of(NAMES)], () => ["movesTo", g.of(HASHES)], () => ["commitsOn", heads()],
       () => ["changesFiles", g.of(["staged", "unstaged", "restored"])], () => ["locksIndex"], () => ["gets", g.below(9) + 1], () => ["did", g.below(3)], () => ["add", g.of(["One.", "Two."])],
+      () => ["begins"], () => ["begins"], () => ["begins"], () => ["fetches"], () => ["standsAs", "Main is there."], () => ["restored", g.below(3) - 1, 2, g.below(2)],
     ])()),
     folder: [chance(2) ? folder : folder + "/gone", g.of(["c", "a\tb"])],
   };
   // HEAD's commit is always known once it is on no branch.
   const before = q.does.findLast(d => d[0] === "commitsOn")?.[1] as Head | null | undefined;
-  // A HEAD that is without a commit all of a sudden: 0.0.5 says that no commit was made, and here nothing is claimed.
+  // A HEAD that is without a commit all of a sudden: 0.0.6 says that no commit was made, and here nothing is claimed.
   if (op === "commit" && before?.commit != null && q.head?.commit === null) q.head = null;
-  const c = new GitClosing(op, q.ms, { head: async () => q.head, lock: async () => q.lock, clone: async () => q.clone,
-    // Here whose commit it is was read from git; 0.0.5 takes any for its own.
-    branch: async () => null, commit: async () => ({ parents: before?.commit == null ? [] : [before.commit], message: "m" }) });
+  const repository: Repository = { head: async () => q.head, lock: async () => q.lock, clone: async () => q.clone,
+    // Here whose commit it is was read from git; 0.0.6 takes any for its own.
+    branch: async () => null, commit: async () => ({ parents: before?.commit == null ? [] : [before.commit], message: "m" }) }, c = new GitClosing(op, q.ms, repository);
   c.clones(q.folder[0]!, q.folder[1]!);
   for (const [name, ...args] of q.does) (c as unknown as Record<string, (...a: unknown[]) => void>)[name as string]!(
-    ...args, ...name === "commitsOn" ? ["m"] : []);
+    ...name === "standsAs" ? [async () => args[0]] : args, ...name === "commitsOn" ? ["m"] : []);
   const r = { exitCode: q.exit, full: q.said, timedOut: q.late };
-  ask(q, [await c.lines(r), c.inDoubt(r), killed(r), await c.committed(), c.ms], "lines");
+  ask(q, [await c.lines(r), c.inDoubt(r), killed(r), await c.committed(), c.ms, told(c.ended(r)), told(await c.stopped(repository))], "lines");
 }
 
 // ---- Whole operations ----
@@ -120,12 +124,20 @@ for (let n = 0; n < 220 * k; n++) {
   const [ours, theirs] = COPIES.map(s => { const c = `${work}/${s}/r${n}/repo`; cpSync(at, c, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true }); return c; }) as [string, string];
   for (const c of [ours, theirs]) stub(c, command, does.replaceAll("REAL", `'${GIT.path}'`));
   const at_ = outOfTimeAt(ours + "/.git/reached", a => late && holds(a, command));
-  const waiting: Waiting = async (ended, args, ms) => lookup !== null && holds(args, lookup) ? false : at_(ended, args, Math.max(ms, 60_000));
+  // What then ends it is Esc, at the same point, or its time.
+  const stops = late && chance(2), stop = new AbortController(), left_: Left[] = [];
+  const waiting: Waiting = async (ended, args, ms) => lookup !== null && holds(args, lookup) ? false : (async () => {
+    const inTime = await at_(ended, args, Math.max(ms, 60_000));
+    if (inTime || !stops) return inTime;
+    stop.abort();
+    return ended.then(() => true);
+  })();
   const ops = await gitIn(ours, { exe: stub(ours, command, does.replaceAll("REAL", `'${GIT.path}'`)), waiting, sandbox: await ChildSandbox.detect(sessionPolicy(ours, tmp, home)) });
   let answer: unknown;
-  try { const r = await ops.run(req, () => false); answer = [r.exitCode, r.output, r.full, r.timedOut]; }
+  try { const r = await Cancel.by(stop.signal, () => ops.run(req, () => false, null, null, l => { left_.push(l); })); answer = [r.exitCode, r.output, r.full, r.timedOut]; }
   catch (e) { answer = (e instanceof OperationException ? "refused: " : "error: ") + (e as Error).message; }
-  ask({ kind: "late", root: theirs, home, tmp, command, late, lookup, req, does }, [answer, ...left(ours)], "late");
+  answer = [answer, left_.map(told)];
+  ask({ kind: "late", root: theirs, home, tmp, command, late, stops, lookup, req, does }, [answer, ...left(ours)], "late");
 }
 /** What is there afterwards. */
 function left(at: string): unknown[] {
