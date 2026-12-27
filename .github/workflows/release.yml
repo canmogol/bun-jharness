@@ -67,12 +67,14 @@ jobs:
       - run: . ./env.sh && bun test ./test
       - run: . ./env.sh && python3 scripts/eval.py --replay bin/here/jharness | tail -30
       - run: scripts/smoke.sh bin/here
-      - run: scripts/release-check.sh bin/here "$TARGET"
+      # The local reviewer's helper, by the checksum of the archive it comes from.
+      - run: echo "HELPER=$(scripts/model-helper.sh "$TARGET" "$RUNNER_TEMP/helper")" >> "$GITHUB_ENV"
+      - run: scripts/release-check.sh bin/here "$TARGET" "$HELPER"
       - name: Pack
         run: |
           tmp=$(mktemp -d)
           test "$(bin/here/jharness --home "$tmp" --version)" = "jharness $VERSION"
-          scripts/package.sh bin/here "$TARGET" dist
+          scripts/package.sh bin/here "$TARGET" dist "$HELPER"
           tar -xzOf "dist/jharness-$TARGET.tar.gz" "jharness-$TARGET/sbom.cdx.json" > "dist/sbom-$TARGET.cdx.json"
           python3 -I scripts/sbom.py check "dist/sbom-$TARGET.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

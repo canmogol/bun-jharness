@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the two programs that ./build.sh made for a release (spec 062), with 0.0.6's model helper next to them (spec 075, D-301).
+# Packs the two programs that ./build.sh made for a release (spec 062), with JHarness 0.0.6's model helper next to them (scripts/model-helper.sh fetches it) (spec 075, D-301).
 # Usage: scripts/package.sh FOLDER TARGET OUTDIR [HELPER]      FOLDER such as bin/linux-x64
 #   writes OUTDIR/jharness-TARGET.tar.gz with jharness-TARGET/{jharness, jharness-engine, jharness-model-helper, sbom.cdx.json, LICENSE,
 #   THIRD-PARTY-NOTICES.md, third-party-licenses/, README.md}

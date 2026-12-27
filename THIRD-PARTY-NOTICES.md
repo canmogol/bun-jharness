@@ -13,7 +13,7 @@ There is no package from npm in them. `sbom.cdx.json` in each archive says the s
 
 ## The model helper
 
-`jharness-model-helper`, when an archive has it, is JHarness 0.0.4's own program, unchanged. The notices of its libraries are those of that release: [THIRD-PARTY-NOTICES.md of 0.0.4](https://github.com/canmogol/jharness.dev/blob/v0.0.4/THIRD-PARTY-NOTICES.md).
+`jharness-model-helper`, which the release archives have, is JHarness 0.0.6's own program, unchanged. The notices of its libraries are those of that release: [THIRD-PARTY-NOTICES.md of 0.0.6](https://github.com/canmogol/jharness.dev/blob/v0.0.6/THIRD-PARTY-NOTICES.md).
 
 ## Color themes
 
