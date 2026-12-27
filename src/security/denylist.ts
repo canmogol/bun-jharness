@@ -95,6 +95,8 @@ function foldGlob(glob: string): string {
 }
 /** As Java compares: the Turkish İ and ı are an i too, which Unicode's simple folding leaves out. */
 const plainI = (s: string): string => s.replace(/[\u0130\u0131]/g, "i");
+/** The same of a glob, but for its classes, where it would move the end of a range: a Pattern that ignores case has an i there for all of them. */
+const plainIs = (glob: string): string => glob.replace(/\\[^]|\[[^\]]*\]|[\u0130\u0131]/g, m => m.startsWith("[") ? m : plainI(m));
 const any = (patterns: readonly Pattern[], forms: readonly string[], steps: Steps | null): boolean => patterns.some(m => forms.some(f => m.matches(f, steps)));
 /** In any folder, and with everything in it. */
 const BELOW: Part = { either: [[anything, slash], []] }, CONTENTS: Part = { either: [[slash, anything], []] };
@@ -164,7 +166,7 @@ export class DenyList {
     for (const written of this.globs) {
       const theirs = this.#bounded.has(written);
       // The glob as written and in NFC, when that differs; a name matching either form is denied.
-      for (const g of new Set([written, nfc(written)].map(g => ignoreCase ? plainI(g) : g))) this.#compile(g, theirs);
+      for (const g of new Set([written, nfc(written)].map(g => ignoreCase ? plainIs(g) : g))) this.#compile(g, theirs);
       if (!ignoreCase) continue;
       // Also folded, as the names are, since APFS folds case fully (ß is ss).
       for (const g of new Set([foldGlob(written), foldGlob(nfc(written))])) this.#compile(g, theirs);

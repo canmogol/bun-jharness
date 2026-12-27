@@ -40,8 +40,8 @@ const hostile = Array.from({ length: 600 * k }, () => {
 });
 lists.push(...hostile.slice(0, 300 * k).map(({ glob, name }, i) => ({ globs: [glob], ignoreCase: i % 2 === 0, folder: "x", paths: [name, name + "c", name + "b", name + "/b", "x/" + name + "/y"] })));
 /** Globs that folding breaks as a whole, or changes, with names that only the folded form matches. */
-const FOLDS = ["[_-a]", "[Z-a]", "[A-ß]", "ma\u00df", "\u00df", "\\\u00df", "\\\u200d", "\u200d", "\uf000", "{gru\u00df\u200d,x}", "\ufb01x", "\u0130", "e\u0301", "\\/", "\\/**", "/**", "/", "**", "a", ".txt", "*"];
-const FOLDED = ["a", "_", "b", "mass", "MASS", "ss", "SS", "\u00df", "\u1e9e", "gruss", "x", "fix", "FI", "i\u0307", "\u00e9", "E\u0301", ".txt", "target", "\ufeff"];
+const FOLDS = ["[_-a]", "[Z-a]", "[A-ß]", "[a-\u0131]", "[s-\u0131]", "[!\u0131]", "\u0131", "ma\u00df", "\u00df", "\\\u00df", "\\\u200d", "\u200d", "\uf000", "{gru\u00df\u200d,x}", "\ufb01x", "\u0130", "e\u0301", "\\/", "\\/**", "/**", "/", "**", "a", ".txt", "*"];
+const FOLDED = ["a", "_", "b", "mass", "MASS", "ss", "SS", "\u00df", "\u1e9e", "gruss", "x", "fix", "FI", "i\u0307", "\u0131", "\u0130", "z", "\u00e9", "E\u0301", ".txt", "target", "\ufeff"];
 lists.push(...Array.from({ length: 6000 * k }, () => ({ globs: [many(1, 4, FOLDS).join("")], ignoreCase: g.below(8) > 0, folder: "x",
   paths: Array.from({ length: 24 }, () => g.of(["", "", "/", "x/"]) + Array.from({ length: 1 + g.below(3) }, () => many(1, 2, FOLDED).join("")).join("/")) })));
 lists.push({ globs: ["\\/**\uf000"], ignoreCase: true, folder: "x", paths: ["/target", "\ufeff/target", "a/b", "a"] });

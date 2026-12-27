@@ -15,6 +15,9 @@ export class GlobError extends Error {
   get why(): string { return `${this.first.what} (at character ${this.first.at + 1})`; }
 }
 
+/** A glob that isn't valid as a message shows it, whoever wrote it: on one line, and not all of a long one. */
+export const shown = (glob: string): string => (glob.length > 200 ? glob.slice(0, 200).toWellFormed() + "…" : glob).replace(/[\n\r\u0085\u2028\u2029]+/g, " ");
+
 /** [a-c] or [!a-c]: code points from and to. None holds a '/'. */
 interface Class { readonly not: boolean; readonly ranges: readonly (readonly [number, number])[] }
 /** What one character may be: this code point, anything, anything but '/', or one of a class. */
@@ -121,7 +124,7 @@ export function valid(g: string): boolean {
 
 /** Characters it folds that have no other case of one character. */
 const FOLDED = new Map([[0x1fd3, 0x390], [0x1fe3, 0x3b0], [0xfb05, 0xfb06]]);
-const DOTLESS_I = 0x131;
+const DOTLESS_I = 0x131, DOTTED_I = 0x130, SMALL_I = 0x69;
 const single = (s: string, otherwise: string): string => s.length === (s.codePointAt(0)! > 0xffff ? 2 : 1) ? s : otherwise;
 /** The one form of a character that all its cases have. */
 function folded(c: string): string {
@@ -274,7 +277,9 @@ export class Pattern {
     if (c === SLASH) return false;
     if (one === "name") return true;
     const within = (x: number): boolean => one.ranges.some(([from, to]) => from <= x && x <= to);
-    return (this.#ignoreCase ? casesOf(c).some(within) : within(c)) !== one.not;
+    if (!this.#ignoreCase) return within(c) !== one.not;
+    // An i stands for the Turkish ones too, which the text no longer has. Not where a class leaves something out: that would hold less then.
+    return (casesOf(c).some(within) || !one.not && c === SMALL_I && (within(DOTTED_I) || within(DOTLESS_I))) !== one.not;
   }
   /** The steps, the end being 0 and the start the last. */
   #compile(): Step[] {

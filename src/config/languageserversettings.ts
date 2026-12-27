@@ -159,7 +159,7 @@ function server(name: string, n: Obj, where: string): LanguageServer {
   if (files.some(f => f.startsWith("/") || f.includes(".."))) fail(where + '.files entries are globs inside the workspace, such as "*.go" or "web/**/*.ts"');
   for (const f of files) {
     try { Glob.check(f); }
-    catch (e) { if (e instanceof Glob.GlobError) fail(`${where}.files: "${f}" is not a valid glob: ${e.why}`); throw e; }
+    catch (e) { if (e instanceof Glob.GlobError) fail(`${where}.files: "${Glob.shown(f)}" is not a valid glob: ${e.why}`); throw e; }
   }
   const rootMarkers = strings(n, "rootMarkers", where);
   if (rootMarkers.some(m => m.includes("/") || m === "." || m === "..")) fail(where + ".rootMarkers entries are file names, such as go.mod");

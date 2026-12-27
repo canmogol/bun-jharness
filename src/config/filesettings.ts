@@ -61,7 +61,7 @@ export function parse(n: Node | undefined, source: string): FileSettings {
       else {
         // Refused, never left out: a list that denies less than it says would go unnoticed.
         try { Glob.check(v); }
-        catch (e) { if (e instanceof Glob.GlobError) fail(`${where}: "${v}" is not a valid glob: ${e.why}`); throw e; }
+        catch (e) { if (e instanceof Glob.GlobError) fail(`${where}: "${Glob.shown(v)}" is not a valid glob: ${e.why}`); throw e; }
         deny.push(v);
       }
     }
