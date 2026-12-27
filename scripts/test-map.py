@@ -12,6 +12,8 @@ for f in glob.glob(ROOT + "/test/**/*.test.ts", recursive=True):
     parts = re.split(r'describe(?:\.\w+(?:\((?:[^()]|\([^()]*\))*\))?)?\("([A-Z]\w*Test)\b', text)
     for cls, body in zip(parts[1::2], parts[2::2]):
         names.setdefault(cls, set()).update(re.findall(r'\btest(?:\.\w+(?:\([^)]*\))?)*\(\s*"(\w+)', body))
+        # A table of cases, whose first has the Java test's name.
+        names[cls].update(re.findall(r'\btest\.each\(\[\["(\w+)"', body))
 skipped = set(re.findall(r"`(\w+\.\w+)`", open(ROOT + "/test/not-ported.md").read()))
 total = done = 0
 for pom in sorted(glob.glob(ROOT + "/third_party/jharness/jharness-*/pom.xml")):
