@@ -207,6 +207,15 @@ describe("MainTest", () => {
     const live = ["model.delta", "model.thinking_delta", "result"];
     expect(c.logged().map(e => e["id"]), "all that the log has, in its order").toEqual(lines.filter(l => !live.includes(l["type"] as string)).map(l => l["id"]));
   });
+  test("codeThatNeverRanExitsWithOne", async () => {
+    const miss = "```\napi.readFile('a.txt')\n```", why = "the last reply's code didn't run: a code block with no js label";
+    for (const format of ["text", "json", "stream-json"]) {
+      const c = new Cli();
+      expect(await c.run("--replay", c.replay(miss, miss, miss), "--output", format, "-p", "read it"), format).toBe(1);
+      if (format === "text") expect(c.err).toContain(`jharness: stopped: no_action (${why})`);
+      else expect(JSON.parse(c.out.trim().split("\n").at(-1)!), format).toMatchObject({ stopReason: "no_action", error: why, exitCode: 1 });
+    }
+  });
   test("exitCodesAndBadFlags", async () => {
     const c = new Cli(), loop = c.replay(js("1"), js("2"), js("3"));
     c.settings({ agent: { maxSteps: 1 } });

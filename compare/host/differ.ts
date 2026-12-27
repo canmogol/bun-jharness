@@ -4,8 +4,8 @@ import { join } from "node:path";
 const read = async (name: string): Promise<any[]> => (await Bun.file(join(process.argv[2]!, name)).text()).trimEnd().split("\n").map(l => JSON.parse(l));
 const [questions, java, own] = [await read("questions"), await read("java"), await read("bun")], each = Number(process.argv[3] ?? 3);
 if (own.length === 0 || java.length !== own.length || questions.length !== own.length) throw new Error(`${java.length} answers from Java, ${own.length} from Bun, ${questions.length} questions`);
-/** What differs on purpose: Java gives no reason for a folder that isn't empty. */
-const same = (a: string): string => a.replace(/^removeFolder E: (null|[^\n/]*: Directory not empty)$/gm, "removeFolder E: not empty");
+/** What differs on purpose: Java gives no reason for a folder that isn't empty, and an undo that stops half way ends in another message. */
+const same = (a: string): string => a.replace(/^restore E: cannot restore checkpoint: .*$/gm, "restore E: cannot restore checkpoint").replace(/^removeFolder E: (null|[^\n/]*: Directory not empty)$/gm, "removeFolder E: not empty");
 for (const a of [...java, ...own]) a.a = same(a.a);
 const differ = own.flatMap((a, i) => a.a === java[i].a ? [] : [i]);
 /** The part that differs, with some of what is around it. */

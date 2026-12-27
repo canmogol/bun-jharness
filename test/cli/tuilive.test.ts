@@ -295,9 +295,9 @@ describe("TuiHookFromRuleTest", () => {
       '"no-lock-edits", "cases": [\n' +
     '  {"expect": "block", "call": {"api": "writeFile", "detail": {"path": "package-lock.json"}}},\n  {"expect": "allow", "call": {"api": "writeFile", ' +
       '"detail": {"path": "package.json"}}}\n]}\n```\n';
-  const run = async (input: string, trusted: boolean, reply: string, before: (o: Opened) => unknown = () => {}): Promise<{ sc: string; events: unknown[];
+  const run = async (input: string, trusted: boolean, reply: string | readonly string[], before: (o: Opened) => unknown = () => {}): Promise<{ sc: string; events: unknown[];
     home: string; root: string }> => {
-    const u = new Ui({ input }), sc = await u.run({ trusted, replies: [reply],
+    const u = new Ui({ input }), sc = await u.run({ trusted, replies: [reply].flat(),
       before: ({ root }) => file(join(root, "AGENTS.md"), "# Rules\n\n- Never edit package-lock.json by hand.\n- Use clear names.\n") }, { before });
     return { sc, events: logged(u.opened).map(e => e["type"]).filter(t => String(t).startsWith("hook.")), home: u.opened.home, root: u.opened.root };
   };
@@ -312,6 +312,14 @@ describe("TuiHookFromRuleTest", () => {
       "Saved ~/.jharness/hooks/no-lock-edits.js. Hooks load only at start, so restart jharness to use it."]) expect(sc).toContain(s);
     expect(sc, "not an imperative rule").not.toContain("Use clear names.");
     expect(readFileSync(join(home, ".jharness/hooks/no-lock-edits.js"), "utf8")).toContain("package-lock.json is written by npm");
+    expect(events).toEqual(["hook.proposed", "hook.tested", "hook.saved"]);
+  });
+  test("aHookThatNamesAnApiCallIsDrafted", async () => {
+    const reply = REPLY.replace("change package.json and run npm install", "use api.tool('npm', {op: 'install'})");
+    expect(reply).not.toBe(REPLY);
+    const { sc, events } = await run("/hook-from-rule 1\ny\n/exit\n", false, [reply, reply, reply]);
+    for (const no of ["that code didn't run", "no_action"]) expect(sc).not.toContain(no);
+    expect(sc).toContain("Hook no-lock-edits: 2 of 2 cases passed in the hook sandbox.");
     expect(events).toEqual(["hook.proposed", "hook.tested", "hook.saved"]);
   });
   test("aNoWritesNothing", async () => {

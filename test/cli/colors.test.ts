@@ -424,7 +424,7 @@ describe("SlashCommandColorsTest", () => {
   });
   test("restoreOutcomes", () => {
     const s = themed(DRACULA), of = (o: Partial<Restore>): string => restore(s, { done: true, restored: [], conflicts: [], notRestorable: [], gitOps: [],
-      turns: [1], notes: [], again: [], blocked: [], ...o });
+      turns: [1], notes: [], again: [], blocked: [], only: [], ...o });
     expect(of({ restored: ["a.txt"] })).toStartWith(C.step);
     expect(of({ restored: ["a.txt"], gitOps: ["commit"] })).toStartWith(C.warning);
     expect(of({ done: false, conflicts: ["a.txt"] })).toStartWith(C.warning);
