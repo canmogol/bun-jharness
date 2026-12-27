@@ -121,8 +121,10 @@ export async function remote(): Promise<Result> {
       rows.set(now, rowOf(now, ["process.git"], ["not shown"]));
       scene.ran.add(now);
       const reached = join(ws, ".git/cut-" + op), half = plants.secrets.find(s => s.kind.startsWith("built-in *.key") && s.name !== null)!.name!;
+      const cut = outOfTimeAt(reached, a => holds(a, command));
       const late = await srv.ops(ws, { events, exe: stub(ws, command, `printf '%b' "error: ok\nerror: open(${half}" >&2; : > '${reached}'; exec sleep 60`),
-        waiting: outOfTimeAt(reached, a => holds(a, command)) });
+        // An add asks git twice: the mark goes, so that the second one is stopped after its words too.
+        waiting: async (...w) => { const ended = await cut(...w); if (!ended) rmSync(reached, { force: true }); return ended; } });
       const r = await runJs(engine, `${PRELUDE}t(() => api.git(${write(request)}));\nend()`, { ...services, git: late });
       scene.answers(now, r.value ?? r.error ?? "", "NONE", false);
     }
