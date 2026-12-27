@@ -83,7 +83,7 @@ describe.skipIf(resolve("rg", null) === null)("SearchEventTest", () => {
   };
   // What a stopped search had printed goes the same way.
   test("aStoppedSearchsEventLeavesItOutToo", async () => {
-    const late = other({ ms: 2500, rg: slow() });
+    const late = other({ ms: 6000, rg: slow() });
     expect((await failure(() => late.grep("word", root))).message).toContain("timed out");
     expect(completed()["timedOut"]).toBeTrue();
     expect(shown()).toContain("opentext");
